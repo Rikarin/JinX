@@ -54,6 +54,25 @@ D-Bus itself. What Platform cannot do on JinX is added to Platform when any
 Linux would want it, and to a JinX package when only JinX does (the menu bar and
 window-management protocols).
 
+**Windows come through SDL 3 for now.** Platform opens a window with SDL, so the
+base has `libSDL3.so.0`, built for Wayland alone. A native Wayland backend in
+Platform ([issue](https://github.com/SableLang/Platform/issues/1123)) is to
+replace it: that takes a C library out, and gives control over
+scaling, text input and JinX's own protocols that SDL does not. Where there is
+no GPU, Anbu draws in software and Platform hands the compositor the pixels in
+shared memory.
+
+**Sable code is compiled into each application.** Sable's library, Anbu and
+Platform are linked statically, and only C libraries are shared: Sable documents
+no stable binary interface between its versions. A fix in Anbu's code reaches an
+application when the application is built again.
+
+**A theme is data, and there is one of it.** The look is not compiled in. It is
+one theme of the system's, tokens and stylesheets, that every application loads
+and watches, so a change of it shows in every running application at once. Anbu
+can switch a document's theme as it runs; what loads the system's and watches it
+is [still to be written](https://github.com/Rikarin/JinX/issues/27).
+
 **The system is immutable.** `/usr` is a read-only image, there are two slots of
 it, and an update replaces the other slot whole. Everything that changes is on
 `/data`, which is Btrfs so that it can be snapshotted.
