@@ -13,11 +13,10 @@ PowerShell. JinX keeps its build system and its base, and does the rest again.
 - **Here:** the cross toolchain, the base system's recipes, the disk image and
   its boot checks, all carried over from trinix2, with zsh added and .NET,
   PowerShell and the C# desktop taken out.
-- **Not here yet:** the desktop, the applications and the services. Each is an
-  [issue](https://github.com/Rikarin/JinX/issues).
-
-> [!NOTE]
-> The image has not been built or booted since the move. trinix2's was.
+- **Also here:** the compositor, in Sable. It starts at boot and shows the
+  windows of whatever is started, which so far is a test program.
+- **Not here yet:** the rest of the desktop, the applications and the services.
+  Each is an [issue](https://github.com/Rikarin/JinX/issues).
 
 ## Layout
 
@@ -27,7 +26,7 @@ PowerShell. JinX keeps its build system and its base, and does the rest again.
 | `base/recipes/` | One recipe for each package of the base system; [how to write one](base/recipes/README.md) |
 | `base/sources.json` | Every upstream archive, pinned by version and sha256 |
 | `src/protocol-scanner/` | Writes the Sable that serves a Wayland protocol from the protocol's XML |
-| `src/compositor-trial/` | wlroots bound from Sable with no C between, JinX's own protocols, and a test of both: `scripts/test-compositor-trial.sh` |
+| `src/compositor/` | The window server, on wlroots; tested without the image by `scripts/test-compositor.sh` |
 | `image/` | The disk image: partitions, boot entries, boot checks; [its design](image/README.md) |
 | `signing/` | What gets signed, and the rules about keys |
 | `docker/` | The containers all of it is built in |
@@ -43,6 +42,7 @@ first build takes a while.
 scripts/build.sh all --verify      # this machine's architecture; --arch for another
 scripts/run-vm.sh                  # boot it; log in as jinx / jinx, leave with Ctrl-A X
 scripts/run-vm.sh --login-check    # boot it unattended and check the login shell
+scripts/run-vm.sh --graphics-check # the same, and look at a window on its screen
 ```
 
 `scripts/check.sh` takes seconds and needs only `shellcheck` and `python3`. Run

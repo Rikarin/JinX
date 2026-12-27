@@ -1,0 +1,226 @@
+module Main
+
+import Sable.Interop
+import Wlroots
+
+// Windows: when they are shown, where, and which one is active.
+extension Compositor {
+    /// What an xdg_surface is shown by. Popups look for their parent's in its
+    /// 'data', which is null once the tree is gone: that may be long before
+    /// the surface is, as a tree takes all below it along.
+    unsafe fn tree(of base: RawPtr<wlr_xdg_surface>, under parent: RawPtr<wlr_scene_tree>) -> RawPtr<wlr_scene_tree> {
+        // A client may give up a window or popup and make another of the same
+        // surface.
+        let old = base.load().data
+        if !old.isNull {
+            wlr_scene_node_destroy(old.cast(to: wlr_scene_node.self))
+        }
+
+        let made = wlr_scene_xdg_surface_create(parent, base)
+        let data = field(base, Offsets.xdgSurfaceData, as: RawPtr<Opaque>.self)
+        data.store(made.cast(to: Opaque.self))
+        let watch = Watch()
+        watches[made.address] = watch
+        watch.listeners = [
+            Listener(field(made.cast(to: wlr_scene_node.self), Offsets.nodeDestroy, as: wl_signal.self), [weak self] { _ in
+                unsafe {
+                    data.store(.null)
+                }
+
+                self?.watches[made.address] = none
+            }),
+        ]
+
+        return made
+    }
+
+    fn add(toplevel: RawPtr<wlr_xdg_toplevel>) {
+        unsafe {
+            let base = toplevel.load().base
+            let surface = base.load().surface
+            let window = Window(toplevel: toplevel, tree: tree(of: base, under: root))
+            // Its shadow is not to be seen without it.
+            wlr_scene_node_set_enabled(window.node, false)
+            windows.append(window)
+            window.listeners = [
+                Listener(field(surface, Offsets.surfaceCommit, as: wl_signal.self), [weak self, weak window] { _ in
+                    if let self, let window {
+                        self.committed(window)
+                    }
+                }),
+                Listener(field(surface, Offsets.surfaceMap, as: wl_signal.self), [weak self, weak window] { _ in
+                    if let self, let window {
+                        self.show(window)
+                    }
+                }),
+                Listener(field(surface, Offsets.surfaceUnmap, as: wl_signal.self), [weak self, weak window] { _ in
+                    if let self, let window {
+                        self.hide(window)
+                    }
+                }),
+                Listener(field(toplevel, Offsets.toplevelRequestMove, as: wl_signal.self), [weak self, weak window] { event in
+                    unsafe {
+                        let serial = event.cast(to: wlr_xdg_toplevel_move_event.self).load().serial
+                        if let self, let window, self.isHeld(window, serial) {
+                            self.startMove(window)
+                        }
+                    }
+                }),
+                Listener(field(toplevel, Offsets.toplevelRequestResize, as: wl_signal.self), [weak self, weak window] { event in
+                    unsafe {
+                        let asked = event.cast(to: wlr_xdg_toplevel_resize_event.self).load()
+                        if let self, let window, asked.edges != 0, self.isHeld(window, asked.serial) {
+                            self.startResize(window, asked.edges)
+                        }
+                    }
+                }),
+                // Neither is done yet, and either has to be answered.
+                Listener(field(toplevel, Offsets.toplevelRequestMaximize, as: wl_signal.self)) { _ in decline(base) },
+                Listener(field(toplevel, Offsets.toplevelRequestFullscreen, as: wl_signal.self)) { _ in decline(base) },
+                Listener(field(toplevel, Offsets.toplevelDestroy, as: wl_signal.self), [weak self] { _ in
+                    self?.closed(toplevel)
+                }),
+            ]
+        }
+    }
+
+    fn committed(_ window: Window) {
+        unsafe {
+            if window.toplevel.load().base.load().initial_commit {
+                _ = wlr_xdg_toplevel_set_size(window.toplevel, 0, 0)
+            }
+        }
+
+        window.settle()
+        if let decoration = window.decoration, decoration.commit() {
+            let now = decoration.current
+            let drag = now.dragRegion.map { "\($0.count)" } ?? "all"
+            say("decoration shadow \(now.shadow) radius \(now.radius) inset \(now.resizeInset) controls \(now.controls.count) drag \(drag)")
+        }
+
+        castShadow(of: window)
+    }
+
+    /// Gives the window the shadow it asks for, of its size.
+    fn castShadow(of window: Window) {
+        let style = window.decoration?.current.shadow ?? 0
+        if style != (window.shadow?.style ?? 0) {
+            window.shadow?.remove()
+            window.shadow = Shadow.cast(style: style, under: window.tree)
+        }
+
+        window.shadow?.fit(width: window.box.width, height: window.box.height)
+        window.decoration?.tell(shadow: window.shadow?.margins ?? (0, 0, 0, 0))
+    }
+
+    fn show(_ window: Window) {
+        // Each a step down and to the right, so that it is seen that there
+        // are several.
+        let at = CInt(48 + opened % 6 * 36)
+        opened += 1
+        window.move(x: at, y: at)
+        window.isShown = true
+        unsafe {
+            wlr_scene_node_set_enabled(window.node, true)
+        }
+
+        say("window \(window.name) \(window.box.width)x\(window.box.height) at \(at)")
+        focus(window)
+        point()
+    }
+
+    fn hide(_ window: Window) {
+        window.isShown = false
+        unsafe {
+            wlr_scene_node_set_enabled(window.node, false)
+        }
+
+        forget(window)
+        focusLast()
+        point()
+    }
+
+    fn focus(_ window: Window) {
+        focused = window
+        windows.removeAll { $0 === window }
+        windows.append(window)
+        unsafe {
+            for other in windows where other !== window && other.isShown {
+                _ = wlr_xdg_toplevel_set_activated(other.toplevel, false)
+            }
+
+            wlr_scene_node_raise_to_top(window.node)
+            _ = wlr_xdg_toplevel_set_activated(window.toplevel, true)
+            let keyboard = wlr_seat_get_keyboard(seat)
+            if !keyboard.isNull {
+                wlr_seat_keyboard_notify_enter(seat, window.surface, field(keyboard, Offsets.keyboardKeycodes, as: U32.self),
+                    keyboard.load().num_keycodes, field(keyboard, Offsets.keyboardModifiers, as: wlr_keyboard_modifiers.self))
+            }
+        }
+    }
+
+    fn closed(_ toplevel: RawPtr<wlr_xdg_toplevel>) {
+        if let window = windows.first(where: { $0.toplevel == toplevel }) {
+            forget(window)
+        }
+
+        windows.removeAll { $0.toplevel == toplevel }
+        say("window closed, \(windows.count) left")
+        focusLast()
+        point()
+    }
+
+    /// The window that was active last, of those shown, gets the keyboard.
+    fn focusLast() {
+        if let last = windows.last(where: { $0.isShown }) {
+            focus(last)
+        } else {
+            focused = none
+            unsafe {
+                wlr_seat_keyboard_notify_clear_focus(seat)
+            }
+        }
+    }
+
+    /// The window that has waited longest becomes the active one.
+    fn focusNext() {
+        if let next = windows.first(where: { $0.isShown }) {
+            focus(next)
+            point()
+        }
+    }
+
+    fn add(popup: RawPtr<wlr_xdg_popup>) {
+        unsafe {
+            let its = popup.load()
+            // A client may name no parent, or one that is no more: that popup
+            // is not shown.
+            guard !its.parent.isNull else { return }
+            let parent = wlr_xdg_surface_try_from_wlr_surface(its.parent)
+            guard !parent.isNull, !parent.load().data.isNull else { return }
+            _ = tree(of: its.base, under: parent.load().data.cast(to: wlr_scene_tree.self))
+            let watch = Watch()
+            watches[popup.address] = watch
+            watch.listeners = [
+                Listener(field(its.base.load().surface, Offsets.surfaceCommit, as: wl_signal.self)) { _ in
+                    unsafe {
+                        if its.base.load().initial_commit {
+                            _ = wlr_xdg_surface_schedule_configure(its.base)
+                        }
+                    }
+                },
+                Listener(field(popup, Offsets.popupDestroy, as: wl_signal.self), [weak self] { _ in
+                    self?.watches[popup.address] = none
+                }),
+            ]
+        }
+    }
+}
+
+fn decline(_ surface: RawPtr<wlr_xdg_surface>) {
+    unsafe {
+        if surface.load().initialized {
+            _ = wlr_xdg_surface_schedule_configure(surface)
+        }
+    }
+}

@@ -1,0 +1,179 @@
+module Main
+
+import Sable.Interop
+import Wlroots
+
+/// Pixels of ours that wlroots draws from.
+struct PixelBuffer {
+    var base: wlr_buffer
+    let pixels: RawPtr<U32>
+    let stride: Int
+}
+
+fn freePixels(_ buffer: RawPtr<wlr_buffer>) {
+    unsafe {
+        let whole = buffer.cast(to: PixelBuffer.self)
+        wlr_buffer_finish(buffer)
+        whole.load().pixels.deallocate()
+        whole.deinitialize()
+        whole.deallocate()
+    }
+}
+
+fn lendPixels(_ buffer: RawPtr<wlr_buffer>, _ flags: U32, _ data: RawPtr<RawPtr<Opaque>>, _ format: RawPtr<U32>, _ stride: RawPtr<CSize>) -> Bool {
+    unsafe {
+        // To be read alone.
+        if (flags & 2) != 0 {
+            return false
+        }
+
+        let whole = buffer.cast(to: PixelBuffer.self).load()
+        data.store(whole.pixels.cast(to: Opaque.self))
+        format.store(0x3432_5241) // DRM_FORMAT_ARGB8888
+        stride.store(CSize(whole.stride))
+        return true
+    }
+}
+
+fn returnPixels(_ buffer: RawPtr<wlr_buffer>) { }
+
+fn acceptNoInput(_ buffer: RawPtr<wlr_scene_buffer>, _ x: RawPtr<CDouble>, _ y: RawPtr<CDouble>) -> Bool => false
+
+/// A window's drop shadow: one picture of a small window's, whose corners are
+/// placed and whose edges are drawn out to the size of this one.
+final class Shadow {
+    static let implementation: RawPtr<wlr_buffer_impl> = makeImplementation()
+
+    static fn makeImplementation() -> RawPtr<wlr_buffer_impl> {
+        unsafe {
+            var made = wlr_buffer_impl()
+            made.destroy = cFunction(freePixels)
+            made.begin_data_ptr_access = cFunction(lendPixels)
+            made.end_data_ptr_access = cFunction(returnPixels)
+            let place = RawPtr<wlr_buffer_impl>.allocate(count: 1)
+            place.initialize(to: made)
+            return place
+        }
+    }
+
+    let style: U32
+
+    /// How far it is soft, to either side of what casts it.
+    let blur: CInt
+
+    /// How far below the window it lies.
+    let drop: CInt
+    let tree: RawPtr<wlr_scene_tree>
+    var pieces: RawPtr<wlr_scene_buffer>[] = []
+
+    /// None for a style with no shadow.
+    static fn cast(style: U32, under parent: RawPtr<wlr_scene_tree>) -> Shadow? {
+        let (blur, drop, strength): (CInt, CInt, Int) = match style {
+            case JinxShellSurfaceV1.ShadowStyle.docked   => (6, 2, 70)
+            case JinxShellSurfaceV1.ShadowStyle.window   => (18, 6, 110)
+            case JinxShellSurfaceV1.ShadowStyle.floating => (36, 12, 130)
+            case _                                       => (0, 0, 0)
+        }
+
+        return blur == 0 ? none : Shadow(style: style, blur: blur, drop: drop, strength: strength, under: parent)
+    }
+
+    init(style: U32, blur: CInt, drop: CInt, strength: Int, under parent: RawPtr<wlr_scene_tree>) {
+        self.style = style
+        self.blur = blur
+        self.drop = drop
+        unsafe {
+            tree = wlr_scene_tree_create(parent)
+            wlr_scene_node_lower_to_bottom(tree.cast(to: wlr_scene_node.self))
+            let picture = Shadow.picture(blur: Int(blur), strength: strength)
+            for _ in 0..<8 {
+                let piece = wlr_scene_buffer_create(tree, picture)
+                field(piece, Offsets.scenePointAccepts, as: wlr_scene_buffer_point_accepts_input_func_t.self).store(cFunction(acceptNoInput))
+                pieces.append(piece)
+            }
+
+            // The pieces hold it from here.
+            wlr_buffer_drop(picture)
+        }
+    }
+
+    /// What it takes up outside the window: left, top, right, bottom.
+    var margins: (CInt, CInt, CInt, CInt) => (blur, blur - drop, blur, blur + drop)
+
+    fn remove() {
+        unsafe {
+            wlr_scene_node_destroy(tree.cast(to: wlr_scene_node.self))
+        }
+    }
+
+    fn fit(width: CInt, height: CInt) {
+        // As far in as the softness goes, or to the middle of a small window.
+        let inX = blur < width / 2 ? blur : width / 2
+        let inY = blur < height / 2 ? blur : height / 2
+        let last = 4 * blur + 1
+        let columns: (CInt, CInt, CInt, CInt)[] = [
+            // from in the picture, how much of it, to beside the window, how wide
+            (0, blur + inX, -blur, blur + inX),
+            (2 * blur, 1, inX, width - 2 * inX),
+            (last - blur - inX, blur + inX, width - inX, blur + inX),
+        ]
+        let rows: (CInt, CInt, CInt, CInt)[] = [
+            (0, blur + inY, drop - blur, blur + inY),
+            (2 * blur, 1, drop + inY, height - 2 * inY),
+            (last - blur - inY, blur + inY, drop + height - inY, blur + inY),
+        ]
+        var next = 0
+        for (rowAt, row) in rows.enumerated() {
+            for (columnAt, column) in columns.enumerated() where rowAt != 1 || columnAt != 1 {
+                let piece = pieces[next]
+                next += 1
+                let isEmpty = column.1 <= 0 || column.3 <= 0 || row.1 <= 0 || row.3 <= 0
+                unsafe {
+                    let node = piece.cast(to: wlr_scene_node.self)
+                    wlr_scene_node_set_enabled(node, !isEmpty)
+                    if isEmpty { continue }
+                    var from = wlr_fbox()
+                    from.x = F64(column.0)
+                    from.y = F64(row.0)
+                    from.width = F64(column.1)
+                    from.height = F64(row.1)
+                    Memory.withPointer(to: &from) { from in
+                        unsafe {
+                            wlr_scene_buffer_set_source_box(piece, from)
+                        }
+                    }
+
+                    wlr_scene_buffer_set_dest_size(piece, column.3, row.3)
+                    wlr_scene_node_set_position(node, column.2, row.2)
+                }
+            }
+        }
+    }
+
+    // Black, as dark as the softness is far along to both sides.
+    static fn picture(blur: Int, strength: Int) -> RawPtr<wlr_buffer> {
+        unsafe {
+            let side = 4 * blur + 1
+            let pixels = RawPtr<U32>.allocate(count: side * side)
+            let ramp: Int[] = (0..<side).map { (at: Int) -> Int in
+                let far = F64(at < side - 1 - at ? at : side - 1 - at) + 0.5
+                let whole = far / F64(2 * blur)
+                let part = whole < 1.0 ? whole : 1.0
+                return Int(part * part * (3.0 - 2.0 * part) * 255.0)
+            }.toArray()
+
+            for y in 0..<side {
+                for x in 0..<side {
+                    let alpha = strength * ramp[x] * ramp[y] / (255 * 255)
+                    pixels.initialize(to: U32(alpha) << 24, at: y * side + x)
+                }
+            }
+
+            let made = RawPtr<PixelBuffer>.allocate(count: 1)
+            made.initialize(to: PixelBuffer { base: wlr_buffer(), pixels: pixels, stride: side * 4 })
+            let buffer = made.cast(to: wlr_buffer.self)
+            wlr_buffer_init(buffer, implementation, CInt(side), CInt(side))
+            return buffer
+        }
+    }
+}

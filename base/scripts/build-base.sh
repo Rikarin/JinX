@@ -23,6 +23,8 @@ jinx_set_arch "${1:?usage: build-base.sh <arm64|x86_64> [recipe...]}"
 shift
 
 RECIPES_DIR="${JINX_RECIPES:-/usr/local/lib/jinx/recipes}"
+# JinX's own programs, for the recipes that name them in RECIPE_SABLE.
+PROGRAMS_DIR="${JINX_PROGRAMS:-/usr/local/lib/jinx/src}"
 ROOTFS="${JINX_ROOTFS:-/opt/jinx/rootfs}/$TARGET_TRIPLE"
 
 srcroot="$JINX_BUILD/src"
@@ -226,6 +228,38 @@ jinx_merge_usr() {
     done
 }
 
+# ---------------------------------------------------------------------------
+# Sable, for the recipes that build our own programs (RECIPE_SABLE).
+#
+# Sable is given a standard triple and the sysroot, and finds in there what
+# clang's driver would: GCC's start files and libgcc in lib/gcc/<that triple>.
+# Ours are the toolchain's, under our own triple, so a link leads to them.
+# ---------------------------------------------------------------------------
+case "$(uname -m)" in aarch64) SABLE_SOURCE=sable-arm64 ;; *) SABLE_SOURCE=sable-x86_64 ;; esac
+SABLE_TRIPLE="${TARGET_TRIPLE/-jinx-/-unknown-}"
+export SABLE_TRIPLE
+
+prepare_sable() {
+    local compiler
+    compiler="$(jinx-extract "$SABLE_SOURCE" "$srcroot")"
+    export PATH="$compiler:$PATH"
+    # What it links with is up to Sable: $CC is set up for our triple.
+    unset CC CXX
+    mkdir -p "$SYSROOT/usr/lib/gcc"
+    ln -sfn "$JINX_TOOLCHAIN/lib/gcc/$TARGET_TRIPLE" "$SYSROOT/usr/lib/gcc/$SABLE_TRIPLE"
+}
+
+# jinx_sable_build <package> <program> — builds a program for the target and
+# installs it in /usr/bin.
+jinx_sable_build() {
+    local built="$BUILDDIR/$1/target/$SABLE_TRIPLE/release/$2"
+    ( cd "$BUILDDIR/$1" && sable build --release --locked \
+        --target "$SABLE_TRIPLE" --sysroot "$SYSROOT" --bin "$2" )
+    # The directory has no triple where that is the build machine's own.
+    [ -e "$built" ] || built="$BUILDDIR/$1/target/release/$2"
+    install -D -m 755 "$built" "$DESTDIR/usr/bin/$2"
+}
+
 build_recipe() {
     local name="$1"
     local stamp="$stampdir/$name.stamp"
@@ -254,6 +288,14 @@ build_recipe() {
     for extra in $(recipe_field "$name" RECIPE_EXTRA_SOURCES); do
         key="$key $extra=$(jinx-fetch --version "$extra")"
     done
+    # Our own programs are inputs too, and so is the compiler.
+    local programs program
+    programs="$(recipe_field "$name" RECIPE_SABLE)"
+    for program in $programs; do
+        [ -f "$PROGRAMS_DIR/$program/package.sb" ] || die "recipe '$name': no program src/$program"
+        key="$key $program=$(cd "$PROGRAMS_DIR/$program" && find . -type f -exec sha256sum {} + | sort | sha256sum | cut -d' ' -f1)"
+    done
+    [ -z "$programs" ] || key="$key sable=$(jinx-fetch --version "$SABLE_SOURCE")"
     # Skipping the *build* is safe; skipping the *install* is not.
     #
     # Stamps and staging trees live in a cache mount, but $SYSROOT and $ROOTFS
@@ -332,6 +374,8 @@ build_recipe() {
         export SRCDIR BUILDDIR DESTDIR RECIPE_DIR
 
         cd "$BUILDDIR"
+        for program in $programs; do cp -R "$PROGRAMS_DIR/$program" .; done
+        if [ -n "$programs" ]; then prepare_sable; fi
         jinx_build
 
         if declare -F jinx_check >/dev/null; then

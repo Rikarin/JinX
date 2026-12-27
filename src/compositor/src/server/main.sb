@@ -1,0 +1,57 @@
+module Main
+
+import Sable.Hosting
+import Sable.IO
+import Sable.Process
+import Wlroots
+
+/// A line for the journal, at once: its stream is a socket, and is buffered.
+fn say(_ line: String) {
+    print(line)
+    try? Console.flush()
+}
+
+fn main() -> Int {
+    var socket: String? = none
+    var testing = false
+    var arguments = Environment.arguments()
+    while !arguments.isEmpty {
+        let argument = arguments.remove(at: 0)
+        match argument {
+            case "--socket" where !arguments.isEmpty => socket = arguments.remove(at: 0)
+            // For the tests: what lets a client type, point and look at the
+            // screen, which no client may do otherwise.
+            case "--testing" => testing = true
+            case "--layout" => {
+                for (name, value) in Offsets.all {
+                    print("\(name) \(value)")
+                }
+
+                return 0
+            }
+            case _ => {
+                say("usage: jinx-compositor [--socket <name>] [--testing | --layout]")
+                return 2
+            }
+        }
+    }
+
+    unsafe {
+        wlr_log_init(.WLR_ERROR, .null)
+    }
+
+    do {
+        let compositor = try Compositor(testing: testing)
+        let name = try compositor.start(socket)
+        say("socket \(name)")
+        Systemd.notify("READY=1\nSTATUS=on \(name)")
+        compositor.run()
+        Systemd.notify("STOPPING=1")
+        compositor.stop()
+        say("stopped")
+        return 0
+    } catch {
+        say("could not start: \(error.message)")
+        return 1
+    }
+}

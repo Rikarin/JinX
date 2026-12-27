@@ -1,9 +1,9 @@
 # syntax=docker/dockerfile:1.10
 #
-# Builds src/compositor-trial against Debian's libraries and tests it, without
+# Builds src/compositor against Debian's libraries and tests it, without
 # the toolchain or the image. That it builds is that the test passed.
 #
-# Build it with:  ./scripts/test-compositor-trial.sh
+# Build it with:  ./scripts/test-compositor.sh
 
 FROM debian:trixie-slim
 
@@ -41,4 +41,4 @@ ENV PATH=/opt/sable:$PATH
 COPY base/recipes/jinx-protocols/protocol /protocol
 COPY base/recipes/jinx-wl-demo/src/demo.c /demo.c
 COPY src /work
-RUN /work/compositor-trial/tests/run.sh /protocol /demo.c
+RUN /work/compositor/tests/run.sh /protocol /demo.c

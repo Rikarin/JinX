@@ -408,16 +408,16 @@ EOF
 _units() {
     install -d "$DESTDIR/etc/systemd/system" \
                "$DESTDIR/etc/systemd/system/getty.target.wants" \
-               "$DESTDIR/etc/systemd/system/multi-user.target.wants"
+               "$DESTDIR/etc/systemd/system/multi-user.target.wants" \
+               "$DESTDIR/etc/systemd/system/graphical.target.wants"
 
     # A read-only /etc means `systemctl enable` can never run on the target, so
     # every enablement symlink is made here. These are the same symlinks
     # `systemctl preset-all` would produce, written by hand because there is no
     # point at which the image is writable and running.
-    #
-    # multi-user.target until there is a compositor for graphical.target to
-    # start: https://github.com/Rikarin/JinX/issues/11
-    ln -sfn /usr/lib/systemd/system/multi-user.target "$DESTDIR/etc/systemd/system/default.target"
+    ln -sfn /usr/lib/systemd/system/graphical.target "$DESTDIR/etc/systemd/system/default.target"
+    ln -sfn /usr/lib/systemd/system/jinx-compositor.service \
+            "$DESTDIR/etc/systemd/system/graphical.target.wants/jinx-compositor.service"
 
     # The virtual console, on tty2 rather than tty1. tty1 is where the
     # compositor draws, and seatd binds a session to whichever VT is active —
@@ -531,7 +531,8 @@ jinx_check() {
     # the answer is no.
     for required in etc/systemd/system/default.target \
                     etc/systemd/system/getty.target.wants/getty@tty2.service \
-                    etc/systemd/system/multi-user.target.wants/seatd.service; do
+                    etc/systemd/system/multi-user.target.wants/seatd.service \
+                    etc/systemd/system/graphical.target.wants/jinx-compositor.service; do
         [ -L "$DESTDIR/$required" ] || missing="$missing $required"
     done
     [ -z "$missing" ] || { echo "jinx-system: missing$missing" >&2; return 1; }

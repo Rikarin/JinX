@@ -32,6 +32,7 @@ enum Offsets {
     static let surfaceCommit: Int = offset(in: wlr_surface()) { (v: inout wlr_surface, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.commit, at) }
     static let toplevelDestroy: Int = offset(in: wlr_xdg_toplevel()) { (v: inout wlr_xdg_toplevel, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.destroy, at) }
     static let popupDestroy: Int = offset(in: wlr_xdg_popup()) { (v: inout wlr_xdg_popup, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.destroy, at) }
+    static let nodeDestroy: Int = offset(in: wlr_scene_node()) { (v: inout wlr_scene_node, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.destroy, at) }
     static let xdgSurfaceData: Int = offset(in: wlr_xdg_surface()) { (v: inout wlr_xdg_surface, at: (RawPtr<RawPtr<Opaque>>) -> Int) in Memory.withPointer(to: &v.data, at) }
     static let keyboardKey: Int = offset(in: wlr_keyboard()) { (v: inout wlr_keyboard, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.key, at) }
     static let keyboardModifiersSignal: Int = offset(in: wlr_keyboard()) { (v: inout wlr_keyboard, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.modifiers, at) }
@@ -39,6 +40,20 @@ enum Offsets {
     static let keyboardKeycodes: Int = offset(in: wlr_keyboard()) { (v: inout wlr_keyboard, at: (RawPtr<U32[32]>) -> Int) in Memory.withPointer(to: &v.keycodes, at) }
     static let inputDestroy: Int = offset(in: wlr_input_device()) { (v: inout wlr_input_device, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.destroy, at) }
     static let newVirtualKeyboard: Int = offset(in: wlr_virtual_keyboard_manager_v1()) { (v: inout wlr_virtual_keyboard_manager_v1, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.new_virtual_keyboard, at) }
+    static let backendNewInput: Int = offset(in: wlr_backend()) { (v: inout wlr_backend, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.new_input, at) }
+    static let cursorMotion: Int = offset(in: wlr_cursor()) { (v: inout wlr_cursor, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.motion, at) }
+    static let cursorMotionAbsolute: Int = offset(in: wlr_cursor()) { (v: inout wlr_cursor, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.motion_absolute, at) }
+    static let cursorButton: Int = offset(in: wlr_cursor()) { (v: inout wlr_cursor, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.button, at) }
+    static let cursorAxis: Int = offset(in: wlr_cursor()) { (v: inout wlr_cursor, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.axis, at) }
+    static let cursorFrame: Int = offset(in: wlr_cursor()) { (v: inout wlr_cursor, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.frame, at) }
+    static let seatRequestCursor: Int = offset(in: wlr_seat()) { (v: inout wlr_seat, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.request_set_cursor, at) }
+    static let seatRequestSelection: Int = offset(in: wlr_seat()) { (v: inout wlr_seat, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.request_set_selection, at) }
+    static let toplevelRequestMove: Int = offset(in: wlr_xdg_toplevel()) { (v: inout wlr_xdg_toplevel, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.request_move, at) }
+    static let toplevelRequestResize: Int = offset(in: wlr_xdg_toplevel()) { (v: inout wlr_xdg_toplevel, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.request_resize, at) }
+    static let toplevelRequestMaximize: Int = offset(in: wlr_xdg_toplevel()) { (v: inout wlr_xdg_toplevel, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.request_maximize, at) }
+    static let toplevelRequestFullscreen: Int = offset(in: wlr_xdg_toplevel()) { (v: inout wlr_xdg_toplevel, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.request_fullscreen, at) }
+    static let newVirtualPointer: Int = offset(in: wlr_virtual_pointer_manager_v1()) { (v: inout wlr_virtual_pointer_manager_v1, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.new_virtual_pointer, at) }
+    static let scenePointAccepts: Int = offset(in: wlr_scene_buffer()) { (v: inout wlr_scene_buffer, at: (RawPtr<wlr_scene_buffer_point_accepts_input_func_t>) -> Int) in Memory.withPointer(to: &v.point_accepts_input, at) }
 
     /// Each with the name C has for it, for tests/layout.sh to check.
     static let all: (String, Int)[] = [
@@ -53,6 +68,7 @@ enum Offsets {
         ("wlr_surface.events.commit", surfaceCommit),
         ("wlr_xdg_toplevel.events.destroy", toplevelDestroy),
         ("wlr_xdg_popup.events.destroy", popupDestroy),
+        ("wlr_scene_node.events.destroy", nodeDestroy),
         ("wlr_xdg_surface.data", xdgSurfaceData),
         ("wlr_keyboard.events.key", keyboardKey),
         ("wlr_keyboard.events.modifiers", keyboardModifiersSignal),
@@ -60,12 +76,30 @@ enum Offsets {
         ("wlr_keyboard.keycodes", keyboardKeycodes),
         ("wlr_input_device.events.destroy", inputDestroy),
         ("wlr_virtual_keyboard_manager_v1.events.new_virtual_keyboard", newVirtualKeyboard),
+        ("wlr_backend.events.new_input", backendNewInput),
+        ("wlr_cursor.events.motion", cursorMotion),
+        ("wlr_cursor.events.motion_absolute", cursorMotionAbsolute),
+        ("wlr_cursor.events.button", cursorButton),
+        ("wlr_cursor.events.axis", cursorAxis),
+        ("wlr_cursor.events.frame", cursorFrame),
+        ("wlr_seat.events.request_set_cursor", seatRequestCursor),
+        ("wlr_seat.events.request_set_selection", seatRequestSelection),
+        ("wlr_xdg_toplevel.events.request_move", toplevelRequestMove),
+        ("wlr_xdg_toplevel.events.request_resize", toplevelRequestResize),
+        ("wlr_xdg_toplevel.events.request_maximize", toplevelRequestMaximize),
+        ("wlr_xdg_toplevel.events.request_fullscreen", toplevelRequestFullscreen),
+        ("wlr_virtual_pointer_manager_v1.events.new_virtual_pointer", newVirtualPointer),
+        ("wlr_scene_buffer.point_accepts_input", scenePointAccepts),
         ("sizeof wlr_output", MemoryLayout<wlr_output>.size),
         ("sizeof wlr_surface", MemoryLayout<wlr_surface>.size),
         ("sizeof wlr_xdg_surface", MemoryLayout<wlr_xdg_surface>.size),
         ("sizeof wlr_xdg_toplevel", MemoryLayout<wlr_xdg_toplevel>.size),
         ("sizeof wlr_output_state", MemoryLayout<wlr_output_state>.size),
         ("sizeof wlr_seat", MemoryLayout<wlr_seat>.size),
+        ("sizeof wlr_scene_buffer", MemoryLayout<wlr_scene_buffer>.size),
+        ("sizeof wlr_buffer", MemoryLayout<wlr_buffer>.size),
+        ("sizeof wlr_cursor", MemoryLayout<wlr_cursor>.size),
+        ("sizeof wlr_scene_node", MemoryLayout<wlr_scene_node>.size),
         ("sizeof wlr_scene", MemoryLayout<wlr_scene>.size),
         ("sizeof wlr_keyboard", MemoryLayout<wlr_keyboard>.size),
     ]

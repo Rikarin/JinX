@@ -1,0 +1,466 @@
+module Main
+
+import Sable.Interop
+import Wlroots
+
+/// What the pointer is doing.
+union PointerMode {
+    /// What is under it hears of it.
+    Free
+
+    /// Pressed where dragging moves the window, and hardly moved since.
+    Waiting(Window, F64, F64)
+
+    /// So far into the window.
+    Moving(Window, F64, F64)
+
+    /// So far from the edges that are dragged.
+    Resizing(Window, U32, F64, F64)
+
+    /// Held down on a control.
+    Pressing(Window, U32)
+}
+
+/// The control the pointer is over, as its client was told last.
+struct Hover {
+    weak var window: Window? = none
+    var control: U32 = 0
+    var state: U32 = JinxShellSurfaceV1.HoverState.left
+}
+
+struct Under {
+    let surface: RawPtr<wlr_surface>
+
+    /// Where in the surface.
+    let x: F64
+    let y: F64
+    let window: Window?
+}
+
+/// What a place in a window that is decorated is for.
+union Part {
+    Content
+    Control(U32)
+    Edge(U32)
+    Bar
+}
+
+/// The pixel a place is in.
+fn whole(_ place: F64) -> CInt => CInt(place.floor())
+
+extension Compositor {
+    var position: (F64, F64) {
+        get {
+            unsafe {
+                return (cursor.load().x, cursor.load().y)
+            }
+        }
+    }
+
+    fn watchPointer() {
+        unsafe {
+            listen(field(cursor, Offsets.cursorMotion, as: wl_signal.self), [weak self] { event in
+                unsafe {
+                    let moved = event.cast(to: wlr_pointer_motion_event.self).load()
+                    guard let self else { return }
+                    wlr_cursor_move(self.cursor, moved.pointer.cast(to: wlr_input_device.self), moved.delta_x, moved.delta_y)
+                    self.moved(moved.time_msec)
+                }
+            })
+
+            listen(field(cursor, Offsets.cursorMotionAbsolute, as: wl_signal.self), [weak self] { event in
+                unsafe {
+                    let moved = event.cast(to: wlr_pointer_motion_absolute_event.self).load()
+                    guard let self else { return }
+                    wlr_cursor_warp_absolute(self.cursor, moved.pointer.cast(to: wlr_input_device.self), moved.x, moved.y)
+                    self.moved(moved.time_msec)
+                }
+            })
+
+            listen(field(cursor, Offsets.cursorButton, as: wl_signal.self), [weak self] { event in
+                unsafe {
+                    self?.button(event.cast(to: wlr_pointer_button_event.self).load())
+                }
+            })
+
+            listen(field(cursor, Offsets.cursorAxis, as: wl_signal.self), [weak self] { event in
+                unsafe {
+                    let turned = event.cast(to: wlr_pointer_axis_event.self).load()
+                    guard let self else { return }
+                    wlr_seat_pointer_notify_axis(self.seat, turned.time_msec, turned.orientation, turned.delta, turned.delta_discrete, turned.source, turned.relative_direction)
+                }
+            })
+
+            listen(field(cursor, Offsets.cursorFrame, as: wl_signal.self), [weak self] { _ in
+                unsafe {
+                    if let self {
+                        wlr_seat_pointer_notify_frame(self.seat)
+                    }
+                }
+            })
+
+            listen(field(seat, Offsets.seatRequestCursor, as: wl_signal.self), [weak self] { event in
+                unsafe {
+                    let asked = event.cast(to: wlr_seat_pointer_request_set_cursor_event.self).load()
+                    // Only the client the pointer is with has a say.
+                    if let self, self.seat.load().pointer_state.focused_client == asked.seat_client {
+                        self.cursorName = ""
+                        wlr_cursor_set_surface(self.cursor, asked.surface, asked.hotspot_x, asked.hotspot_y)
+                    }
+                }
+            })
+        }
+
+        show(cursor: "left_ptr")
+    }
+
+    fn show(cursor name: String) {
+        if name == cursorName {
+            return
+        }
+
+        cursorName = name
+        name.withCString {
+            unsafe {
+                wlr_cursor_set_xcursor(cursor, cursorImages, $0.pointer)
+            }
+        }
+    }
+
+    fn under() -> Under? {
+        unsafe {
+            var x: CDouble = 0.0
+            var y: CDouble = 0.0
+            let (atX, atY) = position
+            let node = Memory.withPointer(to: &x) { x in
+                Memory.withPointer(to: &y) { y in
+                    unsafe {
+                        return wlr_scene_node_at(scene.cast(to: wlr_scene_node.self), atX, atY, x, y)
+                    }
+                }
+            }
+
+            if node.isNull || node.load().type != .WLR_SCENE_NODE_BUFFER {
+                return none
+            }
+
+            let drawn = wlr_scene_surface_try_from_buffer(wlr_scene_buffer_from_node(node))
+            if drawn.isNull {
+                return none
+            }
+
+            // Popups and subsurfaces hang below the window's own tree.
+            var tree = node.load().parent
+            while !tree.isNull {
+                if let window = windows.first(where: { $0.tree == tree }) {
+                    return Under { surface: drawn.load().surface, x: x, y: y, window: window }
+                }
+
+                tree = tree.cast(to: wlr_scene_node.self).load().parent
+            }
+
+            return Under { surface: drawn.load().surface, x: x, y: y, window: none }
+        }
+    }
+
+    fn part(_ under: Under) -> Part {
+        guard let window = under.window, let decoration = window.decoration else { return .Content }
+        unsafe {
+            // A popup that lies over the title bar is not the title bar.
+            if wlr_surface_get_root_surface(under.surface) != window.surface {
+                return .Content
+            }
+        }
+
+        let its = window.box
+        let x = whole(position.0) - its.x
+        let y = whole(position.1) - its.y
+        if x < 0 || y < 0 || x >= its.width || y >= its.height {
+            return .Content
+        }
+
+        if let control = decoration.control(at: x, y) {
+            return .Control(control)
+        }
+
+        let edges = decoration.edges(at: x, y, width: its.width, height: its.height)
+        if edges != 0 {
+            return .Edge(edges)
+        }
+
+        return decoration.drags(at: x, y) ? .Bar : .Content
+    }
+
+    fn moved(_ time: U32) {
+        let (x, y) = position
+        match pointer {
+            case .Free => point(time)
+            case .Waiting(let window, let fromX, let fromY) => {
+                let (byX, byY) = (x - fromX, y - fromY)
+                if byX * byX + byY * byY < 16.0 {
+                    return
+                }
+
+                startMove(window, from: (fromX, fromY))
+                moved(time)
+            }
+            case .Moving(let window, let inX, let inY)                => window.move(x: whole(x - inX), y: whole(y - inY))
+            case .Resizing(let window, let edges, let offX, let offY) => resize(window, edges, x - offX, y - offY)
+            case .Pressing(let window, let control) => {
+                let isOver = isOver(window, control)
+                tell(window, control, isOver ? JinxShellSurfaceV1.HoverState.pressed : JinxShellSurfaceV1.HoverState.left)
+            }
+        }
+    }
+
+    fn isOver(_ window: Window, _ control: U32) -> Bool {
+        guard let under = under(), under.window === window else { return false }
+        if case .Control(let found) = part(under) {
+            return found == control
+        }
+
+        return false
+    }
+
+    /// Tells what is under the pointer of it, whichever of the two has moved.
+    fn point(_ time: U32 = milliseconds()) {
+        guard case .Free = pointer else { return }
+        unsafe {
+            let state = seat.load().pointer_state
+            if state.button_count > 0 && !state.focused_surface.isNull && !wlr_seat_pointer_has_grab(seat) {
+                wlr_seat_pointer_notify_motion(seat, time, position.0 - heldAt.0, position.1 - heldAt.1)
+                return
+            }
+
+            guard let under = under() else {
+                leave("left_ptr")
+                return
+            }
+
+            match part(under) {
+                case .Control(let control) => {
+                    leave("left_ptr", keepingHover: true)
+                    if let window = under.window {
+                        tell(window, control, JinxShellSurfaceV1.HoverState.entered)
+                    }
+                }
+                case .Edge(let edges) => leave(cursorFor(edges))
+                case _ => {
+                    tell(none, 0, JinxShellSurfaceV1.HoverState.left)
+                    if state.focused_surface != under.surface {
+                        show(cursor: "left_ptr")
+                    }
+
+                    wlr_seat_pointer_notify_enter(seat, under.surface, under.x, under.y)
+                    wlr_seat_pointer_notify_motion(seat, time, under.x, under.y)
+                }
+            }
+        }
+    }
+
+    /// The pointer is with no client.
+    fn leave(_ cursor: String, keepingHover: Bool = false) {
+        if !keepingHover {
+            tell(none, 0, JinxShellSurfaceV1.HoverState.left)
+        }
+
+        unsafe {
+            wlr_seat_pointer_notify_clear_focus(seat)
+        }
+
+        show(cursor: cursor)
+    }
+
+    fn cursorFor(_ edges: U32) -> String => match edges {
+        case Edges.top                 => "top_side"
+        case Edges.bottom              => "bottom_side"
+        case Edges.left                => "left_side"
+        case Edges.right               => "right_side"
+        case Edges.top | Edges.left    => "top_left_corner"
+        case Edges.top | Edges.right   => "top_right_corner"
+        case Edges.bottom | Edges.left => "bottom_left_corner"
+        case _                         => "bottom_right_corner"
+    }
+
+    /// Tells a client what the pointer does to a control, where that is news.
+    /// The window that is left hears of it first.
+    fn tell(_ window: Window?, _ control: U32, _ state: U32) {
+        let left = JinxShellSurfaceV1.HoverState.left
+        if let old = hover.window, old !== window, hover.state != left {
+            old.decoration?.object.sendControlHover(control: hover.control, state: left)
+        }
+
+        if let window, window !== hover.window || hover.state != state || (state != left && hover.control != control) {
+            if state != left || (window === hover.window && hover.state != left) {
+                window.decoration?.object.sendControlHover(control: control, state: state)
+            }
+        }
+
+        hover = Hover { window: window, control: control, state: state }
+    }
+
+    fn button(_ event: wlr_pointer_button_event) {
+        if event.state.rawValue == wl_pointer_button_state.WL_POINTER_BUTTON_STATE_PRESSED.rawValue {
+            if press(event.button) {
+                _ = keptButtons.insert(event.button)
+                return
+            }
+        } else {
+            if event.button == firstButton {
+                release()
+            }
+
+            if keptButtons.remove(event.button) {
+                point(event.time_msec)
+                return
+            }
+        }
+
+        unsafe {
+            _ = wlr_seat_pointer_notify_button(seat, event.time_msec, event.button, event.state)
+        }
+
+        point(event.time_msec)
+    }
+
+    /// Whether a press is the compositor's, and not to be passed on.
+    fn press(_ button: U32) -> Bool {
+        guard case .Free = pointer else { return true }
+        guard let under = under() else { return false }
+        unsafe {
+            let state = seat.load().pointer_state
+            if state.button_count > 0 || wlr_seat_pointer_has_grab(seat) {
+                return false
+            }
+        }
+
+        firstButton = button
+
+        heldAt = (position.0 - under.x, position.1 - under.y)
+        guard let window = under.window else { return false }
+        if focused !== window {
+            focus(window)
+        }
+
+        if button != 0x110 { // BTN_LEFT
+            return false
+        }
+
+        match part(under) {
+            case .Control(let control) => {
+                pointer = .Pressing(window, control)
+                tell(window, control, JinxShellSurfaceV1.HoverState.pressed)
+                return true
+            }
+            case .Edge(let edges) => {
+                startResize(window, edges)
+                return true
+            }
+            case .Bar => {
+                // The client gets the press. Only a drag is not its business.
+                pointer = .Waiting(window, position.0, position.1)
+                return false
+            }
+            case .Content => return false
+        }
+    }
+
+    fn release() {
+        let was = pointer
+        pointer = .Free
+        match was {
+            case .Pressing(let window, let control) where isOver(window, control) => {
+                say("control \(control) of \(window.name)")
+                window.decoration?.object.sendControlActivated(control: control)
+            }
+            case .Moving(let window, _, _) => say("window \(window.name) moved to \(window.box.x),\(window.box.y)")
+            case .Resizing(let window, _, _, _) => {
+                window.anchor?.isHeld = false
+                unsafe {
+                    let serial = wlr_xdg_toplevel_set_resizing(window.toplevel, false)
+                    window.anchor?.serial = serial
+                }
+            }
+            case _ => ()
+        }
+    }
+
+    /// Whether the client has the button held whose press it names.
+    fn isHeld(_ window: Window, _ serial: U32) -> Bool {
+        unsafe {
+            return window.isShown && wlr_seat_validate_pointer_grab_serial(seat, window.surface, serial)
+        }
+    }
+
+    fn startMove(_ window: Window, from: (F64, F64)? = none) {
+        let (x, y) = from ?? position
+        pointer = .Moving(window, x - F64(window.box.x), y - F64(window.box.y))
+        leave("fleur")
+    }
+
+    fn startResize(_ window: Window, _ edges: U32) {
+        let its = window.box
+        let (x, y) = position
+        let right = its.x + its.width
+        let bottom = its.y + its.height
+        pointer = .Resizing(window, edges, x - F64((edges & Edges.left) != 0 ? its.x : right), y - F64((edges & Edges.top) != 0 ? its.y : bottom))
+        leave(cursorFor(edges))
+        unsafe {
+            let serial = wlr_xdg_toplevel_set_resizing(window.toplevel, true)
+            window.anchor = Anchor { edges: edges, right: right, bottom: bottom, serial: serial }
+        }
+    }
+
+    /// Asks the client for the size that puts the dragged edges there. It is
+    /// moved by what the client then draws, not before.
+    fn resize(_ window: Window, _ edges: U32, _ x: F64, _ y: F64) {
+        guard let anchor = window.anchor else { return }
+        let its = window.box
+        var width = its.width
+        var height = its.height
+        if (edges & Edges.left) != 0 {
+            width = anchor.right - whole(x)
+        } else if (edges & Edges.right) != 0 {
+            width = whole(x) - its.x
+        }
+
+        if (edges & Edges.top) != 0 {
+            height = anchor.bottom - whole(y)
+        } else if (edges & Edges.bottom) != 0 {
+            height = whole(y) - its.y
+        }
+
+        unsafe {
+            let limits = window.toplevel.load().current
+            width = limited(width, limits.min_width, limits.max_width)
+            height = limited(height, limits.min_height, limits.max_height)
+            window.anchor?.serial = wlr_xdg_toplevel_set_size(window.toplevel, width, height)
+        }
+    }
+
+    // No smaller than can be taken hold of again.
+    fn limited(_ size: CInt, _ least: CInt, _ most: CInt) -> CInt {
+        let small = size < 64 ? 64 : size
+        let atLeast = small < least ? least : small
+        return most > 0 && atLeast > most ? most : atLeast
+    }
+
+    /// Lets go of a window that is no longer shown.
+    fn forget(_ window: Window) {
+        if hover.window === window {
+            hover = Hover()
+        }
+
+        let isHeld = match pointer {
+            case .Free                        => false
+            case .Waiting(let held, _, _)     => held === window
+            case .Moving(let held, _, _)      => held === window
+            case .Resizing(let held, _, _, _) => held === window
+            case .Pressing(let held, _)       => held === window
+        }
+
+        if isHeld {
+            pointer = .Free
+        }
+    }
+}

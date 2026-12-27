@@ -1,0 +1,135 @@
+module Main
+
+import Sable.Core
+import Sable.IO
+
+// Fixed-point numbers have 8 bits after the point.
+fn fixed(_ value: U32) -> Int => Int(I32.truncating(value)) / 256
+
+fn tell(_ line: String) {
+    print(line)
+    try? Console.flush()
+}
+
+/// Does with a pointer of its own what the words say: 'x,y' goes there,
+/// 'down' and 'up' are the left button, 'down2' and 'up2' the right, 'wait'
+/// waits for a line on standard input, and 'many' is 100,000 small moves about
+/// where it is.
+async fn pointer(_ steps: String[]) throws {
+    let client = try await Connection.open()
+    let manager = try await client.bind("zwlr_virtual_pointer_manager_v1")
+    let id = client.newId()
+    client.send(manager, 0, Arguments().number(0).number(id))
+    var at = (0 as U32, 0 as U32)
+    fn go(_ x: U32, _ y: U32) {
+        client.send(id, 1, Arguments().number(0).number(x).number(y).number(1280).number(720))
+        client.send(id, 4)
+    }
+
+    for step in steps {
+        match step {
+            case "down"  => client.send(id, 2, Arguments().number(0).number(0x110).number(1))
+            case "up"    => client.send(id, 2, Arguments().number(0).number(0x110).number(0))
+            case "down2" => client.send(id, 2, Arguments().number(0).number(0x111).number(1))
+            case "up2"   => client.send(id, 2, Arguments().number(0).number(0x111).number(0))
+            case "wait"  => _ = try Console.readLine()
+            case "many" => {
+                for turn in 0..<100_000 {
+                    go(at.0 + U32(turn % 2), at.1)
+                }
+            }
+            case _ => {
+                let parts = step.split(",").toArray()
+                at = (try U32.parse("\(parts[0])"), try U32.parse("\(parts[1])"))
+                go(at.0, at.1)
+            }
+        }
+
+        client.send(id, 4)
+        try await client.sync()
+    }
+}
+
+/// A red window of 300 by 200 with a shadow, a title bar 28 high to drag it
+/// by, edges 4 deep to resize it by, and a close button at 8,8. It says what
+/// it hears of, takes the size it is asked for, and lets itself be moved by
+/// the right button. The close button and xdg_toplevel.close end it.
+async fn window() throws {
+    let client = try await Connection.open()
+    let seat = try await client.bind("wl_seat")
+    let compositor = try await client.bind("wl_compositor")
+    let viewports = try await client.bind("wp_viewporter")
+    let pixels = try await client.bind("wp_single_pixel_buffer_manager_v1")
+    let hand = client.newId()
+    client.send(seat, 0, Arguments().number(hand))
+    let (surface, xdgSurface, toplevel) = try await client.window()
+    let decoration = try await shellSurface(client, toplevel)
+    let bar = client.newId()
+    client.send(compositor, 1, Arguments().number(bar))
+    client.send(bar, 1, Arguments().signed(0).signed(0).signed(2000).signed(28))
+    client.send(decoration, 1, Arguments().number(2))
+    client.send(decoration, 3, Arguments().number(bar))
+    client.send(decoration, 4, Arguments().signed(4))
+    client.send(decoration, 5, Arguments().number(0).signed(8).signed(8).signed(12).signed(12))
+    let viewport = client.newId()
+    client.send(viewports, 1, Arguments().number(viewport).number(surface))
+    let red = client.newId()
+    client.send(pixels, 1, Arguments().number(red).number(0xffff_ffff).number(0).number(0).number(0xffff_ffff))
+    client.send(surface, 6)
+
+    var size = (300, 200)
+    // From those that are kept: some came while a reply was waited for.
+    var heard = client.events.count
+    while true {
+        while heard == client.events.count {
+            _ = try await client.next()
+        }
+
+        let event = client.events[heard]
+        heard += 1
+        match (event.object, event.opcode) {
+            case (toplevel, 0) => {
+                if event.number(0) != 0 {
+                    size = (Int(event.number(0)), Int(event.number(1)))
+                }
+            }
+            case (toplevel, 1) => {
+                tell("asked to close")
+                return
+            }
+            case (xdgSurface, 0) => {
+                client.send(xdgSurface, 4, Arguments().number(event.number(0)))
+                client.send(viewport, 2, Arguments().signed(I32(size.0)).signed(I32(size.1)))
+                client.send(surface, 1, Arguments().number(red).signed(0).signed(0))
+                client.send(surface, 2, Arguments().signed(0).signed(0).signed(9999).signed(9999))
+                client.send(surface, 6)
+                try await client.sync()
+                // A serial that is of no press: nothing is to come of it.
+                client.send(toplevel, 5, Arguments().number(seat).number(12345))
+                try await client.sync()
+                tell("drawn \(size.0)x\(size.1)")
+            }
+            case (hand, 0) => {
+                tell("entered")
+                tell("at \(fixed(event.number(2))),\(fixed(event.number(3)))")
+            }
+            case (hand, 1) => tell("left")
+            case (hand, 2) => tell("at \(fixed(event.number(1))),\(fixed(event.number(2)))")
+            case (hand, 3) => {
+                tell("button \(event.number(2)) \(event.number(3))")
+                if event.number(2) == 0x111 && event.number(3) == 1 {
+                    client.send(toplevel, 5, Arguments().number(seat).number(event.number(0)))
+                    try await client.sync()
+                    tell("asked to move")
+                }
+            }
+            case (decoration, 0) => {
+                tell("activated \(event.number(0))")
+                return
+            }
+            case (decoration, 1) => tell("hover \(event.number(0)) \(event.number(1))")
+            case (decoration, 2) => tell("shadow \(event.number(0)),\(event.number(1)),\(event.number(2)),\(event.number(3))")
+            case _               => ()
+        }
+    }
+}

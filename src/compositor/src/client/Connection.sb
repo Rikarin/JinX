@@ -193,6 +193,27 @@ final class Connection {
         return (surface, xdgSurface, toplevel)
     }
 
+    /// A popup of 10 by 10 on an xdg_surface, or on nothing (0), with no picture
+    /// yet; of a surface and xdg_surface there are, or of new ones.
+    async fn popup(on parent: U32, of old: (U32, U32, U32)? = none) throws -> (U32, U32, U32) {
+        let positioner = newId()
+        send(wmBase, 1, Arguments().number(positioner))
+        send(positioner, 1, Arguments().signed(10).signed(10))
+        send(positioner, 2, Arguments().signed(0).signed(0).signed(1).signed(1))
+        var (surface, xdgSurface, _) = old ?? (0, 0, 0)
+        if old == none {
+            let compositor = try await bind("wl_compositor")
+            surface = newId()
+            send(compositor, 0, Arguments().number(surface))
+            xdgSurface = newId()
+            send(wmBase, 2, Arguments().number(xdgSurface).number(surface))
+        }
+
+        let popup = newId()
+        send(xdgSurface, 2, Arguments().number(popup).number(parent).number(positioner))
+        return (surface, xdgSurface, popup)
+    }
+
     /// Shows a window, as one pixel.
     async fn show(_ window: (U32, U32, U32)) throws {
         send(window.0, 6)

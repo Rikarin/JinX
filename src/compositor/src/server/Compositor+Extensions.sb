@@ -11,7 +11,6 @@ extension Compositor: JinxShellV1Requests, JinxMenuManagerV1Requests {
         globals.append(Global(display, JinxShellV1.interface, [weak self] { client, version, id in
             if let self, let shell = JinxShellV1.create(client: client, version: version, id: id) {
                 shell.serve(self)
-                // Nothing is drawn yet. Said all the same, so that a client asks.
                 shell.sendCapabilities(capabilities: JinxShellV1.Capability.shadow)
             }
         }))
@@ -46,7 +45,12 @@ extension Compositor: JinxShellV1Requests, JinxMenuManagerV1Requests {
         guard let surface = JinxShellSurfaceV1.create(client: object.client, version: object.version, id: id) else { return }
         let decoration = Decoration(surface)
         window.decoration = decoration
-        surface.serve(decoration, gone: [weak window] { window?.decoration = none })
+        surface.serve(decoration, gone: [weak self, weak window] {
+            if let window {
+                window.decoration = none
+                self?.castShadow(of: window)
+            }
+        })
     }
 
     fn getMenuBar(_ object: JinxMenuManagerV1, id: U32) {

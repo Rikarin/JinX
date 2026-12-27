@@ -1,0 +1,100 @@
+module Main
+
+import Sable.Interop
+import Wlroots
+
+/// What the edges of a window are to xdg-shell, one bit each.
+enum Edges {
+    static let top: U32 = 1
+    static let bottom: U32 = 2
+    static let left: U32 = 4
+    static let right: U32 = 8
+}
+
+/// Where a resize by the left or the top holds a window: its right and bottom
+/// stay, whatever size the client makes of what it is asked for.
+struct Anchor {
+    let edges: U32
+    let right: CInt
+    let bottom: CInt
+
+    /// The last size asked for. The anchor is let go of once the client has
+    /// drawn that, and the button is up.
+    var serial: U32
+    var isHeld = true
+}
+
+final class Window {
+    let toplevel: RawPtr<wlr_xdg_toplevel>
+    let tree: RawPtr<wlr_scene_tree>
+    var listeners: Listener[] = []
+
+    /// Whether it has a picture. wlroots stops the program where one that
+    /// never had any is made active.
+    var isShown = false
+    var decoration: Decoration? = none
+    var shadow: Shadow? = none
+    var anchor: Anchor? = none
+
+    /// Shown in place of its client's while this is the active window.
+    var menu: MenuBar? = none
+
+    init(toplevel: RawPtr<wlr_xdg_toplevel>, tree: RawPtr<wlr_scene_tree>) {
+        self.toplevel = toplevel
+        self.tree = tree
+    }
+
+    // A tree starts with its node.
+    var node: RawPtr<wlr_scene_node> => tree.cast(to: wlr_scene_node.self)
+
+    var surface: RawPtr<wlr_surface> {
+        get {
+            unsafe {
+                return toplevel.load().base.load().surface
+            }
+        }
+    }
+
+    /// Where it is on the screen: its geometry, so without what the client
+    /// draws around it.
+    var box: wlr_box {
+        get {
+            unsafe {
+                var its = toplevel.load().base.load().geometry
+                its.x = node.load().x
+                its.y = node.load().y
+                return its
+            }
+        }
+    }
+
+    var name: String {
+        get {
+            unsafe {
+                let id = toplevel.load().app_id
+                return id.isNull ? "?" : CStr.viewing(id).string
+            }
+        }
+    }
+
+    fn move(x: CInt, y: CInt) {
+        unsafe {
+            wlr_scene_node_set_position(node, x, y)
+        }
+    }
+
+    /// Keeps the edges that are not dragged where they are.
+    fn settle() {
+        guard let anchor else { return }
+        let its = box
+        move(x: (anchor.edges & Edges.left) != 0 ? anchor.right - its.width : its.x,
+            y: (anchor.edges & Edges.top) != 0 ? anchor.bottom - its.height : its.y)
+        unsafe {
+            // Serials go round, so what counts is how far apart they are.
+            let drawn = toplevel.load().base.load().current.configure_serial
+            if !anchor.isHeld && I32.truncating(drawn &- anchor.serial) >= 0 {
+                self.anchor = none
+            }
+        }
+    }
+}

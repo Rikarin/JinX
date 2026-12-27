@@ -7,14 +7,14 @@ import Wlroots
 /// calls back with is this struct's, and after it the closure to run.
 struct Slot {
     var listener: wl_listener
-    let handler: (RawPtr<Opaque>) -> ()
+    let act: (RawPtr<Opaque>) -> ()
 }
 
 fn notify(_ listener: RawPtr<wl_listener>, _ data: RawPtr<Opaque>) {
     unsafe {
-        // Copied out first: the handler may drop the Listener it is of.
-        let handler = listener.cast(to: Slot.self).load().handler
-        handler(data)
+        // Copied out first: what is called may drop the Listener it is of.
+        let act = listener.cast(to: Slot.self).load().act
+        act(data)
     }
 }
 
@@ -22,12 +22,12 @@ fn notify(_ listener: RawPtr<wl_listener>, _ data: RawPtr<Opaque>) {
 final class Listener {
     let slot: RawPtr<Slot>
 
-    init(_ signal: RawPtr<wl_signal>, _ handler: @escaping (RawPtr<Opaque>) -> ()) {
+    init(_ signal: RawPtr<wl_signal>, _ act: @escaping (RawPtr<Opaque>) -> ()) {
         unsafe {
             slot = RawPtr<Slot>.allocate(count: 1)
             var listener = wl_listener()
             listener.notify = cFunction(notify)
-            slot.initialize(to: Slot { listener: listener, handler: handler })
+            slot.initialize(to: Slot { listener: listener, act: act })
             // wl_signal_add, which is inline in C: at the end of the list.
             // Both structs start with their wl_list.
             wl_list_insert(signal.load().listener_list.prev, slot.cast(to: wl_list.self))

@@ -29,6 +29,7 @@ Optional:
 | `RECIPE_HOST_ONLY` | var | `1` if this builds a tool for the *build* machine, not the target. `$CC` and friends are reset to the host compiler and the cross pkg-config variables are unset, so the recipe configures with `--prefix=/usr/local` and no `--host=`; the staging tree is installed into the container rather than into `$SYSROOT` or `$ROOTFS`. Reach for it when a host tool *generates code that ends up in target binaries* — `wayland-scanner` is the case it exists for — since taking that tool from Debian would make it an unpinned input to everything it touches. |
 | `RECIPE_OPTIONAL` | var | `1` for a recipe that is built only when `$JINX_WITH` names it, or something that is built depends on it. |
 | `RECIPE_EXTRA_SOURCES` | var | Space-separated `sources.json` keys the recipe fetches itself with `jinx-fetch`, for pins the driver cannot unpack: one tarball per architecture, an archive with no top-level directory, or a single file. Naming them here is what puts their pinned versions in the rebuild stamp. |
+| `RECIPE_SABLE` | var | Space-separated packages of [`src/`](../../src) this recipe builds. Each is copied into `$BUILDDIR`, `sable` is on the path, and the files and the compiler's version are in the rebuild stamp. `$CC` is unset: Sable finds its own linker. |
 | `RECIPE_ROOTFS_ONLY` | var | `1` to install into `$ROOTFS` but not `$SYSROOT`. For configuration that ships and that nothing builds against — and specifically for a recipe whose layout contradicts the sysroot's, as `jinx-system` does by making `/var` a symlink. |
 | `RECIPE_ARCH` | var | Restrict to `arm64` / `x86_64` when a component is genuinely arch-specific (rare — and a smell). |
 | `jinx_patch` | function | Replaces the default "apply `patches/*.patch` with `-p1`". For source surgery a diff expresses badly — deleting a vendored header, regenerating a build system. Runs once for the shared source tree, before either architecture builds. |
@@ -39,6 +40,7 @@ Helpers the driver provides, callable from `jinx_build`:
 | Helper | Use it when |
 |---|---|
 | `jinx_freeze_autotools [dir]` | `make` tries to re-run `aclocal`/`autoconf` on a release tarball. It then demands third-party m4 macros (kmod wants `gtk-doc.m4`) that have no business in a cross-build container. Touches the generated files so the rule never fires. |
+| `jinx_sable_build <package> <program>` | A recipe with `RECIPE_SABLE` builds a program for the target and installs it in `/usr/bin`. |
 | `jinx_merge_usr` | Upstream installs into `$DESTDIR/usr/sbin` or `$DESTDIR/sbin` whatever `--sbindir` says — shadow does it with the account tools, systemd with `init`. Folds them into `/usr/bin`, so the staging tree, the file list and `jinx_check` all describe the layout that ships. |
 
 ## Environment a recipe can rely on
@@ -46,6 +48,7 @@ Helpers the driver provides, callable from `jinx_build`:
 | Variable | Example | Notes |
 |---|---|---|
 | `TARGET_TRIPLE` | `aarch64-jinx-linux-gnu` | Pass to `clang --target=`. |
+| `SABLE_TRIPLE` | `aarch64-unknown-linux-gnu` | What Sable calls the target. |
 | `JINX_ARCH` | `arm64` | JinX arch name. |
 | `KERNEL_ARCH` | `arm64` | Kernel `ARCH=`. |
 | `SYSROOT` | `/opt/jinx/sysroots/aarch64-jinx-linux-gnu` | Headers/libs of already-built dependencies. |

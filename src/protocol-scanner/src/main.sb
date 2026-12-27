@@ -72,7 +72,7 @@ fn written(_ interface: XmlElement) throws(ScannerError) -> String {
     }
 
     text += "\n    /// Has the handler answer this object until it is gone, however it goes.\n"
-    text += "    fn serve(_ handler: any \(type)Requests, gone: @escaping () -> () = { }) {\n"
+    text += "    fn serve(_ requests: any \(type)Requests, gone: @escaping () -> () = { }) {\n"
     text += "        let object = self\n        WaylandWire.serve(resource, { opcode, arguments in\n            unsafe {\n                match opcode {\n"
     for (opcode, request) in requests.enumerated() {
         if request.isDestructor {
@@ -85,7 +85,7 @@ fn written(_ interface: XmlElement) throws(ScannerError) -> String {
             given += ", \(argument.name): \(argument.read(at: index))"
         }
 
-        text += "                    case \(opcode) => handler.\(memberName(request.name))(object\(given))\n"
+        text += "                    case \(opcode) => requests.\(memberName(request.name))(object\(given))\n"
     }
 
     text += "                    case _ => ()\n                }\n            }\n        }, gone)\n    }\n}\n"

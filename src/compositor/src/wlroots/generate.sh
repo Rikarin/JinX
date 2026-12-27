@@ -2,6 +2,7 @@
 # Writes Wlroots.sb beside this, the binding of wlroots 0.19 and of what its
 # headers need of libwayland-server, xkbcommon and pixman, with `sable bindgen`.
 # headers.txt names the headers. Not committed: tests/run.sh writes it.
+# usage: generate.sh [clang arguments for the target...]
 set -euo pipefail
 cd "$(dirname "$0")"
 work=$(mktemp -d)
@@ -9,15 +10,22 @@ trap 'rm -rf "$work"' EXIT
 
 # Says what is missing; --variable says nothing.
 pkg-config --print-errors --exists wlroots-0.19 wayland-server wayland-protocols pixman-1 xkbcommon
-wlroots=$(pkg-config --variable=includedir wlroots-0.19)/wlroots-0.19
-wayland=$(pkg-config --variable=includedir wayland-server)
-pixman=$(pkg-config --variable=includedir pixman-1)/pixman-1
-xkb=$(pkg-config --variable=includedir xkbcommon)/xkbcommon
+# <package> <variable>, under the sysroot where the package does not say so.
+directory() {
+    local found root=${PKG_CONFIG_SYSROOT_DIR:-}
+    found=$(pkg-config "--variable=$2" "$1")
+    case $found in "$root"/*) ;; *) found=$root$found ;; esac
+    printf '%s' "$found"
+}
+wlroots=$(directory wlroots-0.19 includedir)/wlroots-0.19
+wayland=$(directory wayland-server includedir)
+pixman=$(directory pixman-1 includedir)/pixman-1
+xkb=$(directory xkbcommon includedir)/xkbcommon
 
 # wlroots includes this one and leaves making it to whoever uses it.
 mkdir "$work/shared"
 wayland-scanner server-header \
-    "$(pkg-config --variable=pkgdatadir wayland-protocols)/stable/xdg-shell/xdg-shell.xml" \
+    "$(directory wayland-protocols pkgdatadir)/stable/xdg-shell/xdg-shell.xml" \
     "$work/shared/xdg-shell-protocol.h"
 
 # Rikarin/Sable#6505: a header cannot be bound from a directory it shares with
@@ -43,4 +51,4 @@ sed 's/.*/#include <&>/' headers.txt > "$work/jinx_wlroots.h"
 read -ra flags <<< "$(pkg-config --cflags wlroots-0.19 wayland-server xkbcommon)"
 sable bindgen "$work/jinx_wlroots.h" -o Wlroots.sb --module Wlroots \
     --bind-from "$work/wlroots" --bind-from "$work/shared" --bind-from "$xkb" \
-    -- -DWLR_USE_UNSTABLE -I"$work/wlroots" -I"$work/shared" "${flags[@]}"
+    -- -DWLR_USE_UNSTABLE -I"$work/wlroots" -I"$work/shared" "${flags[@]}" "$@"

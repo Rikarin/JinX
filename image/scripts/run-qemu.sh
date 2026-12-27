@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# run-qemu <arm64|x86_64> [--vnc] [--check | --login-check | --data-check [seconds]] [qemu args...]
+# run-qemu <arm64|x86_64> [--vnc] [--check | --login-check | --data-check | --graphics-check [seconds]] [qemu args...]
 #
 # Boots a JinX disk image. Runs inside the vm container (docker/vm.Dockerfile),
 # with the image directory bind-mounted at /images.
 #
-# Four modes:
+# Five modes:
 #   interactive       serial console on stdio — this is `run-vm.sh --arch arm64`
 #
 # --vnc adds a VNC server on 5900 to any of them, which is the only way to see
@@ -19,15 +19,18 @@
 #                     ~/Library/Containers symlink — and then take a snapshot,
 #                     delete the file it captured, and read the file back out
 #                     of the snapshot. trinix2 docs/plan/10 § Rewind as a test.
+#   --graphics-check  run a Wayland client under the compositor, look at the
+#                     screen while its window is open, and kill it.
 
 set -euo pipefail
 
-arch="${1:?usage: run-qemu <arm64|x86_64> [--check|--login-check [seconds]] [qemu args...]}"
+arch="${1:?usage: run-qemu <arm64|x86_64> [--check|--login-check|--data-check|--graphics-check [seconds]] [qemu args...]}"
 shift
 
 check=0
 login_check=0
 data_check=0
+graphics_check=0
 timeout_s=0
 vnc=0
 
@@ -42,6 +45,7 @@ case "${1:-}" in
     --check)          check=1; shift ;;
     --login-check)    check=1; login_check=1; shift ;;
     --data-check)     check=1; data_check=1; shift ;;
+    --graphics-check) check=1; graphics_check=1; shift ;;
 esac
 if [ "$check" -eq 1 ]; then
     case "${1:-}" in
@@ -218,11 +222,17 @@ if [ "$check" -eq 1 ]; then
     console_in="$(mktemp -d)/console.in"
     mkfifo "$console_in"
 
+    # QEMU's monitor, for a picture of the screen. What it says is not read.
+    monitor="$(mktemp -d)/monitor"
+    mkfifo "$monitor.in" "$monitor.out"
+    exec 5<>"$monitor.in" 6<>"$monitor.out"
+
     # QEMU's own diagnostics go to a separate file rather than /dev/null: a
     # missing firmware blob or an unsupported machine type produces no serial
     # output at all, and "the console log is empty" is a much worse error
     # message than the one QEMU already wrote.
-    "$qemu" "${args[@]}" -serial stdio < "$console_in" > "$serial_log" 2>"$qemu_log" &
+    "$qemu" "${args[@]}" -serial stdio \
+        -chardev "pipe,id=monitor,path=$monitor" -mon chardev=monitor < "$console_in" > "$serial_log" 2>"$qemu_log" &
     qemu_pid=$!
 
     # Held open for the life of the run: closing it would send EOF to the
@@ -279,6 +289,15 @@ if [ "$check" -eq 1 ]; then
     # \r, not \n: this is a terminal line discipline, and it expects the
     # carriage return a real terminal sends.
     type_line() { printf '%s\r' "$1" >&3; sleep 1; }
+
+    # pixel <file> <x> <y> — of a PPM as QEMU writes them, as six hex digits.
+    pixel() {
+        local magic width height rest header
+        [ -s "$1" ] || { echo none; return 0; }
+        { read -r magic; read -r width height; read -r rest; } < "$1"
+        header=$((${#magic} + ${#width} + ${#height} + ${#rest} + 4))
+        od -An -tx1 -j $((header + ($3 * width + $2) * 3)) -N 3 "$1" | tr -d ' \n'
+    }
 
     reached=0
     verdict=''
@@ -512,6 +531,65 @@ if [ "$check" -eq 1 ]; then
         fi
     fi
 
+    if [ "$reached" -eq 1 ] && [ "$graphics_check" -eq 1 ]; then
+        # The demo prints what happened to it, and its unit sends that to the
+        # console. A marker of ours is assembled by the guest, so that the
+        # command as the console echoes it never matches.
+        echo '==> logging in as root to look at the compositor'
+        type_line 'root'
+
+        if await 'Password' 120 && type_line "${JINX_ROOT_PASSWORD:-jinx}" && await 'root@jinx' 240; then
+            # shellcheck disable=SC2016  # the variables are the guest's
+            type_line 'm=COMPOSITOR; s=$(systemctl is-system-running --wait); echo "$m-SYSTEM-$s"; echo "$m-IS-$(systemctl is-active jinx-compositor)"; journalctl -u jinx-compositor -o cat --no-pager'
+            await 'COMPOSITOR-SYSTEM-running' 300 || verdict="$verdict system-running"
+            await 'COMPOSITOR-IS-active' 60       || verdict="$verdict compositor-started"
+            await 'output [^ ]* [0-9]*x[0-9]*' 60 || verdict="$verdict output"
+
+            type_line 'systemctl start jinx-wl-demo'
+            await 'JINX-WL-DEMO: jinx globals shell=1 menu=1' 120 || verdict="$verdict jinx-protocols"
+            # Only what is drawn: a shadow, no rounded corners and no blur.
+            await 'capabilities shadow=1 rounded=0 blur=0' 60 || verdict="$verdict shell-capabilities"
+            await 'shadow margins 18,12,18,24' 60 || verdict="$verdict shadow-margins"
+            await 'menu exported' 60              || verdict="$verdict menu"
+            await 'JINX-WL-DEMO-OK' 120           || verdict="$verdict client"
+
+            # Another that stays open, to look at. Its border is one color all
+            # around, so that is the pixel at its corner.
+            type_line 'systemd-run --unit=held --uid=jinx -E XDG_RUNTIME_DIR=/run/user/1000 -E WAYLAND_DISPLAY=wayland-0 jinx-wl-demo --frames 100000000'
+            await 'Running as unit: held.service' 60 || verdict="$verdict second-client"
+            # shellcheck disable=SC2016
+            type_line 'm=HELD; n=0; while [ $n -lt 2 ]; do sleep 1; n=0; while read -r l; do [[ $l != window*" at "* ]] || n=$((n+1)); done < <(journalctl -u jinx-compositor -o cat --no-pager); done; echo "$m-WINDOWS"; journalctl -u jinx-compositor -o cat --no-pager'
+            if await 'HELD-WINDOWS' 120; then
+                await_count '^window .* at [0-9]*' 2 60 || true
+                at="$(grep -a '^window .* at [0-9]' "$serial_log" | tail -n 1 | tr -d '\r' | sed 's/.* at //' || true)"
+                rm -f "$images/screen-$arch.ppm"
+                window=''
+                # Logged as it is mapped, drawn with the next frame.
+                for _ in 1 2 3 4 5 6 7 8 9 10; do
+                    echo "screendump $images/screen-$arch.ppm" >&5
+                    sleep 2
+                    window="$(pixel "$images/screen-$arch.ppm" "${at:-0}" "${at:-0}")"
+                    [ "$window" != 'ff6020' ] || break
+                done
+                [ "$window" = 'ff6020' ] || verdict="$verdict window-on-screen($window)"
+                desktop="$(pixel "$images/screen-$arch.ppm" 4 4)"
+                [ "$desktop" = '1e2128' ] || verdict="$verdict desktop-on-screen($desktop)"
+            else
+                verdict="$verdict second-window"
+            fi
+
+            # A client that dies takes nothing with it: the compositor is the
+            # one that was started at boot, and the next client is served.
+            # shellcheck disable=SC2016
+            type_line 'm=AFTER; systemctl kill -s KILL held; systemctl restart jinx-wl-demo; echo "$m-CRASH-$(systemctl show -P NRestarts jinx-compositor)-$(systemctl is-active jinx-compositor)"'
+            await 'AFTER-CRASH-0-active' 180    || verdict="$verdict compositor-survives"
+            await_count 'JINX-WL-DEMO-OK' 2 60  || verdict="$verdict client-after-crash"
+            type_line 'exit'
+        else
+            verdict="$verdict root-login"
+        fi
+    fi
+
     kill "$qemu_pid" 2>/dev/null || true
     wait "$qemu_pid" 2>/dev/null || true
     exec 3>&-
@@ -547,6 +625,8 @@ if [ "$check" -eq 1 ]; then
 
     if [ "$data_check" -eq 1 ]; then
         echo "PASS: jinx-$arch has the /data layout and can snapshot it, in ${SECONDS}s."
+    elif [ "$graphics_check" -eq 1 ]; then
+        echo "PASS: jinx-$arch shows a window on its screen, and outlives its client, in ${SECONDS}s."
     elif [ "$login_check" -eq 1 ]; then
         echo "PASS: jinx-$arch logged in to zsh with no failed units, in ${SECONDS}s."
     else

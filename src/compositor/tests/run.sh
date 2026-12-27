@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Generates what is generated, builds the compositor and tests it. In the
+# container of docker/compositor-test.Dockerfile.
+# usage: run.sh <protocol directory> <jinx-wl-demo's demo.c>
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+sable fmt --check package.sb src/server/*.sb src/client/*.sb ../protocol-scanner/package.sb ../protocol-scanner/src/*.sb
+./generate.sh "$1"
+sable build
+sable build --release
+demo=$(mktemp)
+tests/build-demo.sh "$2" "$1" "$demo"
+for profile in dev release; do
+    echo "== $profile"
+    program=target/$profile/jinx-compositor client=target/$profile/compositor-test-client
+    tests/layout.sh "$program"
+    # More than once: a client may ask for the keyboard late.
+    for _ in 1 2 3 4 5; do
+        # Each has a compositor of its own.
+        tests/windows.sh "$program" & windows=$!
+        tests/extensions.sh "$program" "$client" "$demo" & extensions=$!
+        tests/pointer.sh "$program" "$client" & pointer=$!
+        failed=0
+        for test in $windows $extensions $pointer; do wait "$test" || failed=1; done
+        [ "$failed" = 0 ]
+    done
+done

@@ -2,7 +2,8 @@
 # Boots out/jinx-<arch>.img in QEMU, in a container.
 #
 #   scripts/run-vm.sh [--arch arm64|x86_64] [--vnc]
-#                     [--check | --login-check | --data-check [seconds]]
+#                     [--check | --login-check | --data-check |
+#                      --graphics-check [seconds]]
 #
 # With no check, the serial console is this terminal: log in as jinx, and leave
 # with Ctrl-A X. --vnc also shows the screen, at vnc://127.0.0.1:5900.
@@ -23,10 +24,10 @@ while [ $# -gt 0 ]; do
         --arch) [ $# -gt 1 ] || { echo 'run-vm.sh: --arch needs a value' >&2; exit 1; }
                 arch="$2"; shift ;;
         --vnc)  pass+=(--vnc); ports=(-p 127.0.0.1:5900:5900) ;;
-        --check|--login-check|--data-check)
+        --check|--login-check|--data-check|--graphics-check)
                 unattended=1; pass+=("$1")
                 case "${2:-}" in [0-9]*) pass+=("$2"); shift ;; esac ;;
-        -h|--help) sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *)      echo "run-vm.sh: unknown argument '$1' (see --help)" >&2; exit 1 ;;
     esac
     shift

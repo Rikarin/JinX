@@ -1,0 +1,156 @@
+#!/usr/bin/env bash
+# Points, drags and resizes, and looks at the pixels and at what the client is
+# told; then has the client stop answering.
+# usage: pointer.sh <program> <client>
+set -euo pipefail
+# shellcheck source=src/compositor/tests/common.sh
+. "$(dirname "$0")/common.sh"
+client=$2
+said=$work/said-window
+
+point() { "$client" pointer "$@" || fail "pointer $*"; }
+red() { [ "$(pixel "$1" "$2" "$3")" = ff0000 ] || fail "$1 at $2,$3 is $(pixel "$1" "$2" "$3"), not the window"; }
+not_red() { [ "$(pixel "$1" "$2" "$3")" != ff0000 ] || fail "$1 at $2,$3 is the window"; }
+bare() { [ "$(pixel "$1" "$2" "$3")" = "$desktop" ] || fail "$1 at $2,$3 is $(pixel "$1" "$2" "$3"), not the desktop"; }
+count() { grep -cxF -- "$1" "$said" || true; }
+
+"$client" window > "$said" 2>&1 &
+window=$!
+wait_for 'grep -q "^window ? 300x200 at 48" "$log" && grep -q "^drawn 300x200" "$said"'
+
+# Its shadow is around it, darkest below, and as wide as the client is told.
+[ "$(count 'shadow 18,12,18,24')" = 1 ] || fail 'the client was not told of its shadow'
+shot open
+red open 48 48; red open 347 247; not_red open 348 247; not_red open 347 248
+for at in '200 252' '200 45' '40 150' '352 150'; do
+    # shellcheck disable=SC2086
+    [ "$(pixel open $at)" != "$desktop" ] || fail "no shadow at $at"
+done
+[[ $(pixel open 200 250) < $(pixel open 200 46) ]] || fail 'the shadow does not fall down'
+for at in '200 274' '200 34' '28 150' '368 150'; do
+    # shellcheck disable=SC2086
+    bare open $at
+done
+
+# A click goes to the client, and one on the shadow to no one.
+point 148,148 down up
+wait_for '[ "$(count "button 272 0")" = 1 ]'
+[ "$(count 'at 100,100')" -ge 1 ] || fail 'the click is not where it was made'
+point 200,252 down up 640,600
+[ "$(count 'button 272 1')" = 1 ] || fail 'the shadow was clicked'
+
+# Held down, the client hears of the pointer outside of it as well.
+point 148,148 down 1000,600 up 640,600
+wait_for '[ "$(count "at 952,552")" -ge 1 ]'
+
+# By the title bar the window moves. The client gets the press and no more.
+point 150,60 down 250,160 up 640,600
+wait_for 'grep -q "^window ? moved to 148,148" "$log"'
+[ "$(count 'button 272 0')" = 2 ] || fail 'the client was told of the end of a drag'
+shot moved
+bare moved 60 60; red moved 148 148; red moved 447 347
+
+# By a corner, and by the left edge, which leaves the right one in place.
+point 446,346 down 496,396 up 640,600
+wait_for '[ "$(count "drawn 350x250")" -ge 1 ]'
+point 149,250 down 99,250 up 640,600
+wait_for '[ "$(count "drawn 400x250")" -ge 1 ]'
+shot resized
+red resized 98 250; red resized 497 397; not_red resized 97 250; not_red resized 498 250
+# No smaller than can be taken hold of.
+point 99,250 down 900,250 up 640,600
+wait_for '[ "$(count "drawn 64x250")" -ge 1 ]'
+shot small
+red small 434 250; red small 497 250; not_red small 433 250
+point 435,250 down 99,250 up 640,600
+wait_for '[ "$(count "drawn 400x250")" -ge 2 ]'
+
+# The client moves itself by the right button, and by no serial it made up.
+mkfifo "$work/go"
+"$client" pointer 300,300 down2 wait 320,320 up2 640,600 < "$work/go" & moving=$!
+exec 4> "$work/go"
+wait_for '[ "$(count "asked to move")" = 1 ]'
+echo >&4
+exec 4>&-
+wait "$moving" || fail 'the move by the client failed'
+wait_for 'grep -q "^window ? moved to 118,168" "$log"'
+
+# It stops answering: it still moves, and others open and are typed into.
+kill -STOP "$window"
+moved=$(grep -c 'moved to' "$log")
+at=$(sed -n 's/.*moved to //p' "$log" | tail -n 1)
+x=${at%,*} y=${at#*,}
+point $((x + 100)),$((y + 12)) down 600,400 up 640,700
+wait_for '[ "$(grep -c "moved to" "$log")" -gt "$moved" ]'
+shot frozen
+red frozen 600 400
+foot --app-id=other --window-size-pixels=300x200 sh -c "read line; echo \"\$line\" > $work/other" 2> "$work/said-other" &
+wait_for 'grep -q "^window other" "$log"'
+wtype 'still here' -k Return
+wait_for '[ "$(cat "$work/other" 2>/dev/null)" = "still here" ]'
+wait_for 'grep -q "^window closed, 1 left" "$log"'
+kill -CONT "$window"
+
+# The close button: let go of beside it nothing happens, on it the client is
+# asked. It is at 8,8 in the window, whose bar was taken hold of at 100,12.
+point 514,402 down 640,600 up
+wait_for '[ "$(count "hover 0 2")" = 1 ]'
+wait_for '[ "$(count "hover 0 0")" -ge 1 ]'
+[ "$(count 'activated 0')" = 0 ] || fail 'a control was activated from beside it'
+point 514,402 down up
+wait_for '[ "$(count "activated 0")" = 1 ]'
+wait "$window" || fail 'the window failed'
+wait_for 'grep -q "^window closed, 0 left" "$log"'
+
+# Command-Tab goes round the windows and Command-Q asks the active to close.
+"$client" window > "$work/said-first" 2>&1 & first=$!
+wait_for 'grep -q "^drawn" "$work/said-first"'
+"$client" window > "$work/said-second" 2>&1 & second=$!
+wait_for 'grep -q "^drawn" "$work/said-second"'
+wtype -M logo -k Tab -k q -m logo
+wait "$first" || fail 'the first window failed'
+grep -q '^asked to close' "$work/said-first" || fail 'the wrong window was asked to close'
+wtype -M logo q -m logo
+wait "$second" || fail 'the second window failed'
+
+# A window's shadow goes with its picture, not with the window.
+mkfifo "$work/hide"
+"$client" hidden < "$work/hide" > "$work/said-hidden" & hidden=$!
+exec 4> "$work/hide"
+wait_for 'grep -q "^shown" "$work/said-hidden"'
+at=$(sed -n 's/^window ? 1x1 at //p' "$log" | tail -n 1)
+shot shaded
+[ "$(pixel shaded "$at" $((at + 5)))" != "$desktop" ] || fail 'a small window has no shadow'
+echo >&4
+wait_for 'grep -q "^hidden" "$work/said-hidden"'
+shot unshaded
+bare unshaded "$at" $((at + 5))
+echo >&4
+exec 4>&-
+wait "$hidden" || fail 'the hidden window failed'
+
+# One that has not read for long is not kept more and more for: its connection
+# is given up, which it finds as it goes on.
+"$client" window > "$work/said-dead" 2>&1 & dead=$!
+wait_for 'grep -q "^drawn" "$work/said-dead"'
+at=$(sed -n 's/^window ? 300x200 at //p' "$log" | tail -n 1)
+kill -STOP "$dead"
+point $((at + 100)),$((at + 100)) many many
+kill -CONT "$dead"
+if wait "$dead"; then fail 'a client that did not read was kept for without end'; fi
+wait_for 'grep -q "^window closed, 0 left" <(tail -n 1 "$log")'
+
+stop
+
+# Only the tests may type, point and look at the screen.
+WAYLAND_DISPLAY='' XDG_RUNTIME_DIR=$(mktemp -d)
+export XDG_RUNTIME_DIR
+work=$XDG_RUNTIME_DIR log=$XDG_RUNTIME_DIR/log
+"$1" --socket wayland-7 > "$log" 2>&1 &
+compositor=$!
+wait_for 'grep -q "^socket wayland-7" "$log"'
+WAYLAND_DISPLAY=wayland-7 "$client" globals > "$work/said-globals"
+grep -qx xdg_wm_base "$work/said-globals" || fail 'no windows without --testing'
+if grep -E 'virtual|screencopy|capture' "$work/said-globals"; then fail 'any client can type or look at the screen'; fi
+stop
+echo 'pointer: clicked, dragged, resized, closed, and a client that hangs is no harm'

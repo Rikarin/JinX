@@ -1,0 +1,83 @@
+module Main
+
+import Sable.Interop
+import Wlroots
+
+// The binding knows timespec by pointer alone (Rikarin/Sable#6505), so the two
+// longs it is made of are passed as such below.
+@extern("c", "clock_gettime")
+unsafe fn clockGetTime(_ clock: CInt, _ time: RawPtr<timespec>) -> CInt
+
+/// Milliseconds as input events count them.
+fn milliseconds() -> U32 {
+    unsafe {
+        var now: I64[2] = [0, 0]
+        return Memory.withPointer(to: &now) { (now: RawPtr<I64[2]>) in
+            unsafe {
+                _ = clockGetTime(1, now.cast(to: timespec.self))
+                return U32.truncating(now.load()[0] * 1000 + now.load()[1] / 1_000_000)
+            }
+        }
+    }
+}
+
+extension Compositor {
+    fn add(output: RawPtr<wlr_output>) {
+        unsafe {
+            _ = wlr_output_init_render(output, allocator, renderer)
+            var state = wlr_output_state()
+            let committed = Memory.withPointer(to: &state) { (state: RawPtr<wlr_output_state>) in
+                unsafe {
+                    wlr_output_state_init(state)
+                    wlr_output_state_set_enabled(state, true)
+                    let mode = wlr_output_preferred_mode(output)
+                    if !mode.isNull {
+                        wlr_output_state_set_mode(state, mode)
+                    }
+
+                    let committed = wlr_output_commit_state(output, state)
+                    wlr_output_state_finish(state)
+                    return committed
+                }
+            }
+
+            if !committed {
+                say("output \(CStr.viewing(output.load().name).string) refused its mode")
+                return
+            }
+
+            let at = wlr_output_layout_add_auto(layout, output)
+            let shown = wlr_scene_output_create(scene, output)
+            wlr_scene_output_layout_add_output(sceneLayout, at, shown)
+
+            let watch = Watch()
+            watches[output.address] = watch
+            watch.listeners = [
+                Listener(field(output, Offsets.outputFrame, as: wl_signal.self)) { _ in
+                    unsafe {
+                        _ = wlr_scene_output_commit(shown, .null)
+                        var now: I64[2] = [0, 0]
+                        Memory.withPointer(to: &now) { (now: RawPtr<I64[2]>) in
+                            unsafe {
+                                let now = now.cast(to: timespec.self)
+                                _ = clockGetTime(1, now)
+                                wlr_scene_output_send_frame_done(shown, now)
+                            }
+                        }
+                    }
+                },
+                Listener(field(output, Offsets.outputRequestState, as: wl_signal.self)) { event in
+                    unsafe {
+                        _ = wlr_output_commit_state(output, event.cast(to: wlr_output_event_request_state.self).load().state)
+                    }
+                },
+                Listener(field(output, Offsets.outputDestroy, as: wl_signal.self), [weak self] { _ in
+                    self?.watches[output.address] = none
+                }),
+            ]
+
+            let its = output.load()
+            say("output \(CStr.viewing(its.name).string) \(its.width)x\(its.height)")
+        }
+    }
+}

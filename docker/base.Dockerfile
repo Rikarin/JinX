@@ -31,6 +31,8 @@ COPY base/scripts/build-base.sh /usr/local/lib/jinx/scripts/
 # rebuild anything above it, and the driver's per-recipe stamps mean only the
 # changed recipe is actually rebuilt inside the layer.
 COPY base/recipes /usr/local/lib/jinx/recipes
+# Our own programs, which recipes name in RECIPE_SABLE.
+COPY src /usr/local/lib/jinx/src
 
 RUN --mount=type=bind,from=sources,target=/sources-seed,ro \
     --mount=type=cache,target=/sources,sharing=locked \

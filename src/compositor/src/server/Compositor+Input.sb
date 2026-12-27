@@ -1,0 +1,148 @@
+module Main
+
+import Sable.Interop
+import Wlroots
+
+// Devices, and what becomes of a key.
+extension Compositor {
+    fn watchInput() {
+        unsafe {
+            // Both from the start: a client told of the keyboard only as it is
+            // first typed on may ask for it too late for that key.
+            wlr_seat_set_capabilities(seat, U32(wl_seat_capability.WL_SEAT_CAPABILITY_KEYBOARD.rawValue | wl_seat_capability.WL_SEAT_CAPABILITY_POINTER.rawValue))
+            listen(field(backend, Offsets.backendNewInput, as: wl_signal.self), [weak self] { self?.add(device: $0.cast(to: wlr_input_device.self)) })
+            listen(field(seat, Offsets.seatRequestSelection, as: wl_signal.self), [weak self] { event in
+                unsafe {
+                    let asked = event.cast(to: wlr_seat_request_set_selection_event.self).load()
+                    if let self {
+                        wlr_seat_set_selection(self.seat, asked.source, asked.serial)
+                    }
+                }
+            })
+
+            watchPointer()
+
+            guard testing else { return }
+            _ = wlr_screencopy_manager_v1_create(display)
+            let keyboards = wlr_virtual_keyboard_manager_v1_create(display)
+            listen(field(keyboards, Offsets.newVirtualKeyboard, as: wl_signal.self), [weak self] { self?.add(keyboard: $0.cast(to: wlr_keyboard.self)) })
+            let pointers = wlr_virtual_pointer_manager_v1_create(display)
+            listen(field(pointers, Offsets.newVirtualPointer, as: wl_signal.self), [weak self] { event in
+                unsafe {
+                    let made = event.cast(to: wlr_virtual_pointer_v1_new_pointer_event.self).load().new_pointer
+                    if let self {
+                        wlr_cursor_attach_input_device(self.cursor, made.cast(to: wlr_input_device.self))
+                    }
+                }
+            })
+        }
+    }
+
+    fn add(device: RawPtr<wlr_input_device>) {
+        unsafe {
+            let its = device.load()
+            match its.type {
+                case .WLR_INPUT_DEVICE_KEYBOARD => {
+                    let keyboard = wlr_keyboard_from_input_device(device)
+                    let context = xkb_context_new(xkb_context_flags(rawValue: 0))
+                    let keymap = xkb_keymap_new_from_names(context, .null, xkb_keymap_compile_flags(rawValue: 0))
+                    if keymap.isNull {
+                        say("no keymap: is xkeyboard-config installed?")
+                    } else {
+                        _ = wlr_keyboard_set_keymap(keyboard, keymap)
+                        xkb_keymap_unref(keymap)
+                    }
+
+                    xkb_context_unref(context)
+                    wlr_keyboard_set_repeat_info(keyboard, 25, 600)
+                    add(keyboard: keyboard)
+                }
+                case .WLR_INPUT_DEVICE_POINTER => wlr_cursor_attach_input_device(cursor, device)
+                case _                         => return
+            }
+
+            say("input \(its.name.isNull ? "?" : CStr.viewing(its.name).string)")
+        }
+    }
+
+    // A keyboard starts with its device, and a virtual one with its keyboard.
+    fn add(keyboard: RawPtr<wlr_keyboard>) {
+        unsafe {
+            let watch = Watch()
+            watches[keyboard.address] = watch
+            watch.listeners = [
+                Listener(field(keyboard, Offsets.keyboardModifiersSignal, as: wl_signal.self), [weak self] { _ in
+                    guard let self else { return }
+                    unsafe {
+                        wlr_seat_set_keyboard(self.seat, keyboard)
+                        wlr_seat_keyboard_notify_modifiers(self.seat, field(keyboard, Offsets.keyboardModifiers, as: wlr_keyboard_modifiers.self))
+                    }
+                }),
+                Listener(field(keyboard, Offsets.keyboardKey, as: wl_signal.self), [weak self] { event in
+                    unsafe {
+                        self?.key(event.cast(to: wlr_keyboard_key_event.self).load(), of: keyboard)
+                    }
+                }),
+                Listener(field(keyboard, Offsets.inputDestroy, as: wl_signal.self), [weak self] { _ in
+                    self?.watches[keyboard.address] = none
+                }),
+            ]
+
+            wlr_seat_set_keyboard(seat, keyboard)
+            focusLast()
+        }
+    }
+
+    fn key(_ event: wlr_keyboard_key_event, of keyboard: RawPtr<wlr_keyboard>) {
+        unsafe {
+            if event.state.rawValue == wl_keyboard_key_state.WL_KEYBOARD_KEY_STATE_PRESSED.rawValue {
+                // evdev's numbers are 8 below xkb's.
+                let symbol = xkb_state_key_get_one_sym(keyboard.load().xkb_state, event.keycode + 8)
+                if takes(symbol, wlr_keyboard_get_modifiers(keyboard) & Compositor.menuModifiers) {
+                    _ = keptKeys.insert(event.keycode)
+                    return
+                }
+            } else if keptKeys.remove(event.keycode) {
+                return
+            }
+
+            wlr_seat_set_keyboard(seat, keyboard)
+            wlr_seat_keyboard_notify_key(seat, event.time_msec, event.keycode, U32(event.state.rawValue))
+        }
+    }
+
+    /// Whether a key is the compositor's to act on, which it then has. An
+    /// application's menu comes before all but the way out to a console.
+    fn takes(_ symbol: U32, _ modifiers: U32) -> Bool {
+        let isConsole = symbol >= 0x1008_fe01 && symbol <= 0x1008_fe0c // XF86Switch_VT_1 to 12
+        if isConsole {
+            unsafe {
+                if !session.isNull {
+                    _ = wlr_session_change_vt(session, symbol - 0x1008_fe00)
+                }
+            }
+
+            return true
+        }
+
+        if let menu = focused.flatMap({ menu(of: $0) }), let item = menu.shown.item(keysym: symbol, modifiers: modifiers) {
+            menu.object.sendActivated(id: item)
+            return true
+        }
+
+        guard modifiers == JinxMenuV1.Modifier.logo else { return false }
+        match symbol {
+            case 0x71 => { // q
+                if let focused {
+                    unsafe {
+                        wlr_xdg_toplevel_send_close(focused.toplevel)
+                    }
+                }
+            }
+            case 0xff09 => focusNext() // Tab
+            case _      => return false
+        }
+
+        return true
+    }
+}

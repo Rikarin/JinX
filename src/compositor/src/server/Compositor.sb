@@ -1,0 +1,205 @@
+module Main
+
+import Sable.Collections
+import Sable.Interop
+import Wlroots
+
+/// The listeners of one object, let go of together.
+final class Watch {
+    var listeners: Listener[] = []
+}
+
+struct StartError: Error {
+    let message: String
+}
+
+fn stopOnSignal(_ signal: CInt, _ display: RawPtr<Opaque>) -> CInt {
+    unsafe {
+        wl_display_terminate(display.cast(to: wl_display.self))
+    }
+
+    return 0
+}
+
+/// The program that owns the screen: outputs, input, windows, which of them
+/// is active, and what lies above what. wlroots does what is no decision.
+final class Compositor {
+    let display: RawPtr<wl_display>
+    let backend: RawPtr<wlr_backend>
+
+    /// The seat's devices, by way of seatd; null where there is no screen.
+    let session: RawPtr<wlr_session>
+    let renderer: RawPtr<wlr_renderer>
+    let allocator: RawPtr<wlr_allocator>
+    let scene: RawPtr<wlr_scene>
+    let layout: RawPtr<wlr_output_layout>
+    let sceneLayout: RawPtr<wlr_scene_output_layout>
+    let seat: RawPtr<wlr_seat>
+    let cursor: RawPtr<wlr_cursor>
+    let cursorImages: RawPtr<wlr_xcursor_manager>
+
+    /// Whether clients may type, point and look at the screen.
+    let testing: Bool
+
+    /// In the order they were last active, the active one last.
+    var windows: Window[] = []
+    var watches: [Int: Watch] = [:]
+    var listeners: Listener[] = []
+    var globals: Global[] = []
+    var clientMenus: [Int: MenuBar] = [:]
+    var opened = 0
+    weak var focused: Window? = none
+
+    /// The keys and buttons whose press was not passed on, so that their
+    /// release is not.
+    var keptKeys = Set<U32>()
+    var keptButtons = Set<U32>()
+
+    var pointer: PointerMode = .Free
+
+    /// The one a drag ends with.
+    var firstButton: U32 = 0
+    var hover = Hover()
+    var cursorName = ""
+
+    /// Where the surface lies whose client has a button held: it is told of
+    /// motion outside of it too.
+    var heldAt: (F64, F64) = (0.0, 0.0)
+
+    init(testing: Bool) throws(StartError) {
+        self.testing = testing
+        unsafe {
+            display = wl_display_create()
+            // What a client may leave unread before its connection is ended.
+            wl_display_set_default_max_buffer_size(display, 1 << 20)
+            var found: RawPtr<wlr_session> = .null
+            let loop = wl_display_get_event_loop(display)
+            backend = Memory.withPointer(to: &found) { found in
+                unsafe {
+                    return wlr_backend_autocreate(loop, found)
+                }
+            }
+
+            session = found
+            if backend.isNull {
+                throw StartError { message: "no screen, or no seat to open it with" }
+            }
+
+            renderer = wlr_renderer_autocreate(backend)
+            if renderer.isNull {
+                throw StartError { message: "no renderer" }
+            }
+
+            _ = wlr_renderer_init_wl_display(renderer, display)
+            allocator = wlr_allocator_autocreate(backend, renderer)
+            if allocator.isNull {
+                throw StartError { message: "no allocator" }
+            }
+
+            _ = wlr_compositor_create(display, 5, renderer)
+            _ = wlr_subcompositor_create(display)
+            _ = wlr_data_device_manager_create(display)
+            _ = wlr_single_pixel_buffer_manager_v1_create(display)
+            _ = wlr_viewporter_create(display)
+            layout = wlr_output_layout_create(display)
+            _ = wlr_xdg_output_manager_v1_create(display, layout)
+            scene = wlr_scene_create()
+            sceneLayout = wlr_scene_attach_output_layout(scene, layout)
+            seat = "seat0".withCString {
+                unsafe {
+                    return wlr_seat_create(display, $0.pointer)
+                }
+            }
+
+            cursor = wlr_cursor_create()
+            wlr_cursor_attach_output_layout(cursor, layout)
+            cursorImages = wlr_xcursor_manager_create(.null, 24)
+        }
+    }
+
+    // A scene starts with its tree, and a tree with its node.
+    var root: RawPtr<wlr_scene_tree> => scene.cast(to: wlr_scene_tree.self)
+
+    /// Shows the screen and takes in clients: the name they find it by.
+    fn start(_ name: String?) throws(StartError) -> String {
+        unsafe {
+            let color: CFloat[] = [0.12, 0.13, 0.16, 1.0]
+            _ = color.withPointer {
+                unsafe {
+                    return wlr_scene_rect_create(root, 16384, 16384, $0)
+                }
+            }
+
+            let loop = wl_display_get_event_loop(display)
+            for signal in [2 as CInt, 15] { // SIGINT, SIGTERM
+                _ = wl_event_loop_add_signal(loop, signal, cFunction(stopOnSignal), display.cast(to: Opaque.self))
+            }
+
+            listen(field(backend, Offsets.backendNewOutput, as: wl_signal.self), [weak self] { self?.add(output: $0.cast(to: wlr_output.self)) })
+            watchInput()
+            offerExtensions()
+
+            let shell = wlr_xdg_shell_create(display, 3)
+            listen(field(shell, Offsets.shellNewToplevel, as: wl_signal.self), [weak self] { self?.add(toplevel: $0.cast(to: wlr_xdg_toplevel.self)) })
+            listen(field(shell, Offsets.shellNewPopup, as: wl_signal.self), [weak self] { self?.add(popup: $0.cast(to: wlr_xdg_popup.self)) })
+
+            let socket = try listenAt(name)
+            if !wlr_backend_start(backend) {
+                throw StartError { message: "the backend refused to start" }
+            }
+
+            return socket
+        }
+    }
+
+    fn listenAt(_ name: String?) throws(StartError) -> String {
+        unsafe {
+            if let name {
+                let status = name.withCString {
+                    unsafe {
+                        return wl_display_add_socket(display, $0.pointer)
+                    }
+                }
+
+                if status != 0 {
+                    throw StartError { message: "cannot listen at \(name): is one running already?" }
+                }
+
+                return name
+            }
+
+            let made = wl_display_add_socket_auto(display)
+            if made.isNull {
+                throw StartError { message: "no socket can be made in XDG_RUNTIME_DIR" }
+            }
+
+            return CStr.viewing(made).string
+        }
+    }
+
+    fn run() {
+        unsafe {
+            wl_display_run(display)
+        }
+    }
+
+    fn stop() {
+        unsafe {
+            wl_display_destroy_clients(display)
+            say("after the clients: \(windows.count) windows, \(clientMenus.count) menus, \(WaylandWire.count.load()) objects")
+            listeners = []
+            globals = []
+            wlr_scene_node_destroy(scene.cast(to: wlr_scene_node.self))
+            wlr_xcursor_manager_destroy(cursorImages)
+            wlr_cursor_destroy(cursor)
+            wlr_allocator_destroy(allocator)
+            wlr_renderer_destroy(renderer)
+            wlr_backend_destroy(backend)
+            wl_display_destroy(display)
+        }
+    }
+
+    fn listen(_ signal: RawPtr<wl_signal>, _ act: @escaping (RawPtr<Opaque>) -> ()) {
+        listeners.append(Listener(signal, act))
+    }
+}

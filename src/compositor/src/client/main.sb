@@ -205,6 +205,54 @@ async fn oddities() throws {
         client.send(window.0, 6)
     }
 
+    try await allowed("a popup, one on it, and both made again") { client in
+        let window = try await client.window()
+        try await client.show(window)
+        let first = try await client.popup(on: window.1)
+        try await client.show(first)
+        let second = try await client.popup(on: first.1)
+        try await client.show(second)
+        for popup in [second, first] {
+            client.send(popup.0, 1, Arguments().number(0).signed(0).signed(0))
+            client.send(popup.0, 6)
+            client.send(popup.2, 0)
+        }
+
+        try await client.sync()
+        try await client.show(try await client.popup(on: window.1, of: first))
+        try await client.show(try await client.popup(on: first.1, of: second))
+    }
+
+    try await allowed("a popup on nothing") { client in
+        _ = try await client.window()
+        _ = try await client.popup(on: 0)
+    }
+
+    try await allowed("a popup on one whose window is gone") { client in
+        let window = try await client.window()
+        try await client.show(window)
+        let popup = try await client.popup(on: window.1)
+        try await client.show(popup)
+        client.send(popup.2, 0)
+        client.send(window.2, 0)
+        client.send(window.1, 0)
+        try await client.sync()
+        _ = try await client.popup(on: popup.1)
+    }
+
+    try await allowed("a window given up, and another of its surface") { client in
+        let window = try await client.window()
+        try await client.show(window)
+        client.send(window.0, 1, Arguments().number(0).signed(0).signed(0))
+        client.send(window.0, 6)
+        client.send(window.2, 0)
+        // What was still on its way was for the first.
+        try await client.sync()
+        let again = client.newId()
+        client.send(window.1, 1, Arguments().number(again))
+        try await client.show((window.0, window.1, again))
+    }
+
     try await allowed("a menu 50,000 deep") { client in
         let menu = try await menuBar(client)
         for id in 1...50_000 {
@@ -250,11 +298,11 @@ async fn menus() throws {
     client.send(xdgSurface, 1, Arguments().number(toplevel))
     try await client.show((surface, xdgSurface, toplevel))
     try await client.show(window)
-    print("ready")
+    tell("ready")
     while true {
         let event = try await client.next()
         guard event.opcode == 0 && (event.object == bar || event.object == own) else { continue }
-        print("chosen \(event.number(0)) of \(event.object == own ? "the window's" : "the client's")")
+        tell("chosen \(event.number(0)) of \(event.object == own ? "the window's" : "the client's")")
         if event.object == bar {
             return
         }
@@ -263,14 +311,40 @@ async fn menus() throws {
         client.send(window.1, 0)
         client.send(window.0, 0)
         try await client.sync()
-        print("window gone")
+        tell("window gone")
     }
+}
+
+/// A window with a shadow that takes its picture away, and stays.
+async fn hidden() throws {
+    let client = try await Connection.open()
+    let window = try await client.window()
+    client.send(try await shellSurface(client, window.2), 1, Arguments().number(2))
+    try await client.show(window)
+    tell("shown")
+    _ = try Console.readLine()
+    client.send(window.0, 1, Arguments().number(0).signed(0).signed(0))
+    client.send(window.0, 6)
+    try await client.sync()
+    tell("hidden")
+    _ = try Console.readLine()
 }
 
 async fn main() -> Int {
     do {
-        if Environment.arguments().contains("menus") {
+        let arguments = Environment.arguments()
+        if arguments.first == "menus" {
             try await menus()
+        } else if arguments.first == "pointer" {
+            try await pointer(arguments.dropFirst(1).toArray())
+        } else if arguments.first == "window" {
+            try await window()
+        } else if arguments.first == "hidden" {
+            try await hidden()
+        } else if arguments.first == "globals" {
+            for (name, _) in (try await Connection.open()).globals {
+                print(name)
+            }
         } else {
             try await mistakes()
             try await oddities()

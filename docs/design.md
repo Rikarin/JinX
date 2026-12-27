@@ -30,11 +30,21 @@ goal. The C that came along from the proof of concept (`jinx-wl-demo`,
 **The compositor calls wlroots directly.** The binding is generated from
 wlroots' own headers by `sable bindgen` as the compositor is built, so struct
 layouts follow the pinned version. The proof of concept had 2,000 lines of C in
-between, because C# could not reach wlroots' structs and listeners. Sable can:
-`src/compositor-trial` shows windows and passes keys on with no C, tested in a
-container and not yet in the VM. It serves JinX's own protocols, `jinx-shell-v1`
+between, because C# could not reach wlroots' structs and listeners. Sable can,
+and `src/compositor` has no C. It serves JinX's own protocols, `jinx-shell-v1`
 and `jinx-menu-v1`, in Sable too: `src/protocol-scanner` turns their XML into
 Sable, as wayland-scanner does into C.
+
+**The compositor draws the shadow, the application its title bar.** An
+application says through `jinx-shell-v1` where its title bar, edges and close
+button are, and the compositor does the dragging, the resizing and the clicking,
+so a window can be moved even while its application hangs. The protocol's
+capabilities name only what is drawn: a shadow. Rounded corners and blur need a
+renderer that can clip, which pixman's in wlroots cannot.
+
+**A client cannot watch or type for another.** The protocols for a virtual
+keyboard, a virtual pointer and copies of the screen are served only with
+`--testing`, which the unit does not have.
 
 **zsh is the shell a user gets.** root keeps bash, so that a broken zsh can be
 repaired, and `/bin/sh` is dash.
@@ -80,6 +90,9 @@ JinX's sysroot:
 ```sh
 sable build --target aarch64-unknown-linux-gnu --sysroot <sysroot>
 ```
+
+A recipe does that with `RECIPE_SABLE` and `jinx_sable_build`; see
+[base/recipes](../base/recipes/README.md).
 
 The `*-jinx-linux-gnu` triples are for the C and C++ of the base system, where
 Clang picks its sysroot and flags by them.

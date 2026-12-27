@@ -68,7 +68,7 @@ scripts/update-sources.sh --verify <name>         # download and check a pin
 scripts/build.sh host-tools --verify              # minutes
 scripts/build.sh toolchain --arch arm64 --verify
 scripts/build.sh base image --arch arm64 --verify
-scripts/run-vm.sh --arch arm64 --login-check      # also --check, --data-check
+scripts/run-vm.sh --arch arm64 --login-check      # also --check, --data-check, --graphics-check
 ```
 
 - **Everything is built in Docker.** Install nothing on the host for a build.

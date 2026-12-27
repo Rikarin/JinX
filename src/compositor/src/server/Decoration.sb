@@ -9,6 +9,8 @@ struct Zone {
     let y: I32
     let width: I32
     let height: I32
+
+    fn contains(_ px: I32, _ py: I32) -> Bool => px >= x && py >= y && px < x + width && py < y + height
 }
 
 /// What a window says of the title bar it draws itself (jinx-shell-v1).
@@ -18,8 +20,9 @@ struct DecorationState {
     var radius: I32 = 0
     var resizeInset: I32 = 0
 
-    /// Where dragging moves the window; none is all of it.
-    var dragRegion: Zone[]? = none
+    /// Where dragging moves the window; none is all of it, which a client has
+    /// to ask for.
+    var dragRegion: Zone[]? = []
     var controls: [U32: Zone] = [:]
 }
 
@@ -29,7 +32,9 @@ final class Decoration: JinxShellSurfaceV1Requests {
     let object: JinxShellSurfaceV1
     var pending = DecorationState()
     var current = DecorationState()
-    var said = false
+
+    /// The margins the client was told of.
+    var told: (I32, I32, I32, I32)? = none
 
     init(_ object: JinxShellSurfaceV1) {
         self.object = object
@@ -38,22 +43,45 @@ final class Decoration: JinxShellSurfaceV1Requests {
     /// Whether what holds has changed by the window's commit.
     fn commit() -> Bool {
         let changed = pending != current
-        let shadowChanged = pending.shadow != current.shadow
         current = pending
-        if shadowChanged || !said {
-            said = true
-            // Deeper below than above, as light from above the screen has it.
-            let margin: I32 = match current.shadow {
-                case JinxShellSurfaceV1.ShadowStyle.docked   => 8
-                case JinxShellSurfaceV1.ShadowStyle.window   => 24
-                case JinxShellSurfaceV1.ShadowStyle.floating => 48
-                case _                                       => 0
-            }
+        return changed
+    }
 
-            object.sendShadowApplied(left: margin, top: margin / 2, right: margin, bottom: margin)
+    fn tell(shadow margins: (I32, I32, I32, I32)) {
+        if told == none || told! != margins {
+            told = margins
+            object.sendShadowApplied(left: margins.0, top: margins.1, right: margins.2, bottom: margins.3)
+        }
+    }
+
+    /// What is at a place in the window: of a control, or of its edges.
+    fn control(at x: I32, _ y: I32) -> U32? => current.controls.first { $0.1.contains(x, y) }?.0
+
+    fn drags(at x: I32, _ y: I32) -> Bool => current.dragRegion?.contains { $0.contains(x, y) } ?? true
+
+    /// The edges a press there would resize by; 0 is none. Along an edge the
+    /// ends count as corners, for further than the inset is deep.
+    fn edges(at x: I32, _ y: I32, width: I32, height: I32) -> U32 {
+        let inset = current.resizeInset
+        if x >= inset && y >= inset && x < width - inset && y < height - inset {
+            return 0
         }
 
-        return changed
+        let corner = inset < 12 ? 12 : inset
+        var made: U32 = 0
+        if x < corner {
+            made = made | Edges.left
+        } else if x >= width - corner {
+            made = made | Edges.right
+        }
+
+        if y < corner {
+            made = made | Edges.top
+        } else if y >= height - corner {
+            made = made | Edges.bottom
+        }
+
+        return made
     }
 
     fn setShadow(_ object: JinxShellSurfaceV1, style: U32) {
