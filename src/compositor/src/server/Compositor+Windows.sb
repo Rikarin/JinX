@@ -74,8 +74,12 @@ extension Compositor {
                         }
                     }
                 }),
-                // Neither is done yet, and either has to be answered.
-                Listener(field(toplevel, Offsets.toplevelRequestMaximize, as: wl_signal.self)) { _ in decline(base) },
+                Listener(field(toplevel, Offsets.toplevelRequestMaximize, as: wl_signal.self), [weak self, weak window] { _ in
+                    if let self, let window {
+                        self.zoom(window)
+                    }
+                }),
+                // Not done yet, and it has to be answered.
                 Listener(field(toplevel, Offsets.toplevelRequestFullscreen, as: wl_signal.self)) { _ in decline(base) },
                 Listener(field(toplevel, Offsets.toplevelDestroy, as: wl_signal.self), [weak self] { _ in
                     self?.closed(toplevel)
@@ -101,9 +105,59 @@ extension Compositor {
         castShadow(of: window)
     }
 
-    /// Gives the window the shadow it asks for, of its size.
+    /// Has a window fill the screen it is on, or takes it back to where it
+    /// was, whichever its client asked for last.
+    fn zoom(_ window: Window) {
+        unsafe {
+            let wanted = window.toplevel.load().requested.maximized
+            guard window.isShown && wanted != (window.unzoomed != none) else {
+                decline(window.toplevel.load().base)
+                return
+            }
+
+            forget(window)
+            if let before = window.unzoomed {
+                window.unzoomed = none
+                _ = wlr_xdg_toplevel_set_maximized(window.toplevel, false)
+                _ = wlr_xdg_toplevel_set_size(window.toplevel, before.width, before.height)
+                window.move(x: before.x, y: before.y)
+            } else {
+                let its = window.box
+                let middle = (F64(its.x) + F64(its.width) / 2, F64(its.y) + F64(its.height) / 2)
+                var on = wlr_output_layout_output_at(layout, middle.0, middle.1)
+                if on.isNull {
+                    on = wlr_output_layout_get_center_output(layout)
+                }
+
+                guard !on.isNull else {
+                    decline(window.toplevel.load().base)
+                    return
+                }
+
+                var screen = wlr_box()
+                Memory.withPointer(to: &screen) { screen in
+                    unsafe {
+                        wlr_output_layout_get_box(layout, on, screen)
+                    }
+                }
+
+                window.unzoomed = its
+                _ = wlr_xdg_toplevel_set_maximized(window.toplevel, true)
+                _ = wlr_xdg_toplevel_set_size(window.toplevel, screen.width, screen.height)
+                window.move(x: screen.x, y: screen.y)
+            }
+        }
+
+        say("window \(window.name) \(window.unzoomed == none ? "unzoomed" : "zoomed")")
+        point()
+    }
+
+    /// Gives the window its shadow, of its size: what it asks for through
+    /// jinx-shell-v1, and an ordinary window's where it does not speak that.
+    /// One that fills the screen has none.
     fn castShadow(of window: Window) {
-        let style = window.decoration?.current.shadow ?? 0
+        let asked = window.decoration.map { $0.current.shadow } ?? JinxShellSurfaceV1.ShadowStyle.window
+        let style = window.unzoomed == none ? asked : 0
         if style != (window.shadow?.style ?? 0) {
             window.shadow?.remove()
             window.shadow = Shadow.cast(style: style, under: window.tree)
@@ -127,10 +181,18 @@ extension Compositor {
         say("window \(window.name) \(window.box.width)x\(window.box.height) at \(at)")
         focus(window)
         point()
+
+        // One may ask before it has a picture.
+        unsafe {
+            if window.toplevel.load().requested.maximized {
+                zoom(window)
+            }
+        }
     }
 
     fn hide(_ window: Window) {
         window.isShown = false
+        window.unzoomed = none
         unsafe {
             wlr_scene_node_set_enabled(window.node, false)
         }

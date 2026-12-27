@@ -392,13 +392,22 @@ extension Compositor {
         }
     }
 
+    // One that fills the screen stays where it is, here and below.
     fn startMove(_ window: Window, from: (F64, F64)? = none) {
+        if window.unzoomed != none {
+            return
+        }
+
         let (x, y) = from ?? position
         pointer = .Moving(window, x - F64(window.box.x), y - F64(window.box.y))
         leave("fleur")
     }
 
     fn startResize(_ window: Window, _ edges: U32) {
+        if window.unzoomed != none {
+            return
+        }
+
         let its = window.box
         let (x, y) = position
         let right = its.x + its.width

@@ -30,6 +30,28 @@ wtype 'now the first' -k Return
 wait_for 'grep -q "^window closed, 0 left" "$log"'
 [ "$(cat "$work/one")" = 'now the first' ] || fail "the first window got '$(cat "$work/one")'"
 
+# One that fills the screen, taken back to a window with a shadow and zoomed
+# again. foot does not speak jinx-shell-v1.
+foot --app-id=three --window-size-pixels=500x300 -o key-bindings.maximize=Control+m sh -c 'read line' 2> "$work/said-three" &
+wait_for 'grep -q "^window three" "$log"'
+wtype -M ctrl m -m ctrl
+wait_for 'grep -q "^window three zoomed" "$log"'
+filled() { shot zoomed; [ "$(pixel zoomed 1278 718)" != "$desktop" ] && [ "$(pixel zoomed 1 1)" != "$desktop" ]; }
+wait_for filled
+wtype -M ctrl m -m ctrl
+wait_for 'grep -q "^window three unzoomed" "$log"'
+at=$(sed -n 's/^window three .* at //p' "$log")
+shrunk() { shot shrunk; [ "$(pixel shrunk 1278 718)" = "$desktop" ] && [ "$(pixel shrunk $((at + 5)) $((at + 5)))" != "$desktop" ]; }
+wait_for shrunk
+[ "$(pixel shrunk $((at - 5)) $((at + 100)))" != "$desktop" ] || fail 'a window that asks for no shadow has none'
+wtype -k Return
+wait_for '[ "$(grep -c "^window closed, 0 left" "$log")" = 2 ]'
+foot --app-id=four --maximized sh -c 'read line' 2> "$work/said-four" &
+wait_for 'grep -q "^window four zoomed" "$log"'
+wait_for filled
+wtype -k Return
+wait_for '[ "$(grep -c "^window closed, 0 left" "$log")" = 3 ]'
+
 for at in '20 20' '60 200' '580 370'; do expect empty $at desktop; done
 expect both 20 20 desktop
 expect both 60 200 window
@@ -38,4 +60,4 @@ expect both 700 500 desktop
 expect first 60 200 window
 expect first 580 370 desktop
 stop
-echo 'windows: shown, typed into, closed'
+echo 'windows: shown, typed into, zoomed, closed'
