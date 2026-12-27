@@ -26,17 +26,18 @@ major="${version%%.*}"
 [ "$version" = "$(jinx-fetch --version llvm-project)" ] \
     || die "$pin is $version, but the runtimes come from llvm-project $(jinx-fetch --version llvm-project)"
 
-# All but the last line is what recipes and build systems call by name, the kernel's
-# LLVM=1 among them; the last is what those are symlinks to.
+# What recipes and build systems call by name, the kernel's LLVM=1 among them.
 tools=(clang clang++ clang-cpp ld.lld llvm-ar llvm-ranlib llvm-nm llvm-objcopy
-       llvm-strip llvm-objdump llvm-readelf llvm-size llvm-strings llvm-dwarfdump
-       "clang-$major" lld llvm-readobj)
+       llvm-strip llvm-objdump llvm-readelf llvm-size llvm-strings llvm-dwarfdump)
+# What those are symlinks to. Not checked by itself below: a bare `lld` refuses
+# to run, whatever it is asked.
+targets=("clang-$major" lld llvm-readobj)
 
 log "Installing LLVM $version ($pin)"
 archive="$(jinx-fetch "$pin")"
 
 patterns=("*/lib/clang/$major/include")
-for tool in "${tools[@]}"; do patterns+=("*/bin/$tool"); done
+for tool in "${tools[@]}" "${targets[@]}"; do patterns+=("*/bin/$tool"); done
 
 mkdir -p "$JINX_TOOLCHAIN"
 tar --extract --file "$archive" --directory "$JINX_TOOLCHAIN" \
