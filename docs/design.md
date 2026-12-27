@@ -66,6 +66,10 @@ shared memory.
 Platform are linked statically, and only C libraries are shared: Sable documents
 no stable binary interface between its versions. A fix in Anbu's code reaches an
 application when the application is built again.
+This holds only if programs get small: a window with a button is 86 MB today,
+since a program keeps modules it never uses
+([Sable issue](https://github.com/Rikarin/Sable/issues/6518)). If that cannot be
+mended, Anbu becomes a shared library that is built and updated with the system.
 
 **A theme is data, and there is one of it.** The look is not compiled in. It is
 one theme of the system's, tokens and stylesheets, that every application loads
