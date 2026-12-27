@@ -133,6 +133,7 @@ done
 # when one is missing.
 log 'Graphics stack'
 for essential in usr/lib/libwlroots-0.19.so \
+                 usr/lib/libSDL3.so.0 \
                  usr/bin/seatd \
                  usr/bin/jinx-compositor \
                  usr/lib/systemd/system/jinx-compositor.service \
