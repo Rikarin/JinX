@@ -24,8 +24,17 @@ C#, PowerShell and Vixen; where it does, this page wins.
 **Sable is the language.** It takes the place of C# everywhere, and of C and
 C++ wherever we would otherwise write our own. Upstream projects stay in the
 language they are in: rewriting the kernel, systemd, wlroots or Mesa is not a
-goal. The C that came along from the proof of concept (`jinx-wlr`,
-`jinx-wl-demo`, `jinx-vk-probe`) is there until Sable replaces it.
+goal. The C that came along from the proof of concept (`jinx-wl-demo`,
+`jinx-vk-probe`) is there until Sable replaces it.
+
+**The compositor calls wlroots directly.** The binding is generated from
+wlroots' own headers by `sable bindgen` as the compositor is built, so struct
+layouts follow the pinned version. The proof of concept had 2,000 lines of C in
+between, because C# could not reach wlroots' structs and listeners. Sable can:
+`src/compositor-trial` shows windows and passes keys on with no C, tested in a
+container and not yet in the VM. JinX's own protocols, `jinx-shell-v1` and
+`jinx-menu-v1`, are to be implemented in Sable the same way, which has not been
+tried yet.
 
 **zsh is the shell a user gets.** root keeps bash, so that a broken zsh can be
 repaired, and `/bin/sh` is dash.

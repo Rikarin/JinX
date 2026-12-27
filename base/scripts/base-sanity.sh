@@ -132,8 +132,7 @@ done
 # Each of these comes from a different recipe, and nothing but this notices
 # when one is missing. There is no compositor to run them yet.
 log 'Graphics stack'
-for essential in usr/lib/libjinx-wlr.so.1 \
-                 usr/lib/libwlroots-0.19.so \
+for essential in usr/lib/libwlroots-0.19.so \
                  usr/bin/seatd \
                  usr/bin/jinx-wl-demo \
                  usr/lib/systemd/system/seatd.service; do
