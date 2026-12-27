@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 
 scripts=()
 while IFS= read -r file; do scripts+=("$file"); done < <(
-    find base docker image scripts toolchain -type f \
+    find base docker image scripts src toolchain -type f \
         \( -name '*.sh' -o -path 'docker/scripts/*' \) | sort)
 for file in "${scripts[@]}"; do bash -n "$file"; done
 # Excluded: variables a recipe sets for its driver (2034), commas and dashes in

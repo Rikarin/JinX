@@ -1,0 +1,14 @@
+import Sable.Build
+
+let manifest = Package {
+    name: "compositor-trial",
+    version: "0.1.0",
+    publish: false,
+    targets: [
+        .library(path: "src/wlroots/Wlroots.sb"),
+        .executable("compositor-trial", path: "src/trial/main.sb"),
+    ],
+    linkedLibraries: [
+        .library("wlroots-0.19"), .library("wayland-server"), .library("xkbcommon"), .library("pixman-1"),
+    ],
+}

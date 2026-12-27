@@ -26,6 +26,7 @@ PowerShell. JinX keeps its build system and its base, and does the rest again.
 | `toolchain/` | The cross compiler (a pinned LLVM release) and the glibc sysroot, for arm64 and x86_64 |
 | `base/recipes/` | One recipe for each package of the base system; [how to write one](base/recipes/README.md) |
 | `base/sources.json` | Every upstream archive, pinned by version and sha256 |
+| `src/compositor-trial/` | wlroots bound from Sable with no C between, and a test of it: `scripts/test-compositor-trial.sh` |
 | `image/` | The disk image: partitions, boot entries, boot checks; [its design](image/README.md) |
 | `signing/` | What gets signed, and the rules about keys |
 | `docker/` | The containers all of it is built in |

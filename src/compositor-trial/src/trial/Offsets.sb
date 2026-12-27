@@ -1,0 +1,70 @@
+module Main
+
+import Sable.Interop
+import Wlroots
+
+// Sable has no '&pointer->field' and no offsetof (Rikarin/Sable#6504): from
+// here to the end of the file is the way around it, and every use of 'field'
+// and 'Offsets' goes with it.
+
+/// How far into a `T` the field is that `take` lends: C's offsetof.
+fn offset<T, F>(in blank: T, _ take: (inout T, (RawPtr<F>) -> Int) -> Int) -> Int {
+    var value = blank
+    let start = Memory.withPointer(to: &value) { $0.address }
+    return take(&value) { $0.address } - start
+}
+
+/// The field that far into what `pointer` points at.
+fn field<T, F>(_ pointer: RawPtr<T>, _ offset: Int, as type: F.Type) -> RawPtr<F> {
+    return RawPtr<F>(address: pointer.address + offset)
+}
+
+/// Where the fields are whose address C is given.
+enum Offsets {
+    static let backendNewOutput: Int = offset(in: wlr_backend()) { (v: inout wlr_backend, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.new_output, at) }
+    static let outputFrame: Int = offset(in: wlr_output()) { (v: inout wlr_output, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.frame, at) }
+    static let outputRequestState: Int = offset(in: wlr_output()) { (v: inout wlr_output, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.request_state, at) }
+    static let outputDestroy: Int = offset(in: wlr_output()) { (v: inout wlr_output, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.destroy, at) }
+    static let shellNewToplevel: Int = offset(in: wlr_xdg_shell()) { (v: inout wlr_xdg_shell, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.new_toplevel, at) }
+    static let shellNewPopup: Int = offset(in: wlr_xdg_shell()) { (v: inout wlr_xdg_shell, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.new_popup, at) }
+    static let surfaceMap: Int = offset(in: wlr_surface()) { (v: inout wlr_surface, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.map, at) }
+    static let surfaceCommit: Int = offset(in: wlr_surface()) { (v: inout wlr_surface, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.commit, at) }
+    static let toplevelDestroy: Int = offset(in: wlr_xdg_toplevel()) { (v: inout wlr_xdg_toplevel, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.destroy, at) }
+    static let popupDestroy: Int = offset(in: wlr_xdg_popup()) { (v: inout wlr_xdg_popup, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.destroy, at) }
+    static let xdgSurfaceData: Int = offset(in: wlr_xdg_surface()) { (v: inout wlr_xdg_surface, at: (RawPtr<RawPtr<Opaque>>) -> Int) in Memory.withPointer(to: &v.data, at) }
+    static let keyboardKey: Int = offset(in: wlr_keyboard()) { (v: inout wlr_keyboard, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.key, at) }
+    static let keyboardModifiersSignal: Int = offset(in: wlr_keyboard()) { (v: inout wlr_keyboard, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.modifiers, at) }
+    static let keyboardModifiers: Int = offset(in: wlr_keyboard()) { (v: inout wlr_keyboard, at: (RawPtr<wlr_keyboard_modifiers>) -> Int) in Memory.withPointer(to: &v.modifiers, at) }
+    static let keyboardKeycodes: Int = offset(in: wlr_keyboard()) { (v: inout wlr_keyboard, at: (RawPtr<U32[32]>) -> Int) in Memory.withPointer(to: &v.keycodes, at) }
+    static let inputDestroy: Int = offset(in: wlr_input_device()) { (v: inout wlr_input_device, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.destroy, at) }
+    static let newVirtualKeyboard: Int = offset(in: wlr_virtual_keyboard_manager_v1()) { (v: inout wlr_virtual_keyboard_manager_v1, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.new_virtual_keyboard, at) }
+
+    /// Each with the name C has for it, for tests/layout.sh to check.
+    static let all: (String, Int)[] = [
+        ("wlr_backend.events.new_output", backendNewOutput),
+        ("wlr_output.events.frame", outputFrame),
+        ("wlr_output.events.request_state", outputRequestState),
+        ("wlr_output.events.destroy", outputDestroy),
+        ("wlr_xdg_shell.events.new_toplevel", shellNewToplevel),
+        ("wlr_xdg_shell.events.new_popup", shellNewPopup),
+        ("wlr_surface.events.map", surfaceMap),
+        ("wlr_surface.events.commit", surfaceCommit),
+        ("wlr_xdg_toplevel.events.destroy", toplevelDestroy),
+        ("wlr_xdg_popup.events.destroy", popupDestroy),
+        ("wlr_xdg_surface.data", xdgSurfaceData),
+        ("wlr_keyboard.events.key", keyboardKey),
+        ("wlr_keyboard.events.modifiers", keyboardModifiersSignal),
+        ("wlr_keyboard.modifiers", keyboardModifiers),
+        ("wlr_keyboard.keycodes", keyboardKeycodes),
+        ("wlr_input_device.events.destroy", inputDestroy),
+        ("wlr_virtual_keyboard_manager_v1.events.new_virtual_keyboard", newVirtualKeyboard),
+        ("sizeof wlr_output", MemoryLayout<wlr_output>.size),
+        ("sizeof wlr_surface", MemoryLayout<wlr_surface>.size),
+        ("sizeof wlr_xdg_surface", MemoryLayout<wlr_xdg_surface>.size),
+        ("sizeof wlr_xdg_toplevel", MemoryLayout<wlr_xdg_toplevel>.size),
+        ("sizeof wlr_output_state", MemoryLayout<wlr_output_state>.size),
+        ("sizeof wlr_seat", MemoryLayout<wlr_seat>.size),
+        ("sizeof wlr_scene", MemoryLayout<wlr_scene>.size),
+        ("sizeof wlr_keyboard", MemoryLayout<wlr_keyboard>.size),
+    ]
+}

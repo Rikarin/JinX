@@ -1,0 +1,44 @@
+module Main
+
+import Sable.Interop
+import Wlroots
+
+/// What libwayland is given: its own listener first, so that the pointer it
+/// calls back with is this struct's, and after it the closure to run.
+struct Slot {
+    var listener: wl_listener
+    let handler: (RawPtr<Opaque>) -> ()
+}
+
+fn notify(_ listener: RawPtr<wl_listener>, _ data: RawPtr<Opaque>) {
+    unsafe {
+        // Copied out first: the handler may drop the Listener it is of.
+        let handler = listener.cast(to: Slot.self).load().handler
+        handler(data)
+    }
+}
+
+/// A closure called each time a wlroots signal is emitted, until this goes.
+final class Listener {
+    let slot: RawPtr<Slot>
+
+    init(_ signal: RawPtr<wl_signal>, _ handler: @escaping (RawPtr<Opaque>) -> ()) {
+        unsafe {
+            slot = RawPtr<Slot>.allocate(count: 1)
+            var listener = wl_listener()
+            listener.notify = cFunction(notify)
+            slot.initialize(to: Slot { listener: listener, handler: handler })
+            // wl_signal_add, which is inline in C: at the end of the list.
+            // Both structs start with their wl_list.
+            wl_list_insert(signal.load().listener_list.prev, slot.cast(to: wl_list.self))
+        }
+    }
+
+    deinit {
+        unsafe {
+            wl_list_remove(slot.cast(to: wl_list.self))
+            slot.deinitialize()
+            slot.deallocate()
+        }
+    }
+}

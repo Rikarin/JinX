@@ -47,6 +47,21 @@ jobs:
           driver: docker
       - run: ./scripts/build.sh host-tools --verify --progress plain
 
+  # The compositor trial, against Debian's libraries: a window shown and typed
+  # into through wlroots, bound from Sable. Needs nothing of the image.
+  compositor-trial:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+        with:
+          driver: docker
+      - run: ./scripts/test-compositor-trial.sh --progress plain
+
   # From the compiler to a login prompt. One job for each architecture, because
   # every stage builds on the local image of the one before it. It is hours of
   # work, and whether it fits a hosted runner's six hours is not known yet.
