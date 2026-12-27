@@ -1,0 +1,31 @@
+# The Vulkan runtime's exit criterion, as a unit.
+#
+# Not enabled, for jinx-wl-demo.service's reason: a check that produces a
+# verdict on demand beats one that produces noise at every boot.
+#
+#   systemctl start jinx-vk-probe.service
+#   journalctl -u jinx-vk-probe -o cat --no-pager
+#
+# Expect four lines naming each link of the chain, then the device — which on a
+# machine with no GPU reads "llvmpipe (LLVM 21.1.0, 128 bits)", type CPU, and
+# that is the correct answer here rather than a fallback.
+
+[Unit]
+Description=JinX Vulkan probe
+Documentation=https://github.com/rikarin/jinx
+After=jinx-compositor.service
+Requires=jinx-compositor.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+
+User=jinx
+Group=jinx
+
+Environment=XDG_RUNTIME_DIR=/run/user/1000
+Environment=WAYLAND_DISPLAY=wayland-0
+ExecStart=/usr/bin/jinx-vk-probe --frames 10
+
+StandardOutput=journal+console
+StandardError=journal+console

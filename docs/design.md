@@ -1,0 +1,80 @@
+# Design
+
+What JinX is made of, and which decisions are settled. The proof of concept's
+[plan](https://github.com/Rikarin/trinix2/tree/dd99e07/docs/plan) goes much
+deeper into each subject and is still the reference for behavior. It assumes
+C#, PowerShell and Vixen; where it does, this page wins.
+
+"Phase N" in a comment refers to that plan's
+[roadmap](https://github.com/Rikarin/trinix2/blob/dd99e07/docs/plan/17-roadmap.md).
+
+## Layers
+
+| Layer | Made of |
+|---|---|
+| Applications | Sable and [Anbu](https://github.com/SableLang/Anbu), one signed `.app` bundle each. The IDE is [Den](https://github.com/SableLang/Den) |
+| Desktop | The shell (menu bar, dock, notifications, lock screen), in Sable and Anbu |
+| Compositor | Sable, on wlroots |
+| SDK | [Platform](https://github.com/SableLang/Platform) for windows, input, clipboard, audio and dialogs, and JinX's own service contracts |
+| Services | Sable daemons, started by systemd, reached over D-Bus |
+| Base | Linux, systemd, glibc, Mesa and the rest of `base/recipes`, cross-built from source |
+
+## Decisions
+
+**Sable is the language.** It takes the place of C# everywhere, and of C and
+C++ wherever we would otherwise write our own. Upstream projects stay in the
+language they are in: rewriting the kernel, systemd, wlroots or Mesa is not a
+goal. The C that came along from the proof of concept (`jinx-wlr`,
+`jinx-wl-demo`, `jinx-vk-probe`) is there until Sable replaces it.
+
+**zsh is the shell a user gets.** root keeps bash, so that a broken zsh can be
+repaired, and `/bin/sh` is dash.
+
+**Platform is the way to the system.** An application does not talk Wayland or
+D-Bus itself. What Platform cannot do on JinX is added to Platform when any
+Linux would want it, and to a JinX package when only JinX does (the menu bar and
+window-management protocols).
+
+**The system is immutable.** `/usr` is a read-only image, there are two slots of
+it, and an update replaces the other slot whole. Everything that changes is on
+`/data`, which is Btrfs so that it can be snapshotted.
+
+**Applications are bundles.** A signed `.app` directory that is installed by
+copying it and removed by deleting it. An application is confined by default and
+asks for what it needs.
+
+**Both architectures, always.** arm64 and x86_64 come from one toolchain and one
+set of recipes.
+
+**Everything is pinned.** Nothing enters a build without a version and a sha256
+in `base/sources.json`.
+
+**Nothing is compiled that does not have to be.** The cross compiler is the LLVM
+project's own release build. What ships in the image is built from source,
+against JinX's glibc.
+
+**No Vulkan driver by default.** The compositor composites through pixman and
+Anbu can draw in software, so an image for a machine without a GPU needs neither
+lavapipe nor the LLVM library it brings. `scripts/build.sh --with-lavapipe` adds
+them. Drivers for real GPUs are a separate matter.
+
+## Sable on JinX
+
+JinX is an ordinary glibc Linux to Sable, so it has no target of its own: Sable
+code is built for `aarch64-unknown-linux-gnu` and `x86_64-unknown-linux-gnu`,
+with the released compiler. The same program built for
+`aarch64-jinx-linux-gnu` comes out byte for byte the same.
+
+A program that links JinX's own libraries, such as the compositor, is given
+JinX's sysroot:
+
+```sh
+sable build --target aarch64-unknown-linux-gnu --sysroot <sysroot>
+```
+
+The `*-jinx-linux-gnu` triples are for the C and C++ of the base system, where
+Clang picks its sysroot and flags by them.
+
+A Sable program (0.27.0) needs `libc`, `libm` and `libgcc_s` at run time. The
+base image has all three; the last is why the toolchain still builds GCC's
+runtime libraries.

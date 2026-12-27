@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# What can be checked without building anything: scripts lint, and recipes and
+# pins agree with each other.
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+scripts=()
+while IFS= read -r file; do scripts+=("$file"); done < <(
+    find base docker image scripts toolchain -type f \
+        \( -name '*.sh' -o -path 'docker/scripts/*' \) | sort)
+for file in "${scripts[@]}"; do bash -n "$file"; done
+# Excluded: variables a recipe sets for its driver (2034), commas and dashes in
+# arguments of other programs (2054, 2100), and cd under set -e (2164).
+shellcheck --severity=warning --exclude=SC2034,SC2054,SC2100,SC2164 "${scripts[@]}"
+
+python3 - <<'PY'
+import json, pathlib, re, sys, xml.dom.minidom
+
+problems = []
+pins = json.load(open("base/sources.json"))["sources"]
+for name, pin in pins.items():
+    if not re.fullmatch(r"[0-9a-f]{64}", pin.get("sha256") or ""):
+        problems.append(f"{name} has no sha256")
+
+def value(text, variable):
+    match = re.search(rf'^{variable}="([^"]*)"', text, re.M)
+    return match.group(1).replace("\\\n", " ").split() if match else []
+
+recipes, used, optional = {}, set(), set()
+for path in pathlib.Path("base/recipes").glob("*/recipe.sh"):
+    if path.parent.name == "_template":
+        continue
+    text = path.read_text()
+    recipes[path.parent.name] = value(text, "RECIPE_DEPENDS")
+    if re.search(r"^RECIPE_OPTIONAL=1", text, re.M):
+        optional.add(path.parent.name)
+    for source in value(text, "RECIPE_SOURCE") + value(text, "RECIPE_EXTRA_SOURCES"):
+        used.add(source)
+        if source not in pins:
+            problems.append(f"{path.parent.name} uses {source}, which is not pinned")
+
+for name, needs in recipes.items():
+    problems += [f"{name} depends on {n}, which has no recipe" for n in needs if n not in recipes]
+
+problems += [f"{name} is always built and depends on {n}, which is optional"
+             for name, needs in recipes.items() if name not in optional for n in needs if n in optional]
+
+done, stack = set(), []
+def visit(name):
+    if name in stack:
+        problems.append("cycle: " + " -> ".join(stack[stack.index(name):] + [name]))
+    elif name in recipes and name not in done:
+        stack.append(name)
+        for need in recipes[name]:
+            visit(need)
+        stack.pop()
+        done.add(name)
+for name in sorted(recipes):
+    visit(name)
+
+# The toolchain's scripts fetch by name too.
+scripts = "\n".join(p.read_text() for d in ("toolchain", "docker", "base/scripts")
+                    for p in pathlib.Path(d).rglob("*") if p.is_file())
+problems += [f"nothing uses the pin {n}" for n in sorted(set(pins) - used)
+             if not re.search(rf"\b{re.escape(n)}\b", scripts)]
+
+for path in pathlib.Path("base").rglob("*.xml"):
+    xml.dom.minidom.parse(str(path))
+
+print("\n".join(problems) or f"{len(recipes)} recipes and {len(pins)} pins agree")
+sys.exit(bool(problems))
+PY

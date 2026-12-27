@@ -1,0 +1,47 @@
+# JinX
+
+A Linux distribution that is one coherent system, in the way macOS is: its own
+desktop, its own applications, its own SDK, and zsh in the terminal. Everything
+above the base system is written in [Sable](https://github.com/Rikarin/Sable).
+
+It is the second attempt. The first,
+[trinix2](https://github.com/Rikarin/trinix2), proved the idea in C# and
+PowerShell. JinX keeps its build system and its base, and does the rest again.
+
+## Where it is
+
+- **Here:** the cross toolchain, the base system's recipes, the disk image and
+  its boot checks, all carried over from trinix2, with zsh added and .NET,
+  PowerShell and the C# desktop taken out.
+- **Not here yet:** the desktop, the applications and the services. Each is an
+  [issue](https://github.com/Rikarin/JinX/issues).
+
+> [!NOTE]
+> The image has not been built or booted since the move. trinix2's was.
+
+## Layout
+
+| Path | What it is |
+|---|---|
+| `toolchain/` | The cross compiler (a pinned LLVM release) and the glibc sysroot, for arm64 and x86_64 |
+| `base/recipes/` | One recipe for each package of the base system; [how to write one](base/recipes/README.md) |
+| `base/sources.json` | Every upstream archive, pinned by version and sha256 |
+| `image/` | The disk image: partitions, boot entries, boot checks; [its design](image/README.md) |
+| `signing/` | What gets signed, and the rules about keys |
+| `docker/` | The containers all of it is built in |
+| `docs/` | [The design](docs/design.md) |
+
+## Building
+
+Docker with buildx is all it needs, with about 40 GB of free disk. The compiler
+is downloaded; glibc, the kernel and the rest of the base are compiled, so the
+first build takes a while.
+
+```sh
+scripts/build.sh all --verify      # this machine's architecture; --arch for another
+scripts/run-vm.sh                  # boot it; log in as jinx / jinx, leave with Ctrl-A X
+scripts/run-vm.sh --login-check    # boot it unattended and check the login shell
+```
+
+`scripts/check.sh` takes seconds and needs only `shellcheck` and `python3`. Run
+it before a commit.

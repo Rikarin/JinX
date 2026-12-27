@@ -1,0 +1,34 @@
+# The Phase 4 exit criterion, as a unit.
+#
+# Deliberately not enabled: shipping a demo window that opens at every boot
+# would be silly, and the check that needs it can start it.
+#
+# It needs jinx-compositor.service, which does not exist yet.
+#
+#   systemctl start jinx-wl-demo.service
+#   journalctl -u jinx-wl-demo -o cat --no-pager
+
+[Unit]
+Description=JinX Wayland demo client
+Documentation=https://github.com/Rikarin/JinX
+After=jinx-compositor.service
+Requires=jinx-compositor.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+
+User=jinx
+Group=jinx
+
+# The same runtime directory and display name the compositor's unit names. A
+# client is not expected to guess either; on a system with a session manager
+# both would come from the session.
+Environment=XDG_RUNTIME_DIR=/run/user/1000
+Environment=WAYLAND_DISPLAY=wayland-0
+ExecStart=/usr/bin/jinx-wl-demo --frames 10
+
+# journal+console: during bring-up the serial line is the only way to see
+# anything at all, and the unattended graphics check reads exactly these lines.
+StandardOutput=journal+console
+StandardError=journal+console

@@ -1,0 +1,81 @@
+name: build
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    # Nightly, for the stages too expensive to gate a pull request on.
+    - cron: '0 3 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Scripts parse and lint, and every upstream archive still hashes to what
+  # base/sources.json says.
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: .cache/sources
+          key: sources-${{ hashFiles('base/sources.json') }}
+          restore-keys: sources-
+      - run: ./scripts/check.sh
+      - run: ./scripts/update-sources.sh --verify
+
+  # The build container, on both host architectures so that no assumption about
+  # the host creeps in.
+  host-tools:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+        with:
+          driver: docker
+      - run: ./scripts/build.sh host-tools --verify --progress plain
+
+  # From the compiler to a login prompt. One job for each architecture, because
+  # every stage builds on the local image of the one before it. It is hours of
+  # work, and whether it fits a hosted runner's six hours is not known yet.
+  image:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    needs: [check]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+          - { arch: x86_64, runner: ubuntu-24.04 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reclaim runner disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          df -h /
+      - uses: docker/setup-buildx-action@v3
+        with:
+          driver: docker
+      - run: ./scripts/build.sh all --arch ${{ matrix.arch }} --verify --progress plain
+      - run: ./scripts/run-vm.sh --arch ${{ matrix.arch }} --login-check
+      - run: ./scripts/run-vm.sh --arch ${{ matrix.arch }} --data-check
+      # The console is the only evidence of why a boot failed.
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: serial-${{ matrix.arch }}
+          path: out/serial-${{ matrix.arch }}.log
+          if-no-files-found: ignore
