@@ -45,9 +45,8 @@ renderer that can clip, which pixman's in wlroots cannot.
 For now Anbu's windows do this with what every Wayland compositor has: Platform
 draws the bar and its buttons and asks for a move or a resize at a press, which
 works on other desktops too. A window whose application hangs then stays where
-it is; `jinx-shell-v1` comes with Platform's own Wayland backend
-([Platform issue](https://github.com/SableLang/Platform/issues/1123)). A window
-that does not speak it still gets a shadow.
+it is, until `platform-wayland` speaks `jinx-shell-v1`. A window that does not
+speak it still gets a shadow.
 
 **A client cannot watch or type for another.** The protocols for a virtual
 keyboard, a virtual pointer and copies of the screen are served only with
@@ -61,13 +60,12 @@ D-Bus itself. What Platform cannot do on JinX is added to Platform when any
 Linux would want it, and to a JinX package when only JinX does (the menu bar and
 window-management protocols).
 
-**Windows come through SDL 3 for now.** Platform opens a window with SDL, so the
-base has `libSDL3.so.0`, built for Wayland alone. A native Wayland backend in
-Platform ([issue](https://github.com/SableLang/Platform/issues/1123)) is to
-replace it: that takes a C library out, and gives control over
-scaling, text input and JinX's own protocols that SDL does not. Where there is
-no GPU, Anbu draws in software and Platform hands the compositor the pixels in
-shared memory.
+**Windows come through Platform's own Wayland backend.** `platform-wayland`
+speaks to the compositor itself, so the base has no SDL, and JinX's protocols
+can be spoken where the windows are made. It opens `libwayland-client`,
+`libwayland-cursor` and `libxkbcommon` as the program runs, which the compositor
+needs as well. Where there is no GPU, Anbu draws in software and Platform hands
+the compositor the pixels in shared memory.
 
 **Sable code is compiled into each application.** Sable's library, Anbu and
 Platform are linked statically, and only C libraries are shared: Sable documents
