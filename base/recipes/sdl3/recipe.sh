@@ -59,7 +59,7 @@ jinx_build() {
         -DSDL_RPI=OFF \
         -DSDL_ROCKCHIP=OFF \
         -DSDL_OPENVR=OFF \
-        `# The compositor draws the title bars.` \
+        `# An application draws its own title bar.` \
         -DSDL_WAYLAND_LIBDECOR=OFF \
         \
         `# Vulkan is the graphics interface; the image has no OpenGL.` \
