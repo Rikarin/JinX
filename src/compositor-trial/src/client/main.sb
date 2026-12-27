@@ -1,0 +1,289 @@
+module Main
+
+import Sable.IO
+
+// jinx_shell_v1 and jinx_menu_manager_v1: destroy 0, get_shell_surface or
+// get_menu_bar 1, get_toplevel_menu_bar 2. jinx_shell_surface_v1: set_shadow 1,
+// set_corner_radius 2, set_drag_region 3, set_control 5, unset_control 6.
+// jinx_menu_v1: insert 1, update 2, set_accelerator 3, remove 4, commit 5.
+
+fn item(_ id: U32, in parent: U32 = 0, at index: I32 = -1, kind: U32 = 0, _ label: String = "x") -> Arguments {
+    return Arguments().number(id).number(parent).signed(index).number(kind).text(label)
+}
+
+fn control(_ which: U32, _ width: I32, _ height: I32) -> Arguments {
+    return Arguments().number(which).signed(1).signed(1).signed(width).signed(height)
+}
+
+async fn menuBar(_ client: Connection) throws -> U32 {
+    let manager = try await client.bind("jinx_menu_manager_v1")
+    let menu = client.newId()
+    client.send(manager, 1, Arguments().number(menu))
+    return menu
+}
+
+async fn shellSurface(_ client: Connection, _ toplevel: U32) throws -> U32 {
+    let shell = try await client.bind("jinx_shell_v1")
+    let made = client.newId()
+    client.send(shell, 1, Arguments().number(made).number(toplevel))
+    return made
+}
+
+/// Runs what a client must not do, which gives the object the compositor is
+/// to complain of, and checks that it does, with the code, and that it goes
+/// on with others.
+async fn refused(_ what: String, code: U32, _ body: async (Connection) throws -> U32) throws {
+    let client = try await Connection.open()
+    let object = try await body(client)
+    do {
+        try await client.sync()
+    } catch let refusal as Refusal {
+        if refusal.object != object || refusal.code != code {
+            throw ClientError("\(what): refused with \(refusal.code) on \(refusal.object), not \(code) on \(object): \(refusal.message)")
+        }
+
+        client.stream.close()
+        print("refused: \(what): \(refusal.message)")
+        return
+    }
+
+    throw ClientError("\(what): not refused")
+}
+
+async fn allowed(_ what: String, _ body: async (Connection) throws -> ()) throws {
+    let client = try await Connection.open()
+    try await body(client)
+    try await client.sync()
+    client.stream.close()
+    print("allowed: \(what)")
+}
+
+async fn mistakes() throws {
+    try await refused("a second menu bar", code: 0) { client in
+        let manager = try await client.bind("jinx_menu_manager_v1")
+        client.send(manager, 1, Arguments().number(client.newId()))
+        client.send(manager, 1, Arguments().number(client.newId()))
+        return manager
+    }
+
+    try await refused("a second menu bar for a window", code: 0) { client in
+        let window = try await client.window()
+        let manager = try await client.bind("jinx_menu_manager_v1")
+        client.send(manager, 2, Arguments().number(client.newId()).number(window.2))
+        client.send(manager, 2, Arguments().number(client.newId()).number(window.2))
+        return manager
+    }
+
+    try await refused("item 0", code: 1) { client in
+        let menu = try await menuBar(client)
+        client.send(menu, 1, item(0))
+        return menu
+    }
+
+    try await refused("an item twice", code: 1) { client in
+        let menu = try await menuBar(client)
+        client.send(menu, 1, item(7))
+        client.send(menu, 1, item(7))
+        return menu
+    }
+
+    try await refused("an item under what is no submenu", code: 2) { client in
+        let menu = try await menuBar(client)
+        client.send(menu, 1, item(1))
+        client.send(menu, 1, item(2, in: 1))
+        return menu
+    }
+
+    try await refused("an item under none there is", code: 2) { client in
+        let menu = try await menuBar(client)
+        client.send(menu, 1, item(2, in: 9))
+        return menu
+    }
+
+    try await refused("a change to an item that went with its parent", code: 1) { client in
+        let menu = try await menuBar(client)
+        client.send(menu, 1, item(1, kind: 2))
+        client.send(menu, 1, item(2, in: 1))
+        client.send(menu, 4, Arguments().number(1))
+        client.send(menu, 2, Arguments().number(2).text("%s%n").number(1))
+        return menu
+    }
+
+    try await refused("a fourth control", code: 1) { client in
+        let surface = try await shellSurface(client, (try await client.window()).2)
+        client.send(surface, 5, control(3, 10, 10))
+        return surface
+    }
+
+    try await refused("a control of no size", code: 1) { client in
+        let surface = try await shellSurface(client, (try await client.window()).2)
+        client.send(surface, 5, control(0, 0, 10))
+        return surface
+    }
+
+    try await refused("a second shell surface", code: 0) { client in
+        let window = try await client.window()
+        let shell = try await client.bind("jinx_shell_v1")
+        client.send(shell, 1, Arguments().number(client.newId()).number(window.2))
+        client.send(shell, 1, Arguments().number(client.newId()).number(window.2))
+        return shell
+    }
+
+    // libwayland's own, of the table: a wl_surface is no xdg_toplevel.
+    try await refused("a shell surface for a wl_surface", code: 1) { client in
+        let window = try await client.window()
+        let shell = try await client.bind("jinx_shell_v1")
+        client.send(shell, 1, Arguments().number(client.newId()).number(window.0))
+        return 1
+    }
+
+    try await refused("a request there is none of", code: 1) { client in
+        let menu = try await menuBar(client)
+        client.send(menu, 6)
+        return 1
+    }
+}
+
+async fn oddities() throws {
+    try await allowed("what is said of a window that is gone") { client in
+        let window = try await client.window()
+        let surface = try await shellSurface(client, window.2)
+        let manager = try await client.bind("jinx_menu_manager_v1")
+        let menu = client.newId()
+        client.send(manager, 2, Arguments().number(menu).number(window.2))
+        client.send(window.2, 0)
+        client.send(surface, 5, control(0, 10, 10))
+        client.send(menu, 1, item(1))
+        client.send(menu, 5)
+        client.send(menu, 0)
+        client.send(surface, 0)
+    }
+
+    try await allowed("a menu bar, another once it is gone, and one without its manager") { client in
+        let manager = try await client.bind("jinx_menu_manager_v1")
+        let first = client.newId()
+        client.send(manager, 1, Arguments().number(first))
+        client.send(first, 0)
+        let second = client.newId()
+        client.send(manager, 1, Arguments().number(second))
+        client.send(manager, 0)
+        client.send(second, 1, item(1))
+        client.send(second, 5)
+    }
+
+    try await allowed("items put before others, and taken out with what is under them") { client in
+        let menu = try await menuBar(client)
+        client.send(menu, 1, item(1, kind: 2))
+        client.send(menu, 1, item(2, kind: 2))
+        client.send(menu, 1, item(3, at: 0, kind: 2))
+        client.send(menu, 1, item(4, in: 1))
+        client.send(menu, 1, item(5, in: 1, at: 0))
+        client.send(menu, 1, item(6, in: 1, at: 99, kind: 2))
+        client.send(menu, 1, item(7, in: 6))
+        client.send(menu, 5)
+        client.send(menu, 4, Arguments().number(6))
+        client.send(menu, 5)
+    }
+
+    try await allowed("a label that is no UTF-8") { client in
+        let menu = try await menuBar(client)
+        client.send(menu, 1, Arguments().number(1).number(0).signed(-1).number(0).raw([0xff, 0xfe, 0x25, 0x6e]))
+        client.send(menu, 5)
+    }
+
+    try await allowed("a window never shown, left as the one shown goes") { client in
+        _ = try await client.window()
+        let shown = try await client.window()
+        try await client.show(shown)
+        client.send(shown.2, 0)
+    }
+
+    try await allowed("a window that takes its picture away") { client in
+        let window = try await client.window()
+        try await client.show(window)
+        client.send(window.0, 1, Arguments().number(0).signed(0).signed(0))
+        client.send(window.0, 6)
+    }
+
+    try await allowed("a menu 50,000 deep") { client in
+        let menu = try await menuBar(client)
+        for id in 1...50_000 {
+            client.send(menu, 1, item(U32(id), in: U32(id - 1), kind: 2))
+        }
+
+        client.send(menu, 5)
+        try await client.sync()
+        client.send(menu, 4, Arguments().number(1))
+        client.send(menu, 5)
+    }
+}
+
+/// Two windows, the first with a menu of its own. Both menus have Command-J,
+/// and each time it is chosen the item is printed: 10 is the client's, 20 the
+/// window's. At 20 the window goes, and at the next 10 the client does.
+async fn menus() throws {
+    let client = try await Connection.open()
+    let window = try await client.window()
+    let bar = try await menuBar(client)
+    let manager = try await client.bind("jinx_menu_manager_v1")
+    let own = client.newId()
+    client.send(manager, 2, Arguments().number(own).number(window.2))
+    for (menu, id) in [(bar, 10 as U32), (own, 20)] {
+        // Neither is to be chosen: the first is greyed out, the second hidden.
+        for (other, state) in [(1 as U32, 0 as U32), (2, 5)] {
+            client.send(menu, 1, item(other))
+            client.send(menu, 2, Arguments().number(other).text("no").number(state))
+            client.send(menu, 3, Arguments().number(other).number(0x6a).number(64))
+        }
+
+        client.send(menu, 1, item(id))
+        client.send(menu, 3, Arguments().number(id).number(0x6a).number(64))
+        client.send(menu, 5)
+    }
+
+    let compositor = try await client.bind("wl_compositor")
+    let surface = client.newId()
+    client.send(compositor, 0, Arguments().number(surface))
+    let xdgSurface = client.newId()
+    client.send(client.wmBase, 2, Arguments().number(xdgSurface).number(surface))
+    let toplevel = client.newId()
+    client.send(xdgSurface, 1, Arguments().number(toplevel))
+    try await client.show((surface, xdgSurface, toplevel))
+    try await client.show(window)
+    print("ready")
+    while true {
+        let event = try await client.next()
+        guard event.opcode == 0 && (event.object == bar || event.object == own) else { continue }
+        print("chosen \(event.number(0)) of \(event.object == own ? "the window's" : "the client's")")
+        if event.object == bar {
+            return
+        }
+
+        client.send(window.2, 0)
+        client.send(window.1, 0)
+        client.send(window.0, 0)
+        try await client.sync()
+        print("window gone")
+    }
+}
+
+async fn main() -> Int {
+    do {
+        if Environment.arguments().contains("menus") {
+            try await menus()
+        } else {
+            try await mistakes()
+            try await oddities()
+        }
+
+        return 0
+    } catch let error as ClientError {
+        print("FAILED: \(error.message)")
+    } catch let error as Refusal {
+        print("FAILED: refused with \(error.code) on \(error.object): \(error.message)")
+    } catch {
+        print("FAILED: \(error)")
+    }
+
+    return 1
+}

@@ -1,0 +1,108 @@
+module Main
+
+import Sable.Interop
+import Wlroots
+
+@derive(Equatable)
+struct Zone {
+    let x: I32
+    let y: I32
+    let width: I32
+    let height: I32
+}
+
+/// What a window says of the title bar it draws itself (jinx-shell-v1).
+@derive(Equatable)
+struct DecorationState {
+    var shadow: U32 = 0
+    var radius: I32 = 0
+    var resizeInset: I32 = 0
+
+    /// Where dragging moves the window; none is all of it.
+    var dragRegion: Zone[]? = none
+    var controls: [U32: Zone] = [:]
+}
+
+/// One window's jinx_shell_surface_v1: what it asks for holds from its next
+/// wl_surface.commit.
+final class Decoration: JinxShellSurfaceV1Requests {
+    let object: JinxShellSurfaceV1
+    var pending = DecorationState()
+    var current = DecorationState()
+    var said = false
+
+    init(_ object: JinxShellSurfaceV1) {
+        self.object = object
+    }
+
+    /// Whether what holds has changed by the window's commit.
+    fn commit() -> Bool {
+        let changed = pending != current
+        let shadowChanged = pending.shadow != current.shadow
+        current = pending
+        if shadowChanged || !said {
+            said = true
+            // Deeper below than above, as light from above the screen has it.
+            let margin: I32 = match current.shadow {
+                case JinxShellSurfaceV1.ShadowStyle.docked   => 8
+                case JinxShellSurfaceV1.ShadowStyle.window   => 24
+                case JinxShellSurfaceV1.ShadowStyle.floating => 48
+                case _                                       => 0
+            }
+
+            object.sendShadowApplied(left: margin, top: margin / 2, right: margin, bottom: margin)
+        }
+
+        return changed
+    }
+
+    fn setShadow(_ object: JinxShellSurfaceV1, style: U32) {
+        pending.shadow = style
+    }
+
+    fn setCornerRadius(_ object: JinxShellSurfaceV1, radius: I32) {
+        pending.radius = radius < 0 ? 0 : radius
+    }
+
+    fn setDragRegion(_ object: JinxShellSurfaceV1, `region`: RawPtr<wl_resource>?) {
+        guard let drawn = `region` else {
+            pending.dragRegion = none
+            return
+        }
+
+        unsafe {
+            // Copied: the region is the client's to destroy right after this.
+            var count: CInt = 0
+            let boxes = Memory.withPointer(to: &count) { count in
+                unsafe {
+                    return pixman_region32_rectangles(wlr_region_from_resource(drawn), count)
+                }
+            }
+
+            var zones: Zone[] = []
+            for index in 0..<Int(count) {
+                let box = boxes.load(at: index)
+                zones.append(Zone { x: box.x1, y: box.y1, width: box.x2 - box.x1, height: box.y2 - box.y1 })
+            }
+
+            pending.dragRegion = zones
+        }
+    }
+
+    fn setResizeInset(_ object: JinxShellSurfaceV1, inset: I32) {
+        pending.resizeInset = inset < 0 ? 0 : inset
+    }
+
+    fn setControl(_ object: JinxShellSurfaceV1, control: U32, x: I32, y: I32, width: I32, height: I32) {
+        if control > JinxShellSurfaceV1.Control.zoom || width <= 0 || height <= 0 {
+            object.post(error: JinxShellV1.Error.invalidControl, "control \(control) with a \(width)x\(height) zone")
+            return
+        }
+
+        pending.controls[control] = Zone { x: x, y: y, width: width, height: height }
+    }
+
+    fn unsetControl(_ object: JinxShellSurfaceV1, control: U32) {
+        pending.controls[control] = none
+    }
+}

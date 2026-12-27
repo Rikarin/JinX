@@ -1,0 +1,19 @@
+module Main
+
+import Sable.Serialize.Xml
+
+struct ScannerError: Error {
+    let message: String
+
+    init(_ message: String) {
+        self.message = message
+    }
+}
+
+fn required(_ name: String, of element: XmlElement) throws(ScannerError) -> String {
+    guard let value = element.attribute(name) else {
+        throw ScannerError("a '\(element.name)' has no '\(name)'")
+    }
+
+    return value
+}

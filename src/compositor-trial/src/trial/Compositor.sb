@@ -1,5 +1,6 @@
 module Main
 
+import Sable.Collections
 import Sable.Interop
 import Wlroots
 
@@ -17,6 +18,14 @@ final class Window {
     let toplevel: RawPtr<wlr_xdg_toplevel>
     let tree: RawPtr<wlr_scene_tree>
     var listeners: Listener[] = []
+
+    /// Whether it has a picture. wlroots stops the program where one that
+    /// never had any is made active.
+    var isShown = false
+    var decoration: Decoration? = none
+
+    /// Shown in place of its client's while this is the active window.
+    var menu: MenuBar? = none
 
     init(toplevel: RawPtr<wlr_xdg_toplevel>, tree: RawPtr<wlr_scene_tree>) {
         self.toplevel = toplevel
@@ -36,10 +45,17 @@ final class Compositor {
     let sceneLayout: RawPtr<wlr_scene_output_layout>
     let seat: RawPtr<wlr_seat>
 
+    /// In the order they were last active, the active one last.
     var windows: Window[] = []
     var watches: [Int: Watch] = [:]
     var listeners: Listener[] = []
     var opened = 0
+    var globals: Global[] = []
+    var clientMenus: [Int: MenuBar] = [:]
+    weak var focused: Window? = none
+
+    /// The keys whose press was not passed on, so that their release is not.
+    var kept = Set<U32>()
 
     init() {
         unsafe {
@@ -81,6 +97,9 @@ final class Compositor {
 
             listen(field(backend, Offsets.backendNewOutput, as: wl_signal.self), [weak self] { self?.add(output: $0.cast(to: wlr_output.self)) })
 
+            offerExtensions()
+            _ = wlr_single_pixel_buffer_manager_v1_create(display)
+
             let shell = wlr_xdg_shell_create(display, 3)
             listen(field(shell, Offsets.shellNewToplevel, as: wl_signal.self), [weak self] { self?.add(toplevel: $0.cast(to: wlr_xdg_toplevel.self)) })
             listen(field(shell, Offsets.shellNewPopup, as: wl_signal.self), [weak self] { self?.add(popup: $0.cast(to: wlr_xdg_popup.self)) })
@@ -107,8 +126,9 @@ final class Compositor {
     fn stop() {
         unsafe {
             wl_display_destroy_clients(display)
-            print("after the clients: \(windows.count) windows, \(watches.count) others")
+            print("after the clients: \(windows.count) windows, \(watches.count) others, \(clientMenus.count) menus, \(WaylandWire.count.load()) objects")
             listeners = []
+            globals = []
             wlr_scene_node_destroy(scene.cast(to: wlr_scene_node.self))
             wlr_allocator_destroy(allocator)
             wlr_renderer_destroy(renderer)
@@ -186,16 +206,28 @@ final class Compositor {
             field(base, Offsets.xdgSurfaceData, as: RawPtr<Opaque>.self).store(window.tree.cast(to: Opaque.self))
             windows.append(window)
             window.listeners = [
-                Listener(field(surface, Offsets.surfaceCommit, as: wl_signal.self)) { _ in
+                Listener(field(surface, Offsets.surfaceCommit, as: wl_signal.self), [weak window] { _ in
                     unsafe {
                         if base.load().initial_commit {
                             _ = wlr_xdg_toplevel_set_size(toplevel, 0, 0)
                         }
                     }
-                },
+
+                    if let decoration = window?.decoration, decoration.commit() {
+                        let now = decoration.current
+                        let drag = now.dragRegion.map { "\($0.count)" } ?? "all"
+                        print("decoration shadow \(now.shadow) radius \(now.radius) inset \(now.resizeInset) controls \(now.controls.count) drag \(drag)")
+                    }
+                }),
                 Listener(field(surface, Offsets.surfaceMap, as: wl_signal.self), [weak self, weak window] { _ in
                     if let self, let window {
                         self.show(window)
+                    }
+                }),
+                Listener(field(surface, Offsets.surfaceUnmap, as: wl_signal.self), [weak self, weak window] { _ in
+                    if let self, let window {
+                        window.isShown = false
+                        self.focusLast()
                     }
                 }),
                 Listener(field(toplevel, Offsets.toplevelDestroy, as: wl_signal.self), [weak self] { _ in
@@ -213,13 +245,17 @@ final class Compositor {
             let base = window.toplevel.load().base.load()
             let id = window.toplevel.load().app_id
             print("window \(id.isNull ? "?" : CStr.viewing(id).string) \(base.geometry.width)x\(base.geometry.height) at \(step)")
+            window.isShown = true
             focus(window)
         }
     }
 
     fn focus(_ window: Window) {
+        focused = window
+        windows.removeAll { $0 === window }
+        windows.append(window)
         unsafe {
-            for other in windows where other.toplevel != window.toplevel && other.toplevel.load().base.load().initialized {
+            for other in windows where other !== window && other.isShown {
                 _ = wlr_xdg_toplevel_set_activated(other.toplevel, false)
             }
 
@@ -237,8 +273,15 @@ final class Compositor {
     fn closed(_ toplevel: RawPtr<wlr_xdg_toplevel>) {
         windows.removeAll { $0.toplevel == toplevel }
         print("window closed, \(windows.count) left")
-        if let last = windows.last {
+        focusLast()
+    }
+
+    /// The window that was active last, of those shown, gets the keyboard.
+    fn focusLast() {
+        if let last = windows.last(where: { $0.isShown }) {
             focus(last)
+        } else {
+            focused = none
         }
     }
 
@@ -291,9 +334,7 @@ final class Compositor {
 
             wlr_seat_set_keyboard(seat, keyboard)
             print("keyboard")
-            if let last = windows.last {
-                focus(last)
-            }
+            focusLast()
         }
     }
 
@@ -308,6 +349,17 @@ final class Compositor {
                     wl_display_terminate(display)
                 }
 
+                return
+            }
+
+            if pressed, let menu = focused.flatMap({ menu(of: $0) }),
+                let item = menu.shown.item(keysym: symbol, modifiers: wlr_keyboard_get_modifiers(keyboard) & Compositor.menuModifiers) {
+                _ = kept.insert(event.keycode)
+                menu.object.sendActivated(id: item)
+                return
+            }
+
+            if !pressed && kept.remove(event.keycode) {
                 return
             }
 

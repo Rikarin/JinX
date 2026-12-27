@@ -1,0 +1,139 @@
+module Main
+
+import Wlroots
+
+struct MenuItem {
+    let id: U32
+    let parent: U32
+    let kind: U32
+    var label: String
+    var state: U32 = JinxMenuV1.State.enabled
+    var keysym: U32 = 0
+    var modifiers: U32 = 0
+    var children: U32[] = []
+}
+
+/// A menu bar's items. Nothing here calls itself: how deep a menu goes is the
+/// client's choice, and the stack is ours.
+struct Menu {
+    var items: [U32: MenuItem] = [:]
+    var bar: U32[] = []
+
+    fn children(of parent: U32) -> U32[] => parent == 0 ? bar : items[parent]?.children ?? []
+
+    mutating fn insert(_ item: MenuItem, at index: I32) {
+        items[item.id] = item
+        let siblings = children(of: item.parent).count
+        let place = index < 0 || Int(index) > siblings ? siblings : Int(index)
+        if item.parent == 0 {
+            bar.insert(item.id, at: place)
+        } else {
+            items[item.parent]?.children.insert(item.id, at: place)
+        }
+    }
+
+    /// The item goes, and all that is under it.
+    mutating fn remove(_ id: U32) {
+        guard let item = items[id] else { return }
+        if item.parent == 0 {
+            bar.removeAll { $0 == id }
+        } else {
+            items[item.parent]?.children.removeAll { $0 == id }
+        }
+
+        var left = [id]
+        while let next = left.popLast() {
+            if let gone = items.remove(next) {
+                left.append(contentsOf: gone.children)
+            }
+        }
+    }
+
+    /// Every item, each before its children, in the order it is shown.
+    fn outline() -> MenuItem[] {
+        var found: MenuItem[] = []
+        var left: U32[] = bar.reversed().toArray()
+        while let next = left.popLast() {
+            if let item = items[next] {
+                found.append(item)
+                left.append(contentsOf: item.children.reversed())
+            }
+        }
+
+        return found
+    }
+
+    /// The item a key chooses, if there is one that can be chosen.
+    fn item(keysym: U32, modifiers: U32) -> U32? {
+        for item in outline() where item.keysym != 0 && xkb_keysym_to_lower(item.keysym) == xkb_keysym_to_lower(keysym) && item.modifiers == modifiers {
+            let usable = (item.state & JinxMenuV1.State.enabled) != 0 && (item.state & JinxMenuV1.State.hidden) == 0
+            if usable && item.kind != JinxMenuV1.Kind.submenu && item.kind != JinxMenuV1.Kind.separator {
+                return item.id
+            }
+        }
+
+        return none
+    }
+}
+
+/// One jinx_menu_v1, a client's or one window's: what it changes is shown
+/// from its next commit.
+final class MenuBar: JinxMenuV1Requests {
+    let object: JinxMenuV1
+    var pending = Menu()
+    var shown = Menu()
+
+    init(_ object: JinxMenuV1) {
+        self.object = object
+    }
+
+    fn insert(_ object: JinxMenuV1, id: U32, parent: U32, index: I32, kind: U32, label: String) {
+        if id == 0 || pending.items[id] != none {
+            object.post(error: JinxMenuManagerV1.Error.badItem, "item id \(id) is zero or already in use")
+            return
+        }
+
+        if parent != 0 && pending.items[parent]?.kind != JinxMenuV1.Kind.submenu {
+            object.post(error: JinxMenuManagerV1.Error.badParent, "item \(parent) is not a submenu")
+            return
+        }
+
+        pending.insert(MenuItem { id: id, parent: parent, kind: kind, label: label }, at: index)
+    }
+
+    fn update(_ object: JinxMenuV1, id: U32, label: String, state: U32) {
+        if known(id) {
+            pending.items[id]?.label = label
+            pending.items[id]?.state = state
+        }
+    }
+
+    fn setAccelerator(_ object: JinxMenuV1, id: U32, keysym: U32, modifiers: U32) {
+        if known(id) {
+            pending.items[id]?.keysym = keysym
+            pending.items[id]?.modifiers = modifiers
+        }
+    }
+
+    fn remove(_ object: JinxMenuV1, id: U32) {
+        if known(id) {
+            pending.remove(id)
+        }
+    }
+
+    fn commit(_ object: JinxMenuV1) {
+        shown = pending
+        let order = shown.items.count > 20 ? "" : ": " + shown.outline().map { "\($0.id)" }.joined(separator: " ")
+        print("menu of \(shown.items.count)\(order)")
+    }
+
+    // An id that is unknown is a mistake of the client's.
+    fn known(_ id: U32) -> Bool {
+        if pending.items[id] != none {
+            return true
+        }
+
+        object.post(error: JinxMenuManagerV1.Error.badItem, "no item \(id)")
+        return false
+    }
+}

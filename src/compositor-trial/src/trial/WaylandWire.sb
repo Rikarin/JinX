@@ -1,0 +1,215 @@
+module Main
+
+import Sable.Interop
+import Wlroots
+
+/// An object of a client's that this side answers, of an interface that
+/// protocol-scanner wrote.
+protocol WaylandObject {
+    static var interface: RawPtr<wl_interface> { get }
+    var resource: RawPtr<wl_resource> { get }
+    init(resource: RawPtr<wl_resource>)
+}
+
+extension WaylandObject {
+    /// The object a client asked for by an id of its own; none where there is
+    /// no memory for it, which the client is told.
+    static fn create(client: RawPtr<wl_client>, version: I32, id: U32) -> Self? {
+        unsafe {
+            let made = wl_resource_create(client, interface, version, id)
+            if made.isNull {
+                wl_client_post_no_memory(client)
+                return none
+            }
+
+            return Self(resource: made)
+        }
+    }
+
+    var client: RawPtr<wl_client> {
+        get {
+            unsafe {
+                return wl_resource_get_client(resource)
+            }
+        }
+    }
+
+    var version: I32 {
+        get {
+            unsafe {
+                return wl_resource_get_version(resource)
+            }
+        }
+    }
+
+    /// A mistake of the client's, which ends its connection.
+    fn post(error code: U32, _ message: String) {
+        unsafe {
+            // By '%s': what a client had a hand in is no format.
+            "%s".withCString { format in
+                message.withCString { text in
+                    unsafe {
+                        wl_resource_post_error(resource, code, format.pointer, text.pointer)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// What an object is answered with.
+struct Served {
+    let request: (U32, RawPtr<wl_argument>) -> ()
+    let gone: () -> ()
+}
+
+/// What a global does as a client binds it.
+struct Offered {
+    let bound: (RawPtr<wl_client>, I32, U32) -> ()
+}
+
+fn answer(_ implementation: RawPtr<Opaque>, _ target: RawPtr<Opaque>, _ opcode: U32, _ message: RawPtr<wl_message>, _ arguments: RawPtr<wl_argument>) -> CInt {
+    unsafe {
+        // Copied out first: a destructor frees what it is called from.
+        let served = implementation.cast(to: Served.self).load()
+        served.request(opcode, arguments)
+        return 0
+    }
+}
+
+fn forget(_ resource: RawPtr<wl_resource>) {
+    unsafe {
+        let place = wl_resource_get_user_data(resource).cast(to: Served.self)
+        let served = place.move()
+        place.deallocate()
+        WaylandWire.count.add(-1)
+        served.gone()
+    }
+}
+
+fn bind(_ client: RawPtr<wl_client>, _ data: RawPtr<Opaque>, _ version: U32, _ id: U32) {
+    unsafe {
+        let offered = data.cast(to: Offered.self).load()
+        offered.bound(client, I32(version), id)
+    }
+}
+
+/// What a client can bind by name, until this goes.
+final class Global {
+    let global: RawPtr<wl_global>
+    let offered: RawPtr<Offered>
+
+    init(_ display: RawPtr<wl_display>, _ interface: RawPtr<wl_interface>, _ bound: @escaping (RawPtr<wl_client>, I32, U32) -> ()) {
+        unsafe {
+            offered = RawPtr<Offered>.allocate(count: 1)
+            offered.initialize(to: Offered { bound: bound })
+            global = wl_global_create(display, interface, interface.load().version, offered.cast(to: Opaque.self), cFunction(bind))
+            precondition(!global.isNull, "no memory for a global")
+        }
+    }
+
+    deinit {
+        unsafe {
+            wl_global_destroy(global)
+            offered.deinitialize()
+            offered.deallocate()
+        }
+    }
+}
+
+/// What the code protocol-scanner writes stands on.
+enum WaylandWire {
+    /// How many objects are being answered.
+    static let count: Atomic<Int> = Atomic(0)
+
+    static fn serve(_ resource: RawPtr<wl_resource>, _ request: @escaping (U32, RawPtr<wl_argument>) -> (), _ gone: @escaping () -> ()) {
+        unsafe {
+            let place = RawPtr<Served>.allocate(count: 1)
+            place.initialize(to: Served { request: request, gone: gone })
+            count.add(1)
+            let data = place.cast(to: Opaque.self)
+            wl_resource_set_dispatcher(resource, cFunction(answer), data, data, cFunction(forget))
+        }
+    }
+
+    static fn send(_ resource: RawPtr<wl_resource>, _ opcode: U32, _ arguments: wl_argument[]) {
+        // Read only, though C does not say so.
+        arguments.withPointer { start in
+            unsafe {
+                wl_resource_post_event_array(resource, opcode, start)
+            }
+        }
+    }
+
+    static fn text(_ pointer: RawPtr<CChar>) -> String {
+        unsafe {
+            return CStr.viewing(pointer).string
+        }
+    }
+
+    static fn optionalText(_ pointer: RawPtr<CChar>) -> String? => pointer.isNull ? none : text(pointer)
+
+    static fn optionalResource(_ pointer: RawPtr<wl_object>) -> RawPtr<wl_resource>? => pointer.isNull ? none : pointer.cast(to: wl_resource.self)
+
+    /// The table libwayland reads an interface's messages by, kept as long as
+    /// the program runs.
+    static fn interface(_ name: String, version: CInt, requests: (String, String, String?[])[], events: (String, String, String?[])[]) -> RawPtr<wl_interface> {
+        var made = named(name)
+        unsafe {
+            var described = made.load()
+            described.version = version
+            described.method_count = CInt(requests.count)
+            described.methods = messages(requests)
+            described.event_count = CInt(events.count)
+            described.events = messages(events)
+            made.store(described)
+        }
+
+        return made
+    }
+
+    // An interface of a name alone: libwayland compares an argument's by name
+    // where the pointers differ, so other protocols' need no more.
+    static fn named(_ name: String) -> RawPtr<wl_interface> {
+        unsafe {
+            var described = wl_interface()
+            described.name = lasting(name)
+            let made = RawPtr<wl_interface>.allocate(count: 1)
+            made.initialize(to: described)
+            return made
+        }
+    }
+
+    static fn messages(_ rows: (String, String, String?[])[]) -> RawPtr<wl_message> {
+        unsafe {
+            let made = RawPtr<wl_message>.allocate(count: rows.count)
+            for (index, row) in rows.enumerated() {
+                let types = RawPtr<RawPtr<wl_interface>>.allocate(count: row.2.count)
+                for (place, type) in row.2.enumerated() {
+                    types.initialize(to: type.map { named($0) } ?? .null, at: place)
+                }
+
+                var message = wl_message()
+                message.name = lasting(row.0)
+                message.signature = lasting(row.1)
+                message.types = types
+                made.initialize(to: message, at: index)
+            }
+
+            return made
+        }
+    }
+
+    static fn lasting(_ text: String) -> RawPtr<CChar> {
+        unsafe {
+            let bytes = text.utf8.toArray()
+            let made = RawPtr<U8>.allocate(count: bytes.count + 1)
+            for (index, byte) in bytes.enumerated() {
+                made.initialize(to: byte, at: index)
+            }
+
+            made.initialize(to: 0, at: bytes.count)
+            return made.cast(to: CChar.self)
+        }
+    }
+}

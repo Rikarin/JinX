@@ -32,9 +32,9 @@ wlroots' own headers by `sable bindgen` as the compositor is built, so struct
 layouts follow the pinned version. The proof of concept had 2,000 lines of C in
 between, because C# could not reach wlroots' structs and listeners. Sable can:
 `src/compositor-trial` shows windows and passes keys on with no C, tested in a
-container and not yet in the VM. JinX's own protocols, `jinx-shell-v1` and
-`jinx-menu-v1`, are to be implemented in Sable the same way, which has not been
-tried yet.
+container and not yet in the VM. It serves JinX's own protocols, `jinx-shell-v1`
+and `jinx-menu-v1`, in Sable too: `src/protocol-scanner` turns their XML into
+Sable, as wayland-scanner does into C.
 
 **zsh is the shell a user gets.** root keeps bash, so that a broken zsh can be
 repaired, and `/bin/sh` is dash.

@@ -1,0 +1,76 @@
+module Main
+
+import Sable.Interop
+import Wlroots
+
+// JinX's own protocols, which wlroots knows nothing of.
+extension Compositor: JinxShellV1Requests, JinxMenuManagerV1Requests {
+    static var menuModifiers: U32 => JinxMenuV1.Modifier.shift | JinxMenuV1.Modifier.ctrl | JinxMenuV1.Modifier.alt | JinxMenuV1.Modifier.logo
+
+    fn offerExtensions() {
+        globals.append(Global(display, JinxShellV1.interface, [weak self] { client, version, id in
+            if let self, let shell = JinxShellV1.create(client: client, version: version, id: id) {
+                shell.serve(self)
+                // Nothing is drawn yet. Said all the same, so that a client asks.
+                shell.sendCapabilities(capabilities: JinxShellV1.Capability.shadow)
+            }
+        }))
+
+        globals.append(Global(display, JinxMenuManagerV1.interface, [weak self] { client, version, id in
+            if let self, let manager = JinxMenuManagerV1.create(client: client, version: version, id: id) {
+                manager.serve(self)
+            }
+        }))
+    }
+
+    fn window(of toplevel: RawPtr<wl_resource>) -> Window? {
+        unsafe {
+            let its = wlr_xdg_toplevel_from_resource(toplevel)
+            return its.isNull ? none : windows.first { $0.toplevel == its }
+        }
+    }
+
+    /// The window's own menu, else its client's.
+    fn menu(of window: Window) -> MenuBar? {
+        unsafe {
+            return window.menu ?? clientMenus[wl_resource_get_client(window.toplevel.load().resource).address]
+        }
+    }
+
+    fn getShellSurface(_ object: JinxShellV1, id: U32, toplevel: RawPtr<wl_resource>) {
+        guard let window = window(of: toplevel), window.decoration == none else {
+            object.post(error: JinxShellV1.Error.alreadyExtended, "the toplevel has a shell surface, or is gone")
+            return
+        }
+
+        guard let surface = JinxShellSurfaceV1.create(client: object.client, version: object.version, id: id) else { return }
+        let decoration = Decoration(surface)
+        window.decoration = decoration
+        surface.serve(decoration, gone: [weak window] { window?.decoration = none })
+    }
+
+    fn getMenuBar(_ object: JinxMenuManagerV1, id: U32) {
+        let client = object.client
+        if clientMenus[client.address] != none {
+            object.post(error: JinxMenuManagerV1.Error.alreadyHasMenu, "this client already exported a menu bar")
+            return
+        }
+
+        guard let made = JinxMenuV1.create(client: client, version: object.version, id: id) else { return }
+        let menu = MenuBar(made)
+        clientMenus[client.address] = menu
+        made.serve(menu, gone: [weak self] { self?.clientMenus[client.address] = none })
+    }
+
+    fn getToplevelMenuBar(_ object: JinxMenuManagerV1, id: U32, toplevel: RawPtr<wl_resource>) {
+        guard let window = window(of: toplevel), window.menu == none else {
+            object.post(error: JinxMenuManagerV1.Error.alreadyHasMenu, "the toplevel has a menu bar of its own, or is gone")
+            return
+        }
+
+        guard let made = JinxMenuV1.create(client: object.client, version: object.version, id: id) else { return }
+        let menu = MenuBar(made)
+        window.menu = menu
+        made.serve(menu, gone: [weak window] { window?.menu = none })
+    }
+}

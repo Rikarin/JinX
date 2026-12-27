@@ -1,0 +1,97 @@
+module Main
+
+import Sable.Serialize.Xml
+
+struct Argument {
+    let name: String
+    let type: String
+    let interface: String?
+    let allowsNull: Bool
+
+    init(_ element: XmlElement) throws(ScannerError) {
+        name = memberName(try required("name", of: element))
+        type = try required("type", of: element)
+        interface = element.attribute("interface")
+        allowsNull = element.attribute("allow-null") == "true"
+        if type == "new_id" && interface == none {
+            throw ScannerError("'\(name)' is a new_id of no interface, which only wl_registry.bind has")
+        }
+
+        if signature == none {
+            throw ScannerError("'\(name)' is of the type '\(type)', which the scanner does not know")
+        }
+    }
+
+    /// libwayland's letter for it.
+    var signature: String? {
+        get {
+            let letter = match type {
+                case "int"    => "i"
+                case "uint"   => "u"
+                case "string" => "s"
+                case "object" => "o"
+                case "new_id" => "n"
+                case _        => ""
+            }
+
+            return letter.isEmpty ? none : (allowsNull ? "?" : "") + letter
+        }
+    }
+
+    /// What a handler is given it as.
+    var sableType: String {
+        get {
+            let plain = match type {
+                case "int"    => "I32"
+                case "string" => "String"
+                case "object" => "RawPtr<wl_resource>"
+                case _        => "U32"
+            }
+
+            return allowsNull ? plain + "?" : plain
+        }
+    }
+
+    /// It, read from libwayland's arguments.
+    fn read(at index: Int) -> String {
+        let value = "arguments.load(at: \(index))"
+        return match type {
+            case "int"    => "\(value).i"
+            case "uint"   => "\(value).u"
+            case "new_id" => "\(value).n"
+            case "string" => allowsNull ? "WaylandWire.optionalText(\(value).s)" : "WaylandWire.text(\(value).s)"
+            case _        => allowsNull ? "WaylandWire.optionalResource(\(value).o)" : "\(value).o.cast(to: wl_resource.self)"
+        }
+    }
+}
+
+/// A request or an event.
+struct Message {
+    let name: String
+    let summary: String
+    let arguments: Argument[]
+    let isDestructor: Bool
+    let since: Int
+
+    init(_ element: XmlElement) throws(ScannerError) {
+        name = try required("name", of: element)
+        summary = element.element("description")?.attribute("summary") ?? ""
+        isDestructor = element.attribute("type") == "destructor"
+        since = (try? Int.parse(element.attribute("since") ?? "1")) ?? 1
+        var read: Argument[] = []
+        for argument in element.elements("arg") {
+            read.append(try Argument(argument))
+        }
+
+        arguments = read
+    }
+
+    /// The row of the table libwayland reads messages by.
+    var row: String {
+        get {
+            let letters = arguments.map { $0.signature ?? "" }.joined(separator: "")
+            let types = arguments.map { $0.interface.map { "\"\($0)\"" } ?? "none" }.joined(separator: ", ")
+            return "(\"\(name)\", \"\(since > 1 ? "\(since)" : "")\(letters)\", [\(types)])"
+        }
+    }
+}

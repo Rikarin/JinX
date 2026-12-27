@@ -7,6 +7,8 @@ cd "$(dirname "$0")"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
+# Says what is missing; --variable says nothing.
+pkg-config --print-errors --exists wlroots-0.19 wayland-server wayland-protocols pixman-1 xkbcommon
 wlroots=$(pkg-config --variable=includedir wlroots-0.19)/wlroots-0.19
 wayland=$(pkg-config --variable=includedir wayland-server)
 pixman=$(pkg-config --variable=includedir pixman-1)/pixman-1

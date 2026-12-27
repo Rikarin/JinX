@@ -23,10 +23,11 @@ RUN apt-get update -qq \
 COPY docker/scripts/jinx-fetch /usr/local/bin/
 COPY base/sources.json ${JINX_SOURCES_MANIFEST}
 
-# As base/recipes/wlroots configures it.
+# As base/recipes/wlroots configures it. Without a libdir, meson takes
+# /usr/lib64 on x86_64, where Debian's pkg-config and loader do not look.
 RUN archive=$(jinx-fetch wlroots) \
  && mkdir /tmp/wlroots && tar xf "$archive" -C /tmp/wlroots --strip-components=1 \
- && CC=clang meson setup /tmp/build /tmp/wlroots --prefix=/usr --buildtype=release \
+ && CC=clang meson setup /tmp/build /tmp/wlroots --prefix=/usr --libdir=lib --buildtype=release \
       -Dwerror=false -Drenderers=[] -Dallocators=[] -Dbackends=drm,libinput -Dsession=enabled \
       -Dxwayland=disabled -Dexamples=false -Dcolor-management=disabled \
       -Dlibliftoff=disabled -Dxcb-errors=disabled \
@@ -37,5 +38,7 @@ RUN case $(uname -m) in aarch64) pin=sable-arm64 ;; *) pin=sable-x86_64 ;; esac 
  && mkdir /opt/sable && tar xf "$archive" -C /opt/sable --strip-components=1 && rm "$archive"
 ENV PATH=/opt/sable:$PATH
 
-COPY src/compositor-trial /work
-RUN /work/tests/run.sh
+COPY base/recipes/jinx-protocols/protocol /protocol
+COPY base/recipes/jinx-wl-demo/src/demo.c /demo.c
+COPY src /work
+RUN /work/compositor-trial/tests/run.sh /protocol /demo.c

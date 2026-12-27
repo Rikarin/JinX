@@ -28,6 +28,7 @@ enum Offsets {
     static let shellNewToplevel: Int = offset(in: wlr_xdg_shell()) { (v: inout wlr_xdg_shell, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.new_toplevel, at) }
     static let shellNewPopup: Int = offset(in: wlr_xdg_shell()) { (v: inout wlr_xdg_shell, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.new_popup, at) }
     static let surfaceMap: Int = offset(in: wlr_surface()) { (v: inout wlr_surface, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.map, at) }
+    static let surfaceUnmap: Int = offset(in: wlr_surface()) { (v: inout wlr_surface, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.unmap, at) }
     static let surfaceCommit: Int = offset(in: wlr_surface()) { (v: inout wlr_surface, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.commit, at) }
     static let toplevelDestroy: Int = offset(in: wlr_xdg_toplevel()) { (v: inout wlr_xdg_toplevel, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.destroy, at) }
     static let popupDestroy: Int = offset(in: wlr_xdg_popup()) { (v: inout wlr_xdg_popup, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.destroy, at) }
@@ -48,6 +49,7 @@ enum Offsets {
         ("wlr_xdg_shell.events.new_toplevel", shellNewToplevel),
         ("wlr_xdg_shell.events.new_popup", shellNewPopup),
         ("wlr_surface.events.map", surfaceMap),
+        ("wlr_surface.events.unmap", surfaceUnmap),
         ("wlr_surface.events.commit", surfaceCommit),
         ("wlr_xdg_toplevel.events.destroy", toplevelDestroy),
         ("wlr_xdg_popup.events.destroy", popupDestroy),
