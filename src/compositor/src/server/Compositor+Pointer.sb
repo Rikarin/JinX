@@ -388,7 +388,14 @@ extension Compositor {
     /// Whether the client has the button held whose press it names.
     fn isHeld(_ window: Window, _ serial: U32) -> Bool {
         unsafe {
-            return window.isShown && wlr_seat_validate_pointer_grab_serial(seat, window.surface, serial)
+            // The press may be on a part of it that is a surface of its own,
+            // such as an edge outside of what the application draws.
+            let pressed = seat.load().pointer_state.focused_surface
+            guard window.isShown && !pressed.isNull && wlr_surface_get_root_surface(pressed) == window.surface else {
+                return false
+            }
+
+            return wlr_seat_validate_pointer_grab_serial(seat, pressed, serial)
         }
     }
 
