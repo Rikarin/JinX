@@ -42,6 +42,13 @@ so a window can be moved even while its application hangs. The protocol's
 capabilities name only what is drawn: a shadow. Rounded corners and blur need a
 renderer that can clip, which pixman's in wlroots cannot.
 
+For now Anbu's windows do this with what every Wayland compositor has: Platform
+draws the bar and its buttons and asks for a move or a resize at a press, which
+works on other desktops too. A window whose application hangs then stays where
+it is; `jinx-shell-v1` comes with Platform's own Wayland backend
+([Platform issue](https://github.com/SableLang/Platform/issues/1123)). A window
+that does not speak it still gets a shadow.
+
 **A client cannot watch or type for another.** The protocols for a virtual
 keyboard, a virtual pointer and copies of the screen are served only with
 `--testing`, which the unit does not have.
