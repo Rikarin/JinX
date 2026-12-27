@@ -473,9 +473,9 @@ Storage=persistent
 # supposed to be reporting on. What made it unnecessary is that the units
 # whose output actually has to be visible ask for
 # the console themselves with StandardOutput=journal+console, which is both
-# more precise and free for everything else.
+# more precise and free for everything else. MaxLevelConsole stays at its
+# default, info: any lower drops what those units say as well.
 ForwardToConsole=no
-MaxLevelConsole=warning
 SystemMaxUse=256M
 EOF
 
