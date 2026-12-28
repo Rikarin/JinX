@@ -12,17 +12,17 @@ client=$4
 says() { wait_for "grep -q '$2' '$work/said-$1'"; }
 # <file> <pattern> <how often>
 times() { wait_for "[ \"\$(grep -c '$2' '$work/said-$1')\" = $3 ]"; }
-# The system's menu is below its name while it is open.
+# The system's menu is below its logo while it is open.
 opened() { wait_for "shot menu; [ \"\$(pixel menu 60 100)\" != $bare ]"; }
 # So is the application's; only then does the bar reach over the screen, and
 # get what is pressed there.
-its_opened() { wait_for "shot menu; [ \"\$(pixel menu 140 50)\" != $its_bare ]"; }
+its_opened() { wait_for "shot menu; [ \"\$(pixel menu 220 60)\" != $its_bare ]"; }
 
 "$2" --pictures "$3" --wallpaper harbor --time 12:00 > "$work/said-shell" 2>&1 &
 says shell '^bar on HEADLESS-1'
 says shell '^wallpaper harbor'
 wait_for 'shot bare; [ "$(pixel bare 640 4)" != "$(pixel bare 640 40)" ] && [ "$(pixel bare 640 4)" != "$desktop" ]'
-bare=$(pixel bare 60 100) its_bare=$(pixel bare 140 50)
+bare=$(pixel bare 60 100) its_bare=$(pixel bare 220 60)
 
 "$client" lazy > "$work/said-lazy" 2>&1 & lazy=$!
 says shell '^menus of test.lazy: 1$'
@@ -35,17 +35,17 @@ opened
 wait_for 'shot menu; [ "$(pixel menu 14 14)" != "$(pixel bare 14 14)" ]'
 cp "$work/menu.ppm" "$work/alone.ppm"
 [ "$(pixel menu 900 600)" = "$(pixel bare 900 600)" ] || fail 'the bar hides the screen while a menu is open'
-"$client" pointer 128,14
+"$client" pointer 114,14
 says lazy '^about to show 1'
 says shell '^menus of test.lazy: 3$'
 its_opened
-"$client" pointer 140,44 down up
+"$client" pointer 125,47 down up
 says lazy '^chosen 2'
 times lazy '^closed' 1
 
 # Dismissed with Escape, and with a press beside it.
 for time in 2 3; do
-    "$client" pointer 128,14 down up
+    "$client" pointer 114,14 down up
     times lazy '^about to show 1' "$time"
     its_opened
     if [ "$time" = 2 ]; then

@@ -1,0 +1,63 @@
+module TopBar
+
+import Anbu
+import Anbu.Controls
+
+/// What an application is, in the middle of the screen, until something else is
+/// pressed.
+final class AboutPanel: Element {
+    /// How round its corners are, as in the style sheet.
+    static let corner: Int = 14
+
+    // Its children, kept at hand.
+    @sideways
+    let art = Element("about-icon")
+
+    @sideways
+    let name = Element("about-name")
+
+    @sideways
+    let identifier = Element("about-id")
+
+    var isOpen = false
+
+    init() {
+        super.init("about-panel")
+        append(art)
+        append(name)
+        append(identifier)
+        setStyle("display", "none")
+    }
+
+    fn show(_ title: String, _ application: String, icon: String?) {
+        for child in art.children {
+            child.removeFromParent()
+        }
+
+        if let icon {
+            art.append(Picture(source: icon))
+        }
+
+        name.text = title
+        identifier.text = application
+        isOpen = true
+        removeStyle("display")
+    }
+
+    fn close() {
+        if isOpen {
+            isOpen = false
+            setStyle("display", "none")
+        }
+    }
+
+    fn holds(_ element: Element) -> Bool {
+        var at: Element? = element
+        while let each = at {
+            if each === self { return true }
+            at = each.parent
+        }
+
+        return false
+    }
+}

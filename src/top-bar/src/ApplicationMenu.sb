@@ -1,0 +1,59 @@
+module TopBar
+
+import Anbu
+import Anbu.Controls
+import Anbu.Input
+
+/// What is asked of the desktop for an application, whether it knows of it or
+/// not.
+@derive(Equatable)
+public enum ApplicationRequest: Sendable {
+    About
+    Hide
+    HideOthers
+    ShowAll
+    Quit
+}
+
+/// The menu under the name of the active application: the same for each, and
+/// none of it is the application's to make.
+final class ApplicationMenu {
+    let menu: Menu
+    let about: MenuItem
+    let hide: MenuItem
+    let hideOthers: MenuItem
+    let showAll: MenuItem
+    let quit: MenuItem
+    var chosen: (ApplicationRequest) -> () = { _ in }
+
+    init(_ menu: Menu) {
+        self.menu = menu
+        about = menu.addItem("About")
+        menu.addSeparator()
+        hide = menu.addItem("Hide")
+        hideOthers = menu.addItem("Hide Others")
+        showAll = menu.addItem("Show All")
+        menu.addSeparator()
+        quit = menu.addItem("Quit")
+        // The compositor acts on these. Command is Control to Anbu.
+        hide.chord = KeyChord(.H, .Control)
+        hideOthers.chord = KeyChord(.H, KeyModifiers.Control | .Alt)
+        quit.chord = KeyChord(.Q, .Control)
+        for (item, request) in [(about, ApplicationRequest.About), (hide, .Hide), (hideOthers, .HideOthers), (showAll, .ShowAll), (quit, .Quit)] {
+            EventRouter.addHandler(ClickEvent.self, on: item, [weak self] { _, _ in self?.choose(request) })
+        }
+    }
+
+    fn choose(_ request: ApplicationRequest) {
+        chosen(request)
+    }
+
+    fn show(_ name: String) {
+        if menu.label != name {
+            menu.label = name
+            about.label = "About \(name)"
+            hide.label = "Hide \(name)"
+            quit.label = "Quit \(name)"
+        }
+    }
+}

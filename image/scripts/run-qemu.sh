@@ -626,6 +626,7 @@ if [ "$check" -eq 1 ]; then
                 screen_width="${size%x*}" screen_height="${size#*x}"
                 click_at 25 14
                 echo 'sendkey right' >&5; sleep 2
+                echo 'sendkey right' >&5; sleep 2
                 echo "screendump $images/menu-$arch.ppm" >&5; sleep 2
                 echo 'sendkey ret' >&5
                 # shellcheck disable=SC2016

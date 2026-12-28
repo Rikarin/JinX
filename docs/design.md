@@ -95,6 +95,21 @@ system's menu cannot do yet is disabled in it. Its menus have the look of Den's:
 glass, dark or light with the system, which lets more through where what is
 behind is blurred.
 
+**Every application has a menu under its name and Help, and makes neither.** The
+shell puts About, Hide, Hide Others, Show All and Quit in the first, and what it
+does is the compositor's: a hidden application has all its windows off the
+screen, minimized or not, until one is activated or all are shown. Quit asks each
+of its windows to close. Command-H, Option-Command-H and Command-Q do the same
+where no menu of the application's has them. Help has a field that finds what the
+application's menus have, by words of an entry or of the menus it is in; an
+application's own Help menu, where its last one is called that, gets the field.
+While it is open the application is told that all its menus are about to be
+shown, so that what it only fills in then is found as well.
+
+**The logo is a black cat, one eye open and the other an X:** the unlucky one,
+winking. It is one path in one color (`src/top-bar/src/Logo.svg`), that of the
+text it stands with, and is where the system's menu opens.
+
 **The desktop is dark until the user says otherwise.** `jinx-settings` answers
 on the session's D-Bus by the desktop portal's own interface
 (`org.freedesktop.portal.Settings`), so whatever knows how to ask a Linux desktop

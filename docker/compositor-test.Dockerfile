@@ -63,7 +63,6 @@ RUN cd /work/wire && sable fmt --check && cd ../glass && sable fmt --check && cd
 RUN cd /work/dock && sable fmt --check && sable test --locked --offline
 RUN cd /work/settings && sable fmt --check && sable build --release --locked --offline && tests/settings.sh target/release/jinx-settings
 RUN cd /work/shell && ./generate.sh /protocol && sable fmt --check package.sb src/*.sb && sable build --release --locked --offline \
- && for _ in 1 2 3; do tests/shell.sh /work/compositor/target/release/jinx-compositor target/release/jinx-shell /work/wallpaper/pictures; \
-      tests/menus.sh /work/compositor/target/release/jinx-compositor target/release/jinx-shell /work/wallpaper/pictures /work/compositor/target/release/compositor-test-client; \
-      tests/dock.sh /work/compositor/target/release/jinx-compositor target/release/jinx-shell /work/wallpaper/pictures /work/compositor/target/release/compositor-test-client; done \
+ && for _ in 1 2 3; do for test in shell menus dock application; do \
+      tests/$test.sh /work/compositor/target/release/jinx-compositor target/release/jinx-shell /work/wallpaper/pictures /work/compositor/target/release/compositor-test-client || exit 1; done; done \
  && tests/dark.sh /work/compositor/target/release/jinx-compositor target/release/jinx-shell /work/wallpaper/pictures /work/settings/target/release/jinx-settings

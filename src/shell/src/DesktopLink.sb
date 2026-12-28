@@ -2,6 +2,7 @@ module Main
 
 import Dock
 import Platform
+import Sable.Collections
 import Sable.Concurrency
 import TopBar
 import Wire
@@ -17,8 +18,9 @@ struct ActiveMenus: Sendable {
 union Heard: Sendable {
     Menus(ActiveMenus)
 
-    /// The windows there are, the one that is active last.
-    Windows(DockWindow[])
+    /// The windows there are, the one that is active last, and which of them
+    /// are of a hidden application.
+    Windows(DockWindow[], U32[])
 }
 
 /// The shell's side of `jinx_desktop_v1`, on a connection of its own: Platform's
@@ -46,6 +48,7 @@ final class DesktopLink {
                     let desktop = JinxDesktopV1 { connection: connection, object: object }
                     var next = ActiveMenus()
                     var windows: DockWindow[] = []
+                    var hidden = Set<U32>()
                     while true {
                         match desktop.heard(try await connection.next()) {
                             case .MenuBar(let serial, let application) => next = ActiveMenus(serial: serial, application: application)
@@ -60,6 +63,12 @@ final class DesktopLink {
                                 let window = DockWindow(id: id, application, title,
                                     isActive: (state & JinxDesktopV1.WindowState.active) != 0,
                                     isMinimized: (state & JinxDesktopV1.WindowState.minimized) != 0)
+                                if (state & JinxDesktopV1.WindowState.hidden) != 0 {
+                                    _ = hidden.insert(id)
+                                } else {
+                                    _ = hidden.remove(id)
+                                }
+
                                 let at = windows.firstIndex { $0.id == id }
                                 if let at, !window.isActive {
                                     windows[at] = window
@@ -68,12 +77,13 @@ final class DesktopLink {
                                     windows.append(window)
                                 }
 
-                                heard.trySend(.Windows(windows))
+                                heard.trySend(.Windows(windows, hidden.toArray().sorted()))
                                 waker.wake()
                             }
                             case .WindowClosed(let id) => {
+                                _ = hidden.remove(id)
                                 windows.removeAll { $0.id == id }
-                                heard.trySend(.Windows(windows))
+                                heard.trySend(.Windows(windows, hidden.toArray().sorted()))
                                 waker.wake()
                             }
                             case .Nothing => ()

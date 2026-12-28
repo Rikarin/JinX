@@ -21,6 +21,9 @@ final class Bars {
     var all: [U32: Bar] = [:]
     let applications: Applications
     var windows: DockWindow[] = []
+
+    /// Those of hidden applications.
+    var hidden: U32[] = []
     var docks: [U32: DockPart] = [:]
 
     init(on platform: WaylandPlatform, _ applications: Applications) {
@@ -67,7 +70,8 @@ final class Bars {
 
         for display in displays where all[display.id] == none {
             do {
-                let bar = try Bar(on: platform, display.index, link)
+                let bar = try Bar(on: platform, display.index, link, applications)
+                bar.show(windows, hidden: hidden, active.application)
                 bar.show(active, isSame: false)
                 all[display.id] = bar
                 say("bar on \(display.name)")
@@ -101,8 +105,13 @@ final class Bars {
     /// Shows what is active now, and draws; whether any wants another frame.
     fn turn(_ now: ZonedDateTime) -> Bool {
         while let heard = link?.heard.tryReceive() {
-            if case .Windows(let now) = heard {
+            if case .Windows(let now, let hiddenNow) = heard {
                 windows = now
+                hidden = hiddenNow
+                for bar in all.values {
+                    bar.show(now, hidden: hidden, active.application)
+                }
+
                 for dock in docks.values {
                     dock.dock.show(now)
                 }
@@ -113,6 +122,7 @@ final class Bars {
             active = next
             for bar in all.values {
                 bar.show(next, isSame: isSame)
+                bar.show(windows, hidden: hidden, next.application)
             }
 
             say("menus of \(next.application.isEmpty ? "nothing" : next.application): \(next.entries.count)")
@@ -145,7 +155,7 @@ final class Bar {
     var isTall = false
     var isFrosted = false
 
-    init(on whole: WaylandPlatform, _ display: Int, _ link: DesktopLink?) throws {
+    init(on whole: WaylandPlatform, _ display: Int, _ link: DesktopLink?, _ applications: Applications) throws {
         self.link = link
         platform = ScreenPlatform(whole)
         room = whole.displays.displays[display].bounds.height as Int
@@ -175,6 +185,19 @@ final class Bar {
             self?.tell { $0.choose(serial: $1, id: id) }
         }
 
+        top.install(applications.icons)
+        top.asked = [weak self] { request, application in
+            self?.tell { desktop, _ in
+                match request {
+                    case .Hide       => desktop.hideApplication(application: application)
+                    case .HideOthers => desktop.hideOthers(application: application)
+                    case .ShowAll    => desktop.showAll()
+                    case .Quit       => desktop.quitApplication(application: application)
+                    case .About      => ()
+                }
+            }
+        }
+
         top.dismissed = [weak self] { self?.tell { $0.closeMenus(serial: $1) } }
     }
 
@@ -188,6 +211,10 @@ final class Bar {
     fn show(_ active: ActiveMenus, isSame: Bool) {
         serial = active.serial
         top.show(active.application, active.entries, isSame: isSame)
+    }
+
+    fn show(_ windows: DockWindow[], hidden: U32[], _ application: String) {
+        top.show(hasOthers: windows.contains { $0.application != application && !hidden.contains($0.id) }, hasHidden: !hidden.isEmpty)
     }
 
     fn turn() -> Bool {

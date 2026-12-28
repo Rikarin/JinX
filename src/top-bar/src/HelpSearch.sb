@@ -1,0 +1,135 @@
+module TopBar
+
+import Anbu
+import Anbu.Controls
+import Anbu.Input
+
+/// The field at the top of the Help menu, which finds what the application's
+/// menus have: an entry with every word that is typed in it or in the names of
+/// the menus it is in.
+final class HelpSearch {
+    /// How many are shown at most.
+    static let most: Int = 12
+
+    /// How deep in menus is looked: an application could go on for ever.
+    static let deepest: Int = 4
+
+    let field = SearchBox(placeholder: "Search")
+    let rule = Separator()
+    var found: MenuItem[] = []
+    var entries: MenuEntry[] = []
+    weak var menu: Menu? = none
+    var wasOpen = false
+    var chosen: (U32) -> () = { _ in }
+
+    init() {
+        EventRouter.addHandler(ValueChangedEvent<String>.self, on: field, [weak self] { _, _ in self?.look() })
+        // Enter chooses the first that can be.
+        EventRouter.addHandler(SubmitEvent.self, on: field, [weak self] { _, event in
+            event.handled = true
+            self?.found.first { !$0.isDisabled }?.activate()
+        })
+    }
+
+    fn choose(_ id: U32) {
+        chosen(id)
+    }
+
+    fn attach(to menu: Menu) {
+        if self.menu === menu && field.parent === menu { return }
+        clear()
+        field.removeFromParent()
+        menu.insert(field, at: 0)
+        self.menu = menu
+    }
+
+    fn show(_ entries: MenuEntry[]) {
+        if self.entries != entries {
+            self.entries = entries
+            look()
+        }
+    }
+
+    /// Notes whether its menu is open; as it opens the field has the keyboard
+    /// and is empty.
+    fn settle() -> Bool {
+        let isOpen = menu?.isOpen ?? false
+        if isOpen && !wasOpen {
+            field.value = ""
+            look()
+            field.document?.focus(field)
+        }
+
+        wasOpen = isOpen
+        return isOpen
+    }
+
+    /// The menus it looks in.
+    var reachable: U32[] => entries.filter { $0.kind == .Submenu && !$0.isHidden && path(to: $0).count <= HelpSearch.deepest }.map { $0.id }.sorted()
+
+    /// The names of the menus an entry is in, the outermost first, and its own.
+    fn path(to entry: MenuEntry) -> String[] {
+        var names = [entry.label]
+        var parent = entry.parent
+        while parent != 0 && names.count <= HelpSearch.deepest, let above = entries.first(where: { $0.id == parent }) {
+            names.insert(above.label, at: 0)
+            parent = above.parent
+        }
+
+        return names
+    }
+
+    fn matches() -> (MenuEntry, String)[] {
+        let words = field.value.lowercased().split(separator: ' ').map { String($0) }
+        if words.isEmpty { return [] }
+        var all: (MenuEntry, String)[] = []
+        for entry in entries where entry.kind != .Submenu && entry.kind != .Separator && !entry.isHidden {
+            let name = path(to: entry).joined(separator: " › ")
+            let folded = name.lowercased()
+            if words.allSatisfy({ folded.contains($0) }) {
+                all.append((entry, name))
+                if all.count == HelpSearch.most { break }
+            }
+        }
+
+        return all
+    }
+
+    fn clear() {
+        for item in found {
+            item.removeFromParent()
+        }
+
+        found = []
+        rule.removeFromParent()
+    }
+
+    fn look() {
+        guard let menu else { return }
+        clear()
+        if field.value.trimmed().isEmpty { return }
+        for (entry, name) in matches() {
+            let item = MenuItem(label: name)
+            item.isDisabled = !entry.isEnabled
+            item.chord = entry.chord
+            let id = entry.id
+            EventRouter.addHandler(ClickEvent.self, on: item, [weak self] { _, _ in self?.choose(id) })
+            found.append(item)
+        }
+
+        if found.isEmpty {
+            let nothing = MenuItem(label: "No Results")
+            nothing.isDisabled = true
+            found.append(nothing)
+        }
+
+        for at in 0..<found.count {
+            menu.insert(found[at], at: at + 1)
+        }
+
+        // The application's own help is below.
+        if menu.items.count > found.count {
+            menu.insert(rule, at: found.count + 1)
+        }
+    }
+}

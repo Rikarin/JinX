@@ -48,9 +48,8 @@ fn click(_ ui: TestDocument, _ element: Element) {
 fn theMenusOfAnApplicationAreInTheBar() {
     let (ui, _, _) = shown()
     let bar = ui.query("menu-bar").single() as! MenuBar
-    expect(bar.items.map { $0.label } == ["JinX", "File", "Edit"])
-    expect(ui.query("application-name").single().text == "Hello")
-    let menu = bar.items[1].menu
+    expect(bar.items.map { $0.label } == ["JinX", "Hello", "File", "Edit", "Help"])
+    let menu = bar.items[2].menu
     expect(menu.items.map { $0.label } == ["New", "Wrap", "More"])
     expect(menu.items[1].isChecked && menu.items[2].submenu != none)
 }
@@ -59,15 +58,15 @@ fn theMenusOfAnApplicationAreInTheBar() {
 fn whatIsDoneWithAMenuIsSaid() {
     let (ui, top, said) = shown()
     let bar = ui.query("menu-bar").single() as! MenuBar
-    click(ui, bar.items[1])
+    click(ui, bar.items[2])
     top.settle()
     expect(top.isOpen)
-    click(ui, bar.items[1].menu.items[0])
+    click(ui, bar.items[2].menu.items[0])
     top.settle()
     expect(!top.isOpen && said.lines == ["opened 1", "chosen 2"])
 
     said.lines = []
-    click(ui, bar.items[1])
+    click(ui, bar.items[2])
     top.settle()
     ui.pressKey(.Right)
     top.settle()
@@ -80,27 +79,27 @@ fn whatIsDoneWithAMenuIsSaid() {
 fn aMenuFilledInAsItOpensStaysOpen() {
     let (ui, top, _) = shown()
     let bar = ui.query("menu-bar").single() as! MenuBar
-    click(ui, bar.items[2])
+    click(ui, bar.items[3])
     var entries = file(wrap: false)
     entries.append(MenuEntry(id: 7, in: 6, .Item, "Cut", isEnabled: false))
     top.show("io.jinx.Hello", entries, isSame: true)
-    expect(top.isOpen && bar.items[2].menu.items.map { $0.label } == ["Cut"] && bar.items[2].menu.items[0].isDisabled)
-    expect(!bar.items[1].menu.items[1].isChecked)
+    expect(top.isOpen && bar.items[3].menu.items.map { $0.label } == ["Cut"] && bar.items[3].menu.items[0].isDisabled)
+    expect(!bar.items[2].menu.items[1].isChecked)
     top.show("other", [], isSame: false)
-    expect(!top.isOpen && bar.items.count == 1 && ui.query("application-name").single().text == "Other")
+    expect(!top.isOpen && bar.items.map { $0.label } == ["JinX", "Other", "Help"])
 }
 
 @test
 fn aMenuIsGlassAndWhatIsChosenIsBlue() {
     let (ui, _, _) = shown()
     let bar = ui.query("menu-bar").single() as! MenuBar
-    click(ui, bar.items[1])
-    let item = bar.items[1].menu.items[0]
+    click(ui, bar.items[2])
+    let item = bar.items[2].menu.items[0]
     let its = item.bounds
     ui.movePointer(x: its.x + its.width / 2, y: its.y + its.height / 2)
     ui.run(.Style)
     expect(ui.styleText(of: item, "background-color") == "#0071e3" && ui.styleText(of: item, "color") == "#ffffff")
-    let glass = ui.styleText(of: bar.items[1].menu, "background-color") ?? ""
+    let glass = ui.styleText(of: bar.items[2].menu, "background-color") ?? ""
     expect(glass.hasPrefix("rgba(255, 255, 255") || glass.hasPrefix("#ffffff") && glass.count == 9, "\(glass)")
 }
 
@@ -108,8 +107,8 @@ fn aMenuIsGlassAndWhatIsChosenIsBlue() {
 fn aTickIsTheApplicationsToMove() {
     let (ui, top, said) = shown()
     let bar = ui.query("menu-bar").single() as! MenuBar
-    click(ui, bar.items[1])
-    let wrap = bar.items[1].menu.items[1]
+    click(ui, bar.items[2])
+    let wrap = bar.items[2].menu.items[1]
     let tick = wrap.children[0].bounds
     expect(tick.x >= wrap.bounds.x + 4 && tick.width > 0, "\(tick) in \(wrap.bounds)")
     click(ui, wrap)
@@ -133,7 +132,10 @@ fn theKeyboardLeavesAMenuInWhichNothingCanBeChosen() {
     top.settle()
     ui.pressKey(.Right)
     top.settle()
-    expect(said.lines == ["opened 1"] && bar.items[1].menu.isOpen)
+    expect(said.lines == [] && bar.items[1].menu.isOpen)
+    ui.pressKey(.Right)
+    top.settle()
+    expect(said.lines == ["opened 1"] && bar.items[2].menu.isOpen)
 }
 
 @test
@@ -141,8 +143,8 @@ fn theGlassIsTheBarAndTheMenusThatAreOpen() {
     let (ui, top, _) = shown()
     let bar = ui.query("menu-bar").single() as! MenuBar
     expect(top.glass() == [Rect(x: 0, y: 0, width: 800, height: 28)])
-    click(ui, bar.items[1])
-    let menu = bar.items[1].menu.bounds
+    click(ui, bar.items[2])
+    let menu = bar.items[2].menu.bounds
     let glass = top.glass()
     expect(glass.count == 18 && glass[17].width == Int(menu.width.rounded()) && glass[1].width < glass[15].width)
     for (width, height) in [(140, 12), (3, 40), (0, 0), (1, 1)] {
@@ -164,7 +166,7 @@ fn aMenuIsNotSeenBeforeItHasRoom() {
     ui.document.resize(width: 800, height: F32(TopBar.height))
     top.settle()
     ui.run(.Layout)
-    click(ui, bar.items[1])
+    click(ui, bar.items[2])
     expect(top.isOpen && top.glass().count == 1)
     ui.document.resize(width: 800, height: 400)
     ui.run(.Layout)
@@ -172,7 +174,110 @@ fn aMenuIsNotSeenBeforeItHasRoom() {
     top.settle()
     ui.run(.Layout)
     // Where it stays, from the first time that it is seen.
-    let seen = bar.items[1].menu.bounds
+    let seen = bar.items[2].menu.bounds
     ui.run(.Layout)
-    expect(top.glass().count == 18 && bar.items[1].menu.bounds == seen && seen.y >= bar.items[1].bounds.y + bar.items[1].bounds.height, "\(seen) under \(bar.items[1].bounds)")
+    expect(top.glass().count == 18 && bar.items[2].menu.bounds == seen && seen.y >= bar.items[2].bounds.y + bar.items[2].bounds.height, "\(seen) under \(bar.items[2].bounds)")
+}
+
+@test
+fn everyApplicationHasAMenuUnderItsName() {
+    let (ui, top, _) = shown()
+    var asked: String[] = []
+    top.asked = { asked.append("\($0) \($1)") }
+    let bar = ui.query("menu-bar").single() as! MenuBar
+    let menu = bar.items[1].menu
+    expect(menu.items.map { $0.label } == ["About Hello", "Hide Hello", "Hide Others", "Show All", "Quit Hello"])
+    top.show(hasOthers: true, hasHidden: false)
+    expect(!menu.items[2].isDisabled && menu.items[3].isDisabled)
+    for at in [1, 2, 4] {
+        click(ui, bar.items[1])
+        click(ui, menu.items[at])
+        top.settle()
+    }
+
+    expect(asked == ["Hide io.jinx.Hello", "HideOthers io.jinx.Hello", "Quit io.jinx.Hello"], "\(asked)")
+    top.show("", [], isSame: false)
+    expect(bar.items.map { $0.label } == ["JinX"])
+}
+
+@test
+fn whatAnApplicationIsIsShownUntilSomethingElseIsPressed() {
+    let (ui, top, _) = shown()
+    let bar = ui.query("menu-bar").single() as! MenuBar
+    for isByKey in [false, true] {
+        click(ui, bar.items[1])
+        click(ui, bar.items[1].menu.items[0])
+        top.settle()
+        ui.run(.Layout)
+        expect(top.isOpen && ui.query("about-name").single().text == "Hello" && top.glass().count > 1)
+        let panel = ui.query("about-panel").single()
+        click(ui, panel)
+        expect(top.isOpen)
+        if isByKey {
+            ui.pressKey(.Escape)
+        } else {
+            ui.click(x: 5, y: 390)
+        }
+
+        expect(!top.isOpen)
+    }
+}
+
+@test
+fn helpFindsWhatTheMenusHave() {
+    let (ui, top, said) = shown()
+    let bar = ui.query("menu-bar").single() as! MenuBar
+    let help = bar.items[4].menu
+    click(ui, bar.items[4])
+    top.settle()
+    ui.run(.Layout)
+    // All are asked for what they fill in only as they are shown.
+    expect(said.lines == ["opened 1", "opened 5", "opened 6"], "\(said.lines)")
+    ui.type("wr fi")
+    ui.run(.Layout)
+    expect(help.items.map { $0.label } == ["File › Wrap"], "\(help.items.map { $0.label })")
+    var entries = file(wrap: true)
+    entries.append(MenuEntry(id: 7, in: 5, .Item, "Wrap Words"))
+    top.show("io.jinx.Hello", entries, isSame: true)
+    expect(help.items.map { $0.label } == ["File › Wrap", "File › More › Wrap Words"])
+    said.lines = []
+    ui.pressKey(.Enter)
+    top.settle()
+    expect(!top.isOpen && said.lines == ["chosen 4"], "\(said.lines)")
+
+    // It starts anew.
+    click(ui, bar.items[4])
+    top.settle()
+    expect(help.items.isEmpty)
+    ui.type("zebra")
+    expect(help.items.map { $0.label } == ["No Results"] && help.items[0].isDisabled)
+    ui.pressKey(.Escape)
+    top.settle()
+    expect(!top.isOpen && said.lines.last == "dismissed")
+}
+
+@test
+fn anApplicationsOwnHelpIsTheHelp() {
+    let (ui, top, _) = shown()
+    let bar = ui.query("menu-bar").single() as! MenuBar
+    var entries = file(wrap: true)
+    entries.append(MenuEntry(id: 8, .Submenu, "Help"))
+    entries.append(MenuEntry(id: 9, in: 8, .Item, "Manual"))
+    top.show("io.jinx.Hello", entries, isSame: true)
+    ui.run(.Layout)
+    expect(bar.items.map { $0.label } == ["JinX", "Hello", "File", "Edit", "Help"])
+    let help = bar.items[4].menu
+    click(ui, bar.items[4])
+    top.settle()
+    ui.type("new")
+    expect(help.items.map { $0.label } == ["File › New", "Manual"], "\(help.items.map { $0.label })")
+}
+
+@test
+fn theLogoStandsForTheName() {
+    let (ui, _, _) = shown()
+    let bar = ui.query("menu-bar").single() as! MenuBar
+    let logo = ui.query("top-bar .system icon").single() as! Icon
+    expect(logo.geometry != none && logo.bounds.width == 18 && logo.bounds.height == 18, "\(logo.bounds)")
+    expect(bar.items[0].label == "JinX" && bar.items[0].bounds.width < 45, "\(bar.items[0].bounds)")
 }

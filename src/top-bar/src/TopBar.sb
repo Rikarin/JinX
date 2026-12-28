@@ -28,11 +28,26 @@ public final class TopBar {
     /// The application's menus were dismissed.
     public var dismissed: () -> () = { }
 
+    /// What was chosen in the menu under the application's name, of the
+    /// application of that id.
+    public var asked: (ApplicationRequest, String) -> () = { _, _ in }
+
     let strip: Element
     let bar: MenuBar
-    let name: Element
     let clock: Element
     let system: Menu
+    let own: ApplicationMenu
+    let search = HelpSearch()
+    let about = AboutPanel()
+
+    /// Its own menus beside those of the application, which come between.
+    let ownItem: MenuBarItem
+    let help: Menu
+    let helpItem: MenuBarItem
+
+    var application = ""
+    var icons: [String: String] = [:]
+    weak var document: Document? = none
     var entries: MenuEntry[] = []
     var menus: [U32: Menu] = [:]
     var items: [U32: MenuItem] = [:]
@@ -43,12 +58,17 @@ public final class TopBar {
 
     /// One in a document, whose root it fills from side to side.
     public init(in document: Document) {
+        self.document = document
         strip = Element("top-bar")
         bar = MenuBar()
-        name = Element("application-name")
         clock = Element("clock")
         system = bar.addMenu("JinX")
         bar.items[0].addClass("system")
+        // The name stays for who has the screen read to them.
+        let logo = Icon()
+        logo.source = Logo.path
+        logo.fillRule = .EvenOdd
+        bar.items[0].append(logo)
         // What is behind these is still to be made, and until then they say so.
         for label in ["About This Computer", "", "Settings…", "Applications…", "", "Force Quit…", "", "Sleep", "Restart…", "Shut Down…", "", "Lock Screen", "Log Out…"] {
             if label.isEmpty {
@@ -58,11 +78,61 @@ public final class TopBar {
             }
         }
 
+        own = ApplicationMenu(bar.addMenu(""))
+        ownItem = bar.items[1]
+        ownItem.addClass("application")
+        help = bar.addMenu("Help")
+        helpItem = bar.items[2]
+        ownItem.removeFromParent()
+        helpItem.removeFromParent()
+        search.attach(to: help)
         strip.append(bar)
         strip.append(clock)
         document.root.append(strip)
-        bar.append(name)
+        document.root.append(about)
         settle()
+        search.chosen = [weak self] { id in self?.choose(id) }
+        own.chosen = [weak self] { request in
+            guard let self else { return }
+            if request == .About {
+                self.showAbout()
+            } else {
+                self.asked(request, self.application)
+            }
+        }
+
+        // Beside it, or anywhere with Escape.
+        EventRouter.addHandler(PointerEvent.self, on: document.root, [weak self] { _, event in
+            if let self, event.args.phase == .Down, self.about.isOpen, !self.about.holds(event.source) {
+                self.about.close()
+            }
+        })
+
+        EventRouter.addHandler(KeyEvent.self, on: document.root, [weak self] { _, event in
+            if let self, event.args.phase == .Down, event.args.key == .Escape, self.about.isOpen {
+                self.about.close()
+                event.handled = true
+            }
+        })
+    }
+
+    /// The icons of applications by their ids, as SVG.
+    public fn install(_ applications: [String: U8[]]) {
+        for (application, icon) in applications {
+            if let document, (try? document.images.add(encoded: icon, named: "about:\(application)")) != none {
+                icons[application] = "about:\(application)"
+            }
+        }
+    }
+
+    /// Whether there are other applications to hide, and any that are hidden.
+    public fn show(hasOthers: Bool, hasHidden: Bool) {
+        own.hideOthers.isDisabled = !hasOthers
+        own.showAll.isDisabled = !hasHidden
+    }
+
+    fn showAbout() {
+        about.show(TopBar.name(of: application), application, icon: icons[application])
     }
 
     /// Whether there is room below the bar. A menu that opens is not seen
@@ -70,7 +140,7 @@ public final class TopBar {
     var hasRoom: Bool => strip.parent?.hasClass("roomy") ?? false
 
     /// Whether a menu is open, so that it needs the room for one.
-    public var isOpen: Bool => bar.current != none
+    public var isOpen: Bool => bar.current != none || about.isOpen
 
     /// Whether what is behind the glass is blurred, so that it can let more of
     /// it through.
@@ -90,7 +160,11 @@ public final class TopBar {
     public fn glass() -> Rect[] {
         var parts = [Glass.cells(of: strip.bounds)]
         var open = menus.values.toArray()
-        open.append(system)
+        open.append(contentsOf: [system, own.menu, help])
+        if hasRoom && about.isOpen {
+            Glass.round(Glass.cells(of: about.bounds), corner: AboutPanel.corner, into: &parts)
+        }
+
         for menu in open where hasRoom && menu.isOpen {
             Glass.round(Glass.cells(of: menu.bounds), corner: Glass.menuCorner, into: &parts)
         }
@@ -109,25 +183,34 @@ public final class TopBar {
     /// before (`isSame`) stay open as they are changed.
     public fn show(_ application: String, _ entries: MenuEntry[], isSame: Bool) {
         if !isSame {
-            for item in bar.items where item.menu !== system {
-                item.menu.close()
-                item.removeFromParent()
-            }
-
+            bar.current?.close()
+            about.close()
+            clear()
             menus = [:]
             items = [:]
             self.entries = []
             open = []
         }
 
-        let title = TopBar.name(of: application)
-        if name.text != title {
-            name.text = title
-        }
-
+        self.application = application
+        own.show(TopBar.name(of: application))
         let before = self.entries
         self.entries = entries
+        if !isSame {
+            // Where it has no menus of its own there are still these.
+            build(0, [])
+        }
+
         fill(0, before)
+        search.show(self.entries)
+    }
+
+    /// Takes away all but the system's menu.
+    fn clear() {
+        for item in bar.items where item.menu !== system {
+            item.menu.close()
+            item.removeFromParent()
+        }
     }
 
     /// What an application is called: the last part of its id, until its bundle
@@ -163,9 +246,9 @@ public final class TopBar {
 
     fn build(_ parent: U32, _ wanted: MenuEntry[]) {
         if parent == 0 {
-            for item in bar.items where item.menu !== system {
-                item.menu.close()
-                item.removeFromParent()
+            clear()
+            if !application.isEmpty {
+                bar.append(ownItem)
             }
         } else {
             menus[parent]?.clearItems()
@@ -195,6 +278,16 @@ public final class TopBar {
                 menus[id] = none
             }
         }
+
+        if parent == 0 && !application.isEmpty {
+            // Its own one, where that is where it belongs, else ours.
+            if let last = wanted.last, last.kind == .Submenu, last.label == "Help", let its = menus[last.id] {
+                search.attach(to: its)
+            } else {
+                search.attach(to: help)
+                bar.append(helpItem)
+            }
+        }
     }
 
     fn choose(_ id: U32) {
@@ -215,7 +308,10 @@ public final class TopBar {
             }
         }
 
-        let now = menus.filter { $1.isOpen }.map { $0.0 }.sorted()
+        // What an application fills in only as it is shown is asked for, to be
+        // found.
+        let isSearching = search.settle()
+        let now = isSearching ? search.reachable : menus.filter { $1.isOpen }.map { $0.0 }.sorted()
         for id in now where !open.contains(id) {
             opened(id)
         }
@@ -236,5 +332,6 @@ public final class TopBar {
     /// Closes any menu, as when another application becomes active.
     public fn close() {
         bar.current?.close()
+        about.close()
     }
 }
