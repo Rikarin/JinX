@@ -1,0 +1,127 @@
+module GameTests
+
+import ChessEngine
+import Sable.Testing
+
+/// A game of moves in notation, each of which has to be allowed.
+fn played(_ text: String, from fen: String? = none) throws -> Game {
+    var game = Game(from: try fen.map { fen throws in try Position(fen: fen) } ?? .initial)
+    for word in text.split(separator: ' ') {
+        let ply = require(game.position.move(word), "no move \(word) in \(game.position.fen)")
+        expect(game.play(ply))
+    }
+
+    return game
+}
+
+@test(arguments: [
+    ("f3 e5 g4 Qh4#", .Checkmate(winner: .Black)),
+    ("e4 e5 Bc4 Nc6 Qh5 Nf6 Qxf7#", .Checkmate(winner: .White)),
+    ("Nf3 Nf6 Ng1 Ng8 Nf3 Nf6 Ng1 Ng8", .Repetition),
+    // Sam Loyd's stalemate in ten moves.
+    ("e3 a5 Qh5 Ra6 Qxa5 h5 h4 Rah6 Qxc7 f6 Qxd7+ Kf7 Qxb7 Qd3 Qxb8 Qh7 Qxc8 Kg6 Qe6", .Stalemate),
+])
+fn aGameEnds(_ text: String, _ ending: Ending) throws {
+    var game = try played(text)
+    expect(game.ending == ending, "\(game.ending:?)")
+    let last = game.turns.last!
+    expect(game.takeBack() == last.ply && game.ending == none)
+    expect(game.play(last.ply) && game.ending == ending)
+}
+
+@test
+fn castlingLostIsAnotherPosition() throws {
+    // The rook goes and comes back twice: the first position could castle.
+    let fen = "4k3/8/8/8/8/8/8/4K2R w K - 0 1"
+    expect(try played("Rh2 Kd8 Rh1 Ke8 Rh2 Kd8 Rh1 Ke8", from: fen).ending == none)
+    expect(try played("Rh2 Kd8 Rh1 Ke8 Rh2 Kd8 Rh1 Ke8 Rh2", from: fen).ending == .Repetition)
+}
+
+@test
+fn fiftyMovesWithoutAPawnAreADraw() throws {
+    expect(try played("Kd1", from: "4k3/8/8/8/8/8/4P3/R3K3 w - - 98 90").ending == none)
+    expect(try played("Kd1 Kd7", from: "4k3/8/8/8/8/8/4P3/R3K3 w - - 98 90").ending == .FiftyMoves)
+    expect(try played("Kd1 Kd7 e4", from: "4k3/8/8/8/8/8/4P3/R3K3 w - - 98 90").ending == none)
+    // A mate by the last of them counts.
+    expect(try played("Ra8#", from: "6k1/5ppp/8/8/8/8/8/R3K3 w - - 99 90").ending == .Checkmate(winner: .White))
+}
+
+@test
+fn takingTheLastPieceIsADraw() throws {
+    let game = try played("Kxe2", from: "4k3/8/8/8/8/8/4r3/4K3 w - - 0 1")
+    expect(game.ending == .DeadPosition && game.ending?.result == .Draw && game.turns[0].taken == .Rook)
+}
+
+@test
+fn whatTheRulesForbidIsNotPlayed() {
+    var game = Game()
+    expect(!game.play(Move(Square.named("e2")!, Square.named("e5")!)))
+    expect(!game.play(Move(Square.named("e7")!, Square.named("e5")!)))
+    expect(game.turns.isEmpty && game.takeBack() == none)
+}
+
+@test
+fn aPlayerMayResign() throws {
+    var game = try played("e4 e5")
+    game.declare(.BlackWins)
+    expect(game.ending == .Declared(.BlackWins))
+    game.takeBack()
+    expect(game.ending == none)
+    var mate = try played("f3 e5 g4 Qh4#")
+    mate.declare(.Draw)
+    expect(mate.ending == .Checkmate(winner: .Black))
+}
+
+@test(arguments: [
+    // Two knights by file, by rank, and three queens by both.
+    ("4k3/8/8/8/8/8/8/N3KN2 w - - 0 1", "f1d2", "Nd2"),
+    ("4k3/8/8/1N6/8/8/8/1N2K3 w - - 0 1", "b1c3", "N1c3"),
+    ("k7/8/8/8/N7/8/8/N3K3 w - - 0 1", "a1b3", "Nb3"),
+    ("8/k7/8/8/4Q2Q/8/8/K6Q w - - 0 1", "h4e1", "Qh4e1"),
+    // The other knight is pinned, and so does not count.
+    ("4k3/8/8/8/1b6/2N5/8/4K1N1 w - - 0 1", "g1e2", "Ne2"),
+    ("4k3/8/8/8/8/8/8/R3K2R w KQ - 0 1", "e1c1", "O-O-O"),
+    ("5k2/8/8/8/8/8/8/4K2R w K - 0 1", "e1g1", "O-O+"),
+    ("3rk3/4P3/8/8/8/8/8/4K3 w - - 0 1", "e7d8q", "exd8=Q+"),
+    ("4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 1", "e5d6", "exd6"),
+    ("6k1/5ppp/8/8/8/8/8/R3K3 w - - 0 1", "a1a8", "Ra8#"),
+])
+fn aMoveIsWritten(_ fen: String, _ name: String, _ text: String) throws {
+    let position = try Position(fen: fen)
+    let ply = require(position.moves().first { $0.name == name })
+    expect(position.text(of: ply) == text, position.text(of: ply))
+    expect(position.move(text) == ply && position.move(name) == ply)
+}
+
+@test(arguments: [
+    ("e8Q", "e7e8q"), ("e8=N", "e7e8n"), ("e8q", "e7e8q"), ("e7-e8=R", "e7e8r"), ("0-0", "e1g1"),
+    ("O-O!", "e1g1"), ("Rh1-h8", "h1h8"), ("Rh8??", "h1h8"), ("Rh1h8", "h1h8"),
+])
+fn aMoveIsReadAsPeopleWriteIt(_ text: String, _ name: String) throws {
+    let position = try Position(fen: "8/k3P3/8/8/8/8/8/4K2R w K - 0 1")
+    expect(position.move(text)?.name == name)
+}
+
+@test(arguments: ["", "e8", "Ke3", "Rh9", "R", "e", "O-O-O", "Qh8", "xx", "Rh8Q", "e7e8"])
+fn whatIsNoMoveIsNone(_ text: String) throws {
+    expect(try Position(fen: "8/k3P3/8/8/8/8/8/4K2R w K - 0 1").move(text) == none)
+}
+
+// Whatever the generator allows has a text of its own, which gives it back.
+@test
+fn everyMoveIsReadBack() {
+    var random = SeededRandomNumberGenerator(seed: 5)
+    for _ in 0..<12 {
+        var position = Position.initial
+        for _ in 0..<80 {
+            let moves = position.moves()
+            for ply in moves {
+                let text = position.text(of: ply)
+                expect(position.move(text) == ply, "\(text) in \(position.fen)")
+            }
+
+            guard let ply = moves.randomElement(using: &random) else { break }
+            position = position.after(ply)
+        }
+    }
+}

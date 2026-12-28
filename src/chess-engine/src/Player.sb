@@ -1,0 +1,48 @@
+module ChessEngine
+
+/// The computer as a player. What it plays depends on the game, its level and
+/// its seed alone.
+public struct Player: Sendable {
+    public let level: Level
+    public let seed: U64
+
+    // In the first moves the best players differ too, by as little as this.
+    static let openingTurns = 8
+    static let openingSlack = 20
+
+    public init(_ level: Level, seed: U64 = 0) {
+        self.level = level
+        self.seed = seed
+    }
+
+    /// The move it plays; none where there is none, or where it was canceled,
+    /// which it asks for as it goes on.
+    public fn move(in game: Game, isCanceled: @escaping () -> Bool = { Task.isCanceled }) -> Move? {
+        let position = game.position
+        var moves = position.moves()
+        guard moves.count > 1 else { return moves.first }
+        let slack = game.turns.count < Player.openingTurns ? level.slack.max(Player.openingSlack) : level.slack
+        let search = Search(game, limit: level.positions, isCanceled: isCanceled)
+        var worths = Int[](repeating: 0, count: moves.count)
+        for depth in 1...level.depth {
+            guard let found = search.look(position, moves, depth: depth, slack: slack) else {
+                if search.wasCanceled { return none }
+                break
+            }
+
+            // The best comes first the next time; of two alike the earlier.
+            let order = (0..<moves.count).toArray().sorted { found[$0] > found[$1] }
+            moves = order.map { moves[$0] }
+            worths = order.map { found[$0] }
+            // A mate that was looked for this deep is the shortest.
+            if worths[0].abs() > NearMate && MateWorth - worths[0].abs() <= depth { break }
+        }
+
+        if isCanceled() { return none }
+        // It lets no mate go for a move it likes as well.
+        let least = worths[0] > NearMate ? worths[0] : (worths[0] - slack).max(-NearMate)
+        let good = moves.indices.filter { worths[$0] >= least }.map { moves[$0] }
+        var random = SeededRandomNumberGenerator(seed: seed ^ position.key)
+        return good.isEmpty ? moves[0] : good.randomElement(using: &random)
+    }
+}

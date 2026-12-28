@@ -1,0 +1,36 @@
+module ChessEngine
+
+/// The kinds of pieces, the least worth first.
+@derive(Equatable, Hashable, CaseIterable)
+public enum Kind: U8 {
+    Pawn
+    Knight
+    Bishop
+    Rook
+    Queen
+    King
+
+    /// What a pawn becomes, the likeliest first.
+    public static let promotions: Kind[] = [.Queen, .Knight, .Rook, .Bishop]
+
+    /// Its letter in English notation, which PGN and FEN use everywhere.
+    public var letter: Char => match self {
+        case .Pawn   => 'P'
+        case .Knight => 'N'
+        case .Bishop => 'B'
+        case .Rook   => 'R'
+        case .Queen  => 'Q'
+        case .King   => 'K'
+    }
+
+    /// The kind of a capital letter.
+    public static fn named(_ letter: Char) -> Kind? => match letter {
+        case 'P' => .Pawn
+        case 'N' => .Knight
+        case 'B' => .Bishop
+        case 'R' => .Rook
+        case 'Q' => .Queen
+        case 'K' => .King
+        default  => none
+    }
+}

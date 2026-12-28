@@ -1,0 +1,10 @@
+@param table: Table
+<!-- The whole window: the board, and beside it whose turn it is and the moves.
+     `table` is src/Table.sb. -->
+<page class="flex flex-row grow min-h-0 min-w-0 gap-5 p-5">
+    <Board table="@table"/>
+    <Score table="@table"/>
+</page>
+<Dialog title="The pawn becomes" bind:isOpen="@table.isAsking" change:isOpen="@table.wasAsked">
+    <Promotion table="@table"/>
+</Dialog>

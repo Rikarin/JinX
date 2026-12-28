@@ -1,0 +1,22 @@
+module ChessEngine
+
+// A number for each thing a position is made of. All of a position's, combined
+// by exclusive or, are its key: positions that are the same have the same one,
+// and others almost surely do not.
+
+const fn keys() -> U64[] {
+    var numbers = SplitMix64(seed: 0x4A69_6E58)
+    var made: U64[] = []
+    for _ in 0..<12 * 64 + 16 + 8 + 1 {
+        made.append(numbers.next())
+    }
+
+    return made
+}
+
+const Keys: U64[] = keys()
+const BlackKey: U64 = Keys[792]
+
+fn key(_ kind: Kind, _ side: Side, _ square: Int) -> U64 => Keys[((side as Int) * 6 + kind as Int) * 64 + square]
+fn key(_ rights: CastlingRights) -> U64 => Keys[768 + rights as Int]
+fn key(enPassant square: Square) -> U64 => Keys[784 + square.file]

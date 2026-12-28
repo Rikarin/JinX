@@ -1,0 +1,131 @@
+module Chess
+
+import ChessEngine
+
+// What the views show, in words and in rows.
+extension Table {
+    static fn name(_ side: Side) -> String => side == .White ? "White" : "Black"
+
+    static fn name(_ kind: Kind) -> String => match kind {
+        case .Pawn   => "pawn"
+        case .Knight => "knight"
+        case .Bishop => "bishop"
+        case .Rook   => "rook"
+        case .Queen  => "queen"
+        case .King   => "king"
+    }
+
+    /// The picture a piece is drawn from, by its name among the document's.
+    static fn picture(_ kind: Kind, _ side: Side) -> String => "\(name(side).lowercased())-\(name(kind))"
+
+    static var levels: String[] => ["Beginner", "Easy", "Casual", "Skilled", "Strong", "Expert"]
+
+    /// The squares in the order they are drawn, from the far left.
+    var squares: BoardSquare[] {
+        get {
+            let position = game.position
+            let last = game.turns.last?.ply
+            let chosen = chosen.value
+            let lifted = lifted.value
+            let cursor = cursor.value
+            let isNearWhite = near.value == .White
+            let targets = chosen.map { position.moves(from: $0).map { $0.to } } ?? []
+            let shows = showsMoves.value
+            let checked = position.isCheck ? position.king(of: position.turn) : none
+            return (0..<64).map { place in
+                let row = place / 8
+                let column = place % 8
+                let square = Square(file: isNearWhite ? column : 7 - column, rank: isNearWhite ? 7 - row : row)
+                let piece = position.piece(at: square)
+                var classes = square.isLight ? "light" : "dark"
+                var spoken = square.name
+                if let piece { spoken += ", \(Table.name(piece.side)) \(Table.name(piece.kind))" }
+                if last?.from == square || last?.to == square { classes += " last" }
+                if square == chosen {
+                    classes += " chosen"
+                    spoken += ", picked up"
+                }
+
+                if square == lifted { classes += " lifted" }
+                if shows && targets.contains(square) {
+                    classes += piece == none ? " target" : " prey"
+                    spoken += ", can go here"
+                }
+
+                if square == checked {
+                    classes += " checked"
+                    spoken += ", in check"
+                }
+
+                return BoardSquare(
+                    square: square,
+                    picture: piece.map { Table.picture($0.kind, $0.side) } ?? "",
+                    spoken: spoken,
+                    classes: classes,
+                    rank: column == 0 ? "\(square.rank + 1)" : "",
+                    file: row == 7 ? "\(square.fileLetter)" : "",
+                    isCursor: square == cursor
+                )
+            }
+        }
+    }
+
+    /// The moves two by two. A game may begin with Black's.
+    var rows: MoveRow[] {
+        get {
+            var rows: MoveRow[] = []
+            var before = game.start
+            for (index, turn) in game.turns.enumerated() {
+                let isLast = index == game.turns.count - 1
+                if before.turn == .White {
+                    rows.append(MoveRow(number: before.number, white: turn.text, black: "", last: isLast ? 1 : 0))
+                } else {
+                    let white = index == 0 ? "…" : rows.popLast()!.white
+                    rows.append(MoveRow(number: before.number, white: white, black: turn.text, last: isLast ? 2 : 0))
+                }
+
+                before = turn.position
+            }
+
+            return rows
+        }
+    }
+
+    /// Whose turn it is, or how it ended.
+    public var heading: String {
+        get {
+            guard let ending = game.ending else {
+                let side = Table.name(game.position.turn)
+                return game.position.isCheck ? "\(side) is in check" : "\(side) to move"
+            }
+
+            return match ending {
+                case .Checkmate(let winner) => "\(Table.name(winner)) wins"
+                case .Declared(.WhiteWins)  => "White wins"
+                case .Declared(.BlackWins)  => "Black wins"
+                default                     => "Draw"
+            }
+        }
+    }
+
+    /// Why it ended, or who plays.
+    public var detail: String {
+        get {
+            if let ending = game.ending {
+                return match ending {
+                    case .Checkmate(_)    => "by checkmate"
+                    case .Stalemate       => "by stalemate"
+                    case .Repetition      => "the same position three times"
+                    case .FiftyMoves      => "fifty moves without a pawn or a capture"
+                    case .DeadPosition    => "neither side can mate"
+                    case .Declared(.Draw) => "agreed"
+                    case .Declared(_)     => "the other side gave up"
+                    default               => ""
+                }
+            }
+
+            if isThinking.value { return "The computer is thinking…" }
+            return seats.value == .Both ? "Two players" : "Against the computer, \(Table.levels[level.value].lowercased())"
+        }
+    }
+}

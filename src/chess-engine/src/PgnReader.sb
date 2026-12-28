@@ -1,0 +1,235 @@
+module ChessEngine
+
+import Sable.Text
+
+/// Reads the games of a text in Portable Game Notation, one after another.
+struct PgnReader {
+    static let marks: U8[] = [0x2B, 0x23, 0x3D, 0x3A, 0x2D, 0x2F, 0x5F]
+
+    let bytes: U8[]
+    var at: Int = 0
+    var line: Int = 1
+
+    init(_ text: String) {
+        bytes = text.utf8Bytes()
+        // A byte order mark.
+        if bytes.starts(with: [0xEF, 0xBB, 0xBF]) { at = 3 }
+    }
+
+    var next: U8 => at < bytes.count ? bytes[at] : 0
+
+    mutating fn step() {
+        if next == 0x0A { line += 1 }
+        at += 1
+    }
+
+    // Past white space, and lines that begin with a percent sign, which are not
+    // the game's.
+    mutating fn skip() {
+        while at < bytes.count {
+            if next == 0x25 && (at == 0 || bytes[at - 1] == 0x0A) {
+                while at < bytes.count && next != 0x0A {
+                    step()
+                }
+            } else if next <= 0x20 {
+                step()
+            } else {
+                return
+            }
+        }
+    }
+
+    mutating fn games() throws(PgnError) -> PgnGame[] {
+        var games: PgnGame[] = []
+        skip()
+        while at < bytes.count {
+            games.append(try game())
+            skip()
+        }
+
+        return games
+    }
+
+    mutating fn game() throws(PgnError) -> PgnGame {
+        var tags: (name: String, value: String)[] = []
+        var start = Position.initial
+        while next == 0x5B {
+            let line = line
+            let tag = try tag()
+            if tag.name == "FEN" {
+                do {
+                    start = try Position(fen: tag.value)
+                } catch {
+                    throw .Start(error, line: line)
+                }
+            } else if tag.name != "SetUp" && tag.name != "Result" && !PgnGame.roster.contains(where: { $0 == tag }) {
+                tags.append(tag)
+            }
+
+            skip()
+        }
+
+        var made = PgnGame(Game(from: start))
+        for tag in tags {
+            made[tag.name] = tag.value
+        }
+
+        try readMoves(of: &made.game)
+        return made
+    }
+
+    mutating fn tag() throws(PgnError) -> (name: String, value: String) {
+        let line = line
+        step()
+        skip()
+        let name = word()
+        skip()
+        guard !name.isEmpty, next == 0x22 else { throw .Tag(line: line) }
+        step()
+        var value: U8[] = []
+        while at < bytes.count && next != 0x22 && next != 0x0A {
+            if next == 0x5C { step() }
+            value.append(next)
+            step()
+        }
+
+        guard next == 0x22 else { throw .Tag(line: line) }
+        step()
+        skip()
+        guard next == 0x5D else { throw .Tag(line: line) }
+        step()
+        return (name: name, value: .fromUtf8Lossy(value))
+    }
+
+    // Letters, digits and what else is in a move, a tag's name or a result:
+    // "+#=:-/_".
+    mutating fn word() -> String {
+        let start = at
+        while (0x30...0x39 as U8).contains(next) || (0x41...0x5A as U8).contains(next) || (0x61...0x7A as U8).contains(next)
+            || PgnReader.marks.contains(next) {
+            step()
+        }
+
+        return .fromUtf8Lossy(bytes[start..<at])
+    }
+
+    // Up to the result, or to the tags of the next game where there is none.
+    mutating fn readMoves(of game: inout Game) throws(PgnError) {
+        while true {
+            skip()
+            guard at < bytes.count else { return }
+            match next {
+                case 0x5B       => return
+                case 0x7B, 0x3B => game.note(.Comment(try comment()))
+                case 0x28       => game.note(.Variation(try variation()))
+                case 0x29, 0x7D => throw .Bracket(line: line)
+                case 0x2E       => step()
+                case 0x24 => {
+                    step()
+                    game.note(.Glyph((try? Int.parse(word())) ?? 0))
+                }
+                case 0x21, 0x3F => game.note(.Glyph(glyph()))
+                case 0x2A => {
+                    step()
+                    return
+                }
+                default => {
+                    if try readWord(of: &game) { return }
+                }
+            }
+        }
+    }
+
+    // Whether it was the result.
+    mutating fn readWord(of game: inout Game) throws(PgnError) -> Bool {
+        let line = line
+        let word = word()
+        match word {
+            case "1-0"     => game.conclude(.WhiteWins)
+            case "0-1"     => game.conclude(.BlackWins)
+            case "1/2-1/2" => game.conclude(.Draw)
+            default => {
+                // The number of a move.
+                if !word.isEmpty && word.allSatisfy({ $0.isDigit }) { return false }
+                guard let ply = game.position.move(word) else {
+                    let end = (at + 1).min(bytes.count)
+                    throw .Move(word.isEmpty ? .fromUtf8Lossy(bytes[at..<end]) : word, line: line)
+                }
+
+                game.play(ply)
+                return false
+            }
+        }
+
+        return true
+    }
+
+    mutating fn glyph() -> Int {
+        let start = at
+        while next == 0x21 || next == 0x3F {
+            step()
+        }
+
+        return match String.fromUtf8Lossy(bytes[start..<at]) {
+            case "!"  => 1
+            case "?"  => 2
+            case "!!" => 3
+            case "??" => 4
+            case "!?" => 5
+            case "?!" => 6
+            default   => 0
+        }
+    }
+
+    // One in braces, or from a semicolon to the end of the line.
+    mutating fn comment() throws(PgnError) -> String {
+        let line = line
+        let end: U8 = next == 0x7B ? 0x7D : 0x0A
+        step()
+        let start = at
+        while at < bytes.count && next != end {
+            step()
+        }
+
+        guard at < bytes.count || end == 0x0A else { throw .Bracket(line: line) }
+        let text = String.fromUtf8Lossy(bytes[start..<at])
+        if at < bytes.count { step() }
+        // It is written in braces, which it cannot hold then.
+        return PgnReader.joined(end == 0x0A ? text.replacing("}", with: ")") : text)
+    }
+
+    // What is between parentheses, others and comments in it.
+    mutating fn variation() throws(PgnError) -> String {
+        let line = line
+        step()
+        var text: U8[] = []
+        var depth = 1
+        while at < bytes.count {
+            if next == 0x7B || next == 0x3B {
+                text.append(contentsOf: "{\(try comment())}".utf8Bytes())
+                continue
+            }
+
+            if next == 0x28 { depth += 1 }
+            if next == 0x29 { depth -= 1 }
+            let byte = next
+            step()
+            if depth == 0 { return PgnReader.joined(.fromUtf8Lossy(text)) }
+            text.append(byte)
+        }
+
+        throw .Bracket(line: line)
+    }
+
+    // On one line, with one space where there was any white space.
+    static fn joined(_ text: String) -> String =>
+        text.split { $0.isWhitespace }.filter { !$0.isEmpty }.joined(separator: " ")
+}
+
+extension PgnGame {
+    /// Reads all the games of a text in Portable Game Notation.
+    public static fn read(_ text: String) throws(PgnError) -> PgnGame[] {
+        var reader = PgnReader(text)
+        return try reader.games()
+    }
+}

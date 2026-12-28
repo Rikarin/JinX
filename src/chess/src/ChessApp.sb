@@ -1,0 +1,105 @@
+module Chess
+
+import Anbu
+import Anbu.Controls
+import Anbu.Input
+import App
+import ChessEngine
+import Platform
+import Sable.Math
+
+/// Its views, compiled with it.
+public fn views() -> AppViews => AppViews(Views.markupFiles(), code: Views.markupCode(), components: Views.markupComponents())
+
+/// Puts it into an application. The computer varies its openings from one
+/// start to the next, by how often it was started.
+@discardable
+public fn build(_ app: App) -> ChessApp {
+    let starts = app.preferences.number("starts", 0) + 1
+    app.preferences.set("starts", starts)
+    let waker = app.platform.waker
+    let table = Table(app.preferences, seed: starts as U64) { waker.wake() }
+    let chess = ChessApp(app, table)
+    for piece in ChessApp.pieces {
+        let name = String(piece.path.dropLast(4))
+        if (try? app.document.images.add(encoded: piece.bytes, named: name)) == none {
+            fatalError("the piece \(name) cannot be drawn")
+        }
+    }
+
+    app.document.undoManager = table.undone
+    app.show("ui/chess.axml", "table", table)
+    app.setSettings("ui/settings.axml", "table", table)
+    app.hold(table, types: [FileFilter(name: "Chess game", extensions: ["pgn"])])
+    chess.addCommands()
+    app.started = { _ in table.think() }
+    app.frame = { _ in chess.turn() }
+    return chess
+}
+
+/// Chess as an application: its window, its menus and its settings around a
+/// table.
+public final class ChessApp {
+    // The pieces, drawn for JinX: a file for each, by the names the views use.
+    static let pieces: (path: String, bytes: U8[])[] = #embed(directory: "../pieces", matching: "*.svg", bytes: true)
+
+    public let app: App
+    public let table: Table
+    var shown: Int = 0
+
+    init(_ app: App, _ table: Table) {
+        self.app = app
+        self.table = table
+    }
+
+    fn addCommands() {
+        let table = table
+        fn add(_ id: String, _ title: String, _ chord: KeyChord = .unbound, to menu: String, if enabled: @escaping () -> Bool = { true }, _ run: @escaping () -> ()) {
+            let command = EditorCommand(id, title: title, run: run)
+            command.enablement = enabled
+            app.add(command, chord, to: menu)
+        }
+
+        fn seat(_ title: String, _ seats: Seats) {
+            let command = EditorCommand("seats.\(seats.name)", title: title, run: { table.setSeats(seats) })
+            command.checked = { table.seats.peek() == seats }
+            app.add(command, to: "Game")
+        }
+
+        seat("Play White", .White)
+        seat("Play Black", .Black)
+        seat("Two Players", .Both)
+        app.separate(in: "Game")
+        // Undo in Edit, with its shortcut, is the same.
+        add("game.take-back", "Take Back Move", to: "Game", if: { table.undone.canUndo }) { _ = table.undone.undo() }
+        add("game.play-again", "Play Move Again", to: "Game", if: { table.undone.canRedo }) { _ = table.undone.redo() }
+        app.separate(in: "Game")
+        add("game.resign", "Resign", to: "Game", if: { table.canResign }) { table.resign() }
+        add("view.turn", "Turn Board", KeyChord(.R, .Control), to: "View") { table.turnBoard() }
+        let shows = EditorCommand("view.moves", title: "Show Legal Moves", run: { table.setShowsMoves(!table.showsMoves.peek()) })
+        shows.checked = { table.showsMoves.peek() }
+        app.add(shows, to: "View")
+    }
+
+    // The list of moves is kept at its end as it grows, once it is laid out.
+    fn turn() {
+        table.turn()
+        let count = table.record.peek().game.turns.count
+        if count != shown, let list = ChessApp.first(in: app.root, "moves") as? ScrollView {
+            if list.scrollTop < list.maximumTop {
+                list.scrollTo(top: list.maximumTop, left: 0)
+            } else {
+                shown = count
+            }
+        }
+    }
+
+    static fn first(in element: Element, _ name: String) -> Element? {
+        if element.hasClass(name) { return element }
+        for child in element.children {
+            if let found = first(in: child, name) { return found }
+        }
+
+        return none
+    }
+}

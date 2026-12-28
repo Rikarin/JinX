@@ -1,0 +1,25 @@
+module ChessEngine
+
+/// Which castling a king and a rook that never moved leave open.
+@flags
+@derive(Equatable, Hashable)
+public enum CastlingRights: U8 {
+    WhiteShort = 1
+    WhiteLong = 2
+    BlackShort = 4
+    BlackLong = 8
+
+    static fn short(_ side: Side) -> CastlingRights => side == .White ? .WhiteShort : .BlackShort
+    static fn long(_ side: Side) -> CastlingRights => side == .White ? .WhiteLong : .BlackLong
+
+    /// What is lost as a piece leaves a square or is taken there.
+    static fn lost(at square: Square) -> CastlingRights => match square.index {
+        case 0  => .WhiteLong
+        case 4  => [.WhiteShort, .WhiteLong]
+        case 7  => .WhiteShort
+        case 56 => .BlackLong
+        case 60 => [.BlackShort, .BlackLong]
+        case 63 => .BlackShort
+        default => []
+    }
+}

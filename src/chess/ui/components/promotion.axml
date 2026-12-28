@@ -1,0 +1,10 @@
+@component Promotion
+@tag promotion-choice
+@param table: Table
+<!-- What a pawn on the last rank becomes. -->
+<style>
+    :host { @apply flex flex-row gap-2; }
+</style>
+@for (var kind in Kind.promotions) {
+    <PromotionPiece key="@Table.name(kind)" table="@table" kind="@kind"/>
+}

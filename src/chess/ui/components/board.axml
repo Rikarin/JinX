@@ -1,0 +1,54 @@
+@component Board
+@tag board-room
+@param table: Table
+<!-- The board, as large a square as there is room for. The arrow keys go over
+     it, Return and Space pick up and put down, Escape lets go. -->
+<style>
+    :host { @apply flex grow min-w-0 min-h-0 items-center justify-center; container-type: size; }
+    board-frame { @apply flex flex-col overflow-hidden rounded-lg; width: 100cqmin; height: 100cqmin; }
+    board-rank { @apply flex flex-row; flex: 1 1 0px; min-height: 0px; }
+</style>
+<board-frame role="group" on:keydown="@key">
+    @for (var rank in ranks) {
+        <board-rank key="@rank.key">
+            @for (var each in rank.squares) {
+                <BoardCell key="@each.square.name" table="@table" item="@each"/>
+            }
+        </board-rank>
+    }
+</board-frame>
+
+@code {
+    struct Rank {
+        let key: Int
+        let squares: BoardSquare[]
+    }
+
+    var ranks: Rank[] {
+        get {
+            let squares = table.squares
+            return (0..<8).map { rank in Rank(key: rank, squares: squares[rank * 8..<rank * 8 + 8].toArray()) }
+        }
+    }
+
+    fn key(_ event: RoutedEvent<Anbu.Input.KeyEvent>) {
+        if event.args.isChord { return }
+        match event.args.key {
+            case .Left   => go(event, -1, 0)
+            case .Right  => go(event, 1, 0)
+            case .Up     => go(event, 0, 1)
+            case .Down   => go(event, 0, -1)
+            case .Escape => {
+                table.letGo()
+                event.handled = true
+            }
+            default => { }
+        }
+    }
+
+    // Across and up as it is seen.
+    fn go(_ event: RoutedEvent<Anbu.Input.KeyEvent>, _ across: Int, _ up: Int) {
+        event.handled = true
+        table.moveCursor(across, up)
+    }
+}

@@ -1,0 +1,50 @@
+module ChessEngine
+
+import Sable.Text
+
+/// A square of the board, counted from a1 along the rank to h8.
+@derive(Equatable, Hashable)
+public struct Square {
+    let raw: U8
+
+    public init(_ index: Int) {
+        precondition(index >= 0 && index < 64, "there are 64 squares")
+        raw = index as U8
+    }
+
+    /// Both from 0: the a-file and the first rank.
+    public init(file: Int, rank: Int) {
+        precondition(file >= 0 && file < 8 && rank >= 0 && rank < 8, "there are 64 squares")
+        raw = (rank * 8 + file) as U8
+    }
+
+    /// The square of a name such as "e4".
+    public static fn named(_ name: String) -> Square? {
+        let bytes = name.utf8Bytes()
+        guard bytes.count == 2 else { return none }
+        let file = bytes[0] as Int - 0x61
+        let rank = bytes[1] as Int - 0x31
+        return (0..<8).contains(file) && (0..<8).contains(rank) ? Square(file: file, rank: rank) : none
+    }
+
+    public var index: Int => raw as Int
+    public var file: Int => index & 7
+    public var rank: Int => index >> 3
+    public var name: String => "\(fileLetter)\(rank + 1)"
+    public var isLight: Bool => ((file + rank) & 1) == 1
+
+    /// The letter of its file.
+    public var fileLetter: Char => match file {
+        case 0  => 'a'
+        case 1  => 'b'
+        case 2  => 'c'
+        case 3  => 'd'
+        case 4  => 'e'
+        case 5  => 'f'
+        case 6  => 'g'
+        default => 'h'
+    }
+
+    /// Itself alone in a set of squares.
+    var bit: U64 => 1 as U64 << index
+}

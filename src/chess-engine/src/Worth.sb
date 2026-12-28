@@ -1,0 +1,175 @@
+module ChessEngine
+
+// What a position is worth, in hundredths of a pawn. Each thing counts twice,
+// for the middle of a game and for its end, and what is still on the board
+// says how much of each is taken.
+
+const MiddleWorth: Int[] = [95, 325, 335, 490, 960, 0]
+const EndWorth: Int[] = [125, 300, 325, 530, 970, 0]
+
+// How much of the middle of a game each kind stands for: 24 is all of it.
+const Weight: Int[] = [0, 1, 1, 2, 4, 0]
+const WholeWeight = 24
+
+// 0 at the edge of the board, 3 in the middle.
+const fn depth(_ square: Int) -> Int {
+    let file = square % 8
+    let rank = square / 8
+    return file.min(7 - file).min(rank.min(7 - rank))
+}
+
+// What a piece of White's gains by where it stands: 64 for each kind.
+const fn places(isEnd: Bool) -> Int[] {
+    var made: Int[] = []
+    for kind in 0..<6 {
+        for square in 0..<64 {
+            let file = square % 8
+            let rank = square / 8
+            let inner = depth(square)
+            let side = file.min(7 - file)
+            var worth = 0
+            if kind == 0 {
+                // Forward, and in the middle first.
+                worth = isEnd ? rank * rank * 2 : rank * 3 + (rank == 3 || rank == 4 ? side * 7 : side * 2)
+                if !isEnd && rank == 1 && side == 3 { worth -= 18 }
+            } else if kind == 1 {
+                worth = inner * (isEnd ? 9 : 14) - 24
+            } else if kind == 2 {
+                worth = inner * 6 - (rank == 0 ? 12 : 2)
+            } else if kind == 3 {
+                worth = (rank == 6 ? 18 : 0) + (isEnd ? 0 : side * 3)
+            } else if kind == 4 {
+                worth = isEnd ? inner * 8 : inner * 2 - rank
+            } else if isEnd {
+                worth = inner * 14 - 22
+            } else {
+                worth = (rank == 0 ? 0 : -14 * rank - 8) + (side <= 1 ? 22 : side == 2 ? 4 : -4)
+            }
+
+            made.append(worth)
+        }
+    }
+
+    return made
+}
+
+const MiddlePlaces: Int[] = places(isEnd: false)
+const EndPlaces: Int[] = places(isEnd: true)
+
+// The files beside each file.
+const fn neighbors() -> U64[] {
+    var made: U64[] = []
+    for file in 0..<8 {
+        var bits: U64 = 0
+        if file > 0 { bits |= FileA << (file - 1) }
+        if file < 7 { bits |= FileA << (file + 1) }
+        made.append(bits)
+    }
+
+    return made
+}
+
+const Neighbors: U64[] = neighbors()
+
+struct Tally {
+    var middle: Int = 0
+    var end: Int = 0
+
+    mutating fn add(_ middle: Int, _ end: Int) {
+        self.middle += middle
+        self.end += end
+    }
+}
+
+extension Position {
+    /// What the position is worth to the side to move, by what stands where and
+    /// without looking ahead.
+    public var worth: Int {
+        get {
+            var weight = 0
+            for kind in 1..<5 {
+                weight += kinds[kind].popCount * Weight[kind]
+            }
+
+            weight = weight.min(WholeWeight)
+            let mine = tally(turn)
+            let theirs = tally(turn.opponent)
+            let middle = mine.middle - theirs.middle
+            let end = mine.end - theirs.end
+            // It is worth something to be the one to move.
+            return (middle * weight + end * (WholeWeight - weight)) / WholeWeight + 8
+        }
+    }
+
+    fn tally(_ side: Side) -> Tally {
+        var tally = Tally()
+        let occupied = occupied
+        let mine = sides[side as Int]
+        let turned = side == .White ? 0 : 56
+        for kind in 0..<6 {
+            var pieces = kinds[kind] & mine
+            while pieces != 0 {
+                let square = pieces.trailingZeroCount
+                pieces &= pieces - 1
+                let place = kind * 64 + (square ^ turned)
+                tally.add(MiddleWorth[kind] + MiddlePlaces[place], EndWorth[kind] + EndPlaces[place])
+                match kind {
+                    case 0 => addPawn(square, side, to: &tally)
+                    case 1 => {
+                        let reached = (KnightReach[square] & ~mine).popCount
+                        tally.add(reached * 4, reached * 3)
+                    }
+                    case 2 => {
+                        let reached = (bishopReach(square, occupied) & ~mine).popCount
+                        tally.add(reached * 4, reached * 4)
+                    }
+                    case 3 => {
+                        let reached = (rookReach(square, occupied) & ~mine).popCount
+                        tally.add(reached * 2, reached * 4)
+                        let file = FileA << (square & 7)
+                        if (file & kinds[0] & mine) == 0 {
+                            tally.add((file & kinds[0]) == 0 ? 24 : 12, 6)
+                        }
+                    }
+                    case 4 => {
+                        let reached = (reach(.Queen, square, occupied) & ~mine).popCount
+                        tally.add(reached, reached * 2)
+                    }
+                    default => addKing(square, side, to: &tally)
+                }
+            }
+        }
+
+        if (kinds[2] & mine).popCount >= 2 { tally.add(28, 45) }
+        return tally
+    }
+
+    fn addPawn(_ square: Int, _ side: Side, to tally: inout Tally) {
+        let mine = kinds[0] & sides[side as Int]
+        let theirs = kinds[0] & sides[side.opponent as Int]
+        let file = FileA << (square & 7)
+        let beside = Neighbors[square & 7]
+        // All ranks before it, seen from its side.
+        let ahead = side == .White ? (~0 as U64 << (square | 7)) << 1 : (1 as U64 << (square & 56)) - 1
+        if (mine & beside) == 0 { tally.add(-12, -14) }
+        if (mine & file & ahead) != 0 { tally.add(-10, -22) }
+        if (theirs & (file | beside) & ahead) == 0 && (mine & file & ahead) == 0 {
+            let rank = side == .White ? square >> 3 : 7 - (square >> 3)
+            tally.add(rank * rank * 2, rank * rank * 5)
+        }
+    }
+
+    fn addKing(_ square: Int, _ side: Side, to tally: inout Tally) {
+        let mine = sides[side as Int]
+        let shield = (KingReach[square] & kinds[0] & mine).popCount.min(3)
+        tally.add(shield * 11, 0)
+        // Against a king alone, it is driven to the edge and followed there.
+        let theirs = sides[side.opponent as Int]
+        if theirs.popCount == 1 && (mine & (kinds[3] | kinds[4])) != 0 {
+            let other = theirs.trailingZeroCount
+            let files = ((other & 7) - (square & 7)).abs()
+            let ranks = ((other >> 3) - (square >> 3)).abs()
+            tally.add(0, (3 - depth(other)) * 40 + (14 - files - ranks) * 8)
+        }
+    }
+}

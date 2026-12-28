@@ -1,0 +1,354 @@
+module ChessTests
+
+import Anbu
+import Anbu.Controls
+import Anbu.Input
+import App
+import Chess
+import ChessEngine
+import Platform
+import Platform.Headless
+import Platform.Ui
+import Sable.IO
+import Sable.Math.Geometry
+import Sable.Testing
+import Sable.Text
+
+/// Chess in a window of a size of the test's, with a mouse.
+final class Trial {
+    let base: AppTrial
+    let table: Table
+
+    var platform: HeadlessPlatform => base.platform
+    var files: HeadlessFileSystemHost => base.files
+    var app: App => base.app
+    var running: UiApplication => base.running
+
+    /// Two people play, or a person and the weakest computer.
+    init(_ seats: Seats = .Both, hasFont: Bool = false, size: Int2 = Int2(860, 620)) {
+        var made: ChessApp? = none
+        base = AppTrial(views: views()) { app in
+            made = build(app)
+            made!.table.setLevel(0)
+            made!.table.setSeats(seats)
+        }
+
+        table = made!.table
+        if hasFont { SystemFonts.install(in: base.running.document) }
+        base.running.window.size = size
+        turn()
+    }
+
+    var fen: String => table.game.position.fen
+    var moves: String => table.game.turns.map { $0.text }.joined(separator: " ")
+
+    fn turn() {
+        base.turn()
+    }
+
+    fn turn(until isSo: () -> Bool) {
+        base.turn(until: isSo)
+    }
+
+    fn end() {
+        base.end()
+    }
+
+    static fn all(in element: Element, _ isSo: (Element) -> Bool) -> Element[] {
+        var found = isSo(element) ? [element] : []
+        for child in element.children {
+            found.append(contentsOf: all(in: child, isSo))
+        }
+
+        return found
+    }
+
+    /// The button of a square, by what is read out for it.
+    fn cell(_ name: String) -> Button {
+        let found = Trial.all(in: running.document.root) { ($0 as? Button)?.label.hasPrefix(name) == true && $0.hasClass("cell") }
+        return found[0] as! Button
+    }
+
+    fn button(_ label: String) -> Button {
+        let found = Trial.all(in: running.document.root) { ($0 as? Button)?.label == label }
+        return found[0] as! Button
+    }
+
+    fn center(_ name: String) -> (x: F32, y: F32) {
+        let bounds = cell(name).bounds
+        return (bounds.x + bounds.width / 2, bounds.y + bounds.height / 2)
+    }
+
+    fn point(_ phase: PointerPhase, _ x: F32, _ y: F32) {
+        running.document.dispatch(PointerEvent(phase: phase, x: x, y: y, button: phase == .Move ? none : .Primary, device: .Mouse))
+        turn()
+    }
+
+    fn click(_ names: String...) {
+        for name in names {
+            let at = center(name)
+            point(.Down, at.x, at.y)
+            point(.Up, at.x, at.y)
+        }
+    }
+
+    fn drag(_ from: String, _ to: String) {
+        let start = center(from)
+        let end = center(to)
+        point(.Down, start.x, start.y)
+        point(.Move, start.x + 10, start.y - 10)
+        point(.Move, end.x, end.y)
+        point(.Up, end.x, end.y)
+    }
+
+    fn press(_ keys: KeyCode..., with modifiers: Anbu.Input.KeyModifiers = .None) {
+        for key in keys {
+            running.document.dispatch(Anbu.Input.KeyEvent(key: key, phase: .Down, modifiers: modifiers))
+            running.document.dispatch(Anbu.Input.KeyEvent(key: key, phase: .Up, modifiers: modifiers))
+            turn()
+        }
+    }
+
+    fn item(_ menu: String, _ title: String) -> SystemMenuItem => base.item(menu, title)
+
+    fn choose(_ menu: String, _ title: String) {
+        base.choose(menu, title)
+    }
+
+    /// Opens a text as a file.
+    fn open(_ text: String) -> FilePath {
+        let path = files.dataDirectory.appending("game.pgn")
+        try! File.write(path, text)
+        platform.simulatedDialogs.answerNext(files: [path])
+        press(.O, with: .Meta)
+        return path
+    }
+}
+
+@test
+fn theViewsHaveNoProblems() {
+    let trial = Trial()
+    expect(trial.app.viewProblems.isEmpty, "\(trial.app.viewProblems)")
+    expect(Trial.all(in: trial.running.document.root) { $0.hasClass("cell") }.count == 64)
+    // The name of a square is read out and not drawn, and the piece is in its
+    // middle.
+    let cell = trial.cell("e2")
+    for part in cell.children {
+        if part.tag == "label" { expect(part.bounds.width == 0, "\(part.bounds)") }
+        if part.tag == "image" { expect((part.bounds.center.x - cell.bounds.center.x).abs() < 1, "\(part.bounds)") }
+    }
+
+    // The board is a square, and all of it is in the window.
+    let first = trial.cell("a8").bounds
+    let last = trial.cell("h1").bounds
+    expect((last.maxX - first.x - (last.maxY - first.y)).abs() < 1, "\(first) \(last)")
+    expect(first.y >= 0 && last.maxY <= 620 && last.maxX < 860 && last.maxY - first.y > 400, "\(first) \(last)")
+    trial.end()
+}
+
+@test
+fn aPieceIsMovedByTwoClicks() {
+    let trial = Trial()
+    trial.click("e2")
+    expect(trial.cell("e2").hasClass("chosen"))
+    expect(trial.cell("e3").hasClass("target") && trial.cell("e4").hasClass("target") && !trial.cell("e5").hasClass("target"))
+    trial.click("e4")
+    expect(trial.moves == "e4")
+    expect(trial.cell("e2").hasClass("last") && trial.cell("e4").hasClass("last"))
+    expect(trial.cell("e4").label == "e4, White pawn")
+    // Another piece of one's own is picked up instead; an empty square lets go.
+    trial.click("d7", "g8")
+    expect(trial.table.chosen.value?.name == "g8")
+    trial.click("a5")
+    expect(trial.table.chosen.value == none && trial.moves == "e4")
+    trial.end()
+}
+
+@test
+fn aPieceIsDragged() {
+    let trial = Trial()
+    trial.drag("e2", "e4")
+    expect(trial.moves == "e4")
+    // Where it may not go it is not left.
+    trial.drag("e7", "e4")
+    expect(trial.moves == "e4" && !trial.cell("e7").hasClass("lifted"))
+    trial.drag("d2", "d4")
+    expect(trial.moves == "e4")
+    trial.end()
+}
+
+@test
+fn theKeyboardPlays() {
+    let trial = Trial()
+    // It begins on e2.
+    trial.press(.Enter, .Up, .Up, .Space)
+    expect(trial.moves == "e4", trial.moves)
+    trial.press(.Up, .Up, .Up, .Enter)
+    expect(trial.table.chosen.value?.name == "e7")
+    trial.press(.Escape)
+    expect(trial.table.chosen.value == none)
+    // Turned round, up is down the ranks.
+    trial.press(.R, with: .Meta)
+    trial.press(.Up, .Left)
+    expect(trial.table.cursor.value.name == "f6", trial.table.cursor.value.name)
+    trial.end()
+}
+
+@test
+fn aPawnIsAskedWhatItBecomes() {
+    let trial = Trial()
+    _ = trial.open("[SetUp \"1\"]\n[FEN \"8/4P2k/8/8/8/8/8/K7 w - - 0 1\"]\n\n*\n")
+    trial.turn(until: { trial.table.game.start.fen != Position.initial.fen })
+    trial.click("e7", "e8")
+    expect(trial.moves == "" && trial.button("knight").bounds.width > 0)
+    trial.press(.Escape)
+    expect(trial.moves == "")
+    trial.click("e8")
+    if trial.moves == "" && trial.table.chosen.value == none { trial.click("e7", "e8") }
+    trial.button("knight").activate(by: .Keyboard, count: 1, modifiers: .None)
+    trial.turn()
+    expect(trial.moves == "e8=N", trial.moves)
+    trial.end()
+}
+
+@test
+fn aMoveIsTakenBackAndPlayedAgain() {
+    let trial = Trial()
+    let start = trial.fen
+    trial.click("e2", "e4", "e7", "e5")
+    trial.press(.Z, with: .Meta)
+    expect(trial.moves == "e4")
+    trial.choose("Game", "Take Back Move")
+    expect(trial.fen == start && !trial.item("Game", "Take Back Move").isEnabled)
+    trial.choose("Game", "Play Move Again")
+    expect(trial.moves == "e4")
+    trial.press(.Z, with: Anbu.Input.KeyModifiers.Meta | .Shift)
+    expect(trial.moves == "e4 e5")
+    trial.end()
+}
+
+@test
+fn theBoardTurns() {
+    let trial = Trial()
+    let before = trial.center("a1")
+    trial.choose("View", "Turn Board")
+    expect(trial.center("h8") == before)
+    trial.end()
+}
+
+@test
+fn theComputerAnswers() {
+    let trial = Trial(.White)
+    trial.click("e2", "e4")
+    // Until it has, nobody plays for it.
+    trial.click("e7", "e5")
+    trial.turn(until: { trial.table.game.turns.count == 2 })
+    expect(trial.table.isOurTurn && !trial.table.isThinking.value)
+    // Its answer is taken back with the move it answered.
+    let played = trial.moves
+    trial.press(.Z, with: .Meta)
+    expect(trial.moves == "" && !trial.table.isThinking.value)
+    trial.press(.Z, with: Anbu.Input.KeyModifiers.Meta | .Shift)
+    expect(trial.moves == played)
+    trial.end()
+}
+
+@test
+fn takingBackStopsTheComputer() {
+    let trial = Trial(.White)
+    trial.table.setLevel(5)
+    trial.table.play(Move(Square.named("e2")!, Square.named("e4")!))
+    expect(trial.table.isThinking.value)
+    trial.app.document.undoManager!.undo()
+    expect(!trial.table.isThinking.value)
+    trial.table.play(Move(Square.named("d2")!, Square.named("d4")!))
+    trial.table.setLevel(0)
+    trial.turn(until: { trial.table.game.turns.count == 2 })
+    expect(trial.moves.hasPrefix("d4 "))
+    trial.end()
+}
+
+@test
+fn theComputerBeginsAsWhite() {
+    let trial = Trial()
+    trial.choose("Game", "Play Black")
+    trial.turn(until: { trial.table.game.turns.count == 1 })
+    trial.drag("e7", "e5")
+    trial.turn(until: { trial.table.game.turns.count == 3 })
+    expect(trial.table.near.value == .Black && trial.table.isOurTurn)
+    // Taken back to before that, the file still says who plays.
+    trial.press(.Z, with: .Meta)
+    trial.turn(until: { trial.table.game.turns.count == 1 })
+    expect(trial.table.record.value["WhiteType"] == "program", trial.table.record.value.text)
+    expect(trial.item("Game", "Play Black").mark == .Checked && trial.item("Game", "Two Players").mark == .None)
+    trial.end()
+}
+
+@test
+fn anEndedGameIsOver() {
+    let trial = Trial()
+    trial.click("f2", "f3", "e7", "e5", "g2", "g4", "d8", "h4")
+    expect(trial.moves == "f3 e5 g4 Qh4#")
+    expect(trial.table.heading == "Black wins" && trial.table.detail == "by checkmate")
+    expect(trial.cell("e1").hasClass("checked"))
+    trial.click("a2")
+    expect(trial.table.chosen.value == none && !trial.item("Game", "Resign").isEnabled)
+    trial.press(.Z, with: .Meta)
+    trial.choose("Game", "Resign")
+    expect(trial.table.heading == "White wins", trial.table.heading)
+    trial.end()
+}
+
+@test
+fn whatIsChosenIsKept() {
+    let trial = Trial(.Black)
+    trial.table.setLevel(3)
+    trial.press(.Comma, with: .Meta)
+    trial.turn()
+    expect(trial.app.viewProblems.isEmpty, "\(trial.app.viewProblems)")
+    expect(trial.app.preferences.number("level", 0) == 3 && trial.app.preferences.text("seats", "") == "black")
+    trial.choose("View", "Show Legal Moves")
+    expect(!trial.app.preferences.bool("shows-moves", true))
+    trial.end()
+}
+
+@test
+fn aGameIsSavedAndOpened() {
+    let trial = Trial()
+    let path = trial.files.dataDirectory.appending("mine.pgn")
+    trial.click("e2", "e4", "c7", "c5")
+    trial.platform.simulatedDialogs.answerNext(files: [path])
+    trial.press(.S, with: .Meta)
+    trial.turn(until: { !trial.table.hasUnsavedChanges })
+    let text = try! File.read(path)
+    expect(text.contains("1. e4 c5 *") && text.contains("[WhiteType \"human\"]"), text)
+    trial.end()
+}
+
+@test
+fn theOtherGamesOfAFileAreKept() {
+    let trial = Trial()
+    let path = trial.open("[Event \"One\"]\n\n1. e4 *\n\n[Event \"Two\"]\n\n1. d4 d5 1/2-1/2\n")
+    trial.turn(until: { trial.moves == "e4" })
+    expect(trial.table.seats.value == .Both && !trial.table.hasUnsavedChanges)
+    trial.click("e7", "e5")
+    trial.press(.S, with: .Meta)
+    trial.turn(until: { !trial.table.hasUnsavedChanges })
+    let games = try! PgnGame.read(try! File.read(path))
+    expect(games.count == 2 && games[0].game.turns.count == 2 && games[1]["Event"] == "Two")
+    trial.end()
+}
+
+@test
+fn aBadFileIsSaid() {
+    let trial = Trial()
+    trial.click("e2", "e4")
+    // What is unsaved would be asked about first.
+    trial.press(.Z, with: .Meta)
+    let trial2 = Trial()
+    _ = trial2.open("1. e4 e4 *\n")
+    trial2.turn(until: { trial2.app.dialogs.isOpen })
+    expect(trial2.moves == "")
+    trial2.end()
+    trial.end()
+}

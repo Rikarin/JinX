@@ -1,0 +1,117 @@
+module ChessEngine
+
+/// A game with what Portable Game Notation says around it.
+@derive(Equatable)
+public struct PgnGame {
+    public var game: Game
+
+    /// Who played, where and when, in the order written. The result and the
+    /// first position are not among them, which the game knows, nor are those
+    /// that say nothing, such as an event of "?".
+    public private(set) var tags: (name: String, value: String)[] = []
+
+    public init(_ game: Game) {
+        self.game = game
+    }
+
+    public subscript(tag: String) -> String? {
+        get => tags.first { $0.name == tag }?.value
+        set {
+            let index = tags.firstIndex { $0.name == tag }
+            if let index, let newValue {
+                tags[index].value = newValue
+            } else if let index {
+                tags.remove(at: index)
+            } else if let newValue {
+                tags.append((name: tag, value: newValue))
+            }
+        }
+    }
+
+    // The seven every game has, with what stands for one that is not known.
+    static let roster: (name: String, value: String)[] = [
+        ("Event", "?"), ("Site", "?"), ("Date", "????.??.??"), ("Round", "?"), ("White", "?"), ("Black", "?"),
+    ]
+
+    /// The game as text, its lines no longer than 80 characters where its words
+    /// allow that.
+    public var text: String {
+        get {
+            var text = ""
+            for tag in PgnGame.roster {
+                text += PgnGame.line(tag.name, self[tag.name] ?? tag.value)
+            }
+
+            let result = game.ending?.result.text ?? "*"
+            text += PgnGame.line("Result", result)
+            for tag in tags where !PgnGame.roster.contains(where: { $0.name == tag.name }) {
+                text += PgnGame.line(tag.name, tag.value)
+            }
+
+            if game.start != .initial {
+                text += PgnGame.line("SetUp", "1") + PgnGame.line("FEN", game.start.fen)
+            }
+
+            text += "\n"
+            var words = words()
+            words.append(result)
+            var width = 0
+            for word in words {
+                if width > 0 && width + 1 + word.count > 80 {
+                    text += "\n"
+                    width = 0
+                } else if width > 0 {
+                    text += " "
+                    width += 1
+                }
+
+                text += word
+                width += word.count
+            }
+
+            return text + "\n"
+        }
+    }
+
+    static fn line(_ name: String, _ value: String) -> String {
+        let quoted = value.replacing("\\", with: "\\\\").replacing("\"", with: "\\\"")
+        return "[\(name) \"\(quoted)\"]\n"
+    }
+
+    // The moves with their numbers and notes. Black's has a number where
+    // something stands between it and White's.
+    fn words() -> String[] {
+        var words = PgnGame.words(of: game.notes)
+        var isBroken = true
+        var before = game.start
+        for turn in game.turns {
+            if before.turn == .White {
+                words.append("\(before.number).")
+            } else if isBroken {
+                words.append("\(before.number)...")
+            }
+
+            words.append(turn.text)
+            words.append(contentsOf: PgnGame.words(of: turn.notes))
+            isBroken = !turn.notes.isEmpty
+            before = turn.position
+        }
+
+        return words
+    }
+
+    static fn words(of notes: Note[]) -> String[] {
+        var words: String[] = []
+        for note in notes {
+            let text = match note {
+                case .Comment(let text)   => "{\(text)}"
+                case .Glyph(let number)   => "$\(number)"
+                case .Variation(let text) => "(\(text))"
+            }
+
+            words.append(contentsOf: text.split(separator: ' ').filter { !$0.isEmpty })
+        }
+
+        return words
+    }
+}

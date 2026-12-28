@@ -1,0 +1,82 @@
+module ChessEngine
+
+// Sets of squares are bits, a1 the lowest. What a piece reaches is looked up in
+// tables made while compiling.
+
+// The eight directions, clockwise from up the board. The first three and the
+// last go to higher squares.
+const Steps: (file: Int, rank: Int)[] = [(0, 1), (1, 1), (1, 0), (1, -1), (0, -1), (-1, -1), (-1, 0), (-1, 1)]
+
+const fn reach(_ steps: (file: Int, rank: Int)[], far: Bool) -> U64[] {
+    var made: U64[] = []
+    for step in steps {
+        for square in 0..<64 {
+            var file = square % 8 + step.file
+            var rank = square / 8 + step.rank
+            var bits: U64 = 0
+            while file >= 0 && file < 8 && rank >= 0 && rank < 8 {
+                bits |= 1 as U64 << (rank * 8 + file)
+                if !far { break }
+                file += step.file
+                rank += step.rank
+            }
+
+            made.append(bits)
+        }
+    }
+
+    return made
+}
+
+const fn together(_ steps: (file: Int, rank: Int)[]) -> U64[] {
+    let each = reach(steps, far: false)
+    var made: U64[] = []
+    for square in 0..<64 {
+        var bits: U64 = 0
+        for step in 0..<steps.count {
+            bits |= each[step * 64 + square]
+        }
+
+        made.append(bits)
+    }
+
+    return made
+}
+
+// All squares from one in a direction: 64 for each direction.
+const Rays: U64[] = reach(Steps, far: true)
+
+const KingReach: U64[] = together(Steps)
+const KnightReach: U64[] = together([(1, 2), (2, 1), (2, -1), (1, -2), (-1, -2), (-2, -1), (-2, 1), (-1, 2)])
+
+// What a pawn of White's takes on, and then of Black's.
+const PawnReach: U64[] = [together([(-1, 1), (1, 1)]), together([(-1, -1), (1, -1)])].flatMap { $0 }
+
+const FileA: U64 = 0x0101_0101_0101_0101
+const Rank1: U64 = 0xFF
+
+// The squares from one in a direction to the first that is taken, with it.
+fn slide(_ direction: Int, _ square: Int, _ occupied: U64) -> U64 {
+    let ray = Rays[direction * 64 + square]
+    let met = ray & occupied
+    guard met != 0 else { return ray }
+    let isUpward = direction < 3 || direction == 7
+    let first = isUpward ? met.trailingZeroCount : 63 - met.leadingZeroCount
+    return ray ^ Rays[direction * 64 + first]
+}
+
+fn rookReach(_ square: Int, _ occupied: U64) -> U64 =>
+    slide(0, square, occupied) | slide(2, square, occupied) | slide(4, square, occupied) | slide(6, square, occupied)
+
+fn bishopReach(_ square: Int, _ occupied: U64) -> U64 =>
+    slide(1, square, occupied) | slide(3, square, occupied) | slide(5, square, occupied) | slide(7, square, occupied)
+
+// What a piece other than a pawn reaches.
+fn reach(_ kind: Kind, _ square: Int, _ occupied: U64) -> U64 => match kind {
+    case .Pawn   => 0
+    case .Knight => KnightReach[square]
+    case .Bishop => bishopReach(square, occupied)
+    case .Rook   => rookReach(square, occupied)
+    case .Queen  => rookReach(square, occupied) | bishopReach(square, occupied)
+    case .King   => KingReach[square]
+}
