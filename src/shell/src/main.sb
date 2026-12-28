@@ -45,6 +45,7 @@ fn main() -> Int {
         Systemd.notify("READY=1")
         var minute = -1
         while true {
+            bars.ask()
             for event in platform.pumpEvents() {
                 bars.take(event)
                 match event.kind {
