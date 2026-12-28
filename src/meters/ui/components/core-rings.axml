@@ -1,0 +1,12 @@
+@component CoreRings
+@tag core-rings
+@param cores: Row[]
+<!-- A ring for each core, with the percent it is busy. -->
+<style>
+    :host { @apply flex flex-wrap gap-2; }
+    gauge { @apply flex items-center justify-center w-[36px] h-[36px]; --arc-width: 3px; --track-color: var(--mark); }
+    ring-share { @apply text-[10px] text-fg; }
+</style>
+@for (var core in cores) {
+    <Gauge key="@core.id" sweep="1" value="@core.share" name="@("Core \(core.name)")"><ring-share>@core.text</ring-share></Gauge>
+}

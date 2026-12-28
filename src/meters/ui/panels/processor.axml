@@ -1,0 +1,8 @@
+@param item: Item
+<panel-card class="card">
+    <LoadGraph history="@item.history"/>
+    <PanelLine row="@(Row("Programs", item.meters.user.value))" dot="upper"/>
+    <PanelLine row="@(Row("System", item.meters.system.value))" dot="lower"/>
+</panel-card>
+<panel-card class="card"><CoreRings cores="@item.meters.cores.value"/></panel-card>
+<PanelList title="Busiest Processes" rows="@item.meters.busiest.value" empty="Measuring…"/>

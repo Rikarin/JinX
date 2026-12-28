@@ -1,0 +1,19 @@
+@component MeterChoice
+@tag meter-choice
+@param item: Item
+<!-- Whether a meter is in the bar, and how it looks there. -->
+<style>
+    :host { @apply flex items-center gap-3; }
+    switch { @apply grow; }
+    segmented-control.off { opacity: 0.5; }
+</style>
+<Switch label="@item.title" bind:isChecked="@item.isOn" change:isChecked="@item.setOn"/>
+<SegmentedControl class="@(item.isOn.value ? "" : "off")" items="@titles" value="@item.look.value.title" change:value="@choose" name="@("Look of \(item.title)")"/>
+
+@code {
+    var titles: String[] => item.meter.looks.map { $0.title }
+
+    fn choose(_ title: String) {
+        if let look = item.meter.looks.first(where: { $0.title == title }) { item.setLook(look) }
+    }
+}

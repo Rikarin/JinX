@@ -1,0 +1,42 @@
+module Readings
+
+/// What a sensor in the machine says.
+@derive(Equatable)
+public struct SensorReading: Sendable {
+    public enum Kind: Sendable, Equatable {
+        /// In degrees Celsius.
+        Temperature
+
+        /// In turns a minute.
+        Fan
+    }
+
+    /// The chip and what of it is measured, as they are named there.
+    public let name: String
+    public let kind: Kind
+    public let value: F64
+
+    /// All of `/sys/class/hwmon`, temperatures first.
+    public static fn read(_ files: SystemFiles) -> SensorReading[] {
+        var (temperatures, fans): (SensorReading[], SensorReading[]) = ([], [])
+        for folder in files.list("/sys/class/hwmon") {
+            let chip = "/sys/class/hwmon/\(folder)"
+            let name = files.line("\(chip)/name") ?? folder
+            for file in files.list(chip) where file.hasSuffix("_input") {
+                let part = String(file.dropLast(6))
+                let isFan = part.hasPrefix("fan")
+                // One that is not connected cannot be read, or says 0.
+                guard isFan || part.hasPrefix("temp"), let value = files.number("\(chip)/\(file)"), value > 0 else { continue }
+                let label = files.line("\(chip)/\(part)_label").map { "\(name) \($0)" } ?? name
+                if isFan {
+                    fans.append(SensorReading(name: label, kind: .Fan, value: F64(value)))
+                } else {
+                    temperatures.append(SensorReading(name: label, kind: .Temperature, value: F64(value) / 1000))
+                }
+            }
+        }
+
+        temperatures.append(contentsOf: fans)
+        return temperatures
+    }
+}

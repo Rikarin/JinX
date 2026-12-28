@@ -1,0 +1,45 @@
+module MetersApp
+
+import Anbu.Reactive
+
+/// One of the meters as its item and its settings show it.
+public final class Item {
+    public let meter: Meter
+    public unowned let meters: Meters
+
+    /// Whether the user wants it, and whether the machine has what it shows.
+    public let isOn: Signal<Bool>
+    public let isThere: Signal<Bool> = Signal(true)
+    public let look: Signal<Look>
+
+    /// Its two short lines, and the number alone.
+    public let top: Signal<String>
+    public let low: Signal<String> = Signal("–")
+    public let history: History
+
+    init(_ meter: Meter, of meters: Meters, title: String, least: F64? = none) {
+        self.meter = meter
+        self.meters = meters
+        top = Signal(title)
+        history = History(least: least)
+        isOn = Signal(meters.preferences.bool("\(meter.name).is-on", meter.startsOn))
+        let kept = meters.preferences.text("\(meter.name).look", "")
+        look = Signal(meter.looks.first { $0.title == kept } ?? meter.looks[0])
+    }
+
+    public var isShown: Bool => isOn.value && isThere.value
+    public var title: String => meter.title
+    public var icon: String => meter.icon
+
+    public fn setOn(_ next: Bool) {
+        guard next != isOn.peek() else { return }
+        meters.preferences.set("\(meter.name).is-on", next)
+        isOn.value = next
+    }
+
+    public fn setLook(_ next: Look) {
+        guard next != look.peek() else { return }
+        meters.preferences.set("\(meter.name).look", next.title)
+        look.value = next
+    }
+}

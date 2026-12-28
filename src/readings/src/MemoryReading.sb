@@ -1,0 +1,51 @@
+module Readings
+
+/// How the memory is used, in bytes.
+@derive(Equatable)
+public struct MemoryReading: Sendable {
+    public let total: Int
+
+    /// What programs could have before others had to give some up.
+    public let available: Int
+
+    /// The programs' own.
+    public let applications: Int
+
+    /// The kernel's, which it cannot give back.
+    public let system: Int
+
+    /// Files kept because nothing else needs the room.
+    public let cached: Int
+
+    public let swapTotal: Int
+    public let swapUsed: Int
+
+    /// What is not to be had: the share of it says how full the memory is.
+    public var used: Int => (total - available).max(other: 0)
+    public var usedShare: F64 => share(used, of: total)
+
+    /// Of `/proc/meminfo`; none without one.
+    public static fn read(_ files: SystemFiles) -> MemoryReading? {
+        guard let text = files.read("/proc/meminfo") else { return none }
+        var sizes: [String: Int] = [:]
+        for line in text.split(separator: '\n') {
+            let said = words(line)
+            if said.count >= 2, let size = try? Int.parse(said[1]) {
+                sizes[String(said[0].dropLast(1))] = size * 1024
+            }
+        }
+
+        fn of(_ names: String[]) -> Int => names.reduce(0) { $0 + (sizes[$1] ?? 0) }
+        guard of(["MemTotal"]) > 0 else { return none }
+        // What programs share is counted as files, but is nobody's to drop.
+        let shared = of(["Shmem"])
+        return MemoryReading(
+            total: of(["MemTotal"]),
+            available: of(["MemAvailable"]),
+            applications: of(["AnonPages"]) + shared,
+            system: of(["SUnreclaim", "KernelStack", "PageTables", "Percpu"]),
+            cached: (of(["Buffers", "Cached", "SReclaimable"]) - shared).max(other: 0),
+            swapTotal: of(["SwapTotal"]),
+            swapUsed: (of(["SwapTotal"]) - of(["SwapFree"])).max(other: 0))
+    }
+}

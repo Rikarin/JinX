@@ -1,0 +1,59 @@
+module Readings
+
+/// What a processor has done since the system started, in ticks of its clock.
+@derive(Equatable)
+public struct ProcessorTimes: Sendable {
+    /// Which one it is, from 0; -1 for all of them together.
+    public let number: Int
+
+    /// In programs.
+    public let user: Int
+
+    /// In the kernel, for programs and for the hardware.
+    public let system: Int
+
+    /// Doing nothing.
+    public let idle: Int
+
+    /// `/proc/stat`: all together first, then each that is on.
+    public static fn read(_ files: SystemFiles) -> ProcessorTimes[] {
+        var found: ProcessorTimes[] = []
+        for line in (files.read("/proc/stat") ?? "").split(separator: '\n') {
+            // They are the first lines, before one of thousands of numbers.
+            guard line.hasPrefix("cpu") else { break }
+            let counts = numbers(line)
+            guard counts.count >= 7, let name = words(line).first else { continue }
+            // user nice system idle iowait irq softirq; what a guest takes is
+            // in the user's already.
+            found.append(ProcessorTimes(
+                number: (try? Int.parse(String(name.dropFirst(3)))) ?? -1,
+                user: counts[0] + counts[1],
+                system: counts[2] + counts[5] + counts[6],
+                idle: counts[3] + counts[4]))
+        }
+
+        return found
+    }
+
+    /// The shares of the time since an earlier reading.
+    public fn load(since earlier: ProcessorTimes) -> ProcessorLoad {
+        // The kernel does not promise that waiting only grows.
+        let used = ((user - earlier.user).max(other: 0), (system - earlier.system).max(other: 0))
+        let whole = used.0 + used.1 + (idle - earlier.idle).max(other: 0)
+        return ProcessorLoad(user: share(used.0, of: whole), system: share(used.1, of: whole))
+    }
+}
+
+/// How busy a processor was, each part from 0 to 1.
+@derive(Equatable)
+public struct ProcessorLoad: Sendable {
+    public let user: F64
+    public let system: F64
+
+    public init(user: F64 = 0, system: F64 = 0) {
+        self.user = user
+        self.system = system
+    }
+
+    public var total: F64 => user + system > 1 ? 1 : user + system
+}

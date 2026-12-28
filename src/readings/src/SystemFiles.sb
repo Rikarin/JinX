@@ -1,0 +1,44 @@
+module Readings
+
+import Sable.IO
+
+/// Where the readings are read from: the machine's files, or others in a test.
+public struct SystemFiles: Sendable {
+    let reads: @Sendable (String) -> String?
+    let lists: @Sendable (String) -> String[]
+
+    /// Files by what reads one and what lists a folder.
+    public init(read: @escaping @Sendable (String) -> String?, list: @escaping @Sendable (String) -> String[]) {
+        reads = read
+        lists = list
+    }
+
+    /// The machine's.
+    public static var machine: SystemFiles => SystemFiles(read: { try? File.read($0) }, list: { (try? Directory.list($0)) ?? [] })
+
+    /// Files that are given: a folder has what is below its name.
+    public static fn recorded(_ files: [String: String]) -> SystemFiles {
+        return SystemFiles(read: { files[$0] }, list: { folder in
+            var names: String[] = []
+            for path in files.keys where path.hasPrefix("\(folder)/") {
+                if let name = path.dropFirst(folder.count + 1).split(separator: '/').first, !names.contains(String(name)) {
+                    names.append(String(name))
+                }
+            }
+
+            return names
+        })
+    }
+
+    /// What is in a file; none where it is not there, or not for us.
+    public fn read(_ path: String) -> String? => reads(path)
+
+    /// The names in a folder, in order.
+    public fn list(_ path: String) -> String[] => lists(path).sorted()
+
+    /// A file of one line, without its end.
+    public fn line(_ path: String) -> String? => read(path).map { String($0.trimmed()) }
+
+    /// A file of one number.
+    public fn number(_ path: String) -> Int? => line(path).flatMap { try? Int.parse($0) }
+}

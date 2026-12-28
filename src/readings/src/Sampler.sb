@@ -1,0 +1,142 @@
+module Readings
+
+/// Which readings are wanted: what nobody sees is not read.
+@derive(Equatable)
+public struct Wanted: Sendable {
+    public var processor: Bool = true
+    public var memory: Bool = true
+    public var network: Bool = true
+    public var disk: Bool = true
+    public var battery: Bool = true
+    public var sensors: Bool = true
+    public var processes: Bool = false
+
+    public init() { }
+}
+
+/// How much goes one way and the other, in bytes a second.
+@derive(Equatable)
+public struct Flow: Sendable {
+    /// Received, or read.
+    public let incoming: F64
+
+    /// Sent, or written.
+    public let outgoing: F64
+
+    public init(incoming: F64 = 0, outgoing: F64 = 0) {
+        self.incoming = incoming
+        self.outgoing = outgoing
+    }
+}
+
+/// The machine at one time, and since the time before.
+public struct Sample: Sendable {
+    public var processor: ProcessorLoad? = none
+
+    /// Each by its number.
+    public var cores: (number: Int, load: ProcessorLoad)[] = []
+    public var memory: MemoryReading? = none
+
+    /// Each interface by its name.
+    public var networks: (name: String, flow: Flow)[] = []
+    public var disks: (name: String, flow: Flow)[] = []
+    public var battery: BatteryReading? = none
+    public var sensors: SensorReading[] = []
+    public var processes: ProcessLoad[] = []
+
+    public init() { }
+
+    /// All networks together.
+    public var network: Flow => Sample.sum(networks.map { $0.flow })
+
+    /// All disks together.
+    public var disk: Flow => Sample.sum(disks.map { $0.flow })
+
+    static fn sum(_ flows: Flow[]) -> Flow {
+        return Flow(incoming: flows.reduce(0.0) { $0 + $1.incoming }, outgoing: flows.reduce(0.0) { $0 + $1.outgoing })
+    }
+}
+
+/// Reads the machine again and again, and has what happened in between.
+public struct Sampler: Sendable {
+    let files: SystemFiles
+    var times: ProcessorTimes[] = []
+    var networks: NetworkCount[] = []
+    var disks: DiskCount[] = []
+    var processes: ProcessCount[] = []
+
+    // The clock of all processors, as the processes were last read.
+    var ticks: Int? = none
+
+    public init(_ files: SystemFiles = .machine) {
+        self.files = files
+    }
+
+    /// Goes on from where another one is, which read other files: a test's
+    /// machine a while later.
+    package mutating fn follow(_ other: Sampler) {
+        (times, networks, disks, processes, ticks) = (other.times, other.networks, other.disks, other.processes, other.ticks)
+    }
+
+    /// What the machine does, `seconds` after the last time. The first has
+    /// nothing before it, so it has no load and no rate.
+    public mutating fn sample(_ wanted: Wanted = Wanted(), after seconds: F64) -> Sample {
+        var made = Sample()
+        if wanted.processor || wanted.processes {
+            let now = ProcessorTimes.read(files)
+            for time in now {
+                guard let before = times.first(where: { $0.number == time.number }) else { continue }
+                if time.number < 0 {
+                    made.processor = time.load(since: before)
+                } else {
+                    made.cores.append((time.number, time.load(since: before)))
+                }
+            }
+
+            times = now
+        }
+
+        if wanted.memory { made.memory = MemoryReading.read(files) }
+        if wanted.network {
+            let now = NetworkCount.read(files)
+            for count in now {
+                guard let before = networks.first(where: { $0.name == count.name }) else { continue }
+                made.networks.append((count.name, Sampler.flow(count.received - before.received, count.sent - before.sent, seconds)))
+            }
+
+            networks = now
+        }
+
+        if wanted.disk {
+            let now = DiskCount.read(files)
+            for count in now {
+                guard let before = disks.first(where: { $0.name == count.name }) else { continue }
+                made.disks.append((count.name, Sampler.flow(count.read - before.read, count.written - before.written, seconds)))
+            }
+
+            disks = now
+        }
+
+        if wanted.battery { made.battery = BatteryReading.read(files) }
+        if wanted.sensors { made.sensors = SensorReading.read(files) }
+        if wanted.processes {
+            let now = ProcessCount.read(files)
+            let clock = times.first(where: { $0.number < 0 }).map { $0.user + $0.system + $0.idle } ?? 0
+            let cores = times.filter { $0.number >= 0 }.count.max(other: 1)
+            made.processes = ProcessLoad.between(processes, now, ticks: ticks.map { (clock - $0) / cores } ?? 0)
+            processes = now
+            ticks = clock
+        } else {
+            processes = []
+            ticks = none
+        }
+
+        return made
+    }
+
+    // An interface that was away counts from 0 again, which is no rate.
+    static fn flow(_ incoming: Int, _ outgoing: Int, _ seconds: F64) -> Flow {
+        guard seconds > 0 && incoming >= 0 && outgoing >= 0 else { return Flow() }
+        return Flow(incoming: F64(incoming) / seconds, outgoing: F64(outgoing) / seconds)
+    }
+}

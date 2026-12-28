@@ -1,0 +1,7 @@
+@param item: Item
+<panel-card class="card">
+    <LoadGraph history="@item.history"/>
+    <PanelLine row="@(Row("Sending", item.meters.outgoing.value))" dot="upper"/>
+    <PanelLine row="@(Row("Receiving", item.meters.incoming.value))" dot="lower"/>
+</panel-card>
+<PanelList title="Interfaces" rows="@item.meters.interfaces.value" empty="None is connected"/>

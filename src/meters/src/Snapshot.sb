@@ -1,0 +1,47 @@
+module MetersApp
+
+import Readings
+import Sable.IO
+import Sable.Net
+
+/// What is asked for: only what an item or an open panel shows.
+@derive(Equatable)
+public struct Question: Sendable {
+    public var wanted: Wanted
+    public var addresses: Bool = false
+    public var volumes: Bool = false
+
+    /// The time between two answers, in seconds.
+    public var interval: F64 = 1
+}
+
+/// The machine as it was last read.
+public struct Snapshot: Sendable {
+    public var sample: Sample = Sample()
+
+    /// The addresses of each interface.
+    public var addresses: [String: String[]] = [:]
+    public var volumes: (name: String, used: Int, total: Int)[] = []
+
+    public init() { }
+
+    static fn read(_ question: Question, _ sampler: inout Sampler, after seconds: F64) -> Snapshot {
+        var made = Snapshot()
+        made.sample = sampler.sample(question.wanted, after: seconds)
+        if question.addresses {
+            for interface in (try? NetworkInterface.all()) ?? [] where interface.isUp {
+                made.addresses[interface.name] = interface.addresses.map { "\($0.address)" }
+            }
+        }
+
+        if question.volumes {
+            // The system is read-only and never fuller; what the user has is
+            // on /data.
+            for (name, path) in [("Data", "/data"), ("System", "/")] {
+                if let volume = try? DriveInfo.of(path) { made.volumes.append((name, volume.usedBytes, volume.totalBytes)) }
+            }
+        }
+
+        return made
+    }
+}

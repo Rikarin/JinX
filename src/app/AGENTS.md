@@ -75,6 +75,13 @@ buttons in it and no bar above (`App.run(…, hasInsetButtons: true)`): the clas
 `window-bar` is on the strip at the top that has room for them, `window-drag` on
 what else moves the window, and `no-drag` on what in it does not.
 
+An application that lives in the bar, as the [Meters](../meters) do, has no window
+(`App.run(…, isInBar: true)`). `app.showStatusItems` puts its items there, each
+with a view that is drawn into the bar and one for the panel a press opens. In
+the bar the ink is `var(--status-text)`, never the theme's; the panel lets the
+desktop through, and the class `card` is on what groups things in it. Its menu,
+Settings and Quit, is made for it.
+
 **Icons are Material Design Icons,** from Anbu's symbols
 (`SymbolLibrary.material`, as in `src/picker/src/PickerApp.sb`), and one is drawn
 only where there is none. The recipe ships their license.

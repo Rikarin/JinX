@@ -1,0 +1,8 @@
+@param item: Item
+<panel-card class="card">
+    <LoadGraph history="@item.history"/>
+    @for (var part in item.meters.parts.value) {
+        <PanelBar key="@part.id" row="@part"/>
+    }
+</panel-card>
+<PanelList title="Largest Processes" rows="@item.meters.largest.value" empty="Measuring…"/>

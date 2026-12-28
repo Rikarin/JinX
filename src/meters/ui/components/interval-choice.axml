@@ -1,0 +1,12 @@
+@component IntervalChoice
+@tag interval-choice
+@param meters: Meters
+<Select class="w-44" items="@(Meters.intervals.map { $0.0 })" value="@name" change:value="@choose"/>
+
+@code {
+    var name: String => Meters.intervals.first { $0.1 == meters.interval.value }?.0 ?? Meters.intervals[0].0
+
+    fn choose(_ name: String) {
+        if let chosen = Meters.intervals.first(where: { $0.0 == name }) { meters.setInterval(chosen.1) }
+    }
+}

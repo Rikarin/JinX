@@ -1,0 +1,214 @@
+module ReadingsTests
+
+import Readings
+import Sable.Testing
+
+// What a machine wrote, shortened.
+let stat = """
+cpu  1000 100 400 8000 200 0 100 0 0 0
+cpu0 500 50 200 4000 100 0 100 0 0 0
+cpu2 500 50 200 4000 100 0 0 0 0 0
+intr 246197181 0 643
+ctxt 12
+"""
+
+let later = """
+cpu  1100 150 440 8190 200 0 120 0 0 0
+cpu0 600 100 220 4010 100 0 120 0 0 0
+cpu2 500 50 220 4180 100 0 0 0 0 0
+intr 246197199 0 643
+"""
+
+let net = """
+Inter-|   Receive                                                |  Transmit
+ face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed
+    lo:    5000      10    0    0    0     0          0         0     5000      10    0    0    0     0       0          0
+ tunl0:       0       0    0    0    0     0          0         0        0       0    0    0    0     0       0          0
+  eth0:200477201   13213    0    0    0     0          0         0   476342    5279    0    0    0     0       0          0
+  wg0:     700       7    0    0    0     0          0         0      300       3    0    0    0     0       0          0
+"""
+
+fn near(_ a: F64, _ b: F64) -> Bool => a - b < 1e-9 && b - a < 1e-9
+
+@test
+fn aProcessorsLoadIsWhatItDidInBetween() {
+    let first = ProcessorTimes.read(.recorded(["/proc/stat": stat]))
+    let second = ProcessorTimes.read(.recorded(["/proc/stat": later]))
+    expect(first.map { $0.number } == [-1, 0, 2], "one that is off has no line")
+    let load = second[0].load(since: first[0])
+    // 150 in programs and 60 in the kernel, of 400.
+    expect(near(load.user, 0.375) && near(load.system, 0.15) && near(load.total, 0.525), "\(load)")
+    expect(near(second[2].load(since: first[2]).total, 0.1))
+    expect(second[0].load(since: second[0]) == ProcessorLoad(), "no time is no load")
+    expect(first[0].load(since: second[0]).total == 0, "nor is one that goes back")
+}
+
+@test
+fn theMemoryIsFullByWhatIsNotToBeHad() {
+    let text = """
+    MemTotal:       1000 kB
+    MemFree:         100 kB
+    MemAvailable:    600 kB
+    Buffers:          50 kB
+    Cached:          450 kB
+    AnonPages:       250 kB
+    Shmem:            40 kB
+    SReclaimable:     60 kB
+    SUnreclaim:       30 kB
+    KernelStack:       5 kB
+    PageTables:        9 kB
+    Percpu:            1 kB
+    SwapTotal:       200 kB
+    SwapFree:        150 kB
+    """.split(separator: '\n').map { String($0.trimmed()) }.joined(separator: "\n")
+    let memory = MemoryReading.read(.recorded(["/proc/meminfo": text]))!
+    expect(memory.used == 400 * 1024 && near(memory.usedShare, 0.4))
+    expect(memory.applications == 290 * 1024 && memory.system == 45 * 1024 && memory.cached == 520 * 1024)
+    expect(memory.swapUsed == 50 * 1024)
+    expect(MemoryReading.read(.recorded([:])) == none)
+}
+
+@test
+fn aNetworkIsCountedOnce() {
+    var files = ["/proc/net/dev": net]
+    expect(NetworkCount.read(.recorded(files)).map { $0.name } == ["eth0", "wg0"], "without a device, all that carried something")
+    files["/sys/class/net/eth0/device/uevent"] = "DRIVER=virtio_net\n"
+    let counts = NetworkCount.read(.recorded(files))
+    expect(counts == [NetworkCount(name: "eth0", received: 200_477_201, sent: 476_342)], "the first number may touch the colon")
+}
+
+@test
+fn onlyWholeDisksCount() {
+    let files = SystemFiles.recorded([
+        "/sys/block/vda/size": "1\n", "/sys/block/loop0/size": "1\n", "/sys/block/dm-0/size": "1\n",
+        "/proc/diskstats": """
+           7       0 loop0 9 0 9 0 9 0 9 0 0 0 0
+         254       0 vda 100 5 2000 30 50 6 1000 40 0 60 70
+         254       1 vda1 90 5 1900 30 50 6 1000 40 0 60 70
+         253       0 dm-0 90 5 1900 30 50 6 1000 40 0 60 70
+        """,
+    ])
+    expect(DiskCount.read(files) == [DiskCount(name: "vda", read: 1_024_000, written: 512_000)])
+}
+
+fn battery(_ status: String, _ more: [String: String] = [:]) -> SystemFiles {
+    let its = "/sys/class/power_supply/BAT0"
+    var files = [
+        "/sys/class/power_supply/AC/type": "Mains\n", "/sys/class/power_supply/AC/online": status == "Discharging" ? "0\n" : "1\n",
+        "\(its)/type": "Battery\n", "\(its)/status": "\(status)\n", "\(its)/capacity": "50\n", "\(its)/cycle_count": "210\n",
+        "\(its)/energy_now": "30000000\n", "\(its)/energy_full": "60000000\n", "\(its)/energy_full_design": "80000000\n", "\(its)/power_now": "15000000\n",
+    ]
+    for (name, text) in more {
+        files[name] = text
+    }
+
+    return .recorded(files)
+}
+
+@test
+fn aBatterySaysHowLongItLasts() {
+    let used = BatteryReading.read(battery("Discharging"))!
+    expect(used == BatteryReading(charge: 0.5, isCharging: false, isPluggedIn: false, health: 0.75, cycles: 210, minutesLeft: 120))
+    let charged = BatteryReading.read(battery("Charging"))!
+    expect(charged.isCharging && charged.isPluggedIn && charged.minutesLeft == 120)
+    let full = BatteryReading.read(battery("Full", ["/sys/class/power_supply/BAT0/power_now": "0\n", "/sys/class/power_supply/BAT0/cycle_count": "0\n"]))!
+    expect(full.isPluggedIn && full.minutesLeft == none && full.cycles == none, "0 cycles is a driver that does not know")
+}
+
+@test
+fn aBatteryThatCountsChargeAndAMousesAreRead() {
+    let phone = "/sys/class/power_supply/battery"
+    let mouse = "/sys/class/power_supply/a-mouse"
+    var files = ["\(mouse)/type": "Battery\n", "\(mouse)/scope": "Device\n", "\(mouse)/capacity": "10\n"]
+    expect(BatteryReading.read(.recorded(files)) == none, "a mouse's is not the machine's")
+    files["\(phone)/type"] = "Battery\n"
+    files["\(phone)/status"] = "Discharging\n"
+    files["\(phone)/charge_now"] = "1000\n"
+    files["\(phone)/charge_full"] = "4000\n"
+    // Some say what flows out as less than nothing.
+    files["\(phone)/current_now"] = "-500\n"
+    expect(BatteryReading.read(.recorded(files)) == BatteryReading(charge: 0.25, isCharging: false, isPluggedIn: false, health: none, cycles: none, minutesLeft: 120))
+}
+
+@test
+fn sensorsHaveTheirNames() {
+    let files = SystemFiles.recorded([
+        "/sys/class/hwmon/hwmon0/name": "coretemp\n", "/sys/class/hwmon/hwmon0/temp1_input": "48500\n", "/sys/class/hwmon/hwmon0/temp1_label": "Package\n",
+        "/sys/class/hwmon/hwmon0/temp2_input": "0\n",
+        "/sys/class/hwmon/hwmon1/name": "fans\n", "/sys/class/hwmon/hwmon1/fan1_input": "1200\n", "/sys/class/hwmon/hwmon1/in0_input": "12\n",
+    ])
+    expect(SensorReading.read(files) == [SensorReading(name: "coretemp Package", kind: .Temperature, value: 48.5), SensorReading(name: "fans", kind: .Fan, value: 1200)])
+}
+
+fn process(_ id: Int, _ name: String, _ time: Int, _ pages: Int, started: Int = 9) -> (String, String) {
+    return ("/proc/\(id)/stat", "\(id) (\(name)) S 1 1 1 0 -1 4194304 122 0 0 0 \(time) 0 0 0 20 0 1 0 \(started) 4936396 \(pages) 18446744073709551615 0\n")
+}
+
+@test
+fn aProcessHasWhateverNameItLikes() {
+    let odd = process(12, "a) b (c", 7, 3)
+    let kernel = process(2, "kthreadd", 7, 0)
+    let files = SystemFiles.recorded([odd.0: odd.1, kernel.0: kernel.1, "/proc/meminfo": "", "/proc/13/stat": "gone"])
+    expect(ProcessCount.read(files, pageSize: 4096) == [ProcessCount(id: 12, name: "a) b (c", time: 7, started: 9, memory: 12288)])
+}
+
+@test
+fn theBusiestAreFirstAndANewOneOfAnOldIdIsNew() {
+    fn count(_ id: Int, _ time: Int, _ started: Int = 1) -> ProcessCount => ProcessCount(id: id, name: "p\(id)", time: time, started: started, memory: id * 100)
+    let loads = ProcessLoad.between([count(1, 10), count(2, 10), count(3, 500)], [count(1, 60), count(2, 160), count(3, 9, 7), count(4, 90)], ticks: 100)
+    let top = ProcessLoad.top(3, of: loads) { $0.share }
+    expect(top.map { $0.id } == [2, 1] && near(top[0].share, 1.5), "\(top)")
+    expect(ProcessLoad.top(2, of: loads) { F64($0.memory) }.map { $0.id } == [4, 3])
+}
+
+@test
+fn aSamplerHasNoRateBeforeTheSecondTime() {
+    let program = process(5, "shell", 100, 1)
+    let base = [program.0: program.1, "/proc/stat": stat, "/proc/net/dev": net, "/sys/class/net/eth0/device/uevent": "\n"]
+    var sampler = Sampler(.recorded(base))
+    var wanted = Wanted()
+    wanted.processes = true
+    let first = sampler.sample(wanted, after: 0)
+    expect(first.processor == none && first.networks.isEmpty && first.memory == none && first.processes.map { $0.share } == [0])
+
+    // The same machine two seconds on.
+    var next = base
+    next["/proc/stat"] = later
+    next["/proc/net/dev"] = net.replacing("200477201", with: "200478201").replacing("476342", with: "476542")
+    let busy = process(5, "shell", 150, 1)
+    next[busy.0] = busy.1
+    var moved = Sampler(.recorded(next))
+    moved.follow(sampler)
+    let second = moved.sample(wanted, after: 2)
+    expect(near(second.processor!.total, 0.525) && second.cores.map { $0.number } == [0, 2])
+    expect(second.network == Flow(incoming: 500, outgoing: 100), "\(second.network)")
+    // 50 of the 200 ticks that each of two processors had.
+    expect(near(second.processes[0].share, 0.25), "\(second.processes)")
+
+    // An interface that was taken out and put in counts from 0 again.
+    var back = Sampler(.recorded(base))
+    back.follow(moved)
+    expect(back.sample(after: 1).network == Flow())
+}
+
+@test
+fn whatIsNotWantedIsNotRead() {
+    let files = SystemFiles(read: { path in
+        expect(path == "/proc/meminfo", "it read \(path)")
+        return "MemTotal: 10 kB\nMemAvailable: 5 kB\n"
+    }, list: { _ in
+        expect(false, "it listed a folder")
+        return []
+    })
+
+    var sampler = Sampler(files)
+    var wanted = Wanted()
+    (wanted.processor, wanted.network, wanted.disk, wanted.battery, wanted.sensors) = (false, false, false, false, false)
+    expect(near(sampler.sample(wanted, after: 1).memory!.usedShare, 0.5))
+}
+
+@test(skip(if: ProcessorTimes.read(.machine).isEmpty, "there is no /proc here"))
+fn theMachineItselfIsRead() {
+    expect(MemoryReading.read(.machine)!.total > 0)
+    expect(ProcessCount.read(.machine).contains { $0.memory > 0 })
+}

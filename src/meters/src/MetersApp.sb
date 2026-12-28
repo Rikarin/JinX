@@ -1,0 +1,69 @@
+module MetersApp
+
+import Anbu
+import Anbu.Charts
+import Anbu.Controls
+import Anbu.Markup
+import Anbu.Markup.Core
+import Anbu.Symbols
+import App
+
+/// The documents in `ui`, compiled with the program.
+@markupCode
+enum Views { }
+
+/// Its views, whose icons are Material Design Icons by "mdi-" and their name.
+public fn views() -> AppViews {
+    let icons = IconSet.standard()
+    icons.include(SymbolLibrary.material, prefix: "mdi-")
+    var types = ControlTypes.registry(icons: icons)
+    ChartTypes.register(into: &types)
+    // A chart that is all plot, as one that small has to be: no room around
+    // it, no axes, and nothing said of a point.
+    types.register(directive: MarkupDirective("bare", Bool.self) { target, _ in
+        if let chart = target as? Chart {
+            chart.apply(ChartOptions(tooltip: [TooltipOptions(show: false)], grid: [GridOptions(box: ChartBox(left: .Pixels(0), top: .Pixels(0), right: .Pixels(0), bottom: .Pixels(0)))]))
+            chart.focusable = false
+        }
+
+        return MarkupAction(update: { _ in }, destroy: { })
+    })
+
+    return AppViews(Views.markupFiles(), code: Views.markupCode(), components: Views.markupComponents(), types: types)
+}
+
+/// Puts the items in the bar, and reads the machine for them; not for a test,
+/// which gives the meters what they are to show.
+@discardable
+public fn build(_ app: App, reads: Bool = true) -> Meters {
+    let meters = Meters(app.preferences)
+    app.setSettings("ui/settings.axml", "meters", meters)
+    var places: (Meter, StatusItem)[] = []
+    for item in meters.items {
+        let meter = item.meter
+        let place = StatusItem(meter.title, view: "ui/item.axml", panel: "ui/panels/\(meter.name).axml", size: meter.panelSize, "item", item)
+        place.isOpen = { isOpen in
+            if isOpen { meters.opened.value = meter } else if meters.opened.peek() == meter { meters.opened.value = none }
+        }
+
+        places.append((meter, place))
+    }
+
+    let waker = app.platform.waker
+    let reader = reads ? Reader { waker.wake() } : none
+    var last: Meter[]? = none
+    app.frame = { _ in
+        if let reader {
+            if let snapshot = reader.take() { meters.take(snapshot) }
+            reader.ask(meters.question)
+        }
+
+        let now = meters.shown.map { $0.meter }
+        if now != last {
+            last = now
+            app.showStatusItems(places.filter { now.contains($0.0) }.map { $0.1 })
+        }
+    }
+
+    return meters
+}

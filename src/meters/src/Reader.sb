@@ -1,0 +1,58 @@
+module MetersApp
+
+import Readings
+import Sable.Concurrency
+import Sable.Time
+
+/// Reads the machine beside the frame loop, again and again, and wakes the
+/// loop with each answer.
+final class Reader {
+    let wake: @Sendable () -> ()
+    var asked: Question? = none
+    var reading: Task<Void>? = none
+
+    // The last answer nobody took yet, and what the next goes on from.
+    let answer: Mutex<Snapshot?> = Mutex(none)
+    let state: Mutex<(Sampler, Instant?)> = Mutex((Sampler(), none))
+
+    init(_ wake: @escaping @Sendable () -> ()) {
+        self.wake = wake
+    }
+
+    /// Reads that from now on: at once, and then each interval.
+    fn ask(_ question: Question) {
+        guard question != asked else { return }
+        asked = question
+        reading?.cancel()
+        let (answer, state) = (answer, state)
+        let wake = wake
+        reading = Task.detached {
+            while !Task.isCanceled {
+                let snapshot = state.withLock { state in
+                    let now = Instant.now()
+                    let seconds = state.1.map { (now - $0).inSeconds } ?? 0
+                    state.1 = now
+                    return Snapshot.read(question, &state.0, after: seconds)
+                }
+
+                answer.withLock { $0 = snapshot }
+                wake()
+                do {
+                    try await Task.sleep(for: .milliseconds(Int(question.interval * 1000)))
+                } catch {
+                    return
+                }
+            }
+        }
+    }
+
+    fn take() -> Snapshot? => answer.withLock { answer in
+        let taken = answer
+        answer = none
+        return taken
+    }
+
+    fn stop() {
+        reading?.cancel()
+    }
+}

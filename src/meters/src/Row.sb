@@ -1,0 +1,17 @@
+module MetersApp
+
+/// A line of a panel: a name, what it says, and how much of a whole it is.
+@derive(Equatable)
+public struct Row: Sendable {
+    public let id: String
+    public let name: String
+    public let text: String
+    public let share: F64
+
+    init(_ name: String, _ text: String, share: F64 = 0, id: String? = none) {
+        self.id = id ?? name
+        self.name = name
+        self.text = text
+        self.share = share
+    }
+}

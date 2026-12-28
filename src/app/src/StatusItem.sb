@@ -1,0 +1,54 @@
+module App
+
+import Anbu
+import Anbu.Markup
+import Platform.Ui
+import Sable.Math.Geometry
+
+/// An item of the application's in the desktop's bar, beside the clock: a
+/// document of its views drawn into the bar, and another in a panel below it,
+/// which a press opens and the next one anywhere closes. What
+/// `App.showStatusItems` shows.
+///
+/// Its text has the color of the bar's, which is `--status-text` too. The
+/// second button opens a menu with Settings, where there are any, and Quit.
+///
+/// ```sable ignore
+/// app.showStatusItems([StatusItem("Memory", view: "ui/item.axml", panel: "ui/panel.axml", size: Int2(300, 240), "memory", memory)])
+/// ```
+public final class StatusItem {
+    /// What it is, in words.
+    public let description: String
+    let view: String
+    let panel: String
+    let name: String
+    let model: any Any
+
+    /// How large its panel is; one that changes is so from the next time it
+    /// is opened.
+    public var size: Int2
+
+    /// Told when its panel opens, and when it is gone.
+    public var isOpen: (Bool) -> () = { _ in }
+
+    // What is in the bar, and what the panel shows while it is there.
+    let content: Element = Element("status-content")
+    var built: MarkupBuild? = none
+    var page: Element? = none
+
+    /// What its panel shows, while it is open.
+    public var shownPage: Element? => page
+
+    var pageBuilt: MarkupBuild? = none
+    var window: PlatformUiWindow? = none
+
+    /// An item, whose two views know `model` by a name.
+    public init(_ description: String, view: String, panel: String, size: Int2, _ name: String, _ model: any Any) {
+        self.description = description
+        self.view = view
+        self.panel = panel
+        self.size = size
+        self.name = name
+        self.model = model
+    }
+}

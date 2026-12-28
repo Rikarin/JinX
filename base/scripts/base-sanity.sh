@@ -147,6 +147,7 @@ for essential in usr/lib/libwlroots-0.19.so \
                  usr/lib/jinx/applications/Hello.app/Contents/Bin/hello \
                  usr/lib/jinx/applications/Calculator.app/Contents/Bin/calculator \
                  usr/lib/jinx/applications/Chess.app/Contents/Bin/chess \
+                 usr/lib/jinx/applications/Meters.app/Contents/Bin/meters \
                  usr/bin/jinx-splash \
                  usr/lib/systemd/system/jinx-splash.service \
                  usr/bin/jinx-shell \

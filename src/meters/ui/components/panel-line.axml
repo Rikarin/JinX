@@ -1,0 +1,17 @@
+@component PanelLine
+@tag panel-line
+@param row: Row
+@param dot: String
+<!-- A name and what it says; with a dot in the color it has in a graph. -->
+<style>
+    :host { @apply flex items-center gap-2 min-w-0; }
+    line-dot { @apply w-2 h-2 shrink-0 rounded-full; }
+    line-dot.none { @apply hidden; }
+    line-dot.lower { background-color: var(--load-lower); }
+    line-dot.upper { background-color: var(--load-upper); }
+    line-name { @apply grow min-w-0 overflow-hidden whitespace-nowrap text-ellipsis; }
+    line-text { @apply shrink-0 text-muted; }
+</style>
+<line-dot class="@dot"/>
+<line-name>@row.name</line-name>
+<line-text>@row.text</line-text>

@@ -1,0 +1,11 @@
+@param item: Item
+<panel-card class="card">
+    <LoadGraph history="@item.history"/>
+    <PanelLine row="@(Row("Writing", item.meters.written.value))" dot="upper"/>
+    <PanelLine row="@(Row("Reading", item.meters.read.value))" dot="lower"/>
+</panel-card>
+<panel-card class="card">
+    @for (var volume in item.meters.volumes.value) {
+        <PanelBar key="@volume.id" row="@volume"/>
+    }
+</panel-card>

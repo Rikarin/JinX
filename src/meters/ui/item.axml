@@ -1,0 +1,51 @@
+@param item: Item
+<!-- One of the meters in the desktop's bar. Its ink is the bar's, not the theme's. -->
+<style>
+    meter-graph { @apply flex w-[48px] h-[18px] p-[2px] rounded-[4px] overflow-hidden; border: 1px solid var(--status-text); }
+    meter-graph chart { @apply grow; }
+    meter-lines { @apply flex flex-col items-center justify-center font-semibold; }
+    meter-lines.wide { @apply w-[62px] items-end text-[9px]; line-height: 10px; }
+    meter-lines.short { @apply min-w-[26px]; }
+    .short meter-top { @apply text-[8px]; line-height: 9px; }
+    .short meter-low { @apply text-[10px]; line-height: 11px; }
+    meter-word { @apply text-[13px] font-medium; }
+    battery-shell { @apply flex w-[27px] h-[14px] p-[2px] rounded-[4px]; border: 1px solid var(--status-text); }
+    battery-charge { @apply h-full rounded-[2px]; background-color: var(--status-text); }
+    battery-charge.charging { background-color: var(--charge); }
+    battery-charge.empty { background-color: var(--danger); }
+    battery-tip { @apply w-[2px] h-[6px] ml-px rounded-[1px]; background-color: var(--status-text); }
+</style>
+<meter-item class="flex items-center gap-1 mx-1">
+    @if (item.look.value == .Graph) {
+        <meter-graph>
+            <Chart bare="true">
+                <XAxis type="category" show="false"/>
+                <YAxis min="0" max="1" show="false"/>
+                <Series kind="bar" stack="all" data="@item.history.fewLower.value"/>
+                <Series kind="bar" stack="all" data="@item.history.fewUpper.value"/>
+            </Chart>
+        </meter-graph>
+    }
+    @if (item.look.value == .Text) {
+        <meter-lines class="@width">
+            <meter-top>@item.top.value</meter-top>
+            <meter-low>@item.low.value</meter-low>
+        </meter-lines>
+    }
+    @if (item.look.value == .Icon) {
+        @if (item.meter == .Battery) {
+            <battery-shell><battery-charge class="@charge" style:width="@level"/></battery-shell>
+            <battery-tip/>
+        } else {
+            <Icon class="w-4 h-4" name="@item.icon"/>
+            <meter-word>@item.low.value</meter-word>
+        }
+    }
+</meter-item>
+
+@code {
+    // A rate is as wide as the widest, so that the bar stands still.
+    var width: String => item.meter == .Network || item.meter == .Disk ? "wide" : "short"
+    var level: String => "\(Int(item.meters.charge.value * 100))%"
+    var charge: String => item.meters.isCharging.value ? "charging" : (item.meters.charge.value <= 0.1 ? "empty" : "")
+}

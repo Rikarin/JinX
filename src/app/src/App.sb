@@ -78,6 +78,11 @@ public final class App {
     public let hasInsetButtons: Bool
     var strip: Element? = none
 
+    /// Whether it lives in the desktop's bar: it has no window but those it
+    /// opens, only what `showStatusItems` shows, and runs until it is quit.
+    public let isInBar: Bool
+    var items: StatusItem[] = []
+
     // What was scrolled since the last frame, and before it.
     var scrolled: Element[] = []
     var showing: Element[] = []
@@ -115,18 +120,20 @@ public final class App {
     var filing: Filing? = none
 
     // An application on a platform.
-    package init(_ id: String, size: Int2, views: AppViews? = none, isPanel: Bool = false, hasInsetButtons: Bool = false, on platform: any Platform) {
+    package init(_ id: String, size: Int2, views: AppViews? = none, isPanel: Bool = false, hasInsetButtons: Bool = false, isInBar: Bool = false, on platform: any Platform) {
         self.id = id
         self.views = views
         self.platform = platform
         self.isPanel = isPanel
         self.hasInsetButtons = hasInsetButtons
+        self.isInBar = isInBar
         preferences = Preferences(in: platform.fileSystem.dataDirectory.appending("preferences.json"))
         options.title = name
         options.application = name
         options.organization = "JinX"
         options.size = size
         options.renderer = .Software
+        options.startsHidden = isInBar
         if hasInsetButtons { options.titleBar = .Drawn }
         if isPanel {
             options.titleBar = .DrawnBare
@@ -149,11 +156,13 @@ public final class App {
     /// Runs an application until it is quit, and gives the exit code. `build`
     /// puts its interface in `root` and adds its commands, from `views`
     /// where it is in markup.
-    public static fn run(_ id: String, size: Int2, views: AppViews? = none, isPanel: Bool = false, hasInsetButtons: Bool = false, build: @escaping (App) -> ()) -> Int {
+    public static fn run(_ id: String, size: Int2, views: AppViews? = none, isPanel: Bool = false, hasInsetButtons: Bool = false, isInBar: Bool = false, build: @escaping (App) -> ()) -> Int {
         var wayland = WaylandPlatformOptions()
         wayland.organization = "JinX"
         wayland.application = App.name(of: id)
         wayland.identifier = id
+        // Its settings close without it.
+        wayland.quitsWithLastWindow = !isInBar
         let platform: WaylandPlatform
         do {
             platform = try WaylandPlatform(wayland)
@@ -162,7 +171,7 @@ public final class App {
             return 1
         }
 
-        let app = App(id, size: size, views: views, isPanel: isPanel, hasInsetButtons: hasInsetButtons, on: platform)
+        let app = App(id, size: size, views: views, isPanel: isPanel, hasInsetButtons: hasInsetButtons, isInBar: isInBar, on: platform)
         let given = Environment.arguments()
         app.options.read(given)
         app.arguments = given.filter { !$0.hasPrefix("-") }
@@ -193,16 +202,23 @@ public final class App {
     /// Shows a document of its views in its window, or in an element. The
     /// markup knows `model` by a name: the `@param` it declares for it.
     public fn show(_ view: String, _ name: String, _ model: any Any, in parent: Element? = none) {
+        _ = mount(view, name, model, in: parent ?? root)
+    }
+
+    fn mount(_ view: String, _ name: String, _ model: any Any, in parent: Element) -> MarkupBuild? {
         guard let files, let views, views.files.contains(view) else {
             tell("there is no view \(view)")
-            return
+            return none
         }
 
         let scope = MarkupScope()
         scope.set(name, model)
-        for problem in files.mount(views.files[view], in: parent ?? root, scope: scope).diagnostics {
+        let built = files.mount(views.files[view], in: parent, scope: scope)
+        for problem in built.diagnostics {
             tell("\(view): \(problem)")
         }
+
+        return built
     }
 
     fn tell(_ problem: String) {
@@ -270,6 +286,68 @@ public final class App {
         settings = window
     }
 
+    /// Shows items in the desktop's bar, the first of them the farthest left, in
+    /// place of those there. From before the first frame on.
+    public fn showStatusItems(_ next: StatusItem[]) {
+        for old in items where !next.contains(where: { $0 === old }) {
+            closePanel(of: old)
+            if let built = old.built { files?.unmount(built) }
+            old.built = none
+        }
+
+        items = next
+        if let application { placeItems(application) }
+    }
+
+    fn placeItems(_ application: UiApplication) {
+        guard isInBar || !items.isEmpty else { return }
+        // The bar's first is the one beside the clock.
+        var shown: PlatformStatusItem[] = []
+        for item in items.reversed() {
+            if item.built == none {
+                item.built = mount(item.view, item.name, item.model, in: item.content)
+            }
+
+            let made = PlatformStatusItem(description: item.description, content: item.content)
+            made.pressed = [weak self] { self?.open(item) }
+            if settingsPage != none {
+                EventRouter.addHandler(ClickEvent.self, on: made.menu.addItem("Settings…"), [weak self] (_, _) => { self?.showSettings() })
+                made.menu.addSeparator()
+            }
+
+            EventRouter.addHandler(ClickEvent.self, on: made.menu.addItem("Quit \(name)"), [weak self] (_, _) => { _ = self?.application?.quit(.Quit) })
+            shown.append(made)
+        }
+
+        if !application.showStatusItems(shown) {
+            Console.writeErrorLine("\(id): the desktop has no place for status items")
+        }
+    }
+
+    /// Opens an item's panel, as a press on it does.
+    public fn open(_ item: StatusItem) {
+        closePanel(of: item)
+        guard let application, let at = items.firstIndex(where: { $0 === item }), let shown = application.statusItems?.items[items.count - 1 - at] else { return }
+        let page = Element("status-panel", classes: ["window-glass"])
+        guard let window = application.openPanel(shown, page, title: item.description, width: F32(item.size.x), height: F32(item.size.y)) else { return }
+        item.window = window
+        item.page = page
+        item.pageBuilt = mount(item.panel, item.name, item.model, in: page)
+        listen(in: window.surface.root)
+        item.isOpen(true)
+    }
+
+    // One that was closed by a press elsewhere lets go of its view.
+    fn closePanel(of item: StatusItem) {
+        guard let window = item.window else { return }
+        window.close()
+        if let built = item.pageBuilt { files?.unmount(built) }
+        item.window = none
+        item.page = none
+        item.pageBuilt = none
+        item.isOpen(false)
+    }
+
     /// Makes it an application of one document, with New, Open, Save and Save As
     /// in File. A window has one: another file is opened in another window,
     /// unless nothing was done yet in this one.
@@ -326,6 +404,7 @@ public final class App {
         _ = application.showMenuBar(bar)
         if isPanel { dragByContent(application) }
         inset(application)
+        placeItems(application)
 
         filing?.begin()
         started(application)
@@ -379,6 +458,10 @@ public final class App {
             document.requestFrames(for: view)
         }
 
+        for item in items where item.window?.isClosed ?? false {
+            closePanel(of: item)
+        }
+
         filing?.turn()
         frame(application)
         inset(application)
@@ -389,7 +472,15 @@ public final class App {
         if isPanel {
             // Laid out first, for the picture to have its blur with it.
             document.update()
-            frost(application.window)
+            if glass?.document == none { glass = App.first("window-glass", in: root) }
+            if let glass { frost(application.window, glass, marking: root) }
+        }
+
+        for item in items {
+            if let shown = item.window, let page = item.page, !shown.isClosed {
+                document.update()
+                frost(shown.window, page, marking: page)
+            }
         }
     }
 
@@ -411,22 +502,17 @@ public final class App {
         return false
     }
 
-    // Has what is behind the glass blurred.
-    fn frost(_ window: any Platform.Window) {
+    // Has what is behind the glass blurred, and says on an element whether it is.
+    fn frost(_ window: any Platform.Window, _ glass: Element, marking marked: Element) {
         guard let window = window as? WaylandWindow else { return }
-        if glass?.document == none {
-            glass = App.first("window-glass", in: root)
-        }
-
-        guard let glass else { return }
         let unit = App.unit(of: window)
         let its = glass.bounds
         let (left, top) = (Int((its.x * unit).rounded()), Int((its.y * unit).rounded()))
         let (right, bottom) = (Int(((its.x + its.width) * unit).rounded()), Int(((its.y + its.height) * unit).rounded()))
         if window.blur(behind: [Rect(x: left, y: top, width: right - left, height: bottom - top)]) {
-            root.addClass("frosted")
+            marked.addClass("frosted")
         } else {
-            root.removeClass("frosted")
+            marked.removeClass("frosted")
         }
     }
 

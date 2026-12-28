@@ -6,6 +6,7 @@ import Anbu.Input
 import Platform
 import Platform.Headless
 import Platform.Ui
+import Sable.Drawing
 import Sable.Math.Geometry
 
 /// An application without a window, for its tests: chosen from by its menus,
@@ -25,7 +26,7 @@ public final class AppTrial {
     public let running: UiApplication
     public var others: String[] = []
 
-    public init(_ files: HeadlessFileSystemHost? = none, hasPickers: Bool = true, size: Int2 = Int2(400, 300), arguments: String[] = [], views: AppViews? = none, isPanel: Bool = false, hasInsetButtons: Bool = false, build: @escaping (App) -> ()) {
+    public init(_ files: HeadlessFileSystemHost? = none, hasPickers: Bool = true, size: Int2 = Int2(400, 300), arguments: String[] = [], views: AppViews? = none, isPanel: Bool = false, hasInsetButtons: Bool = false, isInBar: Bool = false, build: @escaping (App) -> ()) {
         self.files = files ?? (try! HeadlessFileSystemHost())
         var options = HeadlessPlatformOptions(fileSystem: self.files)
         if hasPickers {
@@ -34,7 +35,9 @@ public final class AppTrial {
 
         platform = try! HeadlessPlatform(options)
         platform.hasMenuBar = true
-        app = App("io.jinx.Trial", size: size, views: views, isPanel: isPanel, hasInsetButtons: hasInsetButtons, on: platform)
+        platform.hasStatusItems = isInBar
+        if isInBar { platform.statusLook = SystemStatusStyle(height: 24, color: Rgba8(r: 255, g: 255, b: 255, a: 255), scale: 2) }
+        app = App("io.jinx.Trial", size: size, views: views, isPanel: isPanel, hasInsetButtons: hasInsetButtons, isInBar: isInBar, on: platform)
         app.arguments = arguments
         var given = app.hooked(build)
         given.editingKeymap = .MacOs
@@ -101,6 +104,13 @@ public final class AppTrial {
         }
 
         return none
+    }
+
+    /// Presses an item in the bar, by what it is.
+    public fn press(statusItem description: String) {
+        let its = platform.statusItems.first { $0.description == description } ?? fatalError("there is no item \(description)")
+        _ = platform.press(statusItem: its.id)
+        turn()
     }
 
     /// Ends it, and removes the files it had.

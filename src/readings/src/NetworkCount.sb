@@ -1,0 +1,30 @@
+module Readings
+
+/// What went through a network interface since it was there, in bytes.
+@derive(Equatable)
+public struct NetworkCount: Sendable {
+    public let name: String
+    public let received: Int
+    public let sent: Int
+
+    /// Those that reach another machine. What tunnels and bridges carry goes
+    /// through one with a device as well and would count twice, so they count
+    /// only where nothing has one, as in a container.
+    public static fn read(_ files: SystemFiles) -> NetworkCount[] {
+        var (real, others): (NetworkCount[], NetworkCount[]) = ([], [])
+        for line in (files.read("/proc/net/dev") ?? "").split(separator: '\n') {
+            guard let colon = line.lastIndex(of: ':') else { continue }
+            let name = String(line[..<colon].trimmed())
+            let counts = numbers(line[line.index(after: colon)...])
+            guard counts.count >= 9 && name != "lo" else { continue }
+            let count = NetworkCount(name: name, received: counts[0], sent: counts[8])
+            if files.read("/sys/class/net/\(name)/device/uevent") != none {
+                real.append(count)
+            } else if count.received + count.sent > 0 {
+                others.append(count)
+            }
+        }
+
+        return real.isEmpty ? others : real
+    }
+}

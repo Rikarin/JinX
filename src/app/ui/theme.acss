@@ -76,16 +76,21 @@
 }
 
 :root { --fill: rgba(0, 0, 0, 0.06); --mark: rgba(0, 0, 0, 0.1); --glass: rgb(236, 236, 238); }
-:root.frosted { --glass: rgba(240, 240, 243, 0.7); }
+:root.frosted, .frosted { --glass: rgba(240, 240, 243, 0.7); }
 @media (prefers-color-scheme: dark) {
     :root { --fill: rgba(255, 255, 255, 0.09); --mark: rgba(255, 255, 255, 0.14); --glass: rgb(38, 39, 43); }
-    :root.frosted { --glass: rgba(34, 34, 39, 0.62); }
+    :root.frosted, .frosted { --glass: rgba(34, 34, 39, 0.62); }
 }
 
 root { background-color: var(--surface); color: var(--text); }
 /* A panel (App.isPanel): each of its parts has a background of its own. */
 root.panel { background-color: transparent; }
 .window-glass { background-color: var(--glass); }
+/* The panel of an item in the bar (App.showStatusItems), and a card in it:
+   what is behind the panel shows through both. */
+status-content { display: flex; flex-direction: row; align-items: center; height: 100%; }
+status-panel { @apply flex flex-col grow gap-2 p-2.5 text-fg text-[12px]; }
+.card { @apply flex flex-col shrink-0 gap-1.5 p-2.5 bg-fill; border: 1px solid var(--mark); border-radius: 10px; }
 document-holder { display: none; }
 settings-page { @apply flex flex-col grow gap-3.5 p-6 bg-surface text-fg; }
 

@@ -1,0 +1,74 @@
+module Readings
+
+import Sable.Core
+
+/// What a process has used since it started.
+@derive(Equatable)
+public struct ProcessCount: Sendable {
+    public let id: Int
+
+    /// Its program, of which the kernel keeps 15 letters.
+    public let name: String
+
+    /// In ticks of the clock, in programs and in the kernel.
+    public let time: Int
+
+    /// When it started, in ticks: with the id it is that process and no later
+    /// one of the same id.
+    public let started: Int
+
+    /// What it has in memory, in bytes, shared pages with it.
+    public let memory: Int
+
+    /// Those there are. It opens a file for each, so it is for when somebody
+    /// looks. The kernel's own have no memory and are left out.
+    public static fn read(_ files: SystemFiles, pageSize: Int = Platform.pageSize) -> ProcessCount[] {
+        var found: ProcessCount[] = []
+        for folder in files.list("/proc") {
+            guard let id = try? Int.parse(folder), let line = files.read("/proc/\(folder)/stat") else { continue }
+            // A name may have spaces and parentheses of its own.
+            guard let from = line.firstIndex(of: '('), let to = line.lastIndex(of: ')') else { continue }
+            let rest = words(line[line.index(after: to)...]).map { (try? Int.parse($0)) ?? 0 }
+            // The third field, its state, is the first here.
+            guard rest.count > 21 && rest[21] > 0 else { continue }
+            found.append(ProcessCount(id: id, name: String(line[line.index(after: from)..<to]), time: rest[11] + rest[12], started: rest[19], memory: rest[21] * pageSize))
+        }
+
+        return found
+    }
+}
+
+/// How much a process used of late.
+@derive(Equatable)
+public struct ProcessLoad: Sendable {
+    public let id: Int
+    public let name: String
+
+    /// Of one processor: 1.5 is one and a half of them.
+    public let share: F64
+
+    /// In bytes.
+    public let memory: Int
+
+    /// What each did since an earlier reading, while one processor did `ticks`.
+    public static fn between(_ earlier: ProcessCount[], _ later: ProcessCount[], ticks: Int) -> ProcessLoad[] {
+        var before: [Int: ProcessCount] = [:]
+        for each in earlier {
+            before[each.id] = each
+        }
+
+        return later.map { now in
+            let its = before[now.id].flatMap { $0.started == now.started ? $0 : none }
+            let used = its.map { (now.time - $0.time).max(other: 0) } ?? 0
+            return ProcessLoad(id: now.id, name: now.name, share: ticks > 0 ? F64(used) / F64(ticks) : 0, memory: now.memory)
+        }
+    }
+
+    /// The ones with the most, the most first; those with none are left out.
+    public static fn top(_ count: Int, of all: ProcessLoad[], by amount: (ProcessLoad) -> F64) -> ProcessLoad[] {
+        return all.filter { amount($0) > 0 }.sorted { a, b in
+            let (first, second) = (amount(a), amount(b))
+            return first != second ? first > second : a.id < b.id
+        }.prefix(count).toArray()
+    }
+}

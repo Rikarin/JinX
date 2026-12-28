@@ -1,0 +1,27 @@
+module Readings
+
+/// What was read from and written to a disk since the system started, in bytes.
+@derive(Equatable)
+public struct DiskCount: Sendable {
+    public let name: String
+    public let read: Int
+    public let written: Int
+
+    /// Whole disks alone: what a partition does its disk did, and what is over
+    /// others or in memory does nothing itself.
+    public static fn read(_ files: SystemFiles) -> DiskCount[] {
+        let disks = files.list("/sys/block").filter { name in
+            !["loop", "ram", "zram", "dm-", "md"].contains { name.hasPrefix($0) }
+        }
+
+        var found: DiskCount[] = []
+        for line in (files.read("/proc/diskstats") ?? "").split(separator: '\n') {
+            let said = words(line)
+            guard said.count >= 10 && disks.contains(said[2]) else { continue }
+            // Its sectors are of 512 bytes, whatever the disk's are.
+            found.append(DiskCount(name: said[2], read: ((try? Int.parse(said[5])) ?? 0) * 512, written: ((try? Int.parse(said[9])) ?? 0) * 512))
+        }
+
+        return found
+    }
+}

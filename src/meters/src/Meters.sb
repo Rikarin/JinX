@@ -1,0 +1,190 @@
+module MetersApp
+
+import Anbu.Reactive
+import App
+import Readings
+import Sable.Math
+
+/// What all the items and the panels show, and what the user chose of it.
+public final class Meters {
+    let preferences: Preferences
+
+    /// Every meter there can be, in the bar's order.
+    public private(set) var items: Item[] = []
+
+    /// The seconds between two readings.
+    public let interval: Signal<F64>
+    static let intervals: (String, F64)[] = [("Every second", 1), ("Every 2 seconds", 2), ("Every 5 seconds", 5)]
+
+    /// The panel that is open.
+    public let opened: Signal<Meter?> = Signal(none)
+
+    // The processor's panel.
+    public let user: Signal<String> = Signal("–")
+    public let system: Signal<String> = Signal("–")
+    public let cores: Signal<Row[]> = Signal([])
+    public let busiest: Signal<Row[]> = Signal([])
+
+    // The memory's.
+    public let parts: Signal<Row[]> = Signal([])
+    public let largest: Signal<Row[]> = Signal([])
+
+    // The network's and the disk's.
+    public let incoming: Signal<String> = Signal("–")
+    public let outgoing: Signal<String> = Signal("–")
+    public let interfaces: Signal<Row[]> = Signal([])
+    public let read: Signal<String> = Signal("–")
+    public let written: Signal<String> = Signal("–")
+    public let volumes: Signal<Row[]> = Signal([])
+
+    public let sensors: Signal<Row[]> = Signal([])
+
+    // The battery's.
+    public let charge: Signal<F64> = Signal(0)
+    public let isCharging: Signal<Bool> = Signal(false)
+    public let battery: Signal<Row[]> = Signal([])
+
+    static let most = 5
+
+    public init(_ preferences: Preferences) {
+        self.preferences = preferences
+        interval = Signal(preferences.number("interval", 1))
+        // A rate has no most; below these a graph would make much of nothing.
+        items = Meter.cases().map { meter in
+            return match meter {
+                case .Processor => Item(meter, of: self, title: "CPU")
+                case .Memory    => Item(meter, of: self, title: "MEM")
+                case .Network   => Item(meter, of: self, title: "–", least: 20_000)
+                case .Disk      => Item(meter, of: self, title: "–", least: 1_000_000)
+                case .Sensors   => Item(meter, of: self, title: "TEMP")
+                case .Battery   => Item(meter, of: self, title: "BAT")
+            }
+        }
+
+        // Not there until one was found.
+        item(.Sensors).isThere.value = false
+        item(.Battery).isThere.value = false
+    }
+
+    public fn item(_ meter: Meter) -> Item => items.first { $0.meter == meter }!
+
+    /// What is in the bar.
+    public var shown: Item[] => items.filter { $0.isShown }
+
+    /// What is to be read for it.
+    public var question: Question {
+        get {
+            fn has(_ meter: Meter) -> Bool => item(meter).isOn.value
+            var question = Question(wanted: Wanted())
+            question.wanted.processor = has(.Processor)
+            question.wanted.memory = has(.Memory)
+            question.wanted.network = has(.Network)
+            question.wanted.disk = has(.Disk)
+            question.wanted.sensors = has(.Sensors)
+            question.wanted.battery = has(.Battery)
+            question.wanted.processes = opened.value == .Processor || opened.value == .Memory
+            question.addresses = opened.value == .Network
+            question.volumes = opened.value == .Disk
+            question.interval = interval.value
+            return question
+        }
+    }
+
+    public fn setInterval(_ seconds: F64) {
+        guard seconds != interval.peek() else { return }
+        preferences.set("interval", seconds)
+        interval.value = seconds
+    }
+
+    /// Shows what was read.
+    public fn take(_ snapshot: Snapshot) {
+        let sample = snapshot.sample
+        if let load = sample.processor {
+            let its = item(.Processor)
+            its.history.add(load.system, load.user)
+            its.low.value = Words.percent(load.total)
+            user.value = Words.percent(load.user)
+            system.value = Words.percent(load.system)
+            cores.value = sample.cores.map { core in Row("\(core.number)", "\(Int((core.load.total * 100).rounded()))", share: core.load.total) }
+        }
+
+        if let memory = sample.memory {
+            let its = item(.Memory)
+            its.history.add(memory.usedShare, 0)
+            its.low.value = Words.percent(memory.usedShare)
+            fn part(_ name: String, _ size: Int) -> Row => Row(name, Words.memory(size), share: F64(size) / F64(memory.total))
+            var all = [part("Applications", memory.applications), part("System", memory.system), part("Cached Files", memory.cached), part("Free", max(0, memory.total - memory.applications - memory.system - memory.cached))]
+            if memory.swapTotal > 0 {
+                all.append(Row("Swap Used", Words.memory(memory.swapUsed), share: F64(memory.swapUsed) / F64(memory.swapTotal)))
+            }
+
+            parts.value = all
+        }
+
+        if opened.peek() != none && !sample.processes.isEmpty {
+            // One processor is 100 %, as everywhere such a list is.
+            busiest.value = ProcessLoad.top(Meters.most, of: sample.processes) { $0.share }.map { Row($0.name, Words.percent($0.share), id: "\($0.id)") }
+            largest.value = ProcessLoad.top(Meters.most, of: sample.processes) { F64($0.memory) }.map { Row($0.name, Words.memory($0.memory), id: "\($0.id)") }
+        }
+
+        if !sample.networks.isEmpty {
+            show(sample.network, item(.Network), incoming, outgoing)
+            var rows: Row[] = []
+            for network in sample.networks {
+                rows.append(Row(network.name, "↓ \(Words.rate(network.flow.incoming))  ↑ \(Words.rate(network.flow.outgoing))"))
+                for address in (snapshot.addresses[network.name] ?? []).prefix(2) {
+                    rows.append(Row("Address", address, id: "\(network.name) \(address)"))
+                }
+            }
+
+            interfaces.value = rows
+        }
+
+        if !sample.disks.isEmpty {
+            show(sample.disk, item(.Disk), read, written)
+        }
+
+        if !snapshot.volumes.isEmpty {
+            volumes.value = snapshot.volumes.map { Row($0.name, "\(Words.disk($0.used)) of \(Words.disk($0.total))", share: $0.total > 0 ? F64($0.used) / F64($0.total) : 0) }
+        }
+
+        show(sample.sensors)
+        if let its = sample.battery { show(its) } else if question.wanted.battery { item(.Battery).isThere.value = false }
+    }
+
+    fn show(_ flow: Flow, _ item: Item, _ first: Signal<String>, _ second: Signal<String>) {
+        item.history.add(flow.incoming, flow.outgoing)
+        first.value = Words.rate(flow.incoming)
+        second.value = Words.rate(flow.outgoing)
+        item.top.value = "↑ \(second.peek())"
+        item.low.value = "↓ \(first.peek())"
+    }
+
+    fn show(_ found: SensorReading[]) {
+        let its = item(.Sensors)
+        if question.wanted.sensors { its.isThere.value = !found.isEmpty }
+        guard !found.isEmpty else { return }
+        // The hottest says how the machine is.
+        let heat = found.filter { $0.kind == .Temperature }.reduce(0.0) { max($0, $1.value) }
+        its.low.value = "\(Int(heat.rounded()))°"
+        var rows: Row[] = []
+        for (at, sensor) in found.enumerated() {
+            rows.append(Row(sensor.name, sensor.kind == .Fan ? "\(Int(sensor.value)) rpm" : "\(Int(sensor.value.rounded())) °C", id: "\(at)"))
+        }
+
+        sensors.value = rows
+    }
+
+    fn show(_ its: BatteryReading) {
+        let item = item(.Battery)
+        item.isThere.value = true
+        item.low.value = Words.percent(its.charge)
+        charge.value = its.charge
+        isCharging.value = its.isCharging
+        var rows = [Row("Power", its.isCharging ? "Charging" : (its.isPluggedIn ? "Plugged in" : "Battery"))]
+        if let minutes = its.minutesLeft { rows.append(Row(its.isCharging ? "Until Full" : "Time Left", Words.time(minutes))) }
+        if let health = its.health { rows.append(Row("Health", Words.percent(health))) }
+        if let cycles = its.cycles { rows.append(Row("Cycles", "\(cycles)")) }
+        battery.value = rows
+    }
+}

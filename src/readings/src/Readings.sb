@@ -1,0 +1,18 @@
+module Readings
+
+// The kernel says most of what it knows in text files (proc(5), sysfs(5)), and
+// counts from its start: how much there was in a second is the difference of
+// two readings (`Rates`). Each kind of reading is a type that is read from
+// `SystemFiles`, which a test gives recorded files.
+
+/// The numbers in a line, in their order, and nothing of what is none.
+fn numbers(_ line: some StringProtocol) -> Int[] => line.split { $0 == ' ' || $0 == '\t' }.compactMap { try? Int.parse(String($0)) }
+
+/// The words of a line.
+fn words(_ line: some StringProtocol) -> String[] => line.split { $0 == ' ' || $0 == '\t' }.filter { !$0.isEmpty }.map { String($0) }
+
+/// A part of a whole, from 0 to 1.
+fn share(_ part: Int, of whole: Int) -> F64 {
+    guard whole > 0 && part > 0 else { return 0 }
+    return part >= whole ? 1 : F64(part) / F64(whole)
+}

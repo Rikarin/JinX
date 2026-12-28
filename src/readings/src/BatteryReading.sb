@@ -1,0 +1,56 @@
+module Readings
+
+/// How a battery is.
+@derive(Equatable)
+public struct BatteryReading: Sendable {
+    /// From 0 to 1.
+    public let charge: F64
+
+    public let isCharging: Bool
+
+    /// Whether the machine runs on something else.
+    public let isPluggedIn: Bool
+
+    /// What it can still hold of what it could when it was new; none where it
+    /// does not say.
+    public let health: F64?
+
+    /// How often it was charged and emptied; none where it does not say.
+    public let cycles: Int?
+
+    /// Until it is empty, or full while it charges, in minutes; none where
+    /// nothing flows or it does not say.
+    public let minutesLeft: Int?
+
+    /// The machine's first one; none without. A mouse's is not the machine's.
+    public static fn read(_ files: SystemFiles) -> BatteryReading? {
+        let supplies = files.list("/sys/class/power_supply").map { "/sys/class/power_supply/\($0)" }
+        guard let its = supplies.first(where: { files.line("\($0)/type") == "Battery" && files.line("\($0)/scope") != "Device" && files.line("\($0)/present") != "0" }) else { return none }
+
+        // It counts either energy and power or charge and current.
+        let usesEnergy = files.number("\(its)/energy_full") != none
+        let (kind, flow) = usesEnergy ? ("energy", "power") : ("charge", "current")
+        let now = files.number("\(its)/\(kind)_now")
+        let full = files.number("\(its)/\(kind)_full")
+        let design = files.number("\(its)/\(kind)_full_design")
+        guard let charge = files.number("\(its)/capacity").map({ share($0, of: 100) }) ?? (now != none && full != none ? share(now!, of: full!) : none) else { return none }
+
+        let status = files.line("\(its)/status") ?? ""
+        var minutes: Int? = none
+        if let now, let full, let rate = files.number("\(its)/\(flow)_now").map({ $0 < 0 ? -$0 : $0 }), rate > 0 {
+            if status == "Discharging" { minutes = now * 60 / rate }
+            if status == "Charging" { minutes = (full - now).max(other: 0) * 60 / rate }
+        }
+
+        let hasMains = supplies.contains { files.line("\($0)/type") != "Battery" && files.number("\($0)/online") == 1 }
+        let cycles = files.number("\(its)/cycle_count")
+        return BatteryReading(
+            charge: charge,
+            isCharging: status == "Charging",
+            isPluggedIn: hasMains || (status != "Discharging" && status != "Unknown" && !status.isEmpty),
+            health: full != none && design != none && design! > 0 ? share(full!, of: design!) : none,
+            // A driver that does not know says 0.
+            cycles: cycles == 0 ? none : cycles,
+            minutesLeft: minutes)
+    }
+}

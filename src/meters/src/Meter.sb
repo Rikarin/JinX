@@ -1,0 +1,83 @@
+module MetersApp
+
+import Sable.Math.Geometry
+
+/// What there is an item for, in the order they are in the bar.
+@derive(CaseIterable, Equatable)
+public enum Meter {
+    Processor
+    Memory
+    Network
+    Disk
+    Sensors
+    Battery
+
+    public var title: String => match self {
+        case .Processor => "Processor"
+        case .Memory    => "Memory"
+        case .Network   => "Network"
+        case .Disk      => "Disk"
+        case .Sensors   => "Sensors"
+        case .Battery   => "Battery"
+    }
+
+    /// What it is kept by, and its view.
+    public var name: String => match self {
+        case .Processor => "processor"
+        case .Memory    => "memory"
+        case .Network   => "network"
+        case .Disk      => "disk"
+        case .Sensors   => "sensors"
+        case .Battery   => "battery"
+    }
+
+    var icon: String => match self {
+        case .Processor => "mdi-chip"
+        case .Memory    => "mdi-memory"
+        case .Network   => "mdi-lan"
+        case .Disk      => "mdi-harddisk"
+        case .Sensors   => "mdi-thermometer"
+        case .Battery   => "mdi-battery"
+    }
+
+    /// How it can look; the first is how it does until something is chosen.
+    public var looks: Look[] => match self {
+        case .Processor => [.Graph, .Text, .Icon]
+        case .Memory    => [.Text, .Graph, .Icon]
+        case .Network   => [.Text, .Graph]
+        case .Disk      => [.Text, .Graph, .Icon]
+        case .Sensors   => [.Text, .Icon]
+        case .Battery   => [.Icon, .Text]
+    }
+
+    /// Whether it is there until the user says otherwise.
+    var startsOn: Bool => self != .Disk && self != .Sensors
+
+    public var panelSize: Int2 => match self {
+        case .Processor => Int2(300, 428)
+        case .Memory    => Int2(300, 384)
+        case .Network   => Int2(300, 250)
+        case .Disk      => Int2(300, 236)
+        case .Sensors   => Int2(300, 260)
+        case .Battery   => Int2(300, 170)
+    }
+}
+
+/// How an item looks in the bar.
+@derive(Equatable)
+public enum Look {
+    /// The last while, as bars.
+    Graph
+
+    /// Two short lines.
+    Text
+
+    /// An icon and the number.
+    Icon
+
+    public var title: String => match self {
+        case .Graph => "Graph"
+        case .Text  => "Text"
+        case .Icon  => "Icon"
+    }
+}

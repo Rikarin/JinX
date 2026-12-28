@@ -141,6 +141,14 @@ compositor hangs the panel under the item, without a title bar, and asks it to
 close with a press beside it; it is in no list of windows. Status items are the
 only place in the bar an application can draw in.
 
+**The meters are an application, not a part of the bar.** `src/meters` shows the
+processor, the memory, the network, disks, sensors and the battery as status
+items it draws, each with a panel, and has nothing the desktop would not give
+another application. What it reads is `src/readings`, which Activity Monitor is
+to use too: it parses the kernel's text files and depends on no user interface,
+and its tests give it recorded ones. Only what an item or an open panel shows is
+read, beside the frame loop; what the machine does not have has no item.
+
 **What applications share is a package,** `src/app`: a File and an Edit menu
 that are the same everywhere, commands that run by menu and by shortcut alike,
 light and dark with the desktop, a window for the settings and what was chosen
