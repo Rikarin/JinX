@@ -172,9 +172,81 @@ extension Compositor {
         point()
     }
 
+    /// Takes the windows of an application off the screen, all at once.
+    fn hide(application: String) {
+        if !application.isEmpty {
+            hide(where: { $0.application == application })
+        }
+    }
+
+    fn hideOthers(than application: String) {
+        if !application.isEmpty {
+            hide(where: { $0.application != application })
+        }
+    }
+
+    fn hide(where isMeant: (Window) -> Bool) {
+        let meant = windows.filter { $0.isShown && !$0.isHidden && isMeant($0) }
+        if meant.isEmpty { return }
+        let hadActive = meant.contains { $0 === focused }
+        for window in meant {
+            window.isHidden = true
+            forget(window)
+            say("window \(window.name) hidden")
+            unsafe {
+                wlr_scene_node_set_enabled(window.node, false)
+                _ = wlr_xdg_toplevel_set_activated(window.toplevel, false)
+            }
+        }
+
+        if hadActive {
+            focusLast()
+        } else {
+            showWindows()
+        }
+
+        point()
+    }
+
+    /// Shows hidden windows again, those behind the active one still behind it.
+    fn reveal(where isMeant: (Window) -> Bool) {
+        let meant = windows.filter { $0.isHidden && isMeant($0) }
+        if meant.isEmpty { return }
+        for window in meant {
+            window.isHidden = false
+            say("window \(window.name) shown again")
+            if window.isUp {
+                keepOnScreen(window)
+                unsafe {
+                    wlr_scene_node_set_enabled(window.node, true)
+                }
+            }
+        }
+
+        if focused == none {
+            focusLast()
+        } else {
+            showWindows()
+        }
+
+        point()
+    }
+
+    fn quit(_ application: String) {
+        for window in windows where window.isShown && !application.isEmpty && window.application == application {
+            unsafe {
+                wlr_xdg_toplevel_send_close(window.toplevel)
+            }
+        }
+    }
+
     /// Makes a window the active one, wherever it was.
     fn bring(_ window: Window) {
         guard window.isShown else { return }
+        if window.isHidden {
+            reveal(where: { $0 === window || !window.application.isEmpty && $0.application == window.application })
+        }
+
         if window.isMinimized {
             window.isMinimized = false
             keepOnScreen(window)
@@ -217,6 +289,7 @@ extension Compositor {
 
         window.isShown = true
         window.isMinimized = false
+        window.isHidden = false
         unsafe {
             wlr_scene_node_set_enabled(window.node, true)
         }
@@ -237,6 +310,7 @@ extension Compositor {
         ground(window)
         window.isShown = false
         window.isMinimized = false
+        window.isHidden = false
         window.unzoomed = none
         unsafe {
             wlr_scene_node_set_enabled(window.node, false)

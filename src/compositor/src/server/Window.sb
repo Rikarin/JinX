@@ -36,6 +36,9 @@ final class Window {
     /// Whether it is only in the dock.
     var isMinimized = false
 
+    /// Whether its application is hidden, whether it is minimized or not.
+    var isHidden = false
+
     /// What the shell knows it by, none until it has a picture.
     var id: U32? = none
     var told: (String, String, U32)? = none
@@ -82,7 +85,7 @@ final class Window {
     }
 
     /// Whether it is on the screen, and so can be active.
-    var isUp: Bool => isShown && !isMinimized
+    var isUp: Bool => isShown && !isMinimized && !isHidden
 
     var application: String {
         get {

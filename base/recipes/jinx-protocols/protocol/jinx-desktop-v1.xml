@@ -101,6 +101,31 @@
       <arg name="id" type="uint"/>
     </request>
 
+    <request name="hide_application">
+      <description summary="take an application's windows off the screen">
+        All windows of an application id, until one of them is activated or
+        show_all is asked. A window that is minimized stays so. Nothing comes of
+        an empty id, here and below.
+      </description>
+      <arg name="application" type="string"/>
+    </request>
+
+    <request name="hide_others">
+      <description summary="hide every application but one"/>
+      <arg name="application" type="string"/>
+    </request>
+
+    <request name="show_all">
+      <description summary="show what is hidden"/>
+    </request>
+
+    <request name="quit_application">
+      <description summary="ask all windows of an application to close">
+        As close_window does each.
+      </description>
+      <arg name="application" type="string"/>
+    </request>
+
     <request name="set_tile">
       <description summary="where the dock has a window">
         In the coordinates of all screens. A window that is minimized is seen
@@ -163,6 +188,7 @@
     <enum name="window_state" bitfield="true">
       <entry name="active" value="1" summary="what is typed goes to it"/>
       <entry name="minimized" value="2" summary="only the dock shows it"/>
+      <entry name="hidden" value="4" summary="its application is hidden"/>
     </enum>
   </interface>
 </protocol>

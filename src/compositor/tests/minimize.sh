@@ -52,17 +52,52 @@ wtype -k Return
 hears 'closed 1'
 [ "$(cat "$work/one")" = hello ] || fail "the first window got '$(cat "$work/one")'"
 
+# An application is hidden with all its windows: by Command-H, by the shell, and
+# all others by Command-Option-H. Activating one shows them again.
+states() { wait_for "[ \"\$(for id in $1; do grep \"^window \$id \" '$work/said-shell' | tail -n 1 | cut -d' ' -f4; done | tr '\n' ' ')\" = '$2 ' ]"; }
+open pair Left
+hears 'window 3 state 1 of pair: Left'
+open pair Right
+hears 'window 4 state 1 of pair: Right'
+shot pair
+wtype -M logo h -m logo
+states '2 3 4' '2 4 4'
+seen() { shot seen; [ "$(pixel seen "$1" 300)" = "$desktop" ]; }
+wait_for 'seen 400'
+"$client" ask activate 3
+states '2 3 4' '2 1 0'
+same() { shot seen; [ "$(pixel seen 400 300)" = "$(pixel pair 400 300)" ]; }
+wait_for same
+"$client" ask activate 2
+states '2 3 4' '1 0 0'
+wtype -M logo -M alt h -m alt -m logo
+states '2 3 4' '1 4 4'
+"$client" ask all ''
+states '2 3 4' '1 0 0'
+"$client" ask others pair
+states '2 3 4' '4 1 0'
+"$client" ask hide pair
+states '2 3 4' '4 4 4'
+"$client" ask hide ''
+"$client" ask activate 2
+states '2 3 4' '1 4 4'
+"$client" ask all ''
+"$client" ask quit pair
+wait_for "grep -qx 'closed 3' '$work/said-shell' && grep -qx 'closed 4' '$work/said-shell'"
+wtype -M logo m -m logo
+states 2 2
+
 # One that is minimized can be closed as well, and so can one on its way.
 "$client" ask activate 2
 "$client" ask close 2
 hears 'closed 2'
 for way in in out; do
     open three Third
-    hears "window $([ $way = in ] && echo 3 || echo 4) state 1 of three: Third"
+    hears "window $([ $way = in ] && echo 5 || echo 6) state 1 of three: Third"
     wtype -M logo m -m logo
-    [ $way = in ] || "$client" ask activate 4
+    [ $way = in ] || "$client" ask activate 6
     kill -KILL "$!"
-    hears "closed $([ $way = in ] && echo 3 || echo 4)"
+    hears "closed $([ $way = in ] && echo 5 || echo 6)"
 done
 stop
 echo 'minimize: windows told of, minimized, brought back and closed by the shell'

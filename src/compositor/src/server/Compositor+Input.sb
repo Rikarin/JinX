@@ -150,15 +150,25 @@ extension Compositor {
             return true
         }
 
+        if symbol == 0x68, modifiers == (JinxMenuV1.Modifier.logo | JinxMenuV1.Modifier.alt) { // h
+            hideOthers(than: focused?.application ?? "")
+            return true
+        }
+
         guard modifiers == JinxMenuV1.Modifier.logo else { return false }
         match symbol {
             case 0x71 => { // q
                 if let focused {
-                    unsafe {
-                        wlr_xdg_toplevel_send_close(focused.toplevel)
+                    if focused.application.isEmpty {
+                        unsafe {
+                            wlr_xdg_toplevel_send_close(focused.toplevel)
+                        }
+                    } else {
+                        quit(focused.application)
                     }
                 }
             }
+            case 0x68 => hide(application: focused?.application ?? "") // h
             case 0x6d => { // m
                 if let focused {
                     minimize(focused)

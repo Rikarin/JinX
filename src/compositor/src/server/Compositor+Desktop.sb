@@ -129,6 +129,7 @@ extension Compositor: JinxDesktopV1Requests {
 
             var state: U32 = window === focused ? JinxDesktopV1.WindowState.active : 0
             state |= window.isMinimized ? JinxDesktopV1.WindowState.minimized : 0
+            state |= window.isHidden ? JinxDesktopV1.WindowState.hidden : 0
             let now = (window.application, window.title, state)
             if let told = window.told, told == now {
                 continue
@@ -145,6 +146,22 @@ extension Compositor: JinxDesktopV1Requests {
         if let window = windows.first(where: { $0.id == id }) {
             bring(window)
         }
+    }
+
+    fn hideApplication(_ object: JinxDesktopV1, application: String) {
+        hide(application: application)
+    }
+
+    fn hideOthers(_ object: JinxDesktopV1, application: String) {
+        hideOthers(than: application)
+    }
+
+    fn showAll(_ object: JinxDesktopV1) {
+        reveal(where: { _ in true })
+    }
+
+    fn quitApplication(_ object: JinxDesktopV1, application: String) {
+        quit(application)
     }
 
     fn closeWindow(_ object: JinxDesktopV1, id: U32) {

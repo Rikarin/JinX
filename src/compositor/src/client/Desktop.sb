@@ -18,7 +18,12 @@ async fn lazy() throws {
     var closed = 0
     var isFilled = false
     while closed < 3 {
-        match menu.heard(try await client.next()) {
+        let message = try await client.next()
+        if message.object == window.2 && message.opcode == 1 {
+            tell("asked to close")
+        }
+
+        match menu.heard(message) {
             case .AboutToShow(let id) => {
                 tell("about to show \(id)")
                 if !isFilled {
@@ -106,6 +111,11 @@ async fn windows() throws {
 
 /// The shell, that asks one thing of a window.
 async fn ask(_ what: String, of number: String) throws {
+    if ["hide", "others", "all", "quit"].contains(what) {
+        try await ask(what, about: number)
+        return
+    }
+
     let client = try await Connection.open()
     let shell = JinxDesktopV1 { connection: client, object: try await client.bind(JinxDesktopV1.name) }
     let id = U32(try Int.parse(number))
@@ -113,6 +123,20 @@ async fn ask(_ what: String, of number: String) throws {
         shell.closeWindow(id: id)
     } else {
         shell.activateWindow(id: id)
+    }
+
+    try await client.sync()
+}
+
+/// The shell, that asks one thing of an application.
+async fn ask(_ what: String, about application: String) throws {
+    let client = try await Connection.open()
+    let shell = JinxDesktopV1 { connection: client, object: try await client.bind(JinxDesktopV1.name) }
+    match what {
+        case "hide"   => shell.hideApplication(application: application)
+        case "others" => shell.hideOthers(application: application)
+        case "quit"   => shell.quitApplication(application: application)
+        case _        => shell.showAll()
     }
 
     try await client.sync()
