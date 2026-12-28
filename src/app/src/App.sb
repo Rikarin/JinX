@@ -6,6 +6,7 @@ import Anbu.HotReload
 import Anbu.Input
 import Anbu.Markup
 import Anbu.Markup.Core
+import Anbu.Reactive
 import Anbu.Styling
 import Platform
 import Platform.Ui
@@ -250,6 +251,8 @@ public final class App {
         load(document)
         root.append(bar)
         build(self)
+        // What its bindings show is there before the first frame.
+        EffectScheduler.shared.flush()
         filing?.addCommands()
         if settingsPage != none {
             commands.add(EditorCommand("app.settings", title: "Settings…", run: [weak self] { self?.showSettings() }))
@@ -270,6 +273,10 @@ public final class App {
     fn begin(_ application: UiApplication) {
         self.application = application
         follow(application)
+        // A signal that changes while the loop waits, such as by a task's
+        // answer, is shown at once.
+        let waker = platform.waker
+        EffectScheduler.shared.onWake { waker.wake() }
         _ = application.showMenuBar(bar)
         filing?.begin()
         started(application)
@@ -279,6 +286,9 @@ public final class App {
         follow(application)
         filing?.turn()
         frame(application)
+        // What was typed is in the model from here, and what the model says in
+        // the views.
+        EffectScheduler.shared.flush()
         menus.update(commands, in: document)
     }
 

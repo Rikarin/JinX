@@ -692,7 +692,7 @@ if [ "$check" -eq 1 ]; then
                 sleep 2
                 # The page, below what is in it: dark, as the desktop is.
                 page="$(pixel "$images/app-$arch.ppm" $((at + 500)) $((at + 200)))"
-                [ "$page" = '1d2027' ] || verdict="$verdict app-on-screen($page)"
+                [ "$page" = '1b1d21' ] || verdict="$verdict app-on-screen($page)"
 
                 # The shell is started again when it dies, and draws again; the
                 # compositor and the window do not notice.

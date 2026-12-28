@@ -12,7 +12,8 @@ copy how it is laid out. For a large one, read
 | Path | What it is |
 |---|---|
 | `package.sb` | Depends on `../app`; `generatorInputs: ["ui/"]` has the views compiled |
-| `src/main.sb` | `main`, the `@markupCode` enum, the commands |
+| `src/<Name>App.sb` | The package's library: the `@markupCode` enum, and `build`, which shows the views and adds the commands |
+| `src/bin/<program>.sb` | `main`, which only runs that: a test can build the application without it |
 | `src/<Model>.sb` | What the application knows and does, a type a file |
 | `ui/<name>.axml` | The window and its other documents |
 | `ui/components/` | Components: a row, a key, a square of a board |
@@ -83,8 +84,8 @@ its corners or its shadow: those are the compositor's.
 
 - The engine is tested as deep as it goes: tables of known answers, and
   properties over random input with a fixed seed.
-- The application runs without a window over `HeadlessPlatform`, as
-  [`tests/AppTests.sb`](tests/AppTests.sb) does: choose from the menus, press
+- The application runs without a window over `AppTrial`, as
+  [Hello's tests](../hello/tests/HelloTests.sb) do: choose from the menus, press
   keys, read what is shown. `expect(app.viewProblems.isEmpty)` in every
   application: it says what is wrong in the markup.
 - No test waits for the clock. A computer that thinks is given a depth or a
