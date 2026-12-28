@@ -142,6 +142,8 @@ for essential in usr/lib/libwlroots-0.19.so \
                  usr/bin/jinx-wl-demo \
                  usr/bin/open \
                  usr/lib/systemd/system/jinx-open.socket \
+                 usr/bin/jinx-picker \
+                 usr/lib/systemd/system/jinx-picker.socket \
                  usr/lib/jinx/applications/Hello.app/Contents/Bin/hello \
                  usr/bin/jinx-shell \
                  usr/lib/systemd/system/jinx-shell.service \

@@ -1,0 +1,42 @@
+module Main
+
+import App
+import Folders
+import PickerApp
+import Platform
+import Sable.Concurrency
+import Sable.IO
+import Sable.Math.Geometry
+import Sable.Process
+import Sable.Text
+
+/// Asks the user one question and gives the answer, each a line, on the socket
+/// that is its standard input (`jinx-picker.socket`). Who asked closes it to
+/// take the question back.
+fn main() -> Int {
+    guard let line = try? Console.readLine(), let request = PickRequest.parse(line) else {
+        Console.writeErrorLine("jinx-picker: that is no request")
+        return 2
+    }
+
+    let picker = Picker(request, places: Folders.places())
+    let status = App.run("io.jinx.Picker", size: Int2(880, 448), views: views(), isPanel: true) { app in
+        build(app, picker)
+        let (waker, isWithdrawn) = (app.platform.waker, picker.isWithdrawn)
+        _ = Thread.spawn {
+            // Nothing more is said to it: this is the end.
+            _ = try? Console.readLine()
+            isWithdrawn.store(true)
+            waker.wake()
+        }
+    }
+
+    do {
+        try Console.standardInput.write("\(picker.answer.text())\n".utf8.toArray())
+    } catch {
+        // Nobody waits any more.
+    }
+
+    // At once: the thread above still waits, and would keep the program going.
+    Process.exit(status)
+}

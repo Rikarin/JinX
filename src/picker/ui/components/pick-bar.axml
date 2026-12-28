@@ -1,0 +1,22 @@
+@component PickBar
+@tag pick-bar
+@param picker: Picker
+<!-- The kinds of files, what is wrong, and the buttons. -->
+<style>
+    :host { @apply flex items-center shrink-0 gap-2 px-5 h-16 border-t border-line; }
+</style>
+@if (picker.canMakeFolder) {
+    <Button label="New Folder" on:click="@picker.askFolder"/>
+}
+@if (!picker.filterNames.isEmpty) {
+    <Select class="w-44" label="Kind of file" items="@picker.filterNames" value="@picker.filterName" change:value="@picker.chooseFilter"/>
+}
+<note class="window-drag grow min-w-0 text-danger">@picker.note</note>
+<Button label="Cancel" isCancel="true" on:click="@picker.cancel"/>
+<Button label="@picker.acceptText" variant="primary" isDefault="true" isDisabled="@(!picker.canAccept)" on:click="@accept"/>
+
+@code {
+    fn accept() {
+        picker.accept()
+    }
+}

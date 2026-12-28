@@ -33,7 +33,9 @@ PowerShell. JinX keeps its build system and its base, and does the rest again.
 | `src/app/` | What every application shares: its menus and shortcuts, light and dark, a window of settings, a document and its file |
 | `src/bundle/` | An application as a folder, `<Name>.app`: reading, packing (`jinx-bundle`) and opening it (`open`) |
 | `src/hello/` | The smallest application on that, which the graphics check clicks and types into |
-| `src/settings/` | The user's settings, for every application over D-Bus: so far whether the desktop is dark |
+| `src/folders/` | What is in a folder and what can be chosen there, without a window |
+| `src/picker/` | The window in which files and folders are chosen, for every application |
+| `src/settings/` | The desktop portal, over D-Bus: the user's settings, so far whether the desktop is dark, and the questions for files, which it passes to the picker |
 | `src/compositor/` | The window server, on wlroots; tested, with the shell, without the image by `scripts/test-compositor.sh` |
 | `image/` | The disk image: partitions, boot entries, boot checks; [its design](image/README.md) |
 | `signing/` | What gets signed, and the rules about keys |

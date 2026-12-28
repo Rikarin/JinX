@@ -1,0 +1,16 @@
+# How a user is asked for files: jinx-settings, which answers the desktop portal,
+# asks here, and each question has a window and a program of its own.
+
+[Unit]
+Description=Asks for files
+Documentation=https://github.com/Rikarin/JinX
+
+[Socket]
+ListenStream=/run/jinx/pick
+Accept=yes
+SocketUser=jinx
+SocketGroup=jinx
+SocketMode=0600
+
+[Install]
+WantedBy=graphical.target

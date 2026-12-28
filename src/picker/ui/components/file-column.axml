@@ -1,0 +1,25 @@
+@component FileColumn
+@tag file-column
+@param picker: Picker
+@param place: Int
+<!-- One of the folders that are beside each other. -->
+<style>
+    :host { @apply flex flex-col shrink-0 min-h-0 border-r border-line; width: 245px; }
+    virtualizing-panel { @apply grow min-h-0 my-1.5; --row-height: 22px; }
+</style>
+<VirtualizingPanel ref="@list" itemCount="@count">
+    <template slot="item" let:index>
+        <FileCell picker="@picker" place="@place" index="@(number(index))"/>
+    </template>
+</VirtualizingPanel>
+@if (!note.isEmpty) {
+    <empty-note class="p-4 text-center text-muted shrink-0">@note</empty-note>
+}
+
+@code {
+    var list: VirtualizingPanel? = none
+    var count: Int => picker.items(of: place).count
+    var note: String => place == picker.columnCount - 1 ? picker.emptyText : ""
+
+    fn number(_ index: any Any) -> Int => index as! Int
+}

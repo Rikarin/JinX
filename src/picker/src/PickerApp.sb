@@ -1,0 +1,72 @@
+module PickerApp
+
+import Anbu
+import Anbu.Controls
+import Anbu.Controls.Advanced
+import Anbu.Input
+import Anbu.Markup
+import Anbu.Markup.Core
+import Anbu.Symbols
+import App
+import Folders
+
+/// The documents in `ui`, compiled with the program.
+@markupCode
+enum Views { }
+
+/// Its views, whose icons are Material Design Icons by "mdi-" and their name.
+public fn views() -> AppViews {
+    let icons = IconSet.standard()
+    icons.include(SymbolLibrary.material, prefix: "mdi-")
+    return AppViews(Views.markupFiles(), code: Views.markupCode(), components: Views.markupComponents(), types: AdvancedTypes.registry(icons: icons))
+}
+
+/// The window for one question. `picker` hears when it is answered.
+public fn build(_ app: App, _ picker: Picker) {
+    app.show("ui/picker.axml", "picker", picker)
+
+    fn add(_ id: String, _ title: String, _ key: KeyCode, _ modifiers: KeyModifiers = .Control, to menu: String, if can: @escaping () -> Bool = { true }, run: @escaping () -> ()) {
+        let command = EditorCommand(id, title: title, run: run)
+        command.enablement = can
+        app.add(command, KeyChord(key, modifiers), to: menu)
+    }
+
+    add("folder.new", "New Folder…", .N, [.Control, .Shift], to: "File", if: { picker.canMakeFolder }) {
+        app.dialogs.prompt("New Folder", message: "The name of the folder:", initial: "Untitled Folder", confirm: "Create") { name in
+            guard let name, let problem = picker.makeFolder(name) else { return }
+            picker.tell(problem)
+        }
+    }
+
+    add("go.back", "Back", .LeftBracket, to: "Go", if: { picker.canGoBack }) { picker.goBack() }
+    add("go.forward", "Forward", .RightBracket, to: "Go", if: { picker.canGoForward }) { picker.goForward() }
+    add("go.up", "Enclosing Folder", .Up, to: "Go", if: { picker.canGoUp }) { picker.goUp() }
+    for (id, title, key, isColumns) in [("view.columns", "As Columns", KeyCode.Number3, true), ("view.list", "As List", KeyCode.Number2, false)] {
+        let shows = EditorCommand(id, title: title, run: { picker.showsColumns.value = isColumns })
+        shows.checked = { picker.showsColumns.value == isColumns }
+        app.add(shows, KeyChord(key, .Control), to: "View")
+    }
+
+    app.separate(in: "View")
+    let hidden = EditorCommand("view.hidden", title: "Show Hidden Files", run: { picker.toggleHidden() })
+    hidden.checked = { picker.showsHidden }
+    app.add(hidden, KeyChord(.Period, [.Control, .Shift]), to: "View")
+
+    // Wherever the focus is, where nothing there has a use for them.
+    EventRouter.addHandler(Anbu.Input.KeyEvent.self, on: app.root) { _, event in
+        let pressed = event.args
+        guard !event.handled, pressed.phase == .Down, pressed.modifiers == .None, picker.showsColumns.value, app.document.openOverlays.isEmpty else { return }
+        event.handled = picker.key(pressed.key)
+    }
+
+    picker.asks = { name in
+        app.dialogs.confirm("“\(name)” already exists. Do you want to replace it?", message: "What is in it now will be lost.", confirm: "Replace", danger: true) { agreed in
+            if agreed { picker.accept(replaces: true) }
+        }
+    }
+
+    picker.runs = { id in _ = app.commands.execute(id, in: app.document) }
+    picker.ended = { _ = app.application?.quit(.WindowClosed) }
+    app.started = { running in running.window.title = picker.title }
+    app.frame = { _ in picker.turn() }
+}

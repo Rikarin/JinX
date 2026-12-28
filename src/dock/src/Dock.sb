@@ -208,11 +208,15 @@ public final class Dock {
         return parts
     }
 
+    // Programs whose windows are the system's own: the question for a file. A
+    // minimized window of one is still there, to be brought back.
+    static let unseen: String[] = ["io.jinx.Picker"]
+
     // The applications it shows, those that are kept first.
     fn applications() -> String[] {
         var all = pinned
         // By the age of their windows, which does not change.
-        for window in windows.sorted(by: { $0.id < $1.id }) where !all.contains(window.application) {
+        for window in windows.sorted(by: { $0.id < $1.id }) where !all.contains(window.application) && !Dock.unseen.contains(window.application) {
             all.append(window.application)
         }
 

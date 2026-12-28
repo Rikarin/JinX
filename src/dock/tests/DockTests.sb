@@ -202,3 +202,14 @@ fn opensWhatClosedAsItWasChosen() {
     dock.missed(7)
     expect(said.lines == ["activate 7", "launch io.jinx.Notes"])
 }
+
+@test
+fn aQuestionOfTheSystemIsNoApplication() {
+    let (ui, dock, _) = shown()
+    dock.show([DockWindow(id: 1, "io.jinx.Picker", "Open")])
+    ui.run(.Layout)
+    expect(names(ui) == ["Files", "Notes", "Paint"])
+    dock.show([DockWindow(id: 1, "io.jinx.Picker", "Open", isMinimized: true)])
+    ui.run(.Layout)
+    expect(names(ui) == ["Files", "Notes", "Paint", "Open"])
+}

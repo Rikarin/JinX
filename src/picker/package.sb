@@ -1,0 +1,24 @@
+import Sable.Build
+
+// The window in which a user chooses files and folders, for every application:
+// `jinx-settings` answers the desktop portal, and has this one started for each
+// question. What it knows of folders is in src/folders.
+
+let manifest = Package {
+    name: "picker",
+    version: "0.1.0",
+    publish: false,
+    targets: [
+        // Apart from the program, so that the tests can build it.
+        .library(path: "src/PickerApp.sb"),
+        .executable("jinx-picker", path: "src/bin/jinx-picker.sb"),
+    ],
+    generatorInputs: ["ui/"],
+    dependencies: [
+        .path("app", "../app"),
+        .path("folders", "../folders"),
+        .git("platform", "https://github.com/SableLang/Platform", rev: "61ac1beb1dbeb41e472a59bdf71c81fefa0c939e"),
+        .git("platform-ui", "https://github.com/SableLang/Platform", rev: "61ac1beb1dbeb41e472a59bdf71c81fefa0c939e"),
+        .git("anbu", "https://github.com/SableLang/Anbu", rev: "f1fdd3ab3cb85402bfbfe5109b06c66c1d39bfcf"),
+    ],
+}

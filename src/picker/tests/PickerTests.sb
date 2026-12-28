@@ -1,0 +1,216 @@
+module PickerTests
+
+import Anbu
+import Anbu.Controls
+import Anbu.Controls.Advanced
+import Anbu.Input
+import App
+import Folders
+import PickerApp
+import Sable.IO
+import Sable.Math.Geometry
+import Sable.Testing
+
+/// A folder of files, a question about it, and the window that asks it.
+fn trial(_ kind: PickKind, filters: NameFilter[] = [], name: String = "", _ body: (AppTrial, Picker, FilePath) -> ()) {
+    let made = try! Temp.directory()
+    let folder = try! made.path.canonical()
+    for file in ["a.png", "b.txt", "c.png"] {
+        try! File.write(folder.appending(file), file)
+    }
+
+    try! Directory.create(folder.appending("d"))
+    try! File.write(folder.appending("d/e.png"), "e")
+    var request = PickRequest(kind)
+    request.folder = "\(folder)"
+    request.filters = filters
+    request.name = name
+    let picker = Picker(request, places: [Place("Home", folder, isFavorite: true), Place("Computer", FilePath("/"))])
+    let trial = AppTrial(size: Int2(880, 448), views: views(), isPanel: true) { app in build(app, picker) }
+    expect(trial.app.viewProblems.isEmpty, "\(trial.app.viewProblems)")
+    body(trial, picker, folder)
+    expect(trial.app.viewProblems.isEmpty, "\(trial.app.viewProblems)")
+    trial.end()
+}
+
+/// The grid of the folder as a list.
+fn list(_ trial: AppTrial) -> DataGrid {
+    trial.choose("View", "As List")
+    return trial.first("data-grid") as! DataGrid
+}
+
+fn text(of element: Element) -> String => element.text + element.children.map { text(of: $0) }.joined()
+
+/// The names in each column, those that are selected in brackets.
+fn columns(_ trial: AppTrial) -> String[] {
+    fn all(_ tag: String, in element: Element) -> Element[] {
+        var found = element.tag == tag ? [element] : []
+        for child in element.children where !child.hasClass("parked") {
+            for one in all(tag, in: child) {
+                found.append(one)
+            }
+        }
+
+        return found
+    }
+
+    return all("file-column", in: trial.running.document.root).map { column in
+        all("cell", in: column).map { cell in
+            let name = text(of: all("cell-name", in: cell)[0])
+            return cell.hasClass("key") ? "[\(name)]" : (cell.hasClass("chosen") ? "(\(name))" : name)
+        }.joined(separator: " ")
+    }.toArray()
+}
+
+fn urls(_ files: FilePath...) -> PickAnswer => PickAnswer(files.toArray())
+
+@test
+fn aFileIsSelectedAndOpened() {
+    trial(.File) { trial, picker, folder in
+        let grid = list(trial)
+        expect(grid.itemCount == 4)
+        trial.click("Open")
+        expect(picker.answer == PickAnswer() && trial.running.isRunning)
+        grid.select(1)
+        trial.turn()
+        trial.click("Open")
+        expect(picker.answer == urls(folder.appending("b.txt")) && !trial.running.isRunning)
+    }
+}
+
+@test
+fn severalAreChosenAndWhatDoesNotFitIsNot() {
+    trial(.Files, filters: [NameFilter("Pictures", ["*.png"]), NameFilter("All Files", [])]) { trial, picker, folder in
+        let grid = list(trial)
+        grid.selectAll()
+        trial.turn()
+        trial.click("Open")
+        expect(picker.answer == urls(folder.appending("a.png"), folder.appending("c.png")))
+    }
+}
+
+@test
+fn aFolderIsGoneIntoAndBack() {
+    trial(.File) { trial, picker, folder in
+        let grid = list(trial)
+        trial.running.document.focus(grid)
+        grid.select(3)
+        trial.press(.Enter, .None)
+        expect(picker.folder == folder.appending("d"))
+        expect(grid.itemCount == 1 && trial.item("Go", "Back").isEnabled)
+        trial.press(.LeftBracket, .Meta)
+        expect(grid.itemCount == 4 && !trial.item("Go", "Back").isEnabled)
+        trial.press(.RightBracket, .Meta)
+        trial.click("Computer")
+        expect(picker.folder == FilePath("/"))
+        trial.press(.LeftBracket, .Meta)
+        grid.select(0)
+        trial.press(.Enter, .None)
+        expect(picker.answer == urls(folder.appending("d/e.png")))
+    }
+}
+
+@test
+fn theSearchLeavesOutTheRest() {
+    trial(.File) { trial, _, _ in
+        let grid = list(trial)
+        trial.type("png", into: trial.first("search-box"))
+        expect(grid.itemCount == 2)
+    }
+}
+
+@test
+fn aNewFileIsNamedAndOneThatIsThereIsAskedOf() {
+    trial(.Save, name: "b.txt") { trial, picker, folder in
+        trial.click("Save")
+        expect(trial.app.dialogs.isOpen && trial.running.isRunning)
+        trial.click("Replace")
+        expect(picker.answer == urls(folder.appending("b.txt")))
+    }
+
+    // By the keyboard alone.
+    trial(.Save, name: "b.txt") { trial, picker, folder in
+        trial.type("new", into: trial.first("textbox"))
+        trial.press(.Enter, .None)
+        expect(picker.answer.urls.count == 1 && !trial.running.isRunning)
+    }
+}
+
+@test
+fn closedOrTakenBackNothingIsChosen() {
+    trial(.File) { trial, picker, _ in
+        list(trial).select(0)
+        trial.turn()
+        trial.click("Cancel")
+        expect(picker.answer == PickAnswer() && !trial.running.isRunning)
+    }
+
+    trial(.File) { trial, picker, _ in
+        trial.press(.Escape, .None)
+        expect(picker.answer == PickAnswer() && !trial.running.isRunning)
+    }
+
+    trial(.File) { trial, picker, _ in
+        picker.isWithdrawn.store(true)
+        trial.turn()
+        expect(!trial.running.isRunning)
+    }
+}
+
+@test
+fn theKeysGoThroughTheColumns() {
+    trial(.File, filters: [NameFilter("Pictures", ["*.png"])]) { trial, picker, folder in
+        expect(columns(trial) == ["a.png b.txt c.png d"], "\(columns(trial))")
+        trial.press(.Down, .None)
+        // Past the one that does not fit.
+        trial.press(.Down, .None)
+        expect(columns(trial) == ["a.png b.txt [c.png] d"], "\(columns(trial))")
+        trial.press(.Down, .None)
+        expect(columns(trial) == ["a.png b.txt c.png [d]", "e.png"] && picker.folder == folder.appending("d"), "\(columns(trial))")
+        trial.press(.Enter, .None)
+        expect(trial.running.isRunning, "a folder is no file")
+        trial.press(.Right, .None)
+        expect(columns(trial) == ["a.png b.txt c.png (d)", "[e.png]"], "\(columns(trial))")
+        trial.press(.Left, .None)
+        expect(columns(trial) == ["a.png b.txt c.png [d]", "e.png"], "\(columns(trial))")
+        trial.press(.Right, .None)
+        trial.press(.Enter, .None)
+        expect(picker.answer == urls(folder.appending("d/e.png")))
+    }
+}
+
+@test
+fn theWindowIsDraggedByItsToolbarAndNotByWhatIsInIt() {
+    trial(.File) { trial, _, _ in
+        fn middle(_ tag: String) -> Vector2 {
+            let its = trial.first(tag).bounds
+            return Vector2(its.x + its.width / 2, its.y + its.height / 2)
+        }
+
+        expect(trial.app.isDragged(at: middle("gap")) && trial.app.isDragged(at: Vector2(20, 4)))
+        for tag in ["search-box", "select", "icon-button", "file-column", "place-row"] {
+            expect(!trial.app.isDragged(at: middle(tag)), tag)
+        }
+    }
+}
+
+@test
+fn whatTheKeysSelectIsSeen() {
+    trial(.File) { trial, picker, folder in
+        for index in 1...60 {
+            try! File.write(folder.appending("e\(index)"), "")
+        }
+
+        // Read again.
+        trial.click("Computer")
+        trial.press(.LeftBracket, .Meta)
+        for _ in 0..<50 {
+            trial.press(.Down, .None)
+        }
+
+        let column = columns(trial)[0]
+        expect(column.contains("[e46]"), column)
+        let list = trial.first("virtualizing-panel") as! VirtualizingPanel
+        expect(list.scroller.scrollTop > 0)
+    }
+}

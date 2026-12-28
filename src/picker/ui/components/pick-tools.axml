@@ -1,0 +1,38 @@
+@component PickTools
+@tag pick-tools
+@param picker: Picker
+<!-- Back and forward, columns or a list, the folder with those it is in, and the
+     search. Between them the window is dragged. -->
+<style>
+    :host { @apply flex items-center shrink-0 gap-2 px-5 h-16 border-b border-line; }
+    .pair { @apply flex items-center; }
+    folder-box { @apply flex items-center pl-2; width: 230px; }
+</style>
+<nav-pair class="pair bezel">
+    <IconButton variant="subtle" icon="chevron-left" label="Back" isDisabled="@(!picker.canGoBack)" on:click="@picker.goBack" use:help="Back"/>
+    <IconButton variant="subtle" icon="chevron-right" label="Forward" isDisabled="@(!picker.canGoForward)" on:click="@picker.goForward" use:help="Forward"/>
+</nav-pair>
+<look-pair class="pair bezel">
+    <IconButton variant="subtle" class="@columnsLook" icon="mdi-view-week-outline" label="Columns" on:click="@showColumns" use:help="As Columns"/>
+    <IconButton variant="subtle" class="@listLook" icon="mdi-format-list-bulleted" label="List" on:click="@showList" use:help="As List"/>
+</look-pair>
+<gap class="grow"></gap>
+<folder-box class="bezel">
+    <Icon class="shrink-0 text-accent" name="mdi-folder"/>
+    <Select class="grow min-w-0" label="Folder" items="@picker.steps" value="@picker.folderName" change:value="@picker.openStep"/>
+</folder-box>
+<gap class="grow"></gap>
+<SearchBox class="w-48 shrink-0" placeholder="Search" bind:value="@picker.search" change:value="@picker.wasSearched"/>
+
+@code {
+    var columnsLook: String => picker.showsColumns.value ? "on" : ""
+    var listLook: String => picker.showsColumns.value ? "" : "on"
+
+    fn showColumns() {
+        picker.showsColumns.value = true
+    }
+
+    fn showList() {
+        picker.showsColumns.value = false
+    }
+}

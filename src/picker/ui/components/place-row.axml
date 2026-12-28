@@ -1,0 +1,18 @@
+@component PlaceRow
+@tag place-row
+@param picker: Picker
+@param place: Place
+<!-- One of them; the one the columns begin in is marked. -->
+<style>
+    :host { @apply flex shrink-0; }
+</style>
+<Button variant="subtle" class="@look" label="@place.name" icon="@icon" on:click="@open"/>
+
+@code {
+    var look: String => picker.isHere(place) ? "here" : ""
+    var icon: String => "mdi-\(place.icon)"
+
+    fn open() {
+        picker.open(place)
+    }
+}

@@ -1,0 +1,27 @@
+# One question for a file (jinx-picker.socket).
+
+[Unit]
+Description=A question for a file
+Documentation=https://github.com/Rikarin/JinX
+After=jinx-compositor.service jinx-settings.service
+Requires=jinx-compositor.service
+CollectMode=inactive-or-failed
+
+[Service]
+User=jinx
+Group=jinx
+Environment=XDG_RUNTIME_DIR=/run/user/1000
+Environment=WAYLAND_DISPLAY=wayland-0
+WorkingDirectory=~
+ExecStart=/usr/bin/jinx-picker
+StandardInput=socket
+StandardOutput=journal
+StandardError=journal
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+# It makes folders where the user says.
+ReadWritePaths=/data
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictSUIDSGID=yes

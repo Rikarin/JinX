@@ -1,0 +1,26 @@
+@param picker: Picker
+<!-- The whole window. `picker` is src/Picker.sb. -->
+<page class="flex grow min-h-0 text-[13px]">
+    <PlaceList picker="@picker"/>
+    <main-side class="flex flex-col grow min-w-0 min-h-0 bg-surface">
+        <PickTools class="window-drag" picker="@picker"/>
+        @if (picker.isSaving) {
+            <save-row class="window-drag flex items-center justify-center shrink-0 gap-2 p-3 border-b border-line">
+                <label class="text-muted">Save As:</label>
+                <TextBox class="w-80" label="Save As" bind:value="@picker.name" change:value="@picker.wasNamed" on:submit="@submit" use:autofocus/>
+            </save-row>
+        }
+        @if (picker.showsColumns.value) {
+            <ColumnView picker="@picker"/>
+        } else {
+            <FileList picker="@picker"/>
+        }
+        <PickBar picker="@picker"/>
+    </main-side>
+</page>
+
+@code {
+    fn submit() {
+        picker.accept()
+    }
+}

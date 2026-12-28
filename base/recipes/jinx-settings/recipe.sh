@@ -1,9 +1,10 @@
 # shellcheck shell=bash
 # jinx-settings — the user's settings, from src/settings, and the session's
-# D-Bus that they are asked for on.
+# D-Bus that they are asked for on. Files are asked for there too, and shown by
+# jinx-picker.
 
 RECIPE_SOURCE=""
-RECIPE_SABLE="settings"
+RECIPE_SABLE="settings folders"
 RECIPE_DEPENDS="glibc-runtime llvm-runtime dbus"
 
 jinx_build() {

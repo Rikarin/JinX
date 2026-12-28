@@ -434,9 +434,11 @@ _units() {
         ln -sfn "/usr/lib/systemd/system/$unit.service" \
                 "$DESTDIR/etc/systemd/system/graphical.target.wants/$unit.service"
     done
-    # How an application is opened.
-    ln -sfn /usr/lib/systemd/system/jinx-open.socket \
-            "$DESTDIR/etc/systemd/system/graphical.target.wants/jinx-open.socket"
+    # How an application is opened, and how it asks for a file.
+    for unit in jinx-open jinx-picker; do
+        ln -sfn "/usr/lib/systemd/system/$unit.socket" \
+                "$DESTDIR/etc/systemd/system/graphical.target.wants/$unit.socket"
+    done
 
     # The virtual console, on tty2 rather than tty1. tty1 is where the
     # compositor draws, and seatd binds a session to whichever VT is active —
@@ -555,7 +557,8 @@ jinx_check() {
                     etc/systemd/system/graphical.target.wants/jinx-shell.service \
                     etc/systemd/system/graphical.target.wants/jinx-bus.service \
                     etc/systemd/system/graphical.target.wants/jinx-settings.service \
-                    etc/systemd/system/graphical.target.wants/jinx-open.socket; do
+                    etc/systemd/system/graphical.target.wants/jinx-open.socket \
+                    etc/systemd/system/graphical.target.wants/jinx-picker.socket; do
         [ -L "$DESTDIR/$required" ] || missing="$missing $required"
     done
     [ -z "$missing" ] || { echo "jinx-system: missing$missing" >&2; return 1; }

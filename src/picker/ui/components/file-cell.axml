@@ -1,0 +1,51 @@
+@component FileCell
+@tag file-cell
+@param picker: Picker
+@param place: Int
+@param index: Int
+<!-- A line of a column. What cannot be chosen is pale. -->
+<style>
+    :host { @apply flex px-2.5; }
+    cell { @apply flex grow items-center min-w-0 gap-1.5 px-1.5 rounded-md; }
+    cell-name { @apply grow min-w-0 overflow-hidden whitespace-nowrap; text-overflow: ellipsis; }
+    cell.pale { opacity: 0.4; }
+    cell.chosen { @apply bg-mark; }
+    cell.key { @apply bg-accent text-on-accent; }
+    icon { @apply shrink-0 text-muted; width: 16px; height: 16px; }
+    cell.folder > icon.kind { @apply text-accent; }
+    cell.key > icon, cell.key.folder > icon.kind { @apply text-on-accent; }
+    icon.into { width: 12px; height: 12px; }
+</style>
+<cell class="@look" on:click="@press" on:dblclick="@pressAgain">
+    <Icon class="kind" name="@icon"/>
+    <cell-name>@name</cell-name>
+    @if (opens) {
+        <Icon class="into" name="chevron-right"/>
+    }
+</cell>
+
+@code {
+    var item: FolderItem? => picker.item(index, of: place)
+    var name: String => item?.name ?? ""
+    var icon: String => item.map { Picker.icon(of: $0) } ?? "mdi-file"
+    var opens: Bool => item?.opens ?? false
+    var look: String {
+        get {
+            guard let item else { return "" }
+            let kind = item.opens ? "folder" : ""
+            if picker.isChosen(item, of: place) {
+                return picker.keyColumn == place ? "\(kind) chosen key" : "\(kind) chosen"
+            }
+
+            return picker.isPale(item) ? "\(kind) pale" : kind
+        }
+    }
+
+    fn press(_ event: RoutedEvent<ClickEvent>) {
+        picker.press(index, of: place, event.args.modifiers)
+    }
+
+    fn pressAgain() {
+        picker.pressAgain(index, of: place)
+    }
+}

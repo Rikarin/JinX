@@ -114,9 +114,20 @@ that are the same everywhere, commands that run by menu and by shortcut alike,
 light and dark with the desktop, a window for the settings and what was chosen
 there, and one document in a window, which is saved whole and asked about before
 it is lost. An application is what it puts in the window and the commands it
-adds. Files are chosen in the desktop's own dialogs, by Platform and the portal;
-JinX has [none yet](https://github.com/Rikarin/JinX/issues/46), and until then
-Open and Save As are disabled there.
+adds.
+
+**Files are chosen in a window of the system's,** for whatever asks the desktop
+portal (`org.freedesktop.portal.FileChooser`), as Platform does. The portal has
+one name on the bus, so `jinx-settings`, which holds it, takes the question, and
+passes it to a socket, `/run/jinx/pick`, of which systemd starts one
+`jinx-picker` for each. The window is thus a program of its own, which can read
+the user's folders where the application that asks may not, and none of it runs
+in `jinx-settings`. The answer goes to who asked and no one else, only they can
+take the question back, and it is taken back as they leave the bus. What is known
+of folders without a window is `src/folders`, for a file manager to use as well.
+It shows folders beside each other, or one as a list.
+[The rest](https://github.com/Rikarin/JinX/issues/46), giving a confined
+application the one file, waits for confined applications.
 
 **The logo is a black cat, one eye open and the other an X:** the unlucky one,
 winking. It is one path in one color (`src/top-bar/src/Logo.svg`), that of the
