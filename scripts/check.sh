@@ -71,6 +71,19 @@ for path in pathlib.Path("src").glob("*/package.sb"):
         if not any(pin["url"].startswith(url + "/archive/") and pin["version"] == rev for pin in pins.values()):
             problems.append(f"{path} takes {url} at {rev}, which is not pinned")
 
+# A recipe is given the folders it names and no others, so all that its packages
+# take by path are among them.
+for path in pathlib.Path("base/recipes").glob("*/recipe.sh"):
+    given = value(path.read_text(), "RECIPE_SABLE")
+    for name in given:
+        manifest = pathlib.Path("src", name, "package.sb")
+        if not manifest.is_file():
+            problems.append(f"{path.parent.name} names src/{name}, which is no package")
+            continue
+        for needed in re.findall(r'\.path\("[^"]*",\s*"\.\./([^"/]*)"', manifest.read_text()):
+            if needed not in given:
+                problems.append(f"{path.parent.name} builds src/{name}, which needs src/{needed}: it is not in RECIPE_SABLE")
+
 # The compiler in the image's build is the one `sable` takes in this repository.
 toolchain = pathlib.Path("sable-toolchain").read_text().strip()
 problems += [f"{name} is {pins[name]['version']}, and sable-toolchain says {toolchain}"
