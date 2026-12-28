@@ -1,0 +1,39 @@
+# sable.lock: written by sable, to be read by sable. Do not edit it by hand.
+version = 1
+
+[[package]]
+name = "platform"
+version = "0.1.0"
+source = "git+https://github.com/SableLang/Platform?rev=8f5ac97bbd037f599dd0c0b9c4f5018ca21a6491#8f5ac97bbd037f599dd0c0b9c4f5018ca21a6491"
+
+[[package]]
+name = "platform-linux"
+version = "0.1.0"
+source = "git+https://github.com/SableLang/Platform?rev=8f5ac97bbd037f599dd0c0b9c4f5018ca21a6491#8f5ac97bbd037f599dd0c0b9c4f5018ca21a6491"
+dependencies = [
+    "platform 0.1.0",
+]
+
+[[package]]
+name = "platform-wayland"
+version = "0.1.0"
+source = "git+https://github.com/SableLang/Platform?rev=8f5ac97bbd037f599dd0c0b9c4f5018ca21a6491#8f5ac97bbd037f599dd0c0b9c4f5018ca21a6491"
+dependencies = [
+    "platform 0.1.0",
+    "platform-linux 0.1.0",
+]
+
+[[package]]
+name = "shell"
+version = "0.1.0"
+source = "path+."
+dependencies = [
+    "platform 0.1.0",
+    "platform-wayland 0.1.0",
+    "wallpaper 0.1.0",
+]
+
+[[package]]
+name = "wallpaper"
+version = "0.1.0"
+source = "path+../wallpaper"

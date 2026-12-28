@@ -1,0 +1,64 @@
+module Main
+
+import Platform.Wayland
+import Sable.Hosting
+import Sable.IO
+import Sable.Time
+
+fn main() -> Int {
+    var folder = "/usr/share/jinx/wallpapers"
+    var picture: String? = none
+    var time: TimeOfDay? = none
+    var arguments = Environment.arguments()
+    while !arguments.isEmpty {
+        let argument = arguments.remove(at: 0)
+        match argument {
+            case "--pictures" where !arguments.isEmpty  => folder = arguments.remove(at: 0)
+            case "--wallpaper" where !arguments.isEmpty => picture = arguments.remove(at: 0)
+            // For the tests: it stays that time.
+            case "--time" where !arguments.isEmpty => time = try? TimeOfDay.parse(arguments.remove(at: 0), pattern: "H:mm")
+            case _ => {
+                say("usage: jinx-shell [--pictures <folder>] [--wallpaper <name>] [--time <hour>:<minute>]")
+                return 2
+            }
+        }
+    }
+
+    var options = WaylandPlatformOptions()
+    options.organization = "JinX"
+    options.application = "Shell"
+    options.identifier = "io.jinx.Shell"
+    options.enableGameControllers = false
+    // A screen may be all there is, or none for a while.
+    options.quitsWithLastWindow = false
+    do {
+        let platform = try WaylandPlatform(options)
+        let backdrops = try Backdrops(on: platform, pictures: folder, always: picture)
+        backdrops.follow()
+        Systemd.notify("READY=1")
+        while true {
+            for event in platform.pumpEvents() {
+                match event.kind {
+                    case .Quit => {
+                        // The compositor has gone; systemd starts both again.
+                        say("the session has ended")
+                        return 1
+                    }
+                    case .DisplaysChanged      => backdrops.follow()
+                    case .WindowCloseRequested => backdrops.close(event.windowId)
+                    case _                     => ()
+                }
+            }
+
+            let now = ZonedDateTime.now()
+            backdrops.draw(on: now.date, at: time ?? now.time)
+            platform.waitForEvents(timeout: .seconds(1))
+        }
+    } catch let error as WaylandUnavailable {
+        say("no session: \(error.description())")
+    } catch {
+        say("cannot start: \(error)")
+    }
+
+    return 1
+}

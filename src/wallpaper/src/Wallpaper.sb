@@ -1,0 +1,139 @@
+module Wallpaper
+
+import Sable.Drawing
+import Sable.Serialize.Xml
+import Sable.Time
+
+/// Why a file is no wallpaper.
+public struct WallpaperError: Error {
+    let reason: String
+
+    init(_ reason: String) {
+        self.reason = reason
+    }
+
+    /// What is wrong, as a sentence.
+    public fn description() -> String => reason
+}
+
+/// A picture whose colors go with the time of day.
+///
+/// It is an SVG file like any other, whose classes get their colors from its
+/// first style sheet. Each further sheet has the colors of another part of the
+/// day, and `media="not all"`, so that nothing else takes notice of it.
+/// `data-from` and `data-until` of each say when the picture has just those
+/// colors; between two of them it has a mix of both.
+///
+/// ```sable
+/// let picture = try! Wallpaper.parse("""
+/// <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2 1">
+/// <style data-from="8:00" data-until="18:00">.sky { fill: #ffffff }</style>
+/// <style media="not all" data-from="20:00" data-until="6:00">.sky { fill: #000000 }</style>
+/// <rect class="sky" width="2" height="1"/>
+/// </svg>
+/// """)
+/// assert(picture.image(at: .noon, width: 2, height: 1)[0, 0] == Rgba8(r: 255, g: 255, b: 255))
+/// assert(picture.image(at: .midnight, width: 2, height: 1)[0, 0] == Rgba8(r: 0, g: 0, b: 0))
+/// ```
+public struct Wallpaper {
+    // The file, but for the sheets: what goes before and after the one of an
+    // hour.
+    let head: String
+    let tail: String
+
+    // In the order of the day.
+    let scenes: Scene[]
+
+    /// The wallpaper of an SVG file's text.
+    public static fn parse(_ text: String) throws(WallpaperError) -> Wallpaper {
+        var document: XmlDocument
+        do {
+            document = try Xml.parse(text)
+        } catch {
+            throw WallpaperError(error.description())
+        }
+
+        let sheets = document.root.descendants("style").filter { $0.attribute("data-from") != none }
+        guard let first = sheets.first else {
+            throw WallpaperError("No style sheet says when it is from (data-from).")
+        }
+
+        let day = Sheet.parse(first.text)
+        var scenes: Scene[] = []
+        for sheet in sheets {
+            guard let from = minute(sheet.attribute("data-from")), let until = minute(sheet.attribute("data-until")) else {
+                throw WallpaperError("A style sheet's data-from and data-until are not both times, as 18:30.")
+            }
+
+            scenes.append(Scene { from: from, until: until, sheet: Sheet.parse(sheet.text).over(day) })
+            if sheet !== first {
+                _ = sheet.removeFromParent()
+            }
+        }
+
+        scenes.sort { $0.from < $1.from }
+        first.removeAll()
+        first.append(text: marker)
+        do {
+            let parts = (try Xml.print(document)).split(marker, maxSplits: 1).map { String($0) }
+            let made = Wallpaper(head: parts[0], tail: parts[1], scenes: scenes)
+            _ = try SvgDocument.parse(made.svg(at: .noon))
+            return made
+        } catch let error as SvgError {
+            throw WallpaperError(error.description())
+        } catch {
+            throw WallpaperError("The file cannot be written again.")
+        }
+    }
+
+    init(head: String, tail: String, scenes: Scene[]) {
+        self.head = head
+        self.tail = tail
+        self.scenes = scenes
+    }
+
+    static let marker: String = "the-colors-of-the-hour"
+
+    static fn minute(_ text: String?) -> F32? {
+        guard let text, let time = try? TimeOfDay.parse(text, pattern: "H:mm") else {
+            return none
+        }
+
+        return F32(time.hour * 60 + time.minute)
+    }
+
+    /// The style sheet of a time.
+    public fn colors(at time: TimeOfDay) -> String {
+        let day: F32 = 24 * 60
+        let now = F32(time.secondOfDay) / 60
+
+        // How long after a time another is, over midnight if need be.
+        fn after(_ from: F32, _ to: F32) -> F32 => to >= from ? to - from : to - from + day
+
+        if let scene = scenes.first(where: { after($0.from, now) <= after($0.from, $0.until) }) {
+            return scene.sheet.text
+        }
+
+        // The one that ended last, and the one that comes first.
+        let before = scenes.min(by: { after($0.until, now) < after($1.until, now) })!
+        let next = scenes.min(by: { after(now, $0.from) < after(now, $1.from) })!
+        return before.sheet.mixed(with: next.sheet, by: after(before.until, now) / after(before.until, next.from)).text
+    }
+
+    /// The SVG file in the colors of a time.
+    public fn svg(at time: TimeOfDay) -> String => head + colors(at: time) + tail
+
+    /// The picture in the colors of a time, of that many pixels.
+    public fn image(at time: TimeOfDay, width: Int, height: Int) -> Image<Rgba8> {
+        // It could be read in the colors of noon, and only colors differ.
+        let document = try! SvgDocument.parse(svg(at: time))
+        return document.rasterize(width: width, height: height, background: .black)
+    }
+}
+
+struct Scene {
+    /// In minutes from midnight.
+    let from: F32
+    let until: F32
+    let sheet: Sheet
+}

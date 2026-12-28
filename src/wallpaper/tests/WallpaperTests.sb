@@ -1,0 +1,98 @@
+module WallpaperTests
+
+import Sable.Drawing
+import Sable.IO
+import Sable.Testing
+import Sable.Time
+import Wallpaper
+
+let halves: String = """
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 2" preserveAspectRatio="xMidYMid slice">
+<style data-from="8:00" data-until="16:00">.a { fill: #ff0000 } .lamp { opacity: 0 }</style>
+<style media="not all" data-from="20:00" data-until="4:00">.a { fill: #0000ff } .lamp { opacity: 1 }</style>
+<rect class="a" width="4" height="2"/>
+<g class="lamp"><rect x="2" width="2" height="2" fill="#ffffff"/></g>
+</svg>
+"""
+
+fn at(_ hour: Int, _ minute: Int = 0) -> TimeOfDay => TimeOfDay.of(hour: hour, minute: minute)!
+
+fn pixels(_ time: TimeOfDay) -> (Rgba8, Rgba8) {
+    let image = (try! Wallpaper.parse(halves)).image(at: time, width: 4, height: 2)
+    return (image[0, 0], image[3, 0])
+}
+
+@test
+fn aPartOfTheDayHasItsColors() {
+    let red = Rgba8(r: 255, g: 0, b: 0)
+    let blue = Rgba8(r: 0, g: 0, b: 255)
+    let white = Rgba8(r: 255, g: 255, b: 255)
+    for time in [at(8), at(12), at(16)] {
+        expect(pixels(time) == (red, red))
+    }
+
+    // Over midnight.
+    for time in [at(20), at(23, 59), at(0), at(4)] {
+        expect(pixels(time) == (blue, white))
+    }
+}
+
+@test
+fn betweenTwoTheColorsAreMixed() {
+    // Half of the light of each, morning and evening.
+    for time in [at(6), at(18)] {
+        let (a, b) = pixels(time)
+        expect(a.r == 188 && a.g == 0 && a.b == 188)
+        expect(b.r > a.r && b.g > 100)
+    }
+
+    let early = pixels(at(4, 30)).0
+    let late = pixels(at(7, 30)).0
+    expect(early.b > early.r && late.r > late.b)
+}
+
+@test
+fn itFillsAScreenOfAnyShape() {
+    let picture = try! Wallpaper.parse(halves)
+    for (width, height) in [(40, 20), (16, 40), (64, 9)] {
+        let image = picture.image(at: .noon, width: width, height: height)
+        expect(image.width == width && image.height == height)
+        for (x, y) in [(0, 0), (width - 1, 0), (0, height - 1), (width - 1, height - 1)] {
+            expect(image[x, y] == Rgba8(r: 255, g: 0, b: 0))
+        }
+    }
+}
+
+@test
+fn whatIsNoWallpaperIsRefused() {
+    for text in ["", "<svg/>", "<svg xmlns='http://www.w3.org/2000/svg'><style data-from='25:00' data-until='3:00'/></svg>", "<html><style data-from='5:00' data-until='6:00'/></html>"] {
+        expect((try? Wallpaper.parse(text)) == none, "it was read: \(text)")
+    }
+}
+
+@test
+fn everyPictureHasFourPartsOfTheDay() {
+    let names = ["faces", "guitar", "harbor"]
+    for name in names {
+        let picture = try! Wallpaper.parse(try! File.read("pictures/\(name).svg"))
+        var corners: Rgba8[] = []
+        for time in [at(1), at(6, 45), at(12), at(18, 45)] {
+            let image = picture.image(at: time, width: 96, height: 60)
+            corners.append(image[2, 2])
+            expect(image.pixels.allSatisfy { $0.a == 255 }, "\(name) can be seen through")
+        }
+
+        for index in 0..<4 {
+            expect(!corners[(index + 1)...].contains(corners[index]), "\(name) looks the same at two times")
+        }
+    }
+}
+
+@test
+fn eachDayHasTheNextPicture() {
+    let pictures = try! Pictures(in: "pictures")
+    expect(pictures.names == ["faces", "guitar", "harbor"])
+    let days = [28, 29, 30, 31].map { pictures.name(on: Date.of(year: 2026, month: 12, day: $0)!)! }
+    expect(days[0] == days[3] && days[0..<3].toArray().sorted() == pictures.names)
+    expect((try? pictures.read("none")) == none && (try? Pictures(in: "no/such/folder")) == none)
+}

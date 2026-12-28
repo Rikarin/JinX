@@ -1,0 +1,34 @@
+module Wallpaper
+
+import Sable.IO
+import Sable.Time
+
+/// The wallpapers of a folder.
+public struct Pictures {
+    /// Their names, in the order of the alphabet.
+    public let names: String[]
+    let folder: String
+
+    /// Those there are: its SVG files.
+    public init(in folder: String) throws(WallpaperError) {
+        self.folder = folder
+        do {
+            names = (try Directory.list(folder)).filter { $0.hasSuffix(".svg") }.map { String($0.dropLast(4)) }.sorted()
+        } catch {
+            throw WallpaperError("\(folder) cannot be read.")
+        }
+    }
+
+    /// The one of a day: another each day, in turn.
+    public fn name(on date: Date) -> String? => names.isEmpty ? none : names[date.daysSinceEpoch % names.count]
+
+    /// Reads one.
+    public fn read(_ name: String) throws(WallpaperError) -> Wallpaper {
+        let path = "\(folder)/\(name).svg"
+        guard let text = try? File.read(path) else {
+            throw WallpaperError("\(path) cannot be read.")
+        }
+
+        return try Wallpaper.parse(text)
+    }
+}

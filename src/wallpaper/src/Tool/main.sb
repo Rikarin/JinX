@@ -1,0 +1,27 @@
+module Main
+
+import Sable.Drawing
+import Sable.IO
+import Sable.Time
+import Wallpaper
+
+/// Draws a wallpaper as it is at a time, into a PNG.
+fn main() -> Int {
+    let arguments = Environment.arguments()
+    guard arguments.count == 5, let width = try? Int.parse(arguments[2]), let height = try? Int.parse(arguments[3]), let time = try? TimeOfDay.parse(arguments[1], pattern: "H:mm") else {
+        print("usage: wallpaper-image <picture.svg> <hour>:<minute> <width> <height> <image.png>")
+        return 2
+    }
+
+    do {
+        let picture = try Wallpaper.parse(try File.read(arguments[0]))
+        try File.writeBytes(arguments[4], Png.encode(picture.image(at: time, width: width, height: height))[0...])
+        return 0
+    } catch let error as WallpaperError {
+        print("\(arguments[0]): \(error.description())")
+    } catch {
+        print("\(error)")
+    }
+
+    return 1
+}

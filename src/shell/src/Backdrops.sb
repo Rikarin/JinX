@@ -1,0 +1,102 @@
+module Main
+
+import Platform
+import Platform.Wayland
+import Sable.Math.Geometry
+import Sable.Time
+import Wallpaper
+
+struct NoPictures: Error {
+    let folder: String
+}
+
+/// The wallpaper, on every display there is.
+final class Backdrops {
+    let platform: WaylandPlatform
+    let pictures: Pictures
+
+    /// The picture that is shown whatever day it is.
+    let always: String?
+    var shown: (name: String, picture: Wallpaper)? = none
+    var all: [U32: Backdrop] = [:]
+
+    init(on platform: WaylandPlatform, pictures folder: String, always: String?) throws {
+        self.platform = platform
+        self.always = always
+        pictures = try Pictures(in: folder)
+        if pictures.names.isEmpty {
+            throw NoPictures(folder: folder)
+        }
+    }
+
+    /// Has one on each display, and none for a display that has gone.
+    fn follow() {
+        let displays = platform.displays.displays
+        for (id, backdrop) in all where !displays.contains(where: { $0.id == id }) {
+            backdrop.window.dispose()
+            all[id] = none
+        }
+
+        for display in displays where all[display.id] == none {
+            var options = WindowOptions(title: "wallpaper")
+            options.displayIndex = display.index
+            do {
+                let window = try platform.create(options, layer: WaylandLayer(level: .Background, edges: .All, reserved: -1))
+                window.show()
+                all[display.id] = Backdrop(window, display.name)
+            } catch {
+                say("no wallpaper on \(display.name): \(error.description())")
+            }
+        }
+    }
+
+    /// The compositor closes one as its display goes.
+    fn close(_ window: U32) {
+        for (id, backdrop) in all where backdrop.window.id == window {
+            backdrop.window.dispose()
+            all[id] = none
+        }
+    }
+
+    /// Draws those that do not show what they should by now.
+    fn draw(on date: Date, at time: TimeOfDay) {
+        guard let name = always ?? pictures.name(on: date) else { return }
+        if shown?.name != name {
+            do {
+                shown = (name, try pictures.read(name))
+            } catch {
+                say("no wallpaper: \(error.description())")
+                return
+            }
+        }
+
+        // To the minute: nobody sees less.
+        let minute = TimeOfDay.of(hour: time.hour, minute: time.minute)!
+        guard let picture = shown?.picture else { return }
+        let colors = "\(name) \(picture.colors(at: minute))"
+        for backdrop in all.values where backdrop.colors != colors || backdrop.size != backdrop.window.pixelSize {
+            let size = backdrop.window.pixelSize
+            guard size.x > 0 && size.y > 0 else { continue }
+            // Where it is not taken, there is another turn soon.
+            if backdrop.window.present(picture.image(at: minute, width: size.x as Int, height: size.y as Int)) {
+                backdrop.colors = colors
+                backdrop.size = size
+                say("wallpaper \(name) of \(minute.format(pattern: "HH:mm")) on \(backdrop.display) \(size.x)x\(size.y)")
+            }
+        }
+    }
+}
+
+final class Backdrop {
+    let window: WaylandWindow
+    let display: String
+
+    /// What it was drawn with last, and how large.
+    var colors = ""
+    var size: Int2 = .zero
+
+    init(_ window: WaylandWindow, _ display: String) {
+        self.window = window
+        self.display = display
+    }
+}

@@ -143,12 +143,16 @@ args=(
     # have a GL context, and the host is a container built on the promise that
     # the Mac needs nothing installed — so the guest gets a KMS device with
     # dumb buffers and composites in software. See base/recipes/wlroots.
-    -device virtio-gpu-pci
+    -device virtio-gpu-pci,id=screen
     # A keyboard and a pointer, so libinput has something to enumerate. Without
     # them the only input device in the machine is the ACPI power button, and
     # the compositor's entire input path goes untested.
     -device virtio-keyboard-pci
-    -device virtio-tablet-pci
+    #
+    # The tablet belongs to the display and the touch screen does not, so that a
+    # button sent to the display is the tablet's: both have buttons.
+    -device virtio-tablet-pci,display=screen
+    -device virtio-multitouch-pci
     # -vga none stops x86_64's q35 adding a second, emulated adapter that the
     # guest would have to choose between. What happens to the picture is
     # decided below.
@@ -227,12 +231,18 @@ if [ "$check" -eq 1 ]; then
     mkfifo "$monitor.in" "$monitor.out"
     exec 5<>"$monitor.in" 6<>"$monitor.out"
 
+    # And one that takes JSON, which has a way to say where a finger is.
+    mkfifo "$monitor-json.in" "$monitor-json.out"
+    exec 7<>"$monitor-json.in" 8<>"$monitor-json.out"
+    printf '{"execute":"qmp_capabilities"}\n' >&7
+
     # QEMU's own diagnostics go to a separate file rather than /dev/null: a
     # missing firmware blob or an unsupported machine type produces no serial
     # output at all, and "the console log is empty" is a much worse error
     # message than the one QEMU already wrote.
     "$qemu" "${args[@]}" -serial stdio \
-        -chardev "pipe,id=monitor,path=$monitor" -mon chardev=monitor < "$console_in" > "$serial_log" 2>"$qemu_log" &
+        -chardev "pipe,id=monitor,path=$monitor" -mon chardev=monitor \
+        -chardev "pipe,id=json,path=$monitor-json" -mon chardev=json,mode=control < "$console_in" > "$serial_log" 2>"$qemu_log" &
     qemu_pid=$!
 
     # Held open for the life of the run: closing it would send EOF to the
@@ -297,6 +307,24 @@ if [ "$check" -eq 1 ]; then
         { read -r magic; read -r width height; read -r rest; } < "$1"
         header=$((${#magic} + ${#width} + ${#height} + ${#rest} + 4))
         od -An -tx1 -j $((header + ($3 * width + $2) * 3)) -N 3 "$1" | tr -d ' \n'
+    }
+
+    # What a hand does, at pixels of a screen of $screen_width by $screen_height.
+    # QEMU counts 32768 to a side.
+    input() { printf '{"execute":"input-send-event","arguments":{%s"events":[%s]}}\n' "$1" "$2" >&7; sleep 1; }
+    across() { echo $((($1 * 32768 + 16384) / screen_width)); }
+    down() { echo $((($1 * 32768 + 16384) / screen_height)); }
+    point_at() {
+        input '"device":"screen",' "$(printf '{"type":"abs","data":{"axis":"x","value":%d}},{"type":"abs","data":{"axis":"y","value":%d}}' \
+            "$(across "$1")" "$(down "$2")")"
+    }
+    left_button() { input '"device":"screen",' '{"type":"btn","data":{"button":"left","down":'"$1"'}}'; }
+    click_at() { point_at "$1" "$2"; left_button true; left_button false; }
+    touch_at() {
+        local finger='"slot":0,"tracking-id":1'
+        input '' "$(printf '{"type":"mtt","data":{"type":"begin",%s,"axis":"x","value":0}},{"type":"mtt","data":{"type":"data",%s,"axis":"x","value":%d}},{"type":"mtt","data":{"type":"data",%s,"axis":"y","value":%d}},{"type":"btn","data":{"button":"touch","down":true}}' \
+            "$finger" "$finger" "$(across "$1")" "$finger" "$(down "$2")")"
+        input '' '{"type":"mtt","data":{"type":"end","slot":0,"tracking-id":-1,"axis":"x","value":0}},{"type":"btn","data":{"button":"touch","down":false}}'
     }
 
     reached=0
@@ -544,6 +572,9 @@ if [ "$check" -eq 1 ]; then
             await 'COMPOSITOR-SYSTEM-running' 300 || verdict="$verdict system-running"
             await 'COMPOSITOR-IS-active' 60       || verdict="$verdict compositor-started"
             await 'output [^ ]* [0-9]*x[0-9]*' 60 || verdict="$verdict output"
+            # shellcheck disable=SC2016
+            type_line 'm=SHELL; while ! journalctl -u jinx-shell -o cat --no-pager | grep "^wallpaper .* on "; do sleep 1; done; echo "$m-DREW"'
+            await 'SHELL-DREW' 180 || verdict="$verdict wallpaper"
 
             type_line 'systemctl start jinx-wl-demo'
             await 'JINX-WL-DEMO: jinx globals shell=1 menu=1' 120 || verdict="$verdict jinx-protocols"
@@ -575,8 +606,9 @@ if [ "$check" -eq 1 ]; then
                 [ "$window" = 'ff6020' ] || verdict="$verdict window-on-screen($window)"
                 corner="$(pixel "$images/screen-$arch.ppm" "${at:-0}" "${at:-0}")"
                 [ "$corner" != 'ff6020' ] || verdict="$verdict round-corners"
+                # The wallpaper, and not the compositor's own background.
                 desktop="$(pixel "$images/screen-$arch.ppm" 4 4)"
-                [ "$desktop" = '1e2128' ] || verdict="$verdict desktop-on-screen($desktop)"
+                [ "$desktop" != '1e2128' ] || verdict="$verdict wallpaper-on-screen"
             else
                 verdict="$verdict second-window"
             fi
@@ -587,6 +619,50 @@ if [ "$check" -eq 1 ]; then
             type_line 'm=AFTER; systemctl kill -s KILL held; systemctl restart jinx-wl-demo; echo "$m-CRASH-$(systemctl show -P NRestarts jinx-compositor)-$(systemctl is-active jinx-compositor)"'
             await 'AFTER-CRASH-0-active' 180    || verdict="$verdict compositor-survives"
             await_count 'JINX-WL-DEMO-OK' 2 60  || verdict="$verdict client-after-crash"
+
+            # The shell is started again when it dies, and draws again; the
+            # compositor and the window that is open do not notice.
+            # shellcheck disable=SC2016
+            type_line 'm=SHELL; systemctl kill -s KILL jinx-shell; n=0; while [ $n -lt 2 ]; do sleep 1; n=0; while read -r l; do [[ $l != wallpaper*" on "* ]] || n=$((n+1)); done < <(journalctl -u jinx-shell -o cat --no-pager); done; echo "$m-AGAIN-$(systemctl show -P NRestarts jinx-shell)-$(systemctl show -P NRestarts jinx-compositor)-$(systemctl is-active held)"'
+            await 'SHELL-AGAIN-1-0-' 180 || verdict="$verdict shell-restarted"
+
+            # The same program in another unit is not the shell.
+            type_line 'systemd-run --unit=impostor --uid=jinx -p StandardOutput=journal+console -E XDG_RUNTIME_DIR=/run/user/1000 -E WAYLAND_DISPLAY=wayland-0 jinx-shell'
+            await 'no wallpaper on .*no layers for this program' 120 || verdict="$verdict only-the-shell"
+            type_line 'systemctl stop impostor'
+
+            # An Anbu application: it opens, draws, and takes the pointer, the
+            # keyboard, a finger and another size.
+            type_line 'systemctl start jinx-hello'
+            size="$(grep -ao 'output [^ ]* [0-9]*x[0-9]*' "$serial_log" | tail -n 1 | sed 's/.* //')"
+            screen_width="${size%x*}" screen_height="${size#*x}"
+            if await 'JINX-HELLO: window 480x260' 120 && await 'JINX-HELLO: button at [0-9,]* field at [0-9,]*' 120 \
+                    && await 'window io.jinx.Hello [0-9]*x[0-9]* at [0-9]' 60; then
+                line="$(grep -ao 'window io.jinx.Hello [0-9]*x[0-9]* at [0-9]*' "$serial_log" | tail -n 1)"
+                at="${line##* }"
+                # Down to what the application draws: the rest is the title bar.
+                line="${line% at *}" top=$((at + ${line##*x} - 260))
+                read -r button field <<< "$(grep -ao 'JINX-HELLO: button at .*' "$serial_log" | tail -n 1 | tr -d '\r' | sed 's/.*button at \([^ ]*\) field at \([^ ]*\).*/\1 \2/')"
+                click_at $((at + ${button%,*})) $((top + ${button#*,}))
+                await 'JINX-HELLO: clicked 1' 60 || verdict="$verdict app-pointer"
+                click_at $((at + ${field%,*})) $((top + ${field#*,}))
+                for key in j i n x; do echo "sendkey $key" >&5; sleep 1; done
+                await 'JINX-HELLO: typed jinx' 60 || verdict="$verdict app-keyboard"
+                touch_at $((at + ${button%,*})) $((top + ${button#*,}))
+                await 'JINX-HELLO: touched' 60   || verdict="$verdict app-touch"
+                await 'JINX-HELLO: clicked 2' 60 || verdict="$verdict app-tap"
+                # Its right edge, drawn out by 60.
+                point_at $((at + 482)) $((at + 130)); left_button true
+                point_at $((at + 512)) $((at + 130)); point_at $((at + 542)) $((at + 130)); left_button false
+                await 'JINX-HELLO: resized to 540x' 60 || verdict="$verdict app-resize"
+                echo "screendump $images/app-$arch.ppm" >&5
+                sleep 2
+                # The page, below what is in it.
+                page="$(pixel "$images/app-$arch.ppm" $((at + 500)) $((at + 200)))"
+                [ "$page" = 'f4f1ea' ] || verdict="$verdict app-on-screen($page)"
+            else
+                verdict="$verdict app"
+            fi
             type_line 'exit'
         else
             verdict="$verdict root-login"

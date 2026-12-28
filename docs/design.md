@@ -72,6 +72,25 @@ at the other end of the socket. A name or a path would not do, as anyone can
 start a program with either, and everything of a user's runs as the same user. An
 application that the shell starts must therefore get a unit of its own.
 
+**The shell's surfaces are `wlr-layer-shell`.** A wallpaper, a bar and a dock are
+not windows: they are on a layer under or over the windows and held to the edges
+of a screen. The protocol for that is the one other Linux desktops have, which
+wlroots serves and Platform speaks (`WaylandLayer`), so JinX has none of its
+own. The compositor lays them out and keeps the windows clear of a bar.
+
+**The shell is one process of small parts.** `jinx-shell` starts with the
+session, and systemd starts it again when it dies, with no harm to windows. What
+it shows is in packages that know of no screen and are tested without one, as
+`src/wallpaper` is. It has no Anbu yet: a wallpaper needs none, and without it
+the shell is 8 MB. Anbu comes with the first part that has controls.
+
+**A wallpaper is an SVG file that knows the hours.** Its classes get their colors
+from a style sheet, and further sheets have those of the morning, the evening and
+the night, each with the time from which and until which it holds. Between two of
+them the colors are mixed, so the picture changes with the day as the light
+does, and it is sharp on a screen of any size. The pictures are our own. Each day
+has another, until there is a setting for it.
+
 **A finger is the application's where it draws,** and the pointer where the
 compositor acts: on a title bar, an edge or a control, and over an application
 that knows nothing of touch.
@@ -95,8 +114,13 @@ the compositor the pixels in shared memory.
 Platform are linked statically, and only C libraries are shared: Sable documents
 no stable binary interface between its versions. A fix in Anbu's code reaches an
 application when the application is built again.
-This holds only if programs get small: a window with a button is 86 MB today,
-since a program keeps modules it never uses
+A program names Anbu and Platform by commit, the ones `base/sources.json` pins,
+and the recipe puts them where Sable keeps what it fetched from git, so it
+builds without a network, and a new commit rebuilds only the programs that name
+it.
+This holds only if programs get small: a window with a button is 56 MB today,
+and not optimized, since a program keeps modules it never uses and compiling it
+optimized takes 17 GB of memory
 ([Sable issue](https://github.com/Rikarin/Sable/issues/6518)). If that cannot be
 mended, Anbu becomes a shared library that is built and updated with the system.
 

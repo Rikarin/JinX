@@ -1,0 +1,80 @@
+module Wallpaper
+
+import Sable.Drawing
+
+/// As much of a style sheet as gives classes their colors.
+struct Sheet {
+    var rules: Rule[] = []
+
+    /// Reads `selector { name: value; … }`, one after the other; there is
+    /// nothing else in a wallpaper's sheet.
+    static fn parse(_ text: String) -> Sheet {
+        var made = Sheet()
+        for part in text.split(separator: '}') {
+            let halves = part.split(separator: '{')
+            guard halves.count == 2 else { continue }
+            let selector = String(halves[0]).trimmed()
+            for declaration in halves[1].split(separator: ';') {
+                let sides = declaration.split(separator: ':')
+                if sides.count == 2 {
+                    made.rules.append(Rule { selector: selector, name: String(sides[0]).trimmed(), value: String(sides[1]).trimmed() })
+                }
+            }
+        }
+
+        return made
+    }
+
+    /// This one, with what only the other says.
+    fn over(_ other: Sheet) -> Sheet {
+        var made = other
+        for rule in rules {
+            if let index = made.rules.firstIndex(where: { $0.isOf(rule) }) {
+                made.rules[index] = rule
+            } else {
+                made.rules.append(rule)
+            }
+        }
+
+        return made
+    }
+
+    /// Between this one at 0 and the other at 1.
+    fn mixed(with other: Sheet, by amount: F32) -> Sheet {
+        var made = self
+        for index in 0..<made.rules.count {
+            if let its = other.rules.first(where: { $0.isOf(made.rules[index]) }) {
+                made.rules[index].value = Rule.mix(made.rules[index].value, its.value, amount)
+            }
+        }
+
+        return made
+    }
+
+    var text: String => rules.map { "\($0.selector) { \($0.name): \($0.value) }" }.joined(separator: "\n")
+}
+
+struct Rule {
+    let selector: String
+    let name: String
+    var value: String
+
+    fn isOf(_ other: Rule) -> Bool => selector == other.selector && name == other.name
+
+    /// A color or a number between two; of anything else, the nearer.
+    static fn mix(_ one: String, _ other: String, _ amount: F32) -> String {
+        if one == other {
+            return one
+        }
+
+        if let a = try? F32.parse(one), let b = try? F32.parse(other) {
+            return "\(a + (b - a) * amount)"
+        }
+
+        if let a = Color.parse(one), let b = Color.parse(other) {
+            return a.mixed(with: b, by: amount).hex
+        }
+
+        return amount < 0.5 ? one : other
+    }
+}

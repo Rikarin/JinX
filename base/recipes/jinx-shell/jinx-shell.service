@@ -1,0 +1,39 @@
+# What draws all that is not an application.
+#
+# The compositor lets only this unit's process be the shell, by its control
+# group. So the name must stay, and an application that the shell starts needs a
+# unit of its own, or it could do what the shell can.
+
+[Unit]
+Description=JinX shell
+Documentation=https://github.com/Rikarin/JinX
+After=jinx-compositor.service
+Requires=jinx-compositor.service
+PartOf=jinx-compositor.service
+# A desktop without its shell is no use: it is tried for as long as it takes.
+StartLimitIntervalSec=0
+
+[Service]
+# Ready once it is connected.
+Type=notify
+NotifyAccess=main
+ExecStart=/usr/bin/jinx-shell
+
+User=jinx
+Group=jinx
+Environment=XDG_RUNTIME_DIR=/run/user/1000
+Environment=WAYLAND_DISPLAY=wayland-0
+
+NoNewPrivileges=yes
+MemoryDenyWriteExecute=yes
+ProtectSystem=strict
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictSUIDSGID=yes
+
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=graphical.target

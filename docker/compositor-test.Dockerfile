@@ -1,6 +1,7 @@
 # syntax=docker/dockerfile:1.10
 #
-# Builds src/compositor against Debian's libraries and tests it, without
+# Builds src/compositor and src/shell against Debian's libraries and tests
+# them, without
 # the toolchain or the image. That it builds is that the test passed.
 #
 # Build it with:  ./scripts/test-compositor.sh
@@ -42,3 +43,13 @@ COPY base/recipes/jinx-protocols/protocol /protocol
 COPY base/recipes/jinx-wl-demo/src/demo.c /demo.c
 COPY src /work
 RUN /work/compositor/tests/run.sh /protocol /demo.c
+
+# Platform where Sable keeps what it fetched from git, as jinx_sable_packages in
+# base/scripts/build-base.sh puts it.
+RUN url=https://github.com/SableLang/Platform \
+ && dir=~/.sable/cache/git/checkouts/Platform-$(printf '%s' $url | sha256sum | cut -c1-16)/$(jinx-fetch --version platform) \
+ && archive=$(jinx-fetch platform) \
+ && mkdir -p "$dir" && tar xf "$archive" -C "$dir" --strip-components=1 && rm "$archive"
+RUN cd /work/wallpaper && sable fmt --check && sable test --doc
+RUN cd /work/shell && sable fmt --check && sable build --release --locked --offline \
+ && for _ in 1 2 3; do tests/shell.sh /work/compositor/target/release/jinx-compositor target/release/jinx-shell /work/wallpaper/pictures; done
