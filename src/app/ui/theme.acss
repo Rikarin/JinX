@@ -37,6 +37,8 @@
     --bezel-menu: #ffffffb3;
     --bezel-menu-edge: #0000001f;
     --bezel-menu-selection: #0071e3;
+    --panel: #ffffff80;
+    --panel-glass: blur(10px) saturate(2);
 }
 @media (prefers-color-scheme: dark) {
     :root {
@@ -55,6 +57,8 @@
         --bezel-menu: #2e2e31b3;
         --bezel-menu-edge: #ffffff1f;
         --bezel-menu-selection: #0a84ff;
+        --panel: #3c3c428c;
+        --panel-glass: blur(10px) saturate(2) brightness(1.35);
     }
 }
 
@@ -92,7 +96,7 @@ settings-page { @apply flex flex-col grow gap-3.5 p-6 bg-surface text-fg; }
    variant="subtle". */
 @layer components {
     /* What holds several controls and looks like one button. */
-    :root .bezel, :root button, :root toggle-button, :root icon-button, :root select {
+    :root .bezel, :root segmented-control, :root button, :root toggle-button, :root icon-button, :root select {
         border-width: 1px;
         border-style: solid;
         border-color: var(--bezel-border);
@@ -157,6 +161,25 @@ settings-page { @apply flex flex-col grow gap-3.5 p-6 bg-surface text-fg; }
     }
     :root option:disabled { color: var(--text-muted); }
 
+    /* Buttons of which one is chosen share one bezel, and the chosen one has the
+       color of the default button. */
+    :root segment { padding: 3px 12px; border-color: var(--bezel-border); background-color: transparent; color: var(--text); }
+    :root segment:first-child { border-radius: 5px 0px 0px 5px; }
+    :root segment:last-child { border-radius: 0px 5px 5px 0px; }
+    :root segment:hover:not(:disabled) {
+        background-color: transparent;
+        background-image: linear-gradient(180deg, var(--bezel-hover-top), var(--bezel-hover-bottom));
+    }
+    :root segment:active:not(:disabled) {
+        background-image: linear-gradient(180deg, var(--bezel-pressed-top), var(--bezel-pressed-bottom));
+    }
+    :root segment:checked, :root segment:checked:hover:not(:disabled), :root segment:checked:active:not(:disabled) {
+        background-color: var(--accent);
+        background-image: linear-gradient(180deg, #ffffff29, #ffffff00);
+        box-shadow: inset 0px 1px 0px #ffffff33;
+        color: var(--accent-text);
+    }
+
     /* A quiet button is a toolbar's: nothing until the pointer is on it. */
     :root button.variant-subtle, :root toggle-button.variant-subtle, :root icon-button.variant-subtle,
     :root button.variant-subtle:active:not(:disabled), :root toggle-button.variant-subtle:active:not(:disabled), :root icon-button.variant-subtle:active:not(:disabled) {
@@ -181,12 +204,12 @@ settings-page { @apply flex flex-col grow gap-3.5 p-6 bg-surface text-fg; }
    about it, and the answers side by side, without a close button, since Escape
    and Cancel are that. One without answers keeps it. */
 @layer components {
-    :root dialog-backdrop { background-color: #00000040; }
+    :root dialog-backdrop { background-color: #00000026; }
     :root dialog-surface {
         border-color: var(--bezel-menu-edge);
         border-radius: 12px;
-        background-color: var(--bezel-menu);
-        backdrop-filter: blur(24px) saturate(1.8);
+        background-color: var(--panel);
+        backdrop-filter: var(--panel-glass);
         box-shadow: inset 0px 1px 0px var(--bezel-highlight), 0px 24px 64px #00000073, 0px 2px 6px #00000033;
         font-size: 13px;
     }
@@ -198,6 +221,7 @@ settings-page { @apply flex flex-col grow gap-3.5 p-6 bg-surface text-fg; }
     :root dialog:has(dialog-footer > button) dialog-header icon-button { display: none; }
     :root dialog:has(dialog-footer > button) dialog-title { text-align: center; overflow-wrap: anywhere; }
     :root dialog:has(dialog-footer > button) dialog-body { align-items: stretch; gap: 10px; padding: 6px 0px 0px 0px; font-size: 12px; text-align: center; }
+    :root dialog-body > textbox { align-self: stretch; }
     :root dialog-footer:has(> button) { gap: 12px; padding: 24px 0px 0px 0px; }
     :root dialog-footer > button { flex: 1 1 0px; min-width: 0px; height: 28px; justify-content: center; font-size: 13px; }
 

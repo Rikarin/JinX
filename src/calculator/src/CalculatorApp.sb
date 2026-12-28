@@ -30,7 +30,8 @@ public fn views() -> AppViews {
     return AppViews(Views.markupFiles(), code: Views.markupCode(), components: Views.markupComponents(), types: types)
 }
 
-/// How large the window is for a mode, with what is open in it.
+/// How large the window is for a mode, with what is open in it and the strip
+/// with its buttons.
 public fn calculatorSize(_ mode: Mode, showsHistory: Bool, converts: Bool) -> Int2 {
     let width = match mode {
         case .Basic      => converts ? 360 : 240
@@ -39,9 +40,9 @@ public fn calculatorSize(_ mode: Mode, showsHistory: Bool, converts: Bool) -> In
     }
 
     let height = match mode {
-        case .Basic      => 400
-        case .Scientific => 400
-        case .Programmer => 560
+        case .Basic      => 416
+        case .Scientific => 416
+        case .Programmer => 576
     }
 
     return Int2(I32(width + (showsHistory ? 220 : 0)), I32(height + (converts && mode != .Programmer ? 128 : 0)))

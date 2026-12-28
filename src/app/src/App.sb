@@ -71,6 +71,13 @@ public final class App {
     public let isPanel: Bool
     var glass: Element? = none
 
+    /// Whether its content reaches the window's top edge, with the window's
+    /// three buttons over it. In its markup the class `window-bar` is on the
+    /// strip that has room for them, and `window-drag` on what else moves the
+    /// window, but for the controls in it.
+    public let hasInsetButtons: Bool
+    var strip: Element? = none
+
     // What was scrolled since the last frame, and before it.
     var scrolled: Element[] = []
     var showing: Element[] = []
@@ -108,17 +115,19 @@ public final class App {
     var filing: Filing? = none
 
     // An application on a platform.
-    package init(_ id: String, size: Int2, views: AppViews? = none, isPanel: Bool = false, on platform: any Platform) {
+    package init(_ id: String, size: Int2, views: AppViews? = none, isPanel: Bool = false, hasInsetButtons: Bool = false, on platform: any Platform) {
         self.id = id
         self.views = views
         self.platform = platform
         self.isPanel = isPanel
+        self.hasInsetButtons = hasInsetButtons
         preferences = Preferences(in: platform.fileSystem.dataDirectory.appending("preferences.json"))
         options.title = name
         options.application = name
         options.organization = "JinX"
         options.size = size
         options.renderer = .Software
+        if hasInsetButtons { options.titleBar = .Drawn }
         if isPanel {
             options.ground = .transparent
             options.rootClasses = ["panel"]
@@ -138,7 +147,7 @@ public final class App {
     /// Runs an application until it is quit, and gives the exit code. `build`
     /// puts its interface in `root` and adds its commands, from `views`
     /// where it is in markup.
-    public static fn run(_ id: String, size: Int2, views: AppViews? = none, isPanel: Bool = false, build: @escaping (App) -> ()) -> Int {
+    public static fn run(_ id: String, size: Int2, views: AppViews? = none, isPanel: Bool = false, hasInsetButtons: Bool = false, build: @escaping (App) -> ()) -> Int {
         var wayland = WaylandPlatformOptions()
         wayland.organization = "JinX"
         wayland.application = App.name(of: id)
@@ -151,7 +160,7 @@ public final class App {
             return 1
         }
 
-        let app = App(id, size: size, views: views, isPanel: isPanel, on: platform)
+        let app = App(id, size: size, views: views, isPanel: isPanel, hasInsetButtons: hasInsetButtons, on: platform)
         let given = Environment.arguments()
         app.options.read(given)
         app.arguments = given.filter { !$0.hasPrefix("-") }
@@ -313,13 +322,26 @@ public final class App {
         let waker = platform.waker
         EffectScheduler.shared.onWake { waker.wake() }
         _ = application.showMenuBar(bar)
-        if isPanel {
-            var window = application.window
-            window.dragArea = [weak self] { place in self?.isDragged(at: place) ?? false }
-        }
+        if isPanel { dragByContent(application) }
+        inset(application)
 
         filing?.begin()
         started(application)
+    }
+
+    fn dragByContent(_ application: UiApplication) {
+        var window = application.window
+        window.dragArea = [weak self] { place in self?.isDragged(at: place) ?? false }
+    }
+
+    // Puts the window's buttons in the strip, and in another once the markup
+    // was loaded again.
+    fn inset(_ application: UiApplication) {
+        guard hasInsetButtons && strip?.document == none else { return }
+        strip = App.first("window-bar", in: root)
+        application.showTitleBar(strip)
+        // More than the strip moves it.
+        dragByContent(application)
     }
 
     // What the theme draws by: a view has a class for the one frame after it
@@ -357,6 +379,7 @@ public final class App {
 
         filing?.turn()
         frame(application)
+        inset(application)
         // What was typed is in the model from here, and what the model says in
         // the views.
         EffectScheduler.shared.flush()
@@ -378,7 +401,7 @@ public final class App {
         let shown = PointF(x: place.x / unit, y: place.y / unit)
         var at = document.hitTest(at: document.fromWindow(shown))
         while let hit = at {
-            if hit.hasClass("window-drag") { return true }
+            if hit.hasClass("window-drag") || hit.hasClass("window-bar") { return true }
             if hit.focusable || hit.state.contains(.Disabled) || hit.hasClass("no-drag") { return false }
             at = hit.parent
         }

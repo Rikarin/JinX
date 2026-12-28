@@ -70,6 +70,11 @@ goes, as the file picker, is a panel without a title bar (`App.run(…, isPanel:
 true)`): the class `window-drag` is on what moves it, and `window-glass` on the
 one part that lets the desktop through.
 
+A window whose content is its whole face, as the Calculator's, has the window's
+buttons in it and no bar above (`App.run(…, hasInsetButtons: true)`): the class
+`window-bar` is on the strip at the top that has room for them, `window-drag` on
+what else moves the window, and `no-drag` on what in it does not.
+
 **Icons are Material Design Icons,** from Anbu's symbols
 (`SymbolLibrary.material`, as in `src/picker/src/PickerApp.sb`), and one is drawn
 only where there is none. The recipe ships their license.

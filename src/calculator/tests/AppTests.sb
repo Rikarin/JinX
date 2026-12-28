@@ -10,6 +10,7 @@ import Platform
 import Platform.Ui
 import Sable.Drawing
 import Sable.IO
+import Sable.Math.Geometry
 import Sable.Testing
 
 /// The calculator in a window that is nowhere.
@@ -19,7 +20,7 @@ final class Trial {
 
     init() {
         var made: Calculator? = none
-        base = AppTrial(views: views()) { app in made = build(app) }
+        base = AppTrial(views: views(), hasInsetButtons: true) { app in made = build(app) }
         // The trial's platform has no clipboard.
         base.app.document.clipboard = Anbu.Clipboard()
         calculator = made!
@@ -155,6 +156,20 @@ fn eachModeHasItsKeysAndItsWindow() {
     expect(trial.calculator.shown.value == "0")
     trial.press(.Number1, command)
     expect(trial.buttons.count == 19 && trial.running.window.size == basic)
+    trial.end()
+}
+
+@test
+fn theWindowIsMovedByWhatIsAroundTheKeys() {
+    let trial = Trial()
+    fn middle(_ element: Element) -> Vector2 => Vector2(element.bounds.x + element.bounds.width / 2, element.bounds.y + element.bounds.height / 2)
+    let strip = trial.base.first("window-strip")
+    expect(strip.bounds.y == 0 && strip.bounds.height == 28 && strip.bounds.x == 0)
+    expect(trial.app.isDragged(at: middle(strip)))
+    expect(!trial.app.isDragged(at: middle(trial.button("5"))))
+    // Nor the room between two keys, which is missed by a pixel.
+    let five = trial.button("5").bounds
+    expect(!trial.app.isDragged(at: Vector2(five.x + five.width + 4, five.y + 4)))
     trial.end()
 }
 

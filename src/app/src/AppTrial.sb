@@ -25,7 +25,7 @@ public final class AppTrial {
     public let running: UiApplication
     public var others: String[] = []
 
-    public init(_ files: HeadlessFileSystemHost? = none, hasPickers: Bool = true, size: Int2 = Int2(400, 300), arguments: String[] = [], views: AppViews? = none, isPanel: Bool = false, build: @escaping (App) -> ()) {
+    public init(_ files: HeadlessFileSystemHost? = none, hasPickers: Bool = true, size: Int2 = Int2(400, 300), arguments: String[] = [], views: AppViews? = none, isPanel: Bool = false, hasInsetButtons: Bool = false, build: @escaping (App) -> ()) {
         self.files = files ?? (try! HeadlessFileSystemHost())
         var options = HeadlessPlatformOptions(fileSystem: self.files)
         if hasPickers {
@@ -34,7 +34,7 @@ public final class AppTrial {
 
         platform = try! HeadlessPlatform(options)
         platform.hasMenuBar = true
-        app = App("io.jinx.Trial", size: size, views: views, isPanel: isPanel, on: platform)
+        app = App("io.jinx.Trial", size: size, views: views, isPanel: isPanel, hasInsetButtons: hasInsetButtons, on: platform)
         app.arguments = arguments
         var given = app.hooked(build)
         given.editingKeymap = .MacOs

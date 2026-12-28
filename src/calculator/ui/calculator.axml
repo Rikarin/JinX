@@ -8,7 +8,8 @@
     entry-line.small { @apply text-[17px]; }
 </style>
 <calculator-page class="flex grow min-h-0 min-w-0">
-    <calculator-face class="flex flex-col grow min-w-0 min-h-0 gap-2 p-3">
+    <calculator-face class="window-drag flex flex-col grow min-w-0 min-h-0 gap-2 p-3 pt-0">
+        <window-strip class="window-bar shrink-0 h-7 -mx-3 -mb-2"/>
         <EntryArea class="flex flex-col shrink-0 h-[84px] justify-end items-end min-w-0 px-1 rounded-md">
             <entry-trail class="@trailClass">@calculator.trail.value</entry-trail>
             <entry-line class="@lineClass">@calculator.shown.value</entry-line>
@@ -19,7 +20,7 @@
         @if (calculator.mode.value == .Programmer) {
             <BitPane calculator="@calculator"/>
         }
-        <key-pad class="flex grow min-h-0 gap-2">
+        <key-pad class="no-drag flex grow min-h-0 gap-2">
             @if (!calculator.functionRows.value.isEmpty) {
                 <key-block class="flex flex-col grow-[6] basis-0 min-w-0 gap-2">
                     @for (var row in calculator.functionRows.value) {
