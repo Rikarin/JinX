@@ -140,7 +140,9 @@ for essential in usr/lib/libwlroots-0.19.so \
                  usr/bin/jinx-compositor \
                  usr/lib/systemd/system/jinx-compositor.service \
                  usr/bin/jinx-wl-demo \
-                 usr/bin/jinx-hello \
+                 usr/bin/open \
+                 usr/lib/systemd/system/jinx-open.socket \
+                 usr/lib/jinx/applications/Hello.app/Contents/Bin/hello \
                  usr/bin/jinx-shell \
                  usr/lib/systemd/system/jinx-shell.service \
                  usr/share/jinx/wallpapers/harbor.svg \

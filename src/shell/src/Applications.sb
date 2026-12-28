@@ -1,16 +1,15 @@
 module Main
 
-import Sable.Concurrency
+import Bundle
 import Sable.IO
-import Sable.Net
 
-/// The applications there are, until there are bundles and a registry of them:
-/// '<id>.svg' in a folder is the icon of one.
+/// The applications there are, as they were when the shell started: a registry
+/// that notices another is to come.
 ///
 /// The shell starts none itself: what it starts would be in its control group,
-/// and pass for the shell. Each has a socket in another folder, by its id, and
-/// systemd starts it in a unit of its own when that is connected to.
+/// and pass for the shell. It asks systemd, by a socket.
 final class Applications {
+    var bundles: [String: FilePath] = [:]
     var icons: [String: U8[]] = [:]
 
     /// Those that are in the dock whether they run or not.
@@ -19,17 +18,14 @@ final class Applications {
     // What the user changed is in the state directory of the unit.
     let list: String?
 
-    let sockets: String
+    let socket: String
 
-    init(in folder: String, sockets: String) {
-        self.sockets = sockets
+    init(in folders: FilePath[], socket: String) {
+        self.socket = socket
         list = Environment.variables()["STATE_DIRECTORY"].map { "\($0)/dock" }
-        do {
-            for name in try Directory.list(folder) where name.hasSuffix(".svg") {
-                icons[String(name.dropLast(4))] = try File.readBytes("\(folder)/\(name)")
-            }
-        } catch {
-            say("no applications: \(error)")
+        for bundle in Bundle.all(in: folders, damaged: { say($0.message) }) {
+            bundles[bundle.info.identifier] = bundle.path
+            icons[bundle.info.identifier] = bundle.icon.flatMap { try? File.readBytes($0) } ?? Applications.plain
         }
 
         kept = icons.keys.toArray().sorted()
@@ -49,20 +45,22 @@ final class Applications {
         }
     }
 
-    /// Whether it could be opened.
+    /// For one that has no icon.
+    static let plain: U8[] = """
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect x="6" y="6" width="52" height="52" rx="12" fill="#7c8494"/></svg>
+    """.utf8.toArray()
+
+    /// Whether it could be asked for.
     fn open(_ application: String) -> Bool {
         // Only what is installed, so that this is never another path.
-        guard icons[application] != none else { return false }
+        guard let bundle = bundles[application] else { return false }
         do {
-            let socket = "\(sockets)/\(application)"
-            try Thread.blockOn {
-                (try await UnixStream.connect(socket)).close()
-            }
-
+            // Not waited for: the desktop goes on meanwhile.
+            try OpenRequest("\(bundle)").send(to: socket, waits: false)
             say("opened \(application)")
             return true
         } catch {
-            say("cannot open \(application): \(error)")
+            say("cannot open \(application): \(error.message)")
             return false
         }
     }

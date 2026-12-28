@@ -655,7 +655,7 @@ if [ "$check" -eq 1 ]; then
 
             # An Anbu application: it opens, draws, and takes the pointer, the
             # keyboard, a finger and another size.
-            type_line 'systemctl start jinx-hello'
+            type_line 'systemd-run --unit=jinx-hello --uid=jinx -p StandardOutput=journal+console -p StandardError=journal+console -E XDG_RUNTIME_DIR=/run/user/1000 -E WAYLAND_DISPLAY=wayland-0 /usr/lib/jinx/applications/Hello.app/Contents/Bin/hello'
             # The compositor says where it is in the journal alone.
             hello_window() {
                 # shellcheck disable=SC2016
@@ -692,7 +692,7 @@ if [ "$check" -eq 1 ]; then
                 sleep 2
                 # The page, below what is in it: dark, as the desktop is.
                 page="$(pixel "$images/app-$arch.ppm" $((at + 500)) $((at + 200)))"
-                [ "$page" = '1d2027' ] || verdict="$verdict app-on-screen($page)"
+                [ "$page" = '1b1d21' ] || verdict="$verdict app-on-screen($page)"
 
                 # The shell is started again when it dies, and draws again; the
                 # compositor and the window do not notice.
@@ -709,14 +709,19 @@ if [ "$check" -eq 1 ]; then
                 await 'HELLO-STOPPED' 60 || true
                 click_at $((screen_width / 2)) $((screen_height - 38))
                 # shellcheck disable=SC2016
-                type_line 'm=DOCK; until [[ $(systemctl list-units --plain --no-legend --state=running "jinx-hello@*") == jinx-hello@* && $(journalctl -u jinx-compositor -o cat --no-pager) == *"window closed"*"window io.jinx.Hello "* ]]; do sleep 1; done; echo "$m-OPENED"'
+                type_line 'm=DOCK; until [[ $(systemctl list-units --plain --no-legend --state=running "jinx-open@*") == jinx-open@* && $(journalctl -u jinx-compositor -o cat --no-pager) == *"window closed"*"window io.jinx.Hello "* ]]; do sleep 1; done; echo "$m-OPENED"'
                 if await 'DOCK-OPENED' 90; then
+                    # `open` does the same, and what is no application does not
+                    # start: one that is not where applications are.
+                    # shellcheck disable=SC2016
+                    type_line 'm=OPEN; o() { systemctl list-units --plain --no-legend --state=running "jinx-open@*" | wc -l; }; n=$(o); open -a hello && cp -r /usr/lib/jinx/applications/Hello.app /tmp/Copy.app && ! open /tmp/Copy.app && [ $(o) = $((n + 1)) ] && echo "$m-BY-NAME"'
+                    await 'OPEN-BY-NAME' 60 || verdict="$verdict open"
                     echo "screendump $images/dock-$arch.ppm" >&5
                     sleep 2
                 else
                     verdict="$verdict dock"
                     printf '\003' >&3
-                    type_line 'journalctl -u jinx-shell -u "jinx-hello*" -o cat --no-pager; systemctl status jinx-hello.socket --no-pager'
+                    type_line 'journalctl -u jinx-shell -u "jinx-open*" -o cat --no-pager; systemctl status jinx-open.socket --no-pager'
                     sleep 5
                 fi
             else

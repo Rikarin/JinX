@@ -1,7 +1,7 @@
-# One that the dock opened (jinx-hello.socket).
+# One application that was opened (jinx-open.socket).
 
 [Unit]
-Description=Hello
+Description=An application
 Documentation=https://github.com/Rikarin/JinX
 After=jinx-compositor.service
 # Asked as it starts whether the desktop is dark.
@@ -10,12 +10,16 @@ Requires=jinx-compositor.service
 CollectMode=inactive-or-failed
 
 [Service]
+# Each window has a process, and one opens the next: the others go on when the
+# first is closed.
+ExitType=cgroup
 User=jinx
 Group=jinx
 # What a session would give it.
 Environment=XDG_RUNTIME_DIR=/run/user/1000
 Environment=WAYLAND_DISPLAY=wayland-0
-ExecStart=/usr/bin/jinx-hello
-StandardInput=null
+WorkingDirectory=~
+ExecStart=/usr/bin/open --serve
+StandardInput=socket
 StandardOutput=journal
 StandardError=journal

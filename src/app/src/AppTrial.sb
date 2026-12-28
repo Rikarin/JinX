@@ -1,0 +1,134 @@
+module App
+
+import Anbu
+import Anbu.Controls
+import Anbu.Input
+import Platform
+import Platform.Headless
+import Platform.Ui
+import Sable.Math.Geometry
+
+/// An application without a window, for its tests: chosen from by its menus,
+/// typed and clicked into, and read.
+///
+/// ```sable ignore
+/// let trial = AppTrial(views: views()) { app in build(app) }
+/// expect(trial.app.viewProblems.isEmpty)
+/// trial.type("jinx", into: trial.first("textbox"))
+/// trial.press(.K, .Meta)
+/// trial.end()
+/// ```
+public final class AppTrial {
+    public let platform: HeadlessPlatform
+    public let files: HeadlessFileSystemHost
+    public let app: App
+    public let running: UiApplication
+    public var others: String[] = []
+
+    public init(_ files: HeadlessFileSystemHost? = none, hasPickers: Bool = true, arguments: String[] = [], views: AppViews? = none, build: @escaping (App) -> ()) {
+        self.files = files ?? (try! HeadlessFileSystemHost())
+        var options = HeadlessPlatformOptions(fileSystem: self.files)
+        if hasPickers {
+            options.capabilities = [.MultiWindow, .WindowPositioning, .NativeDialogs]
+        }
+
+        platform = try! HeadlessPlatform(options)
+        platform.hasMenuBar = true
+        app = App("io.jinx.Trial", size: Int2(400, 300), views: views, on: platform)
+        app.arguments = arguments
+        var given = app.hooked(build)
+        given.editingKeymap = .MacOs
+        given.frameInterval = .zero
+        given.installSystemFont = false
+        running = UiApplication(given, platform: platform, window: platform.createWindow(WindowOptions(size: Int2(400, 300))))
+        app.another = [weak self] { self?.others.append($0.map { "\($0)" } ?? "new") }
+        running.begin()
+        turn()
+    }
+
+    /// Two frames: what the first changes is shown by the second.
+    public fn turn() {
+        _ = running.turnFrame()
+        _ = running.turnFrame()
+    }
+
+    /// Turns until something is so, which another thread sees to.
+    public fn turn(until isSo: () -> Bool) {
+        while !isSo() {
+            platform.waitForEvents(timeout: .seconds(10))
+            turn()
+        }
+    }
+
+    /// A shortcut or a key; `.Meta` is the desktop's Command.
+    public fn press(_ key: KeyCode, _ modifiers: Anbu.Input.KeyModifiers) {
+        running.document.dispatch(Anbu.Input.KeyEvent(key: key, phase: .Down, modifiers: modifiers))
+        running.document.dispatch(Anbu.Input.KeyEvent(key: key, phase: .Up, modifiers: modifiers))
+        turn()
+    }
+
+    /// The first element of a tag there is, such as "textbox".
+    public fn first(_ tag: String) -> Element {
+        fn found(in element: Element) -> Element? {
+            if element.tag == tag { return element }
+            for child in element.children {
+                if let one = found(in: child) { return one }
+            }
+
+            return none
+        }
+
+        return found(in: running.document.root) ?? fatalError("there is no \(tag)")
+    }
+
+    /// Types into a text field, in place of what is selected.
+    public fn type(_ text: String, into field: Element) {
+        running.document.focus(field)
+        (field as! TextField).replaceSelection(with: text)
+        turn()
+    }
+
+    /// Presses a button by its label.
+    public fn click(_ label: String) {
+        AppTrial.button(label, in: running.document.root)!.activate(by: .Keyboard, count: 1, modifiers: .None)
+        turn()
+    }
+
+    public static fn button(_ label: String, in element: Element) -> Button? {
+        for child in element.children {
+            if let button = child as? Button, button.label == label { return button }
+            if let found = button(label, in: child) { return found }
+        }
+
+        return none
+    }
+
+    /// Ends it, and removes the files it had.
+    public fn end() {
+        _ = running.end()
+        platform.dispose()
+        try! files.remove()
+    }
+
+    /// The labels of a menu, a line being empty.
+    public fn menu(_ title: String) -> String[] {
+        guard let menu = platform.menuBar?.menus.first(where: { $0.title == title }) else { return ["no \(title)"] }
+        return menu.entries.map { entry in
+            guard case .Item(let item) = entry else { return "" }
+            return item.isEnabled ? item.title : "(\(item.title))"
+        }
+    }
+
+    public fn item(_ menu: String, _ title: String) -> SystemMenuItem {
+        for entry in platform.menuBar!.menus.first(where: { $0.title == menu })!.entries {
+            if case .Item(let item) = entry, item.title == title { return item }
+        }
+
+        fatalError("there is no \(title) in \(menu)")
+    }
+
+    public fn choose(_ menu: String, _ title: String) {
+        _ = platform.choose(menuItem: item(menu, title).id)
+        turn()
+    }
+}
