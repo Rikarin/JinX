@@ -15,8 +15,8 @@ public enum ApplicationRequest: Sendable {
     Quit
 }
 
-/// The menu under the name of the active application: the same for each, and
-/// none of it is the application's to make.
+/// The menu under the name of the active application: the same for each, but
+/// for what an application puts after About, its settings first.
 final class ApplicationMenu {
     let menu: Menu
     let about: MenuItem
@@ -24,6 +24,10 @@ final class ApplicationMenu {
     let hideOthers: MenuItem
     let showAll: MenuItem
     let quit: MenuItem
+
+    // The application's own, and the line after them.
+    var added: (U32, MenuItem)[] = []
+    var line: Separator? = none
     var chosen: (ApplicationRequest) -> () = { _ in }
 
     init(_ menu: Menu) {
@@ -42,6 +46,36 @@ final class ApplicationMenu {
         for (item, request) in [(about, ApplicationRequest.About), (hide, .Hide), (hideOthers, .HideOthers), (showAll, .ShowAll), (quit, .Quit)] {
             EventRouter.addHandler(ClickEvent.self, on: item, [weak self] { _, _ in self?.choose(request) })
         }
+    }
+
+    /// Puts an application's own entries in it, and gives the items for them.
+    fn place(_ entries: MenuEntry[], choose: @escaping (U32) -> ()) -> MenuItem[] {
+        if entries.map({ $0.id }) != added.map({ $0.0 }) {
+            for (_, item) in added {
+                item.removeFromParent()
+            }
+
+            line?.removeFromParent()
+            line = none
+            added = []
+            // After About and its line.
+            for (at, entry) in entries.enumerated() {
+                let item = MenuItem(label: entry.label)
+                item.toggle = entry.toggle
+                let id = entry.id
+                EventRouter.addHandler(ClickEvent.self, on: item) { _, _ in choose(id) }
+                menu.insert(item, at: 2 + at)
+                added.append((id, item))
+            }
+
+            if !entries.isEmpty {
+                let last = Separator()
+                menu.insert(last, at: 2 + entries.count)
+                line = last
+            }
+        }
+
+        return added.map { $0.1 }
     }
 
     fn choose(_ request: ApplicationRequest) {

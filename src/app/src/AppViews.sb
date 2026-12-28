@@ -1,0 +1,31 @@
+module App
+
+import Anbu
+import Anbu.Controls
+import Anbu.Markup
+import Anbu.Markup.Core
+
+/// The markup and the style sheets of an application, from its folder `ui`,
+/// compiled with it: nothing is read as it runs.
+///
+/// ```sable ignore
+/// // In package.sb: generatorInputs: ["ui/"]
+/// @markupCode
+/// enum Views { }
+///
+/// let views = AppViews(Views.markupFiles(), code: Views.markupCode(), components: Views.markupComponents())
+/// ```
+public struct AppViews {
+    let files: MarkupCompiledFiles
+    let components: MarkupCompiledComponent[]
+    var types: ElementTypes
+
+    /// `types` is what the markup can name besides the components: the controls,
+    /// unless an application has more of its own.
+    public init(_ files: MarkupCompiledFiles, code: MarkupCompiledCode[], components: MarkupCompiledComponent[], types: ElementTypes = ControlTypes.registry()) {
+        self.files = files
+        self.components = components
+        self.types = types
+        self.types.register(code: code)
+    }
+}

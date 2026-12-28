@@ -94,7 +94,14 @@ its corners or its shadow: those are the compositor's.
 
 ## Getting it into the image
 
-An application is a folder, `<Name>.app`
-([#35](https://github.com/Rikarin/JinX/issues/35)), packed by the image build.
-It gets no recipe, unit or socket of its own. Until that is there, stop at the
-program, its tests and its icon: `<id>.svg`, drawn for JinX.
+An application is a folder, `<Name>.app`, which [`src/bundle`](../bundle) reads,
+packs and opens. Beside `package.sb` are:
+
+- `Info.json`: what it is, as [Hello's](../hello/Info.json). `documentTypes` has
+  the files it opens: `[{"name": "Text", "extensions": ["txt"]}]`. `open` gives
+  them as arguments, which `App.run` opens.
+- `<id>.svg`: its icon, drawn for JinX.
+
+A recipe of a few lines packs it with `jinx_sable_application`, as `jinx-hello`
+does. It gets no unit and no socket of its own. What came with it is read from
+`$JINX_BUNDLE/Contents/Resources`, never written to.
