@@ -79,6 +79,26 @@ port_of() {
     die "no program '$1'; there are $programs"
 }
 
+# Gives QEMU's window on a Mac the size of the screen in units, and lets it be
+# dragged to another. Else QEMU sizes it anew by the monitor it takes it to be on,
+# twice as large at times. The terminal needs leave to control the computer for
+# this; without it the window is as QEMU makes it.
+fit() {
+    osascript - "$1" $((${size%x*} / scale)) $((${size#*x} / scale + 32)) > /dev/null 2>&1 << 'END' || echo 'the window could not be sized; see View > Zoom To Fit' >&2
+on run {its, wide, high}
+    tell application "System Events" to tell (first process whose unix id is (its as integer))
+        repeat 50 times
+            if exists window 1 then exit repeat
+            delay 0.1
+        end repeat
+        set zoom to menu item "Zoom To Fit" of menu 1 of menu bar item "View" of menu bar 1
+        if value of attribute "AXMenuItemMarkChar" of zoom is missing value then click zoom
+        set size of window 1 to {wide as integer, high as integer}
+    end tell
+end run
+END
+}
+
 start() {
     ! is_running || die 'it is running already'
     local arch qemu machine firmware image name forward='' share
@@ -93,8 +113,8 @@ start() {
     share="$(dirname "$(command -v "$qemu")")/../share/qemu"
     [ -f "$share/$firmware" ] || die "QEMU's firmware is not at $share/$firmware"
 
-    # QEMU's View menu has "Zoom To Fit" for a window of another size; one that
-    # starts with it is small on a Mac, whatever its screen is.
+    # One that starts with zoom-to-fit is small on a Mac, whatever its screen is:
+    # there it is turned on once the window is open (fit).
     local accel=kvm display=gtk,zoom-to-fit=on
     [ "$(uname -s)" != Darwin ] || { accel=hvf; display=cocoa; }
 
@@ -121,6 +141,7 @@ start() {
         -pidfile "$live/pid" > "$live/qemu.log" 2>&1 < /dev/null &
     disown
     sleep 1
+    [ "$(uname -s)" != Darwin ] || fit "$!"
     mark=0
     await 180 'login:' || die "no login prompt; see $log"
     mark; type_line root
