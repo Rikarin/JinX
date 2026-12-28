@@ -1,11 +1,14 @@
 module Main
 
 import Sable.Hosting
+import Folders
 import Sable.IO
 
 // The user's settings: today whether the desktop is dark, which it is until
 // told otherwise. Every application asks for it as it starts and hears of a
 // change, by `org.freedesktop.portal.Settings`; so do those that are not ours.
+//
+// The same name on the bus answers for files (`Pickers`), so this one does.
 //
 //   jinx-settings                answers, for as long as the session lasts
 //   jinx-settings dark | light   changes it
@@ -16,11 +19,8 @@ let portal = "org.freedesktop.portal.Settings"
 let own = "io.jinx.Settings1"
 let appearance = "org.freedesktop.appearance"
 let key = "color-scheme"
-
-fn say(_ line: String) {
-    print(line)
-    try? Console.flush()
-}
+let properties = "org.freedesktop.DBus.Properties"
+let versions: [String: U32] = [portal: 2, chooser: 4]
 
 /// The portal's numbers: 1 is dark and 2 is light.
 fn number(of scheme: String) -> U32? => match scheme {
@@ -41,8 +41,11 @@ final class Settings {
     let file: String?
     var scheme = "dark"
 
-    init(on bus: Bus, file: String?) {
+    let pickers: Pickers
+
+    init(on bus: Bus, file: String?, pickers: Pickers) {
         self.bus = bus
+        self.pickers = pickers
         self.file = file
         if let file, let kept = try? File.read(file).trimmed(), number(of: kept) != none {
             scheme = kept
@@ -90,6 +93,27 @@ final class Settings {
         }
 
         match (call.interface, call.member) {
+            case (chooser, "OpenFile"), (chooser, "SaveFile") => return pickers.ask(call)
+            case (request, "Close")                           => return pickers.close(call) ?? call.refusal("org.freedesktop.DBus.Error.UnknownObject", "no such question of yours")
+            case (properties, "Get") => {
+                guard given.count == 2, given[1] == "version", let version = versions[given[0]] else {
+                    return call.refusal("org.freedesktop.DBus.Error.UnknownProperty", "no such property")
+                }
+
+                return call.answer().write { $0.number(version) }
+            }
+            case (properties, "GetAll") => {
+                let version = given.first.flatMap { versions[$0] }
+                return call.answer().write { writer in
+                    writer.within(97, "{sv}") { all in
+                        guard let version else { return }
+                        all.within(101, none) { entry in
+                            entry.text("version")
+                            entry.number(version)
+                        }
+                    }
+                }
+            }
             case (portal, "ReadAll") => {
                 return call.answer().write { writer in
                     writer.within(97, "{sa{sv}}") { namespaces in
@@ -116,11 +140,19 @@ final class Settings {
     }
 
     fn serve() {
-        while let message = bus.next() {
-            // DBUS_MESSAGE_TYPE_METHOD_CALL
-            if message.type == 1 {
-                bus.send(answer(message))
+        while true {
+            while let message = bus.next() {
+                // DBUS_MESSAGE_TYPE_METHOD_CALL
+                if message.type == 1 {
+                    bus.send(answer(message))
+                } else if message.member == "NameOwnerChanged", let who = message.texts().first {
+                    pickers.left(who)
+                }
             }
+
+            pickers.tell()
+            // The bus wakes for no one else: a user who chooses is looked for.
+            if !bus.wait(milliseconds: pickers.isBusy ? 50 : -1) { return }
         }
     }
 }
@@ -147,7 +179,7 @@ fn main() -> Int {
             return 1
         }
 
-        let settings = Settings(on: bus, file: variables["STATE_DIRECTORY"].map { "\($0)/color-scheme" })
+        let settings = Settings(on: bus, file: variables["STATE_DIRECTORY"].map { "\($0)/color-scheme" }, pickers: Pickers(on: bus, socket: variables["JINX_PICK"] ?? PickRequest.socket))
         try bus.take(name: service)
         say("the desktop is \(settings.scheme)")
         // For those that were there before.

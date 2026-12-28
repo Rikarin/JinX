@@ -1,0 +1,56 @@
+module Folders
+
+import Sable.IO
+
+/// The files that can be chosen, by their names: "Pictures" is `*.png` and
+/// `*.jpg`.
+@derive(Equatable)
+public struct NameFilter: Sendable {
+    public let name: String
+
+    /// As a shell has them; none is every file.
+    public let patterns: String[]
+
+    public init(_ name: String, _ patterns: String[]) {
+        self.name = name
+        self.patterns = patterns
+    }
+
+    /// Whether a name fits. A pattern that is none, such as "[", fits nothing.
+    public fn matches(_ name: String) -> Bool =>
+        patterns.isEmpty || patterns.contains { pattern in (try? Glob(pattern, caseSensitive: false))?.matches(name) ?? false }
+
+    /// What a new file's name ends with, by the first pattern that says one:
+    /// "png" of `*.png`, and of `*.[pP][nN][gG]`, as Platform writes it.
+    public var ending: String? {
+        get {
+            for pattern in patterns {
+                guard pattern.hasPrefix("*.") else { continue }
+                var ending = ""
+                var inside: Char[]? = none
+                var isPlain = true
+                for letter in pattern.dropFirst(2) {
+                    if let letters = inside {
+                        if letter == ']' {
+                            let small = letters.map { "\($0)".lowercased() }
+                            isPlain = isPlain && !small.isEmpty && small.allSatisfy { $0 == small[0] }
+                            ending += small.first ?? ""
+                            inside = none
+                        } else {
+                            inside = [letters, [letter]].flatMap { $0 }
+                        }
+                    } else if letter == '[' {
+                        inside = []
+                    } else {
+                        isPlain = isPlain && !"*?{}\\".contains(letter)
+                        ending += "\(letter)"
+                    }
+                }
+
+                if isPlain && inside == none && !ending.isEmpty { return ending }
+            }
+
+            return none
+        }
+    }
+}

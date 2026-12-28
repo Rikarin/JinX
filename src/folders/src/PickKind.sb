@@ -1,0 +1,22 @@
+module Folders
+
+/// What a user is asked for.
+@derive(Equatable)
+public enum PickKind: Sendable {
+    File
+    Files
+    Folder
+
+    /// Where a new file goes, and its name.
+    Save
+
+    /// What it is called in a request.
+    public var word: String => match self {
+        case .File   => "file"
+        case .Files  => "files"
+        case .Folder => "folder"
+        case .Save   => "save"
+    }
+
+    public static fn of(_ word: String) -> PickKind? => [PickKind.File, .Files, .Folder, .Save].first { $0.word == word }
+}

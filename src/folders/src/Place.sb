@@ -1,0 +1,23 @@
+module Folders
+
+import Sable.IO
+
+/// A folder that is always at hand.
+@derive(Equatable)
+public struct Place {
+    public let name: String
+    public let path: FilePath
+
+    /// What its icon is called, of Material Design Icons.
+    public let icon: String
+
+    /// A folder of the user's, before the places that things are kept in.
+    public let isFavorite: Bool
+
+    public init(_ name: String, _ path: FilePath, icon: String = "folder-outline", isFavorite: Bool = false) {
+        self.icon = icon
+        self.isFavorite = isFavorite
+        self.name = name
+        self.path = path
+    }
+}

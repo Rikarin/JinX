@@ -1,0 +1,187 @@
+module Main
+
+import Folders
+import Sable.Concurrency
+import Sable.IO
+import Sable.Net
+import Sable.Text
+
+let chooser = "org.freedesktop.portal.FileChooser"
+let request = "org.freedesktop.portal.Request"
+
+/// The questions of applications for a file, `org.freedesktop.portal.FileChooser`:
+/// each is a window of its own program, which systemd starts as its socket is
+/// asked. This one has no window, so that it answers while a user thinks.
+final class Pickers {
+    let bus: Bus
+    let socket: String
+
+    /// Those that are open, by the object the portal has for each.
+    var open: [String: (owner: String, task: Task<()>)] = [:]
+    var count = 0
+    let answers: Answers = Answers()
+
+    init(on bus: Bus, socket: String) {
+        self.bus = bus
+        self.socket = socket
+        // Of those that leave the bus.
+        bus.hear("type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg2=''")
+    }
+
+    var isBusy: Bool => !open.isEmpty
+
+    /// What is asked, of OpenFile and SaveFile alike: (parent s, title s, options a{sv}).
+    static fn read(_ call: Message) -> PickRequest? {
+        let given = call.values()
+        guard given.count == 3, let title = given[1].text else { return none }
+        let options = given[2]
+        let isFolder = options["directory"]?.isTrue ?? false
+        let isMany = options["multiple"]?.isTrue ?? false
+        var asked = PickRequest(call.member == "SaveFile" ? .Save : (isFolder ? .Folder : (isMany ? .Files : .File)))
+        asked.title = title
+        // "_" is before the letter that is pressed for it.
+        asked.accept = (options["accept_label"]?.text ?? "").replacing("_", with: "")
+        asked.name = options["current_name"]?.text ?? ""
+        asked.folder = options["current_folder"]?.path ?? ""
+        if let file = options["current_file"]?.path {
+            asked.name = FilePath(file).fileName ?? asked.name
+            asked.folder = FilePath(file).parent.map { "\($0)" } ?? asked.folder
+        }
+
+        asked.filters = (options["filters"]?.many ?? []).compactMap { Pickers.filter($0) }
+        if let first = options["current_filter"].flatMap({ Pickers.filter($0) }) {
+            if let index = asked.filters.firstIndex(of: first) {
+                asked.filter = index
+            } else {
+                asked.filters.insert(first, at: 0)
+            }
+        }
+
+        return asked
+    }
+
+    /// (name s, a(kind u, pattern s)): 0 is a pattern of names. 1 is a kind of
+    /// content, which a name does not tell; one with only those is every file.
+    static fn filter(_ value: Value) -> NameFilter? {
+        let parts = value.many
+        guard parts.count == 2, let name = parts[0].text else { return none }
+        var patterns: String[] = []
+        for each in parts[1].many {
+            if each.many.count == 2, case .Number(0) = each.many[0], let pattern = each.many[1].text {
+                patterns.append(pattern)
+            }
+        }
+
+        return NameFilter(name, patterns)
+    }
+
+    /// The object of a question: the portal's rule lets who asks know it before,
+    /// by a word of theirs.
+    fn place(of call: Message) -> String {
+        let word = call.values().last?["handle_token"]?.text ?? ""
+        count += 1
+        let isPlain = !word.isEmpty && word.utf8.allSatisfy { $0 >= 48 && $0 <= 57 || $0 >= 65 && $0 <= 90 || $0 >= 97 && $0 <= 122 || $0 == 95 }
+        let who = call.sender.replacing(":", with: "").replacing(".", with: "_")
+        return "/org/freedesktop/portal/desktop/request/\(who)/\(isPlain ? word : "jinx\(count)")"
+    }
+
+    fn ask(_ call: Message) -> Message {
+        guard let asked = Pickers.read(call) else {
+            return call.refusal("org.freedesktop.portal.Error.InvalidArgument", "a parent, a title and options")
+        }
+
+        let place = place(of: call)
+        if open[place] != none {
+            return call.refusal("org.freedesktop.portal.Error.Exists", "\(place) is open")
+        }
+
+        let (socket, answers) = (socket, answers)
+        open[place] = (owner: call.sender, task: Task.spawn {
+            await answers.add(Pickers.show(asked, on: socket), to: place)
+        })
+        return call.answer().write { $0.object(place) }
+    }
+
+    /// Asks the window's program, and waits for as long as the user takes. None is
+    /// that there was no window.
+    static async fn show(_ asked: PickRequest, on socket: String) -> PickAnswer? {
+        do {
+            let stream = try await UnixStream.connect(socket)
+            // It ends when this does, however that is.
+            defer {
+                stream.close()
+            }
+
+            try await stream.write("\(asked.text())\n".utf8.toArray())
+            var heard: U8[] = []
+            while !heard.contains(10) {
+                let more = try await stream.read(upTo: 65536)
+                if more.isEmpty { return none }
+                heard.append(contentsOf: more)
+            }
+
+            return PickAnswer.parse(String.fromUtf8Lossy(heard))
+        } catch {
+            return none
+        }
+    }
+
+    /// Takes a question back, if it is theirs.
+    fn close(_ call: Message) -> Message? {
+        guard let one = open[call.path], one.owner == call.sender else { return none }
+        one.task.cancel()
+        open[call.path] = none
+        return call.answer()
+    }
+
+    /// Takes back those of who has left the bus.
+    fn left(_ name: String) {
+        for (place, one) in open where one.owner == name {
+            one.task.cancel()
+            open[place] = none
+        }
+    }
+
+    /// Tells those whose user has chosen. 0 is that they did, 1 that they closed
+    /// it, and 2 that there was no window.
+    fn tell() {
+        for (place, answer) in answers.take() {
+            guard let one = open[place] else { continue }
+            open[place] = none
+            if answer == none { say("no window for a file: \(socket)") }
+            let urls = answer?.urls ?? []
+            bus.send(Message.signal(place, request, "Response").to(one.owner).write { writer in
+                writer.plain(answer == none ? 2 : (urls.isEmpty ? 1 : 0))
+                writer.within(97, "{sv}") { results in
+                    if urls.isEmpty { return }
+                    results.within(101, none) { entry in
+                        entry.text("uris")
+                        entry.within(118, "as") { value in
+                            value.within(97, "s") { list in
+                                for url in urls {
+                                    list.text(url)
+                                }
+                            }
+                        }
+                    }
+                }
+            })
+        }
+    }
+}
+
+/// What was answered, for the bus's own thread to tell.
+@immutable
+final class Answers: Sendable {
+    let waiting: Mutex<(String, PickAnswer?)[]> = Mutex([])
+
+    fn add(_ answer: PickAnswer?, to place: String) {
+        waiting.withLock { $0.append((place, answer)) }
+    }
+
+    fn take() -> (String, PickAnswer?)[] => waiting.withLock { waiting in
+        let all = waiting
+        waiting = []
+        return all
+    }
+}

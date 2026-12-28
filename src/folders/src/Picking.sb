@@ -1,0 +1,306 @@
+module Folders
+
+import Sable.IO
+
+/// A user choosing files: where they are, what they see there, what is selected,
+/// and what comes of the button.
+public final class Picking {
+    public let request: PickRequest
+    public private(set) var folder: FilePath
+
+    /// Where the columns begin: the folder itself, or one that it is in.
+    public private(set) var base: FilePath
+
+    /// What is in the folders from the base down to the one that is open, which
+    /// is the last. `items` is what the search leaves of that.
+    public private(set) var columns: PickColumn[] = []
+    public private(set) var items: FolderItem[] = []
+
+    /// Why the folder shows nothing, where it cannot be read.
+    public private(set) var problem: String? = none
+
+    /// The names of what is selected.
+    public private(set) var selection: String[] = []
+    public private(set) var showsHidden: Bool = false
+    public private(set) var filter: Int
+
+    /// The name of the new file.
+    public var name: String
+
+    /// What is looked for in the names; empty is all.
+    public private(set) var search: String = ""
+
+    var been: (folder: FilePath, base: FilePath)[] = []
+    var ahead: (folder: FilePath, base: FilePath)[] = []
+    var all: FolderItem[] = []
+
+    /// Begins in the folder asked for, else in the first of the others that is
+    /// there.
+    public init(_ request: PickRequest, or others: FilePath[] = []) {
+        self.request = request
+        filter = request.filter
+        name = request.name
+        var wanted = others
+        if !request.folder.isEmpty {
+            wanted.insert(FilePath(request.folder), at: 0)
+        }
+
+        folder = wanted.first { Directory.exists($0) } ?? FilePath("/")
+        base = folder
+        read()
+    }
+
+    /// Reads the folders again, as when something in them has changed.
+    public fn read() {
+        readFolder()
+        var above: PickColumn[] = []
+        var at = folder
+        while at != base, let parent = at.parent {
+            above.insert(PickColumn(folder: parent, items: (try? Folders.read(parent, showsHidden: showsHidden)) ?? [], chosen: at.fileName), at: 0)
+            at = parent
+        }
+
+        columns = above
+        columns.append(PickColumn(folder: folder, items: all, chosen: none))
+    }
+
+    fn readFolder() {
+        do {
+            all = try Folders.read(folder, showsHidden: showsHidden)
+            problem = none
+        } catch {
+            all = []
+            problem = "This folder cannot be read."
+            if case .PermissionDenied(_) = error {
+                problem = "You do not have permission to see what is in this folder."
+            }
+        }
+
+        show()
+    }
+
+    fn show() {
+        items = search.isEmpty ? all : all.filter { $0.name.lowercased().contains(search.lowercased()) }
+        selection = selection.filter { name in
+            items.contains { $0.name == name }
+        }
+    }
+
+    fn go(to other: (folder: FilePath, base: FilePath)) {
+        (folder, base) = other
+        selection = []
+        search = ""
+        read()
+    }
+
+    /// Goes to a folder, from where one can go back. One that is in the base
+    /// is a column of it, and another, or a place, begins the columns anew.
+    public fn open(_ other: FilePath, asPlace: Bool = false) {
+        let isBelow = !asPlace && Picking.isIn(other, base)
+        let next = (folder: other, base: isBelow ? base : other)
+        if next.folder == folder && next.base == base { return }
+        been.append((folder: folder, base: base))
+        ahead = []
+        go(to: next)
+    }
+
+    /// Whether a folder is another, or in it at any depth.
+    static fn isIn(_ folder: FilePath, _ other: FilePath) -> Bool {
+        var at: FilePath? = folder
+        while let one = at {
+            if one == other { return true }
+            at = one.parent
+        }
+
+        return false
+    }
+
+    /// Selects in a column. A folder is opened, as the next one; another file
+    /// is selected in the folder it is in. What cannot be chosen changes
+    /// nothing.
+    public fn select(_ names: String[], inColumn index: Int) {
+        guard columns.indices.contains(index) else { return }
+        let column = columns[index]
+        let found = column.items.filter { names.contains($0.name) && canChoose($0) }
+        if found.count == 1 && found[0].opens {
+            open(found[0].path)
+            // It may have been open already, with something selected in it.
+            selection = []
+            return
+        }
+
+        open(column.folder)
+        select(found.map { $0.name })
+    }
+
+    public var canGoBack: Bool => !been.isEmpty
+    public var canGoForward: Bool => !ahead.isEmpty
+    public var canGoUp: Bool => folder.parent != none
+
+    public fn goBack() {
+        guard let last = been.popLast() else { return }
+        ahead.append((folder: folder, base: base))
+        go(to: last)
+    }
+
+    public fn goForward() {
+        guard let next = ahead.popLast() else { return }
+        been.append((folder: folder, base: base))
+        go(to: next)
+    }
+
+    /// Goes to the folder this one is in, with this one selected there.
+    public fn goUp() {
+        guard let parent = folder.parent else { return }
+        let from = folder.fileName
+        open(parent)
+        if let from, items.contains(where: { $0.name == from }) {
+            selection = [from]
+        }
+    }
+
+    /// The folders down to this one, from the root.
+    public var steps: FilePath[] {
+        get {
+            var steps = [folder]
+            while let parent = steps[0].parent {
+                steps.insert(parent, at: 0)
+            }
+
+            return steps
+        }
+    }
+
+    public fn setHidden(_ shows: Bool) {
+        showsHidden = shows
+        read()
+    }
+
+    public fn setSearch(_ text: String) {
+        search = text
+        show()
+    }
+
+    /// Chooses one of the request's filters.
+    public fn setFilter(_ index: Int) {
+        guard request.filters.indices.contains(index) else { return }
+        filter = index
+        selection = selection.filter { name in
+            items.contains { $0.name == name && canChoose($0) }
+        }
+    }
+
+    /// Whether it can be selected: one that cannot is shown, and pale. A folder
+    /// can always be, to go into it.
+    public fn canChoose(_ item: FolderItem) -> Bool {
+        if item.opens { return true }
+        if request.kind == .Folder { return false }
+        return request.filters.isEmpty || request.filters[filter].matches(item.name)
+    }
+
+    /// Selects these, of those that can be. Only a picker of files takes more
+    /// than one.
+    public fn select(_ names: String[]) {
+        let found = items.filter { names.contains($0.name) && canChoose($0) }
+        selection = (request.kind == .Files ? found : found.prefix(1).toArray()).map { $0.name }
+        // A file to write over, named by a click.
+        if request.kind == .Save, let one = found.first, !one.opens {
+            name = one.name
+        }
+    }
+
+    public var selected: FolderItem[] => items.filter { selection.contains($0.name) }
+
+    /// What the button says.
+    public var acceptText: String {
+        get {
+            if request.kind != .Save, let one = selected.first, selected.count == 1, one.opens, request.kind != .Folder { return "Open" }
+            if !request.accept.isEmpty { return request.accept }
+            return match request.kind {
+                case .Save   => "Save"
+                case .Folder => "Choose"
+                case _       => "Open"
+            }
+        }
+    }
+
+    public var canAccept: Bool => match request.kind {
+        case .Save   => Picking.isName(name.trimmed())
+        case .Folder => problem == none
+        case _       => !selection.isEmpty
+    }
+
+    /// Whether a file can be called so.
+    public static fn isName(_ name: String) -> Bool => !name.isEmpty && name != "." && name != ".." && !name.contains("/") && !name.contains("\0") && name.utf8.count <= 255
+
+    /// The new file, with the ending its filter wants where the name has none
+    /// that fits.
+    public var target: FilePath {
+        get {
+            var whole = name.trimmed()
+            if !request.filters.isEmpty, !request.filters[filter].matches(whole), let ending = request.filters[filter].ending {
+                whole += ".\(ending)"
+            }
+
+            return folder.appending(whole)
+        }
+    }
+
+    /// Presses the button: goes into a folder, or says what was chosen.
+    /// `replaces` is that the user agreed to write over what is there.
+    public fn accept(replaces: Bool = false) -> PickOutcome {
+        if !canAccept { return .Nothing }
+        match request.kind {
+            case .Save => {
+                let target = target
+                if Directory.exists(target) {
+                    open(target)
+                    return .Nothing
+                }
+
+                return !replaces && File.exists(target) ? .Asks(target.fileName ?? "") : .Chosen([target])
+            }
+            case .Folder => return .Chosen([selected.first?.path ?? folder])
+            case _ => {
+                let chosen = selected
+                if chosen.count == 1 && chosen[0].opens {
+                    open(chosen[0].path)
+                    return .Nothing
+                }
+
+                // Of several, the folders are left out: files were asked for.
+                let files = chosen.filter { !$0.opens }.map { $0.path }
+                return files.isEmpty ? .Nothing : .Chosen(files)
+            }
+        }
+    }
+
+    /// A double click: a folder is gone into, and a file is taken.
+    public fn activate(_ name: String) -> PickOutcome {
+        guard let item = items.first(where: { $0.name == name }), canChoose(item) else { return .Nothing }
+        if item.opens {
+            open(item.path)
+            return .Nothing
+        }
+
+        select([name])
+        return accept()
+    }
+
+    /// Makes a folder here and goes into it; why not, where it was not made.
+    public fn makeFolder(_ name: String) -> String? {
+        let name = name.trimmed()
+        guard Picking.isName(name) else { return "A folder cannot be called \"\(name)\"." }
+        let path = folder.appending(name)
+        do {
+            try Directory.create(path)
+        } catch {
+            if case .AlreadyExists(_) = error { return "There is already something called \"\(name)\" here." }
+            return "The folder could not be made here."
+        }
+
+        read()
+        open(path)
+        return none
+    }
+}

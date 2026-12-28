@@ -1,0 +1,57 @@
+module Folders
+
+import Sable.Globalization
+import Sable.IO
+
+/// What is read of a folder.
+public struct Folders {
+    /// By name as a user reads it: "file 2" is before "file 10", and case does
+    /// not divide them.
+    static let names: Collator = Collator(.invariant, numeric: true)
+
+    static fn isBefore(_ a: FolderItem, _ b: FolderItem) -> Bool {
+        let named = names.compare(a.name, b.name)
+        // Two that read alike still have one order.
+        return named == .Equal ? a.name < b.name : named == .Less
+    }
+
+    /// What is in a folder, by name. One that is gone by the time it is looked
+    /// at is left out; a link is what it leads to.
+    public static fn read(_ folder: FilePath, showsHidden: Bool = false) throws(IoError) -> FolderItem[] {
+        var items: FolderItem[] = []
+        for try entry in try Directory.entries(folder) {
+            let name = entry.name
+            if !showsHidden && name.hasPrefix(".") { continue }
+            guard let its = (try? entry.metadata(followLinks: true)) ?? (try? entry.metadata()) else { continue }
+            items.append(FolderItem(entry.path, name: name, isFolder: its.isDirectory, size: its.size, modified: its.modified))
+        }
+
+        return items.sorted { isBefore($0, $1) }
+    }
+
+    /// Where a user keeps things, those that are there: the folders of the
+    /// user's first, then the home, by its own name, and the whole disk.
+    public static fn places(home: FilePath? = Environment.homeDirectory, applications: FilePath = FilePath("/Applications"), find: (KnownFolder) -> FilePath? = { Environment.knownFolder($0) }) -> Place[] {
+        var places: Place[] = []
+        if Directory.exists(applications) {
+            places.append(Place("Applications", applications, icon: "apps", isFavorite: true))
+        }
+
+        let known: (String, KnownFolder, String)[] = [
+            ("Desktop", .Desktop, "dock-bottom"), ("Documents", .Documents, "file-document-outline"), ("Downloads", .Downloads, "arrow-down-circle-outline"),
+            ("Pictures", .Pictures, "image-outline"), ("Music", .Music, "music-note-outline"), ("Videos", .Videos, "movie-open-outline"),
+        ]
+        for (name, folder, icon) in known {
+            if let path = find(folder), path != home, Directory.exists(path) {
+                places.append(Place(name, path, icon: icon, isFavorite: true))
+            }
+        }
+
+        if let home, Directory.exists(home) {
+            places.append(Place(home.fileName ?? "Home", home, icon: "home-outline"))
+        }
+
+        places.append(Place("Computer", FilePath("/"), icon: "harddisk"))
+        return places
+    }
+}

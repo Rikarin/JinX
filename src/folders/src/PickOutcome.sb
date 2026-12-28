@@ -1,0 +1,15 @@
+module Folders
+
+import Sable.IO
+
+/// What came of the picker's button.
+@derive(Equatable)
+@frozen
+public union PickOutcome {
+    /// It goes on, perhaps in another folder.
+    Nothing
+
+    /// There is a file of this name: whether to write over it.
+    Asks(String)
+    Chosen(FilePath[])
+}

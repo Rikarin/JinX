@@ -68,13 +68,29 @@ final class Bus {
         }
     }
 
-    /// The next message, waited for; none once the bus is gone.
+    /// The next message there is; none for now, or once the bus is gone.
     fn next() -> Message? {
         unsafe {
-            while true {
-                let message = dbus_connection_pop_message(connection)
-                if !message.isNull { return Message(message) }
-                if dbus_connection_read_write(connection, -1) == 0 { return none }
+            let message = dbus_connection_pop_message(connection)
+            return message.isNull ? none : Message(message)
+        }
+    }
+
+    /// Waits for more, for as long as it takes or for some milliseconds; whether
+    /// the bus is still there.
+    fn wait(milliseconds: Int = -1) -> Bool {
+        unsafe {
+            return dbus_connection_read_write(connection, CInt(milliseconds)) != 0
+        }
+    }
+
+    /// Asks to hear of signals.
+    fn hear(_ rule: String) {
+        let connection = connection
+        rule.withCString { rule in
+            unsafe {
+                // Without an error to fill it does not wait for the answer.
+                dbus_bus_add_match(connection, rule.pointer, .null)
             }
         }
     }
@@ -173,6 +189,49 @@ final class Message {
         }
     }
 
+    var path: String {
+        get {
+            unsafe {
+                return Bus.string(dbus_message_get_path(pointer)) ?? ""
+            }
+        }
+    }
+
+    /// Who sent it, as the bus itself names them: no one can say they are another.
+    var sender: String {
+        get {
+            unsafe {
+                return Bus.string(dbus_message_get_sender(pointer)) ?? ""
+            }
+        }
+    }
+
+    /// For one alone, and not for all who listen.
+    fn to(_ name: String) -> Message {
+        name.withCString { name in
+            unsafe {
+                _ = dbus_message_set_destination(pointer, name.pointer)
+            }
+        }
+
+        return self
+    }
+
+    /// Its arguments.
+    fn values() -> Value[] {
+        var found: Value[] = []
+        var at = DBusMessageIter()
+        Memory.withPointer(to: &at) { (at: RawPtr<DBusMessageIter>) in
+            unsafe {
+                if dbus_message_iter_init(pointer, at) != 0 {
+                    found = Value.read(at)
+                }
+            }
+        }
+
+        return found
+    }
+
     /// Its arguments that are text, those in a list among them.
     fn texts() -> String[] {
         var found: String[] = []
@@ -243,6 +302,27 @@ struct Writer {
                 unsafe {
                     _ = dbus_message_iter_append_basic(at, 115, pointer.cast(to: Opaque.self))
                 }
+            }
+        }
+    }
+
+    fn object(_ path: String) {
+        path.withCString { path in
+            var pointer = path.pointer
+            Memory.withPointer(to: &pointer) { (pointer: RawPtr<RawPtr<CChar>>) in
+                unsafe {
+                    _ = dbus_message_iter_append_basic(at, 111, pointer.cast(to: Opaque.self))
+                }
+            }
+        }
+    }
+
+    /// A number as it is.
+    fn plain(_ number: U32) {
+        var number = number
+        Memory.withPointer(to: &number) { (number: RawPtr<U32>) in
+            unsafe {
+                _ = dbus_message_iter_append_basic(at, 117, number.cast(to: Opaque.self))
             }
         }
     }

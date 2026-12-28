@@ -102,3 +102,15 @@ unsafe fn dbus_message_iter_open_container(_ at: RawPtr<DBusMessageIter>, _ type
 
 @extern("c")
 unsafe fn dbus_message_iter_close_container(_ at: RawPtr<DBusMessageIter>, _ inner: RawPtr<DBusMessageIter>) -> U32
+
+@extern("c")
+unsafe fn dbus_message_get_path(_ message: RawPtr<DBusMessage>) -> RawPtr<CChar>
+
+@extern("c")
+unsafe fn dbus_message_get_sender(_ message: RawPtr<DBusMessage>) -> RawPtr<CChar>
+
+@extern("c")
+unsafe fn dbus_message_set_destination(_ message: RawPtr<DBusMessage>, _ name: RawPtr<CChar>) -> U32
+
+@extern("c")
+unsafe fn dbus_bus_add_match(_ connection: RawPtr<DBusConnection>, _ rule: RawPtr<CChar>, _ error: RawPtr<DBusError>)

@@ -1,0 +1,60 @@
+module Folders
+
+import Sable.IO
+import Sable.Serialize.Json
+
+/// What the picker is asked for: a line of JSON, from who answers the portal
+/// (`jinx-settings`).
+@derive(Equatable)
+public struct PickRequest: Sendable {
+    public static let socket: String = "/run/jinx/pick"
+
+    public var kind: PickKind
+    public var title: String = ""
+
+    /// What the button says; empty for the usual.
+    public var accept: String = ""
+
+    /// The name a new file starts with.
+    public var name: String = ""
+
+    /// Where it opens; empty for where the user was last.
+    public var folder: String = ""
+    public var filters: NameFilter[] = []
+
+    /// Which of the filters is chosen at first.
+    public var filter: Int = 0
+
+    public init(_ kind: PickKind) {
+        self.kind = kind
+    }
+
+    /// One line.
+    public fn text() -> String => JsonValue.Object(members: [
+        Member("kind", .Text(value: kind.word)),
+        Member("title", .Text(value: title)),
+        Member("accept", .Text(value: accept)),
+        Member("name", .Text(value: name)),
+        Member("folder", .Text(value: folder)),
+        Member("filter", .Text(value: "\(filter)")),
+        Member("filters", .Array(items: filters.map { filter in
+            JsonValue.Object(members: [Member("name", .Text(value: filter.name)), Member("patterns", .Array(items: filter.patterns.map { JsonValue.Text(value: $0) }))])
+        })),
+    ]).text()
+
+    public static fn parse(_ text: String) -> PickRequest? {
+        guard let json = try? JsonValue.parse(text), let named = json["kind"]?.string, let kind = PickKind.of(named) else { return none }
+        var request = PickRequest(kind)
+        request.title = json["title"]?.string ?? ""
+        request.accept = json["accept"]?.string ?? ""
+        request.name = json["name"]?.string ?? ""
+        request.folder = json["folder"]?.string ?? ""
+        request.filters = (json["filters"]?.items ?? []).map { item in
+            NameFilter(item["name"]?.string ?? "", (item["patterns"]?.items ?? []).compactMap { $0.string })
+        }
+
+        let filter = (try? Int.parse(json["filter"]?.string ?? "")) ?? 0
+        request.filter = request.filters.indices.contains(filter) ? filter : 0
+        return request
+    }
+}

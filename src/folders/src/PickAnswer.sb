@@ -1,0 +1,42 @@
+module Folders
+
+import Sable.IO
+import Sable.Serialize.Json
+import Sable.Text
+
+/// What the user chose, as the portal gives it on: the files as URLs, in which
+/// any name can be written. None is that they chose nothing.
+@derive(Equatable)
+public struct PickAnswer: Sendable {
+    public var urls: String[]
+
+    public init(urls: String[] = []) {
+        self.urls = urls
+    }
+
+    public init(_ files: FilePath[]) {
+        urls = files.map { PickAnswer.url(of: $0) }
+    }
+
+    /// A file's URL: all but letters, digits and "-._~/" is written as its bytes.
+    public static fn url(of file: FilePath) -> String {
+        let digits = "0123456789ABCDEF".utf8.toArray()
+        var bytes: U8[] = []
+        for byte in file.bytes {
+            match byte {
+                case 48...57, 65...90, 97...122, 45, 46, 47, 95, 126 => bytes.append(byte)
+                case _                                               => bytes.append(contentsOf: [37, digits[Int(byte >> 4)], digits[Int(byte & 15)]])
+            }
+        }
+
+        return "file://\(String.fromUtf8Lossy(bytes))"
+    }
+
+    /// One line.
+    public fn text() -> String => JsonValue.Object(members: [Member("urls", .Array(items: urls.map { JsonValue.Text(value: $0) }))]).text()
+
+    public static fn parse(_ text: String) -> PickAnswer? {
+        guard let json = try? JsonValue.parse(text), let urls = json["urls"]?.items else { return none }
+        return PickAnswer(urls: urls.compactMap { $0.string })
+    }
+}
