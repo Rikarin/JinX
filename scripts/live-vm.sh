@@ -85,14 +85,14 @@ port_of() {
 # this; without it the window is as QEMU makes it.
 fit() {
     osascript - "$1" $((${size%x*} / scale)) $((${size#*x} / scale + 32)) > /dev/null 2>&1 << 'END' || echo 'the window could not be sized; see View > Zoom To Fit' >&2
-on run {its, wide, high}
-    tell application "System Events" to tell (first process whose unix id is (its as integer))
+on run {qemu, wide, high}
+    tell application "System Events" to tell (first process whose unix id is (qemu as integer))
         repeat 50 times
             if exists window 1 then exit repeat
             delay 0.1
         end repeat
-        set zoom to menu item "Zoom To Fit" of menu 1 of menu bar item "View" of menu bar 1
-        if value of attribute "AXMenuItemMarkChar" of zoom is missing value then click zoom
+        set fitting to menu item "Zoom To Fit" of menu 1 of menu bar item "View" of menu bar 1
+        if value of attribute "AXMenuItemMarkChar" of fitting is missing value then click fitting
         set size of window 1 to {wide as integer, high as integer}
     end tell
 end run
