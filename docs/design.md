@@ -114,7 +114,9 @@ its shadow, and can be dragged and resized. Either ends the zoom, and leaves the
 window the size it had.
 
 **A window is resized from a little outside of its edges too,** 5 pixels, since
-nobody hits the few inside. The compositor draws the arrows for that.
+nobody hits the few inside. The compositor draws the arrows for that, also for a
+window that sees to its own edges: an application says which cursor it wants
+(`wp_cursor_shape_v1`), and has no theme of its own.
 
 **An application is opened by connecting to its socket,** `/run/jinx/open/<id>`,
 of which systemd then starts another instance of its unit. So each has a control

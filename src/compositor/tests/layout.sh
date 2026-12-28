@@ -10,6 +10,9 @@ wayland-scanner server-header \
     "$(pkg-config --variable=pkgdatadir wayland-protocols)/stable/xdg-shell/xdg-shell.xml" \
     "$work/xdg-shell-protocol.h"
 protocols=${PROTOCOLS:-$(pkg-config --variable=pkgdatadir jinx-protocols)}
+wayland-scanner server-header \
+    "$(pkg-config --variable=pkgdatadir wayland-protocols)/staging/cursor-shape/cursor-shape-v1.xml" \
+    "$work/cursor-shape-v1-protocol.h"
 wayland-scanner server-header "$protocols/wlr-layer-shell-unstable-v1.xml" "$work/wlr-layer-shell-unstable-v1-protocol.h"
 "$@" --layout > "$work/sable.txt"
 {

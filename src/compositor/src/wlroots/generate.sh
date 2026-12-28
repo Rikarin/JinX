@@ -29,6 +29,9 @@ mkdir "$work/shared"
 wayland-scanner server-header \
     "$(directory wayland-protocols pkgdatadir)/stable/xdg-shell/xdg-shell.xml" \
     "$work/shared/xdg-shell-protocol.h"
+wayland-scanner server-header \
+    "$(directory wayland-protocols pkgdatadir)/staging/cursor-shape/cursor-shape-v1.xml" \
+    "$work/shared/cursor-shape-v1-protocol.h"
 wayland-scanner server-header "$protocols/wlr-layer-shell-unstable-v1.xml" "$work/shared/wlr-layer-shell-unstable-v1-protocol.h"
 
 # Rikarin/Sable#6505: a header cannot be bound from a directory it shares with

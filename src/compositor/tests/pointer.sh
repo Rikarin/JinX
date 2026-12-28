@@ -191,6 +191,25 @@ wait_for 'shot large; [ "$(pixel large 50 300)" = "$desktop" ] && [ "$(pixel lar
 kill "$large"
 wait_for 'grep -q "^window closed, 0 left" <(tail -n 1 "$log")'
 
+# One that sees to its own edges, as Anbu's windows do, has the same arrows: it
+# says what is meant, and the compositor draws it.
+foot --app-id=own sh -c 'read line' 2> "$work/said-own" & own=$!
+wait_for 'grep -q "^window own [0-9]*x[0-9]* at" "$log"'
+read -r wide high at <<< "$(sed -n 's/^window own \([0-9]*\)x\([0-9]*\) at \([0-9]*\)$/\1 \2 \3/p' "$log")"
+arrow_at() {
+    point "$1,$2"
+    grim -c -t ppm "$work/arrow.ppm"
+    [ "$(pixel arrow "$1" "$2")" = 000000 ] && [ "$(pixel arrow $(($1 + $3)) $(($2 + $4)))" = 000000 ] \
+        && [ "$(pixel arrow $(($1 - $3)) $(($2 - $4)))" = 000000 ]
+}
+wait_for 'shot own; [ "$(pixel own $((at + 50)) $((at + 100)))" != "$desktop" ]'
+for edge in "$((at - 2)) $((at + 100)) 6 0" "$((at + wide + 1)) $((at + 100)) 6 0" "$((at + 100)) $((at + high + 1)) 0 6" \
+    "$((at - 2)) $((at + high + 1)) 5 -5" "$((at + wide + 1)) $((at + high + 1)) 5 5"; do
+    wait_for "arrow_at $edge"
+done
+kill "$own"
+wait_for 'grep -q "^window closed, 0 left" <(tail -n 1 "$log")'
+
 # One that has not read for long is not kept more and more for: its connection
 # is given up, which it finds as it goes on.
 "$client" window > "$work/said-dead" 2>&1 & dead=$!

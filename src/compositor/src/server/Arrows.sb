@@ -13,13 +13,20 @@ enum Arrow {
     Falling
     Rising
 
-    static let all: Arrow[] = [.Across, .Upright, .Falling, .Rising]
-
     var name: String => match self {
-        case .Across  => "arrow ew"
-        case .Upright => "arrow ns"
-        case .Falling => "arrow nwse"
-        case .Rising  => "arrow nesw"
+        case .Across  => "ew-resize"
+        case .Upright => "ns-resize"
+        case .Falling => "nwse-resize"
+        case .Rising  => "nesw-resize"
+    }
+
+    /// By what CSS calls a cursor. A Mac's do not say which side is meant.
+    static fn of(_ name: String) -> Arrow? => match name {
+        case "ew-resize", "e-resize", "w-resize", "col-resize" => .Across
+        case "ns-resize", "n-resize", "s-resize", "row-resize" => .Upright
+        case "nwse-resize", "nw-resize", "se-resize"           => .Falling
+        case "nesw-resize", "ne-resize", "sw-resize"           => .Rising
+        case _                                                 => none
     }
 
     static let size: CInt = 24

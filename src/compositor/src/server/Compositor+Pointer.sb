@@ -121,6 +121,19 @@ extension Compositor {
             })
         }
 
+        // So a client only says what it is over, and all have the same cursors.
+        unsafe {
+            let shapes = wlr_cursor_shape_manager_v1_create(display, 1)
+            listen(field(shapes, Offsets.shapeRequest, as: wl_signal.self), [weak self] { event in
+                unsafe {
+                    let asked = event.cast(to: wlr_cursor_shape_manager_v1_request_set_shape_event.self).load()
+                    if let self, self.seat.load().pointer_state.focused_client == asked.seat_client {
+                        self.show(cursor: CStr.viewing(wlr_cursor_shape_v1_name(asked.shape)).string)
+                    }
+                }
+            })
+        }
+
         show(cursor: "left_ptr")
     }
 
@@ -130,7 +143,7 @@ extension Compositor {
         }
 
         cursorName = name
-        if let arrow = Arrow.all.first(where: { $0.name == name }), let picture = picture(of: arrow) {
+        if let arrow = Arrow.of(name), let picture = picture(of: arrow) {
             unsafe {
                 wlr_cursor_set_buffer(cursor, picture, Arrow.middle, Arrow.middle, 1.0)
             }

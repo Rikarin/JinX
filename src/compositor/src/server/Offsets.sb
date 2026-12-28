@@ -57,6 +57,7 @@ enum Offsets {
     static let cursorTouchCancel: Int = offset(in: wlr_cursor()) { (v: inout wlr_cursor, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.touch_cancel, at) }
     static let cursorTouchFrame: Int = offset(in: wlr_cursor()) { (v: inout wlr_cursor, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.touch_frame, at) }
     static let seatRequestCursor: Int = offset(in: wlr_seat()) { (v: inout wlr_seat, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.request_set_cursor, at) }
+    static let shapeRequest: Int = offset(in: wlr_cursor_shape_manager_v1()) { (v: inout wlr_cursor_shape_manager_v1, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.request_set_shape, at) }
     static let seatRequestSelection: Int = offset(in: wlr_seat()) { (v: inout wlr_seat, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.request_set_selection, at) }
     static let toplevelRequestMove: Int = offset(in: wlr_xdg_toplevel()) { (v: inout wlr_xdg_toplevel, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.request_move, at) }
     static let toplevelRequestResize: Int = offset(in: wlr_xdg_toplevel()) { (v: inout wlr_xdg_toplevel, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.request_resize, at) }
@@ -111,6 +112,7 @@ enum Offsets {
         ("wlr_cursor.events.touch_cancel", cursorTouchCancel),
         ("wlr_cursor.events.touch_frame", cursorTouchFrame),
         ("wlr_seat.events.request_set_cursor", seatRequestCursor),
+        ("wlr_cursor_shape_manager_v1.events.request_set_shape", shapeRequest),
         ("wlr_seat.events.request_set_selection", seatRequestSelection),
         ("wlr_xdg_toplevel.events.request_move", toplevelRequestMove),
         ("wlr_xdg_toplevel.events.request_resize", toplevelRequestResize),
