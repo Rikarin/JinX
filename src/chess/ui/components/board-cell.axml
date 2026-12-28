@@ -1,0 +1,91 @@
+@component BoardCell
+@tag board-cell
+@param table: Table
+@param item: BoardSquare
+<!-- A square: a button whose label is not drawn but read, with the piece on
+     it. The piece is dragged, or picked up and put down by two clicks. -->
+<style>
+    :host { @apply flex; flex: 1 1 0px; min-width: 0px; }
+    button.cell {
+        @apply relative flex grow self-stretch items-center justify-center p-0 min-w-0 rounded-none;
+        border-width: 0px; background-image: none; box-shadow: none;
+    }
+    button.cell > label { display: none; }
+    button.cell.light, button.cell.light:hover:not(:disabled) { background-color: var(--board-light); }
+    button.cell.dark, button.cell.dark:hover:not(:disabled) { background-color: var(--board-dark); }
+    button.cell.light.last, button.cell.light.last:hover:not(:disabled) { background-color: var(--board-light-last); }
+    button.cell.dark.last, button.cell.dark.last:hover:not(:disabled) { background-color: var(--board-dark-last); }
+    button.cell.chosen, button.cell.chosen:hover:not(:disabled) { background-color: var(--board-chosen); }
+    button.cell.checked, button.cell.checked:hover:not(:disabled) { background-color: var(--board-checked); }
+    button.cell:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
+    image { width: 88%; height: 88%; }
+    .lifted > image { opacity: 0.3; }
+    cell-mark { @apply absolute hidden; pointer-events: none; }
+    .target > cell-mark { @apply flex rounded-full; width: 28%; height: 28%; left: 36%; top: 36%; background-color: var(--board-mark); }
+    .prey > cell-mark { @apply flex rounded-full; width: 94%; height: 94%; left: 3%; top: 3%; border: 4px solid var(--board-mark); }
+    cell-rank, cell-file { @apply absolute text-[10px] font-semibold; pointer-events: none; }
+    cell-rank { left: 3px; top: 2px; }
+    cell-file { right: 3px; bottom: 1px; }
+    .light > cell-rank, .light > cell-file { color: var(--board-dark-text); }
+    .dark > cell-rank, .dark > cell-file { color: var(--board-light); }
+</style>
+<Button class="cell @(item.classes)" label="@(item.spoken)" tabIndex="@stop" use:autofocus="@(item.isCursor)"
+    on:click="@press" on:dragstart="@lift" on:dragover="@over" on:drop="@drop">
+    @if (!item.picture.isEmpty) {
+        <Image source="@(item.picture)"/>
+    }
+    <cell-mark/>
+    <cell-rank>@(item.rank)</cell-rank>
+    <cell-file>@(item.file)</cell-file>
+</Button>
+
+@code {
+    // One stop for Tab; the arrow keys go on from there.
+    var stop: Int => item.isCursor ? 0 : -1
+
+    fn press() {
+        table.press(item.square)
+    }
+
+    fn lift(_ event: RoutedEvent<DragEvent>) {
+        guard table.canLift(item.square), let cell = cell(around: event.source), let document = cell.document else { return }
+        event.handled = true
+        table.lift(item.square)
+        // Under the pointer by its middle, where a drag shows what it carries
+        // twelve pixels off.
+        let size = cell.bounds.width * 0.88
+        let picture = Picture(source: item.picture)
+        picture.setStyle("width", "\(size)px")
+        picture.setStyle("height", "\(size)px")
+        picture.setStyle("margin-left", "\(-12 - size / 2)px")
+        picture.setStyle("margin-top", "\(-12 - size / 2)px")
+        let table = table
+        document.startDrag(from: cell, text: item.square.name, kind: Table.piece, effects: [.Move], preview: picture) { _ in
+            table.lifted.value = none
+        }
+    }
+
+    // The square's button, whichever part of it the pointer was on.
+    fn cell(around element: Element) -> Element? {
+        var at: Element? = element
+        while let each = at {
+            if each.hasClass("cell") { return each }
+            at = each.parent
+        }
+
+        return none
+    }
+
+    fn over(_ event: RoutedEvent<DragOverEvent>) {
+        if event.args.kind == Table.piece && table.canPlay(to: item.square) {
+            event.handled = true
+        }
+    }
+
+    fn drop(_ event: RoutedEvent<DropEvent>) {
+        if event.args.kind == Table.piece {
+            event.handled = true
+            table.play(to: item.square)
+        }
+    }
+}

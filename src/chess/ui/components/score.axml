@@ -1,0 +1,37 @@
+@component Score
+@tag score-view
+@param table: Table
+<!-- Whose turn it is or how the game ended, its moves, and the two buttons
+     for the hand that is on the mouse. -->
+<style>
+    :host { @apply flex flex-col shrink-0 w-56 min-h-0 gap-3; }
+    score-heading { @apply text-lg font-semibold text-fg; }
+    score-detail { @apply text-[12px] text-muted; }
+    .moves { @apply grow min-h-0 rounded-lg border border-line bg-raised py-1; }
+    score-empty { @apply p-3 text-[12px] text-muted; }
+</style>
+<score-state class="flex flex-col gap-0.5" role="status">
+    <score-heading>@heading</score-heading>
+    <score-detail>@detail</score-detail>
+</score-state>
+<ScrollView class="moves">
+    @for (var row in table.rows) {
+        <MoveLine key="@row.number" row="@row"/>
+    } @empty {
+        <score-empty>No moves yet</score-empty>
+    }
+</ScrollView>
+<score-tools class="flex flex-row gap-2">
+    <Button class="grow" label="Take Back" isDisabled="@cannotUndo" on:click="@takeBack"/>
+    <Button class="grow" label="Turn Board" on:click="@table.turnBoard"/>
+</score-tools>
+
+@code {
+    var heading: String => table.heading
+    var detail: String => table.detail
+    var cannotUndo: Bool => !table.undone.canUndo
+
+    fn takeBack() {
+        _ = table.undone.undo()
+    }
+}

@@ -1,0 +1,15 @@
+@component LevelChoice
+@tag level-choice
+@param table: Table
+<!-- How well the computer plays, by the names of the levels. -->
+<Select class="w-60" items="@Table.levels" value="@name" change:value="@choose"/>
+
+@code {
+    var name: String => Table.levels[table.level.value]
+
+    fn choose(_ name: String) {
+        if let index = Table.levels.firstIndex(of: name) {
+            table.setLevel(index)
+        }
+    }
+}

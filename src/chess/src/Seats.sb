@@ -1,0 +1,34 @@
+module Chess
+
+import ChessEngine
+
+/// Who sits at the board: a person with one side and the computer with the
+/// other, or two people.
+@derive(Equatable)
+public enum Seats {
+    White
+    Black
+    Both
+
+    /// The side a person has, seen from the bottom of the board.
+    public var near: Side => self == .Black ? .Black : .White
+
+    public fn isComputer(_ side: Side) -> Bool => match self {
+        case .White => side == .Black
+        case .Black => side == .White
+        case .Both => false
+    }
+
+    /// How the preferences keep it.
+    var name: String => match self {
+        case .White => "white"
+        case .Black => "black"
+        case .Both => "both"
+    }
+
+    static fn named(_ name: String) -> Seats => match name {
+        case "black" => .Black
+        case "both" => .Both
+        default => .White
+    }
+}

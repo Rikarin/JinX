@@ -1,0 +1,23 @@
+@component PromotionPiece
+@tag promotion-piece
+@param table: Table
+@param kind: Kind
+<!-- One of the pieces a pawn can become, read out by its name. -->
+<style>
+    :host { @apply flex; }
+    button { @apply p-2; }
+    button > label { display: none; }
+    image { @apply w-14 h-14; }
+</style>
+<Button label="@name" on:click="@choose">
+    <Image source="@picture"/>
+</Button>
+
+@code {
+    var name: String => Table.name(kind)
+    var picture: String => Table.picture(kind, table.game.position.turn)
+
+    fn choose() {
+        table.promote(to: kind)
+    }
+}

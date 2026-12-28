@@ -1,0 +1,13 @@
+@component MoveLine
+@tag move-line
+@param row: MoveRow
+<!-- A number and the moves of both sides, the last one marked. -->
+<style>
+    :host { @apply flex flex-row items-center px-3 py-0.5 text-[13px] text-fg; }
+    move-number { @apply w-8 text-muted; }
+    move-text { @apply w-20 px-1.5 py-0.5 rounded; }
+    move-text.last { @apply bg-accent text-on-accent; }
+</style>
+<move-number>@(row.number).</move-number>
+<move-text class="@(row.last == 1 ? "last" : "")">@(row.white)</move-text>
+<move-text class="@(row.last == 2 ? "last" : "")">@(row.black)</move-text>

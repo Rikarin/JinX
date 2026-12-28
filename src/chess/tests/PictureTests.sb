@@ -1,0 +1,32 @@
+module ChessTests
+
+import Anbu
+import Chess
+import Platform
+import Platform.Headless
+import Sable.Drawing
+import Sable.IO
+import Sable.Testing
+
+/// Writes what the window shows to /tmp/chess, to be looked at.
+@test(explicit)
+fn picturesToLookAt() {
+    let directory = FilePath("/tmp/chess")
+    try! Directory.create(directory, recursive: true)
+    for (name, scheme) in [("dark", SystemColorScheme.Dark), ("light", SystemColorScheme.Light)] {
+        let trial = Trial(hasFont: true)
+        fn keep(_ what: String) {
+            try! File.writeBytes(directory.appending("\(name)-\(what).png"), Png.encode(trial.running.lastFrame!))
+        }
+
+        trial.platform.colorScheme = scheme
+        trial.turn()
+        trial.click("e2", "e4", "d7", "d5", "f1", "b5", "c7", "c6", "b5")
+        keep("board")
+        trial.click("b5")
+        _ = trial.open("[SetUp \"1\"]\n[FEN \"r7/1P2k3/8/8/8/8/8/K7 w - - 0 1\"]\n\n*\n")
+        trial.click("b7", "b8")
+        keep("promotion")
+        trial.end()
+    }
+}

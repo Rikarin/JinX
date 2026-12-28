@@ -1,0 +1,318 @@
+module Chess
+
+import Anbu
+import Anbu.Reactive
+import App
+import ChessEngine
+import Sable.Concurrency
+import Sable.IO
+import Sable.Text
+
+/// A game being played, which its views read and call: whose turn it is, what
+/// was picked up, and the computer thinking beside it. Its file is PGN.
+public final class Table: FileDocument {
+    /// The game with what its file says around it.
+    public let record: Signal<PgnGame> = Signal(PgnGame(Game()))
+    public let seats: Signal<Seats>
+
+    /// Which of `Level.all` the computer plays at.
+    public let level: Signal<Int>
+    public let showsMoves: Signal<Bool>
+    public let isThinking: Signal<Bool> = Signal(false)
+
+    /// The side at the bottom of the board.
+    public let near: Signal<Side>
+
+    /// The square whose piece is to move, and the one the keyboard is on.
+    public let chosen: Signal<Square?> = Signal(none)
+    public let cursor: Signal<Square>
+
+    /// The square whose piece is in the air.
+    let lifted: Signal<Square?> = Signal(none)
+
+    /// Where a pawn is about to become another piece, which is being asked.
+    let pending: Signal<Move?> = Signal(none)
+    let isAsking: Signal<Bool> = Signal(false)
+
+    /// What was taken back can be played again.
+    let undone: UndoManager = UndoManager()
+
+    // What a drag from the board carries, which nothing else does.
+    static let piece: String = "jinx-chess-piece"
+
+    let preferences: Preferences
+    let seed: U64
+    let wake: @Sendable () -> ()
+
+    // The file's other games, which are kept as they are.
+    var others: PgnGame[] = []
+
+    // The computer answers on another thread.
+    let answers: Channel<Answer> = Channel()
+    var question: Int = 0
+    var thought: Task<Void>? = none
+
+    /// `wake` has the frame loop turn, for `turn` to hear an answer.
+    init(_ preferences: Preferences, seed: U64, wake: @escaping @Sendable () -> ()) {
+        let seats = Seats.named(preferences.text("seats", ""))
+        self.preferences = preferences
+        self.seed = seed
+        self.wake = wake
+        self.seats = Signal(seats)
+        near = Signal(seats.near)
+        cursor = Signal(Square(file: 4, rank: seats == .Black ? 6 : 1))
+        level = Signal((preferences.number("level", 2) as Int).clamped(to: 0...Level.all.count - 1))
+        showsMoves = Signal(preferences.bool("shows-moves", true))
+        super.init()
+        write(seats)
+    }
+
+    deinit {
+        thought?.cancel()
+    }
+
+    public var game: Game => record.value.game
+
+    /// Whether a person is to move.
+    public var isOurTurn: Bool => game.ending == none && !seats.value.isComputer(game.position.turn)
+
+    // Playing.
+
+    /// A click or a key on a square: picks its piece up, puts down there what
+    /// was picked up, or lets go of it.
+    public fn press(_ square: Square) {
+        cursor.value = square
+        if chosen.peek() == square {
+            chosen.value = none
+        } else if !play(to: square) {
+            chosen.value = canLift(square) ? square : none
+        }
+    }
+
+    /// Whether the piece there is of who is to move, and that is a person.
+    public fn canLift(_ square: Square) -> Bool => isOurTurn && game.position.piece(at: square)?.side == game.position.turn
+
+    /// Whether what was picked up may go to a square.
+    public fn canPlay(to square: Square) -> Bool => !plies(to: square).isEmpty
+
+    /// Plays what was picked up to a square, if it may go there. A pawn that
+    /// becomes another piece waits for the answer which.
+    @discardable
+    public fn play(to square: Square) -> Bool {
+        let plies = plies(to: square)
+        guard let first = plies.first else { return false }
+        if first.promotion != none {
+            pending.value = first
+            isAsking.value = true
+        } else {
+            play(first)
+        }
+
+        return true
+    }
+
+    fn plies(to square: Square) -> Move[] {
+        guard let chosen = chosen.peek(), isOurTurn else { return [] }
+        return game.position.moves(from: chosen).filter { $0.to == square }
+    }
+
+    /// The answer what the pawn becomes.
+    public fn promote(to kind: Kind) {
+        guard let ply = pending.peek() else { return }
+        isAsking.value = false
+        pending.value = none
+        play(Move(ply.from, ply.to, promotion: kind))
+    }
+
+    // The question was closed: the pawn stays picked up where it was.
+    fn wasAsked(_ isOn: Bool) {
+        if !isOn { pending.value = none }
+    }
+
+    /// Lets go of what was picked up.
+    public fn letGo() {
+        chosen.value = none
+        lifted.value = none
+    }
+
+    /// Picks a piece up, to be dragged.
+    fn lift(_ square: Square) {
+        cursor.value = square
+        chosen.value = square
+        lifted.value = square
+    }
+
+    /// Takes the keyboard to the next square, as the board is seen.
+    fn moveCursor(_ across: Int, _ up: Int) {
+        let way = near.peek() == .White ? 1 : -1
+        let at = cursor.peek()
+        cursor.value = Square(file: (at.file + across * way).clamped(to: 0...7), rank: (at.rank + up * way).clamped(to: 0...7))
+    }
+
+    /// Plays a person's move.
+    @discardable
+    public fn play(_ ply: Move) -> Bool {
+        guard isOurTurn && game.position.allows(ply) else { return false }
+        cursor.value = ply.to
+        change("Move") { $0.play(ply) }
+        return true
+    }
+
+    /// Whoever is to move, and is a person, gives up.
+    public fn resign() {
+        guard canResign else { return }
+        let winner = seats.peek() == .Both ? game.position.turn.opponent : seats.peek().near.opponent
+        change("Resign") { $0.declare(.win(of: winner)) }
+    }
+
+    public var canResign: Bool => game.ending == none && !game.turns.isEmpty
+
+    // Does something to the game that can be taken back, with the computer's
+    // answer to it.
+    fn change(_ name: String, _ body: (inout Game) -> ()) {
+        let before = record.peek()
+        var after = before
+        body(&after.game)
+        show(after)
+        // What stood when it was taken back is what comes again.
+        let kept = Mutex(after)
+        undone.register(name, undo: [weak self] {
+            if let self {
+                kept.withLock { $0 = self.record.peek() }
+                self.show(before)
+            }
+        }, redo: [weak self] { self?.show(kept.withLock { $0 }) })
+    }
+
+    // Puts a state of the game on the board, and has the computer go on.
+    fn show(_ next: PgnGame) {
+        stop()
+        letGo()
+        isAsking.value = false
+        pending.value = none
+        record.value = next
+        touch()
+        think()
+    }
+
+    // The computer.
+
+    /// Has the computer think, if it is its turn.
+    fn think() {
+        stop()
+        guard game.ending == none && !isOurTurn else { return }
+        question += 1
+        isThinking.value = true
+        let asked = question
+        let player = Player(Level.all[level.peek()], seed: seed)
+        let game = game
+        let answers = answers
+        let wake = wake
+        thought = Task.detached {
+            let ply = player.move(in: game)
+            answers.trySend(Answer(question: asked, ply: ply))
+            wake()
+        }
+    }
+
+    // Whatever it still answers is to a question nobody asks any more.
+    fn stop() {
+        thought?.cancel()
+        thought = none
+        question += 1
+        isThinking.value = false
+    }
+
+    /// Plays what the computer answered. Called with each frame.
+    fn turn() {
+        while let answer = answers.tryReceive() {
+            guard answer.question == question, let ply = answer.ply else { continue }
+            isThinking.value = false
+            thought = none
+            var next = record.peek()
+            next.game.play(ply)
+            record.value = next
+            touch()
+        }
+    }
+
+    // What is chosen.
+
+    /// Who plays which side, from now on; the board is seen from there.
+    public fn setSeats(_ next: Seats) {
+        guard next != seats.peek() else { return }
+        preferences.set("seats", next.name)
+        seats.value = next
+        near.value = next.near
+        letGo()
+        write(next)
+        if !game.turns.isEmpty { touch() }
+        think()
+    }
+
+    public fn setLevel(_ next: Int) {
+        guard next != level.peek() && Level.all.indices.contains(next) else { return }
+        preferences.set("level", next as F64)
+        level.value = next
+        if isThinking.peek() { think() }
+    }
+
+    public fn setShowsMoves(_ isOn: Bool) {
+        preferences.set("shows-moves", isOn)
+        showsMoves.value = isOn
+    }
+
+    public fn turnBoard() {
+        near.value = near.peek().opponent
+    }
+
+    // The file.
+
+    // PGN has tags for who is a person and who a program.
+    fn write(_ seats: Seats) {
+        var next = record.peek()
+        next["WhiteType"] = seats.isComputer(.White) ? "program" : "human"
+        next["BlackType"] = seats.isComputer(.Black) ? "program" : "human"
+        record.value = next
+    }
+
+    public override fn read(_ bytes: U8[]) throws {
+        var games: PgnGame[]
+        do {
+            games = try PgnGame.read(.fromUtf8Lossy(bytes))
+        } catch {
+            throw IoError.InvalidData(what: Table.describe(error))
+        }
+
+        guard let first = games.first else { throw IoError.InvalidData(what: "There is no game in it.") }
+        games.remove(at: 0)
+        stop()
+        letGo()
+        others = games
+        undone.clear()
+        // The seats it was saved with; without any, two people's.
+        let found: Seats = match (first["WhiteType"], first["BlackType"]) {
+            case (_, "program"?) => .White
+            case ("program"?, _) => .Black
+            default => .Both
+        }
+        seats.value = found
+        near.value = found.near
+        record.value = first
+        think()
+    }
+
+    public override fn written() throws -> U8[] {
+        var games = [record.peek()]
+        games.append(contentsOf: others)
+        return games.map { $0.text }.joined(separator: "\n").utf8Bytes()
+    }
+
+    static fn describe(_ error: PgnError) -> String => match error {
+        case .Tag(let line) => "Line \(line) is no tag."
+        case .Start(_, let line) => "The position in line \(line) is not one of chess."
+        case .Move(let text, let line) => "“\(text)” in line \(line) is no move that can be played there."
+        case .Bracket(let line) => "The comment or variation in line \(line) does not end, or did not begin."
+        default => "It is not written as chess games are."
+    }
+}
