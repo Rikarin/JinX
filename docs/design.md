@@ -146,6 +146,11 @@ and watches, so a change of it shows in every running application at once. Anbu
 can switch a document's theme as it runs; what loads the system's and watches it
 is [still to be written](https://github.com/Rikarin/JinX/issues/27).
 
+**The typeface is Inter, and JetBrains Mono for code,** as in Den; both may be
+shipped (SIL OFL 1.1). An application that names none gets them from Platform,
+which looks for them first. DejaVu stays behind them for the scripts and signs
+they lack.
+
 **The system is immutable.** `/usr` is a read-only image, there are two slots of
 it, and an update replaces the other slot whole. Everything that changes is on
 `/data`, which is Btrfs so that it can be snapshotted.

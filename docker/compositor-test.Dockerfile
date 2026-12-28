@@ -18,7 +18,7 @@ RUN apt-get update -qq \
       libwayland-dev wayland-protocols libdrm-dev libpixman-1-dev libxkbcommon-dev \
       libinput-dev libseat-dev libudev-dev libdisplay-info-dev hwdata xkb-data \
       `# the clients of the test` \
-      foot foot-terminfo fonts-dejavu-core grim wtype \
+      foot foot-terminfo fonts-dejavu-core grim wtype unzip \
  && rm -rf /var/lib/apt/lists/*
 
 COPY docker/scripts/jinx-fetch /usr/local/bin/
@@ -38,6 +38,10 @@ RUN case $(uname -m) in aarch64) pin=sable-arm64 ;; *) pin=sable-x86_64 ;; esac 
  && archive=$(jinx-fetch "$pin") \
  && mkdir /opt/sable && tar xf "$archive" -C /opt/sable --strip-components=1 && rm "$archive"
 ENV PATH=/opt/sable:$PATH
+
+# The typeface of the image, by which the names in the bar have their places.
+RUN archive=$(jinx-fetch inter) && dir=/usr/share/fonts/truetype/inter && mkdir -p "$dir" \
+ && unzip -qj "$archive" 'extras/ttf/Inter-Regular.ttf' 'extras/ttf/Inter-Bold.ttf' -d "$dir" && rm "$archive"
 
 COPY base/recipes/jinx-protocols/protocol /protocol
 COPY base/recipes/jinx-wl-demo/src/demo.c /demo.c

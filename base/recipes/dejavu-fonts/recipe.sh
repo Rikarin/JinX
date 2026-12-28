@@ -8,10 +8,8 @@
 # What that costs is a *file*, under /usr/share/fonts, where Anbu's
 # FontCollection.searchSystemFonts looks. The directory is Debian's layout.
 #
-# DejaVu rather than something prettier because it is a plain TrueType outline
-# with wide coverage and a permissive license. It is a placeholder for a
-# system face chosen on design grounds — that decision belongs with the shell,
-# in Phase 5, and it will be a different recipe rather than an edit to this one.
+# It has what Inter, the typeface of the interface, does not draw: more scripts
+# and signs. The rest is https://github.com/Rikarin/JinX/issues/28.
 
 RECIPE_SOURCE="dejavu-fonts"
 RECIPE_DEPENDS=""

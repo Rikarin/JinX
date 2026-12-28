@@ -241,11 +241,13 @@ fi
 # --- A font ---------------------------------------------------------------
 # Anbu parses TrueType itself and searches /usr/share/fonts; with nothing
 # there the interface lays out correctly and draws no text at all.
-if [ -e "$ROOTFS/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf" ]; then
-    pass 'DejaVuSans.ttf is installed'
-else
-    fail 'no font at /usr/share/fonts/truetype/dejavu — an interface would draw no text'
-fi
+for font in inter/Inter-Regular jetbrains-mono/JetBrainsMonoNL-Regular dejavu/DejaVuSans; do
+    if [ -e "$ROOTFS/usr/share/fonts/truetype/$font.ttf" ]; then
+        pass "${font##*/}.ttf is installed"
+    else
+        fail "no font at /usr/share/fonts/truetype/$font.ttf, where Platform looks for it"
+    fi
+done
 
 echo
 [ "$failures" -eq 0 ] || die "$failures rootfs check(s) failed for $JINX_ARCH"

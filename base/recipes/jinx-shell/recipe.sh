@@ -4,10 +4,10 @@
 RECIPE_SOURCE=""
 RECIPE_EXTRA_SOURCES="anbu platform"
 RECIPE_SABLE="shell wallpaper top-bar wire protocol-scanner"
-# Platform opens the libraries it needs as it runs. The font is the one it
-# looks for.
+# Platform opens the libraries it needs as it runs. The fonts are the ones
+# it looks for; DejaVu has the signs the others lack.
 RECIPE_DEPENDS="glibc-runtime llvm-runtime wayland libxkbcommon \
-                jinx-protocols dejavu-fonts"
+                jinx-protocols inter jetbrains-mono dejavu-fonts"
 
 jinx_build() {
     jinx_sable_packages anbu=https://github.com/SableLang/Anbu \

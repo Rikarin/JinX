@@ -7,7 +7,7 @@ RECIPE_EXTRA_SOURCES="anbu platform"
 RECIPE_SABLE="hello"
 # Platform opens the libraries it needs as it runs. The font is the one it
 # looks for.
-RECIPE_DEPENDS="glibc-runtime llvm-runtime wayland libxkbcommon dbus dejavu-fonts"
+RECIPE_DEPENDS="glibc-runtime llvm-runtime wayland libxkbcommon dbus inter jetbrains-mono dejavu-fonts"
 
 jinx_build() {
     jinx_sable_packages anbu=https://github.com/SableLang/Anbu \
