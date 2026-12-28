@@ -106,6 +106,18 @@ application's own Help menu, where its last one is called that, gets the field.
 While it is open the application is told that all its menus are about to be
 shown, so that what it only fills in then is found as well.
 
+An entry that says it belongs to the application, as its settings do, is shown
+in the menu under its name, after About, whichever menu it was written in.
+
+**What applications share is a package,** `src/app`: a File and an Edit menu
+that are the same everywhere, commands that run by menu and by shortcut alike,
+light and dark with the desktop, a window for the settings and what was chosen
+there, and one document in a window, which is saved whole and asked about before
+it is lost. An application is what it puts in the window and the commands it
+adds. Files are chosen in the desktop's own dialogs, by Platform and the portal;
+JinX has [none yet](https://github.com/Rikarin/JinX/issues/46), and until then
+Open and Save As are disabled there.
+
 **The logo is a black cat, one eye open and the other an X:** the unlucky one,
 winking. It is one path in one color (`src/top-bar/src/Logo.svg`), that of the
 text it stands with, and is where the system's menu opens.
@@ -149,13 +161,24 @@ hits less, whatever it sees to itself; one of a fixed size from neither. The com
 window that sees to its own edges: an application says which cursor it wants
 (`wp_cursor_shape_v1`), and has no theme of its own.
 
-**An application is opened by connecting to its socket,** `/run/jinx/open/<id>`,
-of which systemd then starts another instance of its unit. So each has a control
+**An application is a folder,** `<Name>.app`, installed by copying it and removed
+by deleting it: `Contents/Info.json` says what it is, `Contents/Bin` has its
+program, `Contents/Resources` what it reads, and `Contents/_Signature` is kept for
+the list of its files and the signature. `src/bundle` reads and checks one, and
+`jinx-bundle pack` makes one. The system's own are in
+`/usr/lib/jinx/applications`, which nothing can change; `/Applications`, on
+`/data`, has what was installed for everybody, and `~/Applications` the user's.
+They are looked at in that order, and the first with an identifier is the one, so
+that none can replace the system's. Signatures, and asking about what was
+downloaded, are to come ([#35](https://github.com/Rikarin/JinX/issues/35),
+[#37](https://github.com/Rikarin/JinX/issues/37)), as is a registry that notices a
+new one while the shell runs ([#38](https://github.com/Rikarin/JinX/issues/38)).
+
+**An application is opened by asking at one socket,** `/run/jinx/open`, of which
+systemd starts `open --serve` for each connection, in a unit of its own, and that
+starts the application if it is in one of those folders. So each has a control
 group of its own, none can pass for the shell, and the shell needs no right to
-start anything. An icon in `/usr/share/jinx/applications` makes it known, until
-there are bundles and a registry
-([#35](https://github.com/Rikarin/JinX/issues/35),
-[#38](https://github.com/Rikarin/JinX/issues/38)). What the user keeps in the dock
+start anything. `open` in a terminal and the dock do the same. What the user keeps in the dock
 is in the shell's state directory until there are settings.
 
 **The compositor blurs what is behind glass,** where a surface asks for it by

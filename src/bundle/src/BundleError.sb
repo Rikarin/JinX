@@ -1,0 +1,20 @@
+module Bundle
+
+/// Why a folder is no application, or one is not opened.
+public union BundleError: Error, Sendable {
+    /// No such folder, or no `Info.json` in it.
+    Missing(String)
+
+    /// All that is wrong with it, for who made it to see at once.
+    Invalid(String, String[])
+
+    /// Nobody opens it: what was asked for, and why.
+    NotOpened(String, String)
+
+    /// What the user is told.
+    public var message: String => match self {
+        case .Missing(let path)            => "\(path) is not an application"
+        case .Invalid(let path, let wrong) => "\(path) is damaged: \(wrong.joined(separator: "; "))"
+        case .NotOpened(let what, let why) => "\(what) was not opened: \(why)"
+    }
+}

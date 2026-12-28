@@ -31,6 +31,7 @@ console="$live/console" log="$live/console.log" monitor="$live/monitor" qmp="$li
 # there are two to a unit.
 size=1920x1080 scale=1
 [ "$(uname -s)" != Darwin ] || { size=3840x2160; scale=2; }
+hello=/usr/lib/jinx/applications/Hello.app/Contents/Bin/hello
 programs='jinx-shell jinx-compositor jinx-hello jinx-settings'
 
 die() { echo "live-vm.sh: $*" >&2; exit 1; }
@@ -168,17 +169,21 @@ push() {
     # The screen stays as it was started, whichever monitor the window is on.
     local more=''
     [ "$1" != jinx-compositor ] || more=" --size $size --scale $scale"
-    # What the dock opens is a template beside the service.
-    run "s=/usr/lib/systemd/system; for u in $1.service $1@.service; do [ -e \$s/\$u ] || continue; d=/run/systemd/system/\$u.d; mkdir -p \$d; c=\$(while read -r l; do [[ \$l != ExecStart=* ]] || echo \"\$l\"; done < \$s/\$u); printf '[Service]\\nExecStart=\\n%s\\n' \"\${c/\\/usr\\/bin\\/$1//data/live/$1}$more\" > \$d/live.conf; done; systemctl daemon-reload"
-    # An application is only for the next time it is opened.
-    [ "$1" = jinx-hello ] || run "systemctl restart $1 && systemctl is-active $1"
+    # An application is the one in its bundle from the next time it is opened.
+    if [ "$1" = jinx-hello ]; then
+        run "umount $hello 2> /dev/null; mount --bind /data/live/$1 $hello"
+        return
+    fi
+    run "s=/usr/lib/systemd/system; for u in $1.service; do [ -e \$s/\$u ] || continue; d=/run/systemd/system/\$u.d; mkdir -p \$d; c=\$(while read -r l; do [[ \$l != ExecStart=* ]] || echo \"\$l\"; done < \$s/\$u); printf '[Service]\\nExecStart=\\n%s\\n' \"\${c/\\/usr\\/bin\\/$1//data/live/$1}$more\" > \$d/live.conf; done; systemctl daemon-reload"
+    run "systemctl restart $1 && systemctl is-active $1"
 }
 
 reset() {
     local name
     for name in ${1:-$programs}; do
         port_of "$name" >/dev/null
-        run "f=/run/systemd/system/$name.service.d/live.conf; [ ! -e \$f ] || { rm -f \$f /run/systemd/system/$name@.service.d/live.conf; systemctl daemon-reload; systemctl try-restart $name; }"
+        [ "$name" != jinx-hello ] || { run "umount $hello 2> /dev/null; true"; continue; }
+        run "f=/run/systemd/system/$name.service.d/live.conf; [ ! -e \$f ] || { rm -f \$f; systemctl daemon-reload; systemctl try-restart $name; }"
     done
 }
 

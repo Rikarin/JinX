@@ -31,6 +31,7 @@ PowerShell. JinX keeps its build system and its base, and does the rest again.
 | `src/wire/` | A small Wayland client, for the protocols that are JinX's own |
 | `src/wallpaper/` | The wallpapers, which change their colors with the time of day; `wallpaper-image` draws one into a file |
 | `src/app/` | What every application shares: its menus and shortcuts, light and dark, a window of settings, a document and its file |
+| `src/bundle/` | An application as a folder, `<Name>.app`: reading, packing (`jinx-bundle`) and opening it (`open`) |
 | `src/hello/` | The smallest application on that, which the graphics check clicks and types into |
 | `src/settings/` | The user's settings, for every application over D-Bus: so far whether the desktop is dark |
 | `src/compositor/` | The window server, on wlroots; tested, with the shell, without the image by `scripts/test-compositor.sh` |

@@ -1,0 +1,62 @@
+module Main
+
+import Bundle
+import Sable.IO
+
+let usage: String = """
+usage: jinx-bundle pack <Info.json> <program> <output folder> [<resource> ...]
+       jinx-bundle show <application>.app
+"""
+
+/// Makes an application of a program, and says what one is.
+fn main() -> Int {
+    let given = Environment.arguments()
+    do {
+        if given.count >= 4 && given[0] == "pack" {
+            let info = try BundleInfo.parse(try File.read(given[1]), of: given[1])
+            let folder = "\(given[3])/\(info.name).app"
+            if Directory.exists(folder) {
+                Console.writeErrorLine("jinx-bundle: \(folder) is there already")
+                return 1
+            }
+
+            let program = "\(folder)/\(info.entryPoint)"
+            let resources = "\(folder)/Contents/Resources"
+            try Directory.create(FilePath(program).parent!, recursive: true)
+            try Directory.create(resources, recursive: true)
+            try File.copy(from: given[2], to: program)
+            for each in given.dropFirst(4) {
+                let name = FilePath(each).fileName ?? each
+                if Directory.exists(each) {
+                    try Directory.copy(from: each, to: "\(resources)/\(name)")
+                } else {
+                    try File.copy(from: each, to: "\(resources)/\(name)")
+                }
+            }
+
+            try File.write("\(folder)/Contents/Info.json", "\(info.text())\n")
+            _ = try Bundle(at: FilePath(folder))
+            print(folder)
+            return 0
+        }
+
+        if given.count == 2 && given[0] == "show" {
+            let bundle = try Bundle(at: FilePath(given[1]))
+            print("\(bundle.info.name) \(bundle.info.version), \(bundle.info.identifier)")
+            for type in bundle.info.documentTypes {
+                print("opens \(type.name): \(type.extensions.joined(separator: ", "))")
+            }
+
+            return 0
+        }
+    } catch let error as BundleError {
+        Console.writeErrorLine("jinx-bundle: \(error.message)")
+        return 1
+    } catch {
+        Console.writeErrorLine("jinx-bundle: \(error)")
+        return 1
+    }
+
+    Console.writeErrorLine(usage)
+    return 2
+}

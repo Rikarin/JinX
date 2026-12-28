@@ -1,0 +1,103 @@
+module BundleTests
+
+import Bundle
+import Sable.IO
+import Sable.Testing
+
+let info: BundleInfo = BundleInfo(identifier: "io.jinx.Notes", name: "Notes", version: "1.2", entryPoint: "Contents/Bin/notes", icon: "Contents/Resources/notes.svg", documentTypes: [DocumentType("Text", extensions: ["txt"])])
+
+fn wrong(_ text: String) -> String[] {
+    do {
+        _ = try BundleInfo.parse(text)
+        return []
+    } catch {
+        if case .Invalid(_, let wrong) = error { return wrong }
+        return ["?"]
+    }
+}
+
+/// An application in a folder, with what it needs.
+fn make(_ info: BundleInfo, in folder: FilePath, _ name: String? = none) -> FilePath {
+    let path = folder.appending("\(name ?? info.name).app")
+    for file in [info.entryPoint, info.icon ?? info.entryPoint, "Contents/Info.json"] {
+        let full = FilePath("\(path)/\(file)")
+        try! Directory.create(full.parent!, recursive: true)
+        try! File.write(full, file == "Contents/Info.json" ? info.text() : "x")
+    }
+
+    return path
+}
+
+fn trial(_ body: (FilePath) -> ()) {
+    let folder = try! Temp.directory()
+    body(folder.path)
+}
+
+@test
+fn whatIsWrittenIsRead() {
+    let one = DocumentType("Text", extensions: ["txt"])
+    let plain = BundleInfo(identifier: "io.jinx.A", name: "A", version: "1", entryPoint: "Contents/Bin/a", documentTypes: [one])
+    expect(try! BundleInfo.parse(plain.text()) == plain)
+}
+
+@test
+fn allThatIsWrongIsToldAtOnce() {
+    expect(wrong("nothing") == ["it is no JSON object"] && wrong("[]") == ["it is no JSON object"])
+    expect(wrong("{}").count == 5)
+    let bad = """
+    {"schema": "jinx.bundle/2", "identifier": "hello", "name": "a/b", "version": "1.x", "entryPoint": "../../bin/sh", "icon": "Contents/../x", "documentTypes": [{"name": "Text"}], "more": 1}
+    """
+    expect(wrong(bad).count == 7, "\(wrong(bad))")
+}
+
+@test(arguments: ["/bin/sh", "../x", "Contents/../x", "Contents//x", "Contents/./x", "Contents/x/", "Contents\\x", ""])
+fn aPathOutOfTheBundleIsNone(_ path: String) {
+    expect(!BundleInfo.isInside(path))
+}
+
+@test(arguments: [("io.jinx.Hello", true), ("a.b-c_d", true), ("hello", false), ("io..x", false), (".io.x", false), ("io.x.", false), ("io.jinx/x", false), ("io.jinx x", false)])
+fn anIdentifierIsANameInReverse(_ text: String, _ isOne: Bool) {
+    expect(BundleInfo.isIdentifier(text) == isOne)
+}
+
+@test
+fn anApplicationIsAFolderWithAllOfItThere() {
+    trial { folder in
+        var plain = info
+        plain.documentTypes = [DocumentType("Text", extensions: ["txt"])]
+        let path = make(plain, in: folder)
+        let bundle = try! Bundle(at: path)
+        expect(bundle.info == plain && "\(bundle.program)" == "\(path)/Contents/Bin/notes")
+        expect(bundle.opens(FilePath("/a/B.TXT")) && !bundle.opens(FilePath("/a/txt")) && !bundle.opens(FilePath("/a.txt/b")))
+        try! File.remove(bundle.program)
+        expect((try? Bundle(at: path)) == none && (try? Bundle(at: folder)) == none)
+    }
+}
+
+@test
+fn theSystemsApplicationIsNotReplacedByAnother() {
+    trial { folder in
+        var plain = info
+        plain.documentTypes = []
+        let system = folder.appending("system")
+        let own = folder.appending("own")
+        _ = make(plain, in: system)
+        _ = make(plain, in: own, "Fake")
+        var other = plain
+        other.identifier = "io.jinx.Other"
+        other.name = "Other"
+        _ = make(other, in: own)
+        let broken = make(plain, in: own, "Broken")
+        try! File.write("\(broken)/Contents/Info.json", "{}")
+        var damaged = 0
+        let found = Bundle.all(in: [system, own, folder.appending("none")], damaged: { _ in damaged += 1 })
+        expect(found.map { $0.info.identifier } == ["io.jinx.Notes", "io.jinx.Other"] && found[0].path == system.appending("Notes.app") && damaged == 1)
+    }
+}
+
+@test
+fn aRequestIsOneLine() {
+    let request = OpenRequest("/Applications/Notes.app", ["/a b\n\"c\".txt"])
+    expect(!request.text().contains("\n") && OpenRequest.parse(request.text()) == request)
+    expect(OpenRequest.parse("{}") == none && OpenRequest.parse("x") == none)
+}

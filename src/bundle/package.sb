@@ -1,0 +1,16 @@
+import Sable.Build
+
+// Applications as folders: what is in one, where they are, and opening them.
+// No window and no package but Sable's own, since what decides whether an
+// application runs has to be small.
+
+let manifest = Package {
+    name: "bundle",
+    version: "0.1.0",
+    publish: false,
+    targets: [
+        .library(path: "src/Bundle.sb"),
+        .executable("open", path: "src/bin/open.sb"),
+        .executable("jinx-bundle", path: "src/bin/jinx-bundle.sb"),
+    ],
+}

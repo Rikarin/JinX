@@ -4,26 +4,19 @@
 
 RECIPE_SOURCE=""
 RECIPE_EXTRA_SOURCES="anbu platform"
-RECIPE_SABLE="hello"
+RECIPE_SABLE="hello app"
 # Platform opens the libraries it needs as it runs. The font is the one it
 # looks for.
-RECIPE_DEPENDS="glibc-runtime llvm-runtime wayland libxkbcommon dbus inter jetbrains-mono dejavu-fonts"
+RECIPE_DEPENDS="glibc-runtime llvm-runtime wayland libxkbcommon dbus jinx-open inter jetbrains-mono dejavu-fonts"
 
 jinx_build() {
     jinx_sable_packages anbu=https://github.com/SableLang/Anbu \
                         platform=https://github.com/SableLang/Platform
-    jinx_sable_build hello jinx-hello
-    # The service is what the graphics check starts. The socket is for the dock,
-    # and is enabled by the jinx-system recipe.
-    install -d "$DESTDIR/usr/lib/systemd/system"
-    install -m 644 "$RECIPE_DIR"/jinx-hello{.service,.socket,@.service} \
-                   "$DESTDIR/usr/lib/systemd/system/"
-    install -D -m 644 hello/io.jinx.Hello.svg \
-                      "$DESTDIR/usr/share/jinx/applications/io.jinx.Hello.svg"
+    jinx_sable_application hello jinx-hello hello/io.jinx.Hello.svg
 }
 
 jinx_check() {
-    local binary="$DESTDIR/usr/bin/jinx-hello" machine header needed lib said
+    local binary="$DESTDIR/usr/lib/jinx/applications/Hello.app/Contents/Bin/hello" machine header needed lib said
     case "$JINX_ARCH" in arm64) machine=AArch64 ;; x86_64) machine=X86-64 ;; esac
     header="$(llvm-readelf --file-header "$binary")"
     [[ "$header" == *"$machine"* ]] \
@@ -37,7 +30,7 @@ jinx_check() {
 
     # It runs, up to where it finds no compositor.
     said="$(env -u WAYLAND_DISPLAY XDG_RUNTIME_DIR=/nonexistent HOME="$BUILDDIR" \
-        "$QEMU" -L "$SYSROOT" "$binary" || true)"
-    [[ "$said" == *'JINX-HELLO: no window: '* ]] \
+        "$QEMU" -L "$SYSROOT" "$binary" 2>&1 || true)"
+    [[ "$said" == *'io.jinx.Hello: no window: '* ]] \
         || { echo "jinx-hello: does not start: $said" >&2; return 1; }
 }

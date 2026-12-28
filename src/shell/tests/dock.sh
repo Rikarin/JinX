@@ -13,26 +13,32 @@ logs() { wait_for "grep -q '$1' '$log'"; }
 # <x> <y> <color>: the screen is that there.
 is() { wait_for "shot now; [ \"\$(pixel now $1 $2)\" = $3 ]"; }
 
-mkdir "$work/applications" "$work/sockets" "$work/state"
+mkdir "$work/applications" "$work/state"
 for one in 'Blue 0000ff' 'Lime 00ff00'; do
+    contents="$work/applications/${one% *}.app/Contents"
+    mkdir -p "$contents"
     printf '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><rect width="8" height="8" fill="#%s"/></svg>' \
-        "${one#* }" > "$work/applications/io.jinx.${one% *}.svg"
+        "${one#* }" > "$contents/icon.svg"
+    printf '{"schema":"jinx.bundle/1","identifier":"io.jinx.%s","name":"%s","version":"1","entryPoint":"Contents/icon.svg","icon":"Contents/icon.svg"}' \
+        "${one% *}" "${one% *}" > "$contents/Info.json"
 done
-# In place of systemd: says when the one application is opened.
-python3 -c '
+# In place of systemd: says what is to be opened.
+serve() {
+    python3 -c '
 import socket, sys
 server = socket.socket(socket.AF_UNIX)
 server.bind(sys.argv[1])
 server.listen()
 print("listening", flush=True)
 while True:
-    server.accept()
-    print("opened", flush=True)
-' "$work/sockets/io.jinx.Lime" > "$work/said-lime" 2>&1 &
-says lime '^listening'
+    line = server.accept()[0].makefile().readline()
+    print("opened", line.split("/")[-1].split(".app")[0], flush=True)
+' "$work/open" > "$work/said-open" 2>&1 &
+    says open '^listening'
+}
 run() {
     STATE_DIRECTORY=$work/state "$shell_program" --pictures "$pictures" --wallpaper harbor --time 12:00 \
-        --applications "$work/applications" --sockets "$work/sockets" >> "$work/said-shell" 2>&1 &
+        --applications "$work/applications" --socket "$work/open" >> "$work/said-shell" 2>&1 &
     shell=$!
 }
 shell_program=$2 pictures=$3
@@ -42,12 +48,13 @@ says shell '^dock on HEADLESS-1'
 is 612 682 0000ff
 is 668 682 00ff00
 
-# Opened by its socket. One that has none is only said not to be there.
-"$client" pointer 668,682 down up 640,300
-says lime '^opened'
-says shell '^opened io.jinx.Lime'
+# Asked for by the socket. Where nobody listens, that is only said.
 "$client" pointer 612,682 down up 640,300
 says shell '^cannot open io.jinx.Blue'
+serve
+"$client" pointer 668,682 down up 640,300
+says open '^opened Lime'
+says shell '^opened io.jinx.Lime'
 
 # Two windows of it: a click brings the last one forward, and no other opens.
 foots=()
@@ -69,7 +76,7 @@ is 612 682 0000ff
 wtype 'back again' -k Return
 wait_for '[ -e "$work/two" ]'
 [ "$(cat "$work/two")" = 'back again' ] || fail 'the window that was brought back does not get what is typed'
-[ "$(grep -c '^opened' "$work/said-lime")" = 1 ] || fail 'another was opened'
+[ "$(grep -c '^opened' "$work/said-open")" = 1 ] || fail 'another was opened'
 
 # Its window has room above the dock, where a click is not the dock's.
 "$client" window > "$work/said-window" 2>&1 & window=$!
@@ -84,7 +91,7 @@ says window '^at 100,160'
 is 584 682 0000ff
 clicks=$(grep -c '^button' "$work/said-window")
 "$client" pointer 200,460 down 612,600 up 584,682 down up
-wait_for '[ "$(grep -c "^cannot open io.jinx.Blue" "$work/said-shell")" = 2 ]'
+says open '^opened Blue'
 [ "$(grep -c '^button' "$work/said-window")" -le "$((clicks + 2))" ] || fail 'the window behind the dock was clicked'
 
 kill -KILL "$window"
@@ -110,7 +117,7 @@ kill "${foots[0]}"
 wait_for '[ "$(grep -c "^window closed" "$log")" -gt '"$closed"' ]'
 "$client" pointer 612,682 down up 640,300
 kill -CONT "$shell"
-wait_for '[ "$(grep -c "^opened" "$work/said-lime")" = 2 ]'
+wait_for '[ "$(grep -c "^opened Lime" "$work/said-open")" = 2 ]'
 
 # A menu goes when something else is pressed: the dock no longer has the
 # keyboard then, so there has to be one.

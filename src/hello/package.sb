@@ -6,7 +6,11 @@ let manifest = Package {
     name: "hello",
     version: "0.1.0",
     publish: false,
-    targets: [.executable("jinx-hello", path: "src/main.sb")],
+    targets: [
+        // Apart from the program, so that the tests can build it.
+        .library(path: "src/HelloApp.sb"),
+        .executable("jinx-hello", path: "src/bin/jinx-hello.sb"),
+    ],
     generatorInputs: ["ui/"],
     dependencies: [
         .path("app", "../app"),

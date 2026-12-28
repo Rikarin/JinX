@@ -434,9 +434,9 @@ _units() {
         ln -sfn "/usr/lib/systemd/system/$unit.service" \
                 "$DESTDIR/etc/systemd/system/graphical.target.wants/$unit.service"
     done
-    # What the dock can open.
-    ln -sfn /usr/lib/systemd/system/jinx-hello.socket \
-            "$DESTDIR/etc/systemd/system/graphical.target.wants/jinx-hello.socket"
+    # How an application is opened.
+    ln -sfn /usr/lib/systemd/system/jinx-open.socket \
+            "$DESTDIR/etc/systemd/system/graphical.target.wants/jinx-open.socket"
 
     # The virtual console, on tty2 rather than tty1. tty1 is where the
     # compositor draws, and seatd binds a session to whichever VT is active —
@@ -555,7 +555,7 @@ jinx_check() {
                     etc/systemd/system/graphical.target.wants/jinx-shell.service \
                     etc/systemd/system/graphical.target.wants/jinx-bus.service \
                     etc/systemd/system/graphical.target.wants/jinx-settings.service \
-                    etc/systemd/system/graphical.target.wants/jinx-hello.socket; do
+                    etc/systemd/system/graphical.target.wants/jinx-open.socket; do
         [ -L "$DESTDIR/$required" ] || missing="$missing $required"
     done
     [ -z "$missing" ] || { echo "jinx-system: missing$missing" >&2; return 1; }

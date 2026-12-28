@@ -1,0 +1,112 @@
+module Main
+
+import Bundle
+import Sable.IO
+import Sable.Process
+
+let usage: String = """
+usage: open <application>.app [<file> ...]
+       open -a <name> [<file> ...]
+       open <file> ...
+"""
+
+/// Opens applications and files, from a shell as from the desktop.
+fn main() async -> Int {
+    var arguments = Environment.arguments()
+    if arguments == ["--serve"] { return await serve() }
+    guard let first = arguments.first, first != "--help" else {
+        Console.writeErrorLine(usage)
+        return 2
+    }
+
+    let folders = Bundle.folders(home: Environment.variables()["HOME"])
+    let all = Bundle.all(in: folders, damaged: { Console.writeErrorLine("open: \($0.message)") })
+    do {
+        if first == "-a" {
+            guard arguments.count > 1 else {
+                Console.writeErrorLine(usage)
+                return 2
+            }
+
+            let name = arguments[1]
+            guard let bundle = all.first(where: { $0.info.name.lowercased() == name.lowercased() || $0.info.identifier == name }) else {
+                Console.writeErrorLine("open: there is no application \(name)")
+                return 1
+            }
+
+            try OpenRequest("\(bundle.path)", files(arguments.dropFirst(2).toArray())).send()
+        } else if first.hasSuffix(".app") || first.hasSuffix(".app/") {
+            let bundle = try Bundle(at: FilePath(whole(first)))
+            try OpenRequest("\(bundle.path)", files(arguments.dropFirst(1).toArray())).send()
+        } else {
+            for file in arguments {
+                let path = FilePath(whole(file))
+                guard File.exists(path) else {
+                    Console.writeErrorLine("open: \(file) is not there")
+                    return 1
+                }
+
+                guard let bundle = all.first(where: { $0.opens(path) }) else {
+                    Console.writeErrorLine("open: no application opens \(file)")
+                    return 1
+                }
+
+                try OpenRequest("\(bundle.path)", ["\(path)"]).send()
+            }
+        }
+
+        return 0
+    } catch let error as BundleError {
+        Console.writeErrorLine("open: \(error.message)")
+    } catch {
+        Console.writeErrorLine("open: \(error)")
+    }
+
+    return 1
+}
+
+/// From the root, since the application is started somewhere else. What is not
+/// there stays as it is, for the application to say so.
+fn whole(_ path: String) -> String => (try? FilePath(path).canonical()).map { "\($0)" } ?? path
+
+/// Options go through as they are.
+fn files(_ arguments: String[]) -> String[] => arguments.map { $0.hasPrefix("-") ? $0 : whole($0) }
+
+/// The other side of the socket, which is its standard input: starts the one
+/// application that is asked for, says so, and ends with it. The unit's user is
+/// who asked, so nothing is opened here that they could not run themselves.
+fn serve() async -> Int {
+    fn answer(_ line: String) {
+        // For the journal: who asked may not have waited.
+        Console.writeErrorLine(line)
+        try? Console.standardInput.write("\(line)\n".utf8.toArray())
+    }
+
+    guard let line = try? Console.readLine(), let request = OpenRequest.parse(line) else {
+        answer("that is no request")
+        return 2
+    }
+
+    let folders = Bundle.folders(home: Environment.variables()["HOME"])
+    do {
+        let bundle = try Bundle(at: FilePath(request.bundle))
+        guard let found = Bundle.all(in: folders).first(where: { $0.info.identifier == bundle.info.identifier }), whole("\(found.path)") == whole("\(bundle.path)") else {
+            answer("it is not one of the applications in \(folders.map { "\($0)" }.joined(separator: " or "))")
+            return 1
+        }
+
+        let child = try Command(bundle.program)
+            .arguments(request.arguments)
+            .environment("JINX_BUNDLE", "\(bundle.path)")
+            .stdin(.Null)
+            .spawn()
+        answer("opened")
+        return (try await child.wait()).code ?? 1
+    } catch let error as BundleError {
+        answer(error.message)
+    } catch {
+        answer("\(error)")
+    }
+
+    return 1
+}

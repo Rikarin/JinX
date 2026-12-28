@@ -1,0 +1,30 @@
+module HelloTests
+
+import Anbu.Controls
+import App
+import HelloApp
+import Sable.Testing
+
+@test
+fn whatIsTypedIsTheModelsAndTheOtherWayRound() {
+    let trial = AppTrial(views: views(), build: build)
+    expect(trial.app.viewProblems.isEmpty, "\(trial.app.viewProblems)")
+    let field = trial.first("textbox") as! TextBox
+    trial.type("jinx", into: field)
+    expect(field.value == "jinx")
+    trial.press(.K, .Meta)
+    expect(field.value == "", "Clear left \(field.value)")
+    trial.end()
+}
+
+@test
+fn theHeadingFollowsTheMenuAndTheSettings() {
+    let trial = AppTrial(views: views(), build: build)
+    let heading = trial.first("heading")
+    let large = trial.running.document.styleText(of: heading, "font-size")
+    trial.choose("View", "Large Heading")
+    expect(trial.running.document.styleText(of: heading, "font-size") != large)
+    trial.choose("Edit", "Settings…")
+    expect(trial.app.viewProblems.isEmpty, "\(trial.app.viewProblems)")
+    trial.end()
+}

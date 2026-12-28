@@ -41,6 +41,7 @@ Helpers the driver provides, callable from `jinx_build`:
 |---|---|
 | `jinx_freeze_autotools [dir]` | `make` tries to re-run `aclocal`/`autoconf` on a release tarball. It then demands third-party m4 macros (kmod wants `gtk-doc.m4`) that have no business in a cross-build container. Touches the generated files so the rule never fires. |
 | `jinx_sable_build <package> <program>` | A recipe with `RECIPE_SABLE` builds a program for the target and installs it in `/usr/bin`. |
+| `jinx_sable_application <package> <program> [<resource> ...]` | The same for an application: packs it, by the package's `Info.json`, as `<Name>.app` in `/usr/lib/jinx/applications`. The recipe depends on `jinx-open`. |
 | `jinx_merge_usr` | Upstream installs into `$DESTDIR/usr/sbin` or `$DESTDIR/sbin` whatever `--sbindir` says — shadow does it with the account tools, systemd with `init`. Folds them into `/usr/bin`, so the staging tree, the file list and `jinx_check` all describe the layout that ships. |
 
 ## Environment a recipe can rely on
