@@ -1,0 +1,121 @@
+module ChessEngine
+
+extension Position {
+    /// Reads Forsyth-Edwards Notation. The two counts at its end may be left
+    /// out. Castling that the pieces no longer allow, and a square to take a pawn
+    /// in passing on which none can, are dropped.
+    public init(fen: String) throws(FenError) {
+        self.init()
+        let parts = fen.split(separator: ' ').filter { !$0.isEmpty }
+        guard parts.count >= 4 && parts.count <= 6 else { throw .Parts }
+        try readBoard(parts[0])
+        match parts[1] {
+            case "w" => { }
+            case "b" => passTurn()
+            default  => throw .Turn
+        }
+
+        try readCastling(parts[2])
+        let passed: Square? = parts[3] == "-" ? none : Square.named(parts[3])
+        if parts[3] != "-" {
+            guard let passed, passed.rank == (turn == .White ? 5 : 2) else { throw .EnPassant }
+        }
+
+        if parts.count > 4 {
+            guard let count = try? Int.parse(parts[4]), count >= 0 else { throw .Counts }
+            quietPlies = count
+        }
+
+        if parts.count > 5 {
+            guard let count = try? Int.parse(parts[5]), count >= 0 else { throw .Counts }
+            number = count.max(1)
+        }
+
+        guard squares(.King, .White).popCount == 1, squares(.King, .Black).popCount == 1 else { throw .Kings }
+        guard (kinds[Kind.Pawn as Int] & (Rank1 | Rank1 << 56)) == 0 else { throw .Pawns }
+        guard !isAttacked(king(of: turn.opponent).index, by: turn) else { throw .Check }
+        if let passed {
+            let pawn = Square(file: passed.file, rank: turn == .White ? 4 : 3)
+            if (squares(.Pawn, turn.opponent) & pawn.bit) != 0 && (occupied & passed.bit) == 0 {
+                offerEnPassant(passed)
+            }
+        }
+    }
+
+    mutating fn readBoard(_ text: String) throws(FenError) {
+        let ranks = text.split(separator: '/')
+        guard ranks.count == 8 else { throw .Board }
+        for (index, rank) in ranks.enumerated() {
+            var file = 0
+            for letter in rank {
+                if ('1'...'8').contains(letter) {
+                    file += Int(letter.codePoint - 48)
+                    continue
+                }
+
+                guard file < 8, let kind = Kind.named(letter.asciiUppercased()) else { throw .Board }
+                put(kind, letter.isUppercase ? .White : .Black, (7 - index) * 8 + file)
+                file += 1
+            }
+
+            guard file == 8 else { throw .Board }
+        }
+    }
+
+    mutating fn readCastling(_ text: String) throws(FenError) {
+        var rights: CastlingRights = []
+        if text != "-" {
+            for letter in text {
+                match letter {
+                    case 'K' => rights |= .WhiteShort
+                    case 'Q' => rights |= .WhiteLong
+                    case 'k' => rights |= .BlackShort
+                    case 'q' => rights |= .BlackLong
+                    default  => throw .Castling
+                }
+            }
+        }
+
+        for side in [Side.White, .Black] {
+            let king = side == .White ? 4 : 60
+            let rooks = squares(.Rook, side)
+            let isHome = squares(.King, side) == 1 as U64 << king
+            if !isHome || (rooks & (1 as U64 << (king + 3))) == 0 { rights &= ~CastlingRights.short(side) }
+            if !isHome || (rooks & (1 as U64 << (king - 4))) == 0 { rights &= ~CastlingRights.long(side) }
+        }
+
+        setCastling(rights)
+    }
+
+    /// The position in Forsyth-Edwards Notation.
+    public var fen: String {
+        get {
+            var text = ""
+            for rank in (0..<8).reversed() {
+                var empty = 0
+                for file in 0..<8 {
+                    guard let piece = piece(at: Square(file: file, rank: rank)) else {
+                        empty += 1
+                        continue
+                    }
+
+                    if empty > 0 { text += "\(empty)" }
+                    empty = 0
+                    let letter = piece.kind.letter
+                    text += "\(piece.side == .White ? letter : letter.asciiLowercased())"
+                }
+
+                if empty > 0 { text += "\(empty)" }
+                if rank > 0 { text += "/" }
+            }
+
+            text += turn == .White ? " w " : " b "
+            if castling == [] { text += "-" }
+            if castling.contains(.WhiteShort) { text += "K" }
+            if castling.contains(.WhiteLong) { text += "Q" }
+            if castling.contains(.BlackShort) { text += "k" }
+            if castling.contains(.BlackLong) { text += "q" }
+            return "\(text) \(enPassant?.name ?? "-") \(quietPlies) \(number)"
+        }
+    }
+}

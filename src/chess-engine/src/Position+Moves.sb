@@ -1,0 +1,225 @@
+module ChessEngine
+
+extension Position {
+    /// Every move the rules allow the side to move.
+    public fn moves() -> Move[] {
+        var found: Move[] = []
+        addMoves(to: &found)
+        return found
+    }
+
+    /// Whether the rules allow a move.
+    public fn allows(_ ply: Move) -> Bool => moves().contains(ply)
+
+    /// The moves of the piece on a square.
+    public fn moves(from square: Square) -> Move[] => moves().filter { $0.from == square }
+
+    /// The position after a move, which has to be allowed.
+    public fn after(_ ply: Move) -> Position {
+        precondition(allows(ply), "\(ply.name) is not allowed")
+        return made(ply)
+    }
+
+    /// How many games of so many moves of either side there are from here: the
+    /// count that a generator of moves is known by.
+    public fn perft(_ depth: Int) -> Int {
+        guard depth > 0 else { return 1 }
+        let moves = moves()
+        if depth == 1 { return moves.count }
+        return moves.reduce(0) { $0 + made($1).perft(depth - 1) }
+    }
+
+    /// Whether a move takes something.
+    public fn isCapture(_ ply: Move) -> Bool =>
+        (occupied & ply.to.bit) != 0 || ply.to == enPassant && kind(at: ply.from.index) == .Pawn
+
+    // The position after a move that is known to be allowed, but for the king
+    // perhaps left attacked.
+    fn made(_ ply: Move) -> Position {
+        var next = self
+        next.play(ply)
+        return next
+    }
+
+    mutating fn play(_ ply: Move) {
+        let side = turn
+        let from = ply.from.index
+        let to = ply.to.index
+        let kind = kind(at: from)!
+        let passed = enPassant
+        setEnPassant(none)
+        quietPlies += 1
+        if let taken = self.kind(at: to) {
+            take(taken, side.opponent, to)
+            quietPlies = 0
+        }
+
+        take(kind, side, from)
+        put(ply.promotion ?? kind, side, to)
+        if kind == .Pawn {
+            quietPlies = 0
+            if let passed, passed == ply.to {
+                take(.Pawn, side.opponent, side == .White ? to - 8 : to + 8)
+            }
+        } else if kind == .King && (to - from == 2 || from - to == 2) {
+            let isShort = to > from
+            take(.Rook, side, isShort ? from + 3 : from - 4)
+            put(.Rook, side, isShort ? from + 1 : from - 1)
+        }
+
+        if castling != [] {
+            setCastling(castling & ~(CastlingRights.lost(at: ply.from) | CastlingRights.lost(at: ply.to)))
+        }
+
+        if side == .Black { number += 1 }
+        passTurn()
+        if kind == .Pawn && (to - from == 16 || from - to == 16) {
+            offerEnPassant(Square((from + to) / 2))
+        }
+    }
+
+    // Sets where a pawn can be taken in passing, if one can.
+    mutating fn offerEnPassant(_ square: Square) {
+        var takers = PawnReach[(turn.opponent as Int) * 64 + square.index] & squares(.Pawn, turn)
+        while takers != 0 {
+            let from = takers.trailingZeroCount
+            takers &= takers - 1
+            if takesInPassing(from, square) {
+                setEnPassant(square)
+                return
+            }
+        }
+    }
+
+    // Two pawns leave the king's rank at once here, so the board is looked at as
+    // it would be.
+    fn takesInPassing(_ from: Int, _ to: Square) -> Bool {
+        let taken = turn == .White ? to.index - 8 : to.index + 8
+        let gone = 1 as U64 << from | 1 as U64 << taken
+        let attackers = attackers(of: king(of: turn).index, turn.opponent, occupied & ~gone | to.bit)
+        return (attackers & ~gone) == 0
+    }
+
+    // Adds the allowed moves, or only those that take or promote.
+    fn addMoves(to found: inout Move[], onlySharp: Bool = false) {
+        let side = turn
+        let other = side.opponent
+        let occupied = occupied
+        let mine = sides[side as Int]
+        let theirs = sides[other as Int]
+        let king = king(of: side).index
+
+        // The king goes where nothing would attack it, itself not in the way.
+        var targets = KingReach[king] & (onlySharp ? theirs : ~mine)
+        while targets != 0 {
+            let to = targets.trailingZeroCount
+            targets &= targets - 1
+            if attackers(of: to, other, occupied & ~(1 as U64 << king)) == 0 {
+                found.append(Move(Square(king), Square(to)))
+            }
+        }
+
+        // In check the others take what gives it or stand in between; in double
+        // check they do nothing.
+        let checkers = attackers(of: king, other, occupied)
+        var allowed: U64 = ~0
+        if checkers != 0 {
+            guard checkers.popCount == 1 else { return }
+            allowed = checkers | between(king, checkers.trailingZeroCount)
+        } else if !onlySharp {
+            addCastling(to: &found, king, occupied)
+        }
+
+        let open = allowed & (onlySharp ? theirs : ~mine)
+        for kind in [Kind.Knight, .Bishop, .Rook, .Queen] {
+            var pieces = squares(kind, side)
+            while pieces != 0 {
+                let from = pieces.trailingZeroCount
+                pieces &= pieces - 1
+                var targets = reach(kind, from, occupied) & open & pinLine(from, king, occupied)
+                while targets != 0 {
+                    found.append(Move(Square(from), Square(targets.trailingZeroCount)))
+                    targets &= targets - 1
+                }
+            }
+        }
+
+        addPawnMoves(to: &found, king, occupied, allowed, onlySharp: onlySharp)
+    }
+
+    fn addPawnMoves(to found: inout Move[], _ king: Int, _ occupied: U64, _ allowed: U64, onlySharp: Bool) {
+        let side = turn
+        let up = side == .White ? 8 : -8
+        let theirs = sides[side.opponent as Int]
+        var pawns = squares(.Pawn, side)
+        while pawns != 0 {
+            let from = pawns.trailingZeroCount
+            pawns &= pawns - 1
+            let isLast = from >> 3 == (side == .White ? 6 : 1)
+            var targets = PawnReach[(side as Int) * 64 + from] & theirs
+            let ahead = 1 as U64 << (from + up)
+            if (occupied & ahead) == 0 && (!onlySharp || isLast) {
+                targets |= ahead
+                if from >> 3 == (side == .White ? 1 : 6) {
+                    targets |= 1 as U64 << (from + up * 2) & ~occupied
+                }
+            }
+
+            targets &= allowed & pinLine(from, king, occupied)
+            while targets != 0 {
+                let to = Square(targets.trailingZeroCount)
+                targets &= targets - 1
+                if isLast {
+                    for kind in Kind.promotions {
+                        found.append(Move(Square(from), to, promotion: kind))
+                    }
+                } else {
+                    found.append(Move(Square(from), to))
+                }
+            }
+
+            if let enPassant, (PawnReach[(side as Int) * 64 + from] & enPassant.bit) != 0, takesInPassing(from, enPassant) {
+                found.append(Move(Square(from), enPassant))
+            }
+        }
+    }
+
+    // The king is not in check here, and may not pass an attacked square.
+    fn addCastling(to found: inout Move[], _ king: Int, _ occupied: U64) {
+        let other = turn.opponent
+        if castling.contains(.short(turn)) && (occupied & (0x60 as U64 << (king - 4))) == 0
+            && !isAttacked(king + 1, by: other) && !isAttacked(king + 2, by: other) {
+            found.append(Move(Square(king), Square(king + 2)))
+        }
+
+        if castling.contains(.long(turn)) && (occupied & (0x0E as U64 << (king - 4))) == 0
+            && !isAttacked(king - 1, by: other) && !isAttacked(king - 2, by: other) {
+            found.append(Move(Square(king), Square(king - 2)))
+        }
+    }
+
+    // The squares a piece can go to without baring its king: all, where nothing
+    // is behind it.
+    fn pinLine(_ square: Int, _ king: Int, _ occupied: U64) -> U64 {
+        for direction in 0..<8 {
+            let ray = Rays[direction * 64 + king]
+            guard (ray & (1 as U64 << square)) != 0 else { continue }
+            let without = occupied & ~(1 as U64 << square)
+            let line = slide(direction, king, without)
+            let sliders = kinds[Kind.Queen as Int] | kinds[((direction & 1) == 0 ? Kind.Rook : Kind.Bishop) as Int]
+            let isPinned = (line & (1 as U64 << square)) != 0 && (line & without & sliders & sides[turn.opponent as Int]) != 0
+            return isPinned ? line : ~0
+        }
+
+        return ~0
+    }
+
+    // What lies between two squares of a line; nothing, of others.
+    fn between(_ from: Int, _ to: Int) -> U64 {
+        for direction in 0..<8 where (Rays[direction * 64 + from] & (1 as U64 << to)) != 0 {
+            return Rays[direction * 64 + from] & ~Rays[direction * 64 + to] & ~(1 as U64 << to)
+        }
+
+        return 0
+    }
+}

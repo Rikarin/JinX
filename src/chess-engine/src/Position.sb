@@ -1,0 +1,114 @@
+module ChessEngine
+
+/// What is on the board, whose turn it is, and what of the past still counts.
+/// It is a value: a move gives another.
+@derive(Equatable)
+public struct Position {
+    // The squares of each side and of each kind.
+    var sides: U64[2] = U64[2](repeating: 0)
+    var kinds: U64[6] = U64[6](repeating: 0)
+
+    public internal(set) var turn: Side = .White
+    public internal(set) var castling: CastlingRights = []
+
+    /// Where a pawn that just went two squares can be taken as if it had gone
+    /// one. It is set only where a pawn may in fact do so: two positions that
+    /// differ in nothing that can be played are the same.
+    public internal(set) var enPassant: Square? = none
+
+    /// The moves of either side since a pawn moved or something was taken.
+    public internal(set) var quietPlies: Int = 0
+
+    /// The number of the move, from 1; it grows after Black's.
+    public internal(set) var number: Int = 1
+
+    // The same for the same position, without the two counts.
+    var key: U64 = 0
+
+    init() { }
+
+    /// How a game begins.
+    public static let initial: Position = try! Position(fen: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1")
+
+    var occupied: U64 => sides[0] | sides[1]
+
+    fn squares(_ kind: Kind, _ side: Side) -> U64 => kinds[kind as Int] & sides[side as Int]
+
+    fn kind(at square: Int) -> Kind? {
+        let bit = 1 as U64 << square
+        guard (occupied & bit) != 0 else { return none }
+        if (kinds[0] & bit) != 0 { return .Pawn }
+        if (kinds[1] & bit) != 0 { return .Knight }
+        if (kinds[2] & bit) != 0 { return .Bishop }
+        if (kinds[3] & bit) != 0 { return .Rook }
+        return (kinds[4] & bit) != 0 ? .Queen : .King
+    }
+
+    /// What stands on a square.
+    public fn piece(at square: Square) -> Piece? {
+        guard let kind = kind(at: square.index) else { return none }
+        return Piece(kind, (sides[0] & square.bit) != 0 ? .White : .Black)
+    }
+
+    /// Where the king of a side stands.
+    public fn king(of side: Side) -> Square => Square(squares(.King, side).trailingZeroCount)
+
+    /// Whether the king of the side to move is attacked.
+    public var isCheck: Bool => isAttacked(king(of: turn).index, by: turn.opponent)
+
+    /// Whether neither side can ever mate, however the other plays: kings alone,
+    /// with one knight or bishop, or with bishops of one color of squares.
+    public var isDead: Bool {
+        get {
+            guard (kinds[Kind.Pawn as Int] | kinds[Kind.Rook as Int] | kinds[Kind.Queen as Int]) == 0 else { return false }
+            let bishops = kinds[Kind.Bishop as Int]
+            let knights = kinds[Kind.Knight as Int]
+            if (bishops | knights).popCount <= 1 { return true }
+            let light: U64 = 0x55AA_55AA_55AA_55AA
+            return knights == 0 && ((bishops & light) == 0 || (bishops & ~light) == 0)
+        }
+    }
+
+    fn isAttacked(_ square: Int, by side: Side) -> Bool => attackers(of: square, side, occupied) != 0
+
+    // Those of a side that attack a square, were the board taken as given.
+    fn attackers(of square: Int, _ side: Side, _ occupied: U64) -> U64 {
+        let queens = kinds[Kind.Queen as Int]
+        var found = PawnReach[(side.opponent as Int) * 64 + square] & kinds[Kind.Pawn as Int]
+        found |= KnightReach[square] & kinds[Kind.Knight as Int]
+        found |= KingReach[square] & kinds[Kind.King as Int]
+        found |= rookReach(square, occupied) & (kinds[Kind.Rook as Int] | queens)
+        found |= bishopReach(square, occupied) & (kinds[Kind.Bishop as Int] | queens)
+        return found & sides[side as Int]
+    }
+
+    mutating fn put(_ kind: Kind, _ side: Side, _ square: Int) {
+        let bit = 1 as U64 << square
+        kinds[kind as Int] |= bit
+        sides[side as Int] |= bit
+        key ^= ChessEngine.key(kind, side, square)
+    }
+
+    mutating fn take(_ kind: Kind, _ side: Side, _ square: Int) {
+        let bit = 1 as U64 << square
+        kinds[kind as Int] &= ~bit
+        sides[side as Int] &= ~bit
+        key ^= ChessEngine.key(kind, side, square)
+    }
+
+    mutating fn setCastling(_ rights: CastlingRights) {
+        key ^= ChessEngine.key(castling) ^ ChessEngine.key(rights)
+        castling = rights
+    }
+
+    mutating fn setEnPassant(_ square: Square?) {
+        if let old = enPassant { key ^= ChessEngine.key(enPassant: old) }
+        if let square { key ^= ChessEngine.key(enPassant: square) }
+        enPassant = square
+    }
+
+    mutating fn passTurn() {
+        turn = turn.opponent
+        key ^= BlackKey
+    }
+}

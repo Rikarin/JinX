@@ -1,0 +1,24 @@
+module ChessEngine
+
+/// A piece going from a square to another. Castling is the king's move of two
+/// squares, and a pawn that reaches the last rank says what it becomes.
+@derive(Equatable, Hashable)
+public struct Move {
+    public let from: Square
+    public let to: Square
+    public let promotion: Kind?
+
+    public init(_ from: Square, _ to: Square, promotion: Kind? = none) {
+        self.from = from
+        self.to = to
+        self.promotion = promotion
+    }
+
+    /// Both squares and the letter of what a pawn becomes, as in "e7e8q".
+    public var name: String {
+        get {
+            guard let promotion else { return from.name + to.name }
+            return "\(from.name)\(to.name)\(promotion.letter)".lowercased()
+        }
+    }
+}
