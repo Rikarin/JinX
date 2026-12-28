@@ -32,6 +32,13 @@ final class Window {
     /// Whether it has a picture. wlroots stops the program where one that
     /// never had any is made active.
     var isShown = false
+
+    /// Whether it is only in the dock.
+    var isMinimized = false
+
+    /// What the shell knows it by, none until it has a picture.
+    var id: U32? = none
+    var told: (String, String, U32)? = none
     var decoration: Decoration? = none
     var shadow: Shadow? = none
     var anchor: Anchor? = none
@@ -71,13 +78,30 @@ final class Window {
         }
     }
 
-    var name: String {
+    /// Whether it is on the screen, and so can be active.
+    var isUp: Bool => isShown && !isMinimized
+
+    var application: String {
         get {
             unsafe {
                 let id = toplevel.load().app_id
-                return id.isNull ? "?" : CStr.viewing(id).string
+                return id.isNull ? "" : CStr.viewing(id).string
             }
         }
+    }
+
+    var title: String {
+        get {
+            unsafe {
+                let title = toplevel.load().title
+                return title.isNull ? "" : CStr.viewing(title).string
+            }
+        }
+    }
+
+    /// For the journal.
+    var name: String {
+        get => application.isEmpty ? "?" : application
     }
 
     fn move(x: CInt, y: CInt) {

@@ -33,7 +33,7 @@ diff - "$work/said-desktop" <<'EOF' || fail 'the shell heard something else'
 menu bar of test.lazy: 1 in 0 kind 2 state 1 key 0+0 _File;
 menu bar of test.lazy: 1 in 0 kind 2 state 1 key 0+0 _File; 2 in 1 kind 0 state 1 key 64+110 _New; 3 in 1 kind 0 state 0 key 0+0 Never;
 left open
-menu bar of ?:
+menu bar of :
 EOF
 
 # To one that is not the shell none of it is there, and guessing does not help.

@@ -64,7 +64,7 @@ async fn desktop() throws {
                     tell(line)
                     return its
                 }
-                case .Nothing => ()
+                case _ => ()
             }
         }
     }
@@ -89,6 +89,33 @@ async fn desktop() throws {
     if (try await read()) == serial {
         throw ClientError("another menu bar has the same serial")
     }
+}
+
+/// The shell, that says what it hears of windows until it is stopped.
+async fn windows() throws {
+    let client = try await Connection.open()
+    let shell = JinxDesktopV1 { connection: client, object: try await client.bind(JinxDesktopV1.name) }
+    while true {
+        match shell.heard(try await client.next()) {
+            case .Window(let id, let application, let title, let state) => tell("window \(id) state \(state) of \(application): \(title)")
+            case .WindowClosed(let id)                                  => tell("closed \(id)")
+            case _                                                      => ()
+        }
+    }
+}
+
+/// The shell, that asks one thing of a window.
+async fn ask(_ what: String, of number: String) throws {
+    let client = try await Connection.open()
+    let shell = JinxDesktopV1 { connection: client, object: try await client.bind(JinxDesktopV1.name) }
+    let id = U32(try Int.parse(number))
+    if what == "close" {
+        shell.closeWindow(id: id)
+    } else {
+        shell.activateWindow(id: id)
+    }
+
+    try await client.sync()
 }
 
 /// Binds what the registry does not tell of, by the numbers left out.

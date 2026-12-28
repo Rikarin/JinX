@@ -15,6 +15,9 @@ struct Desktop {
     var application = ""
     var serial: U32 = 1
     var isOpen = false
+
+    /// How many windows have had a number.
+    var windows: U32 = 0
 }
 
 // jinx_desktop_v1, and who is the shell.
@@ -32,6 +35,11 @@ extension Compositor: JinxDesktopV1Requests {
 
             self.desktop.shells.append(made)
             self.describeMenuBar(to: made)
+            for window in self.windows {
+                if let id = window.id, let (application, title, state) = window.told {
+                    made.sendWindow(id: id, application: application, title: title, state: state)
+                }
+            }
         })
 
         globals.append(global)
@@ -75,7 +83,7 @@ extension Compositor: JinxDesktopV1Requests {
     /// where it is the one that was committed.
     fn showMenuBar(committed: MenuBar? = none) {
         let now = focused.flatMap { menu(of: $0) }
-        let application = focused?.name ?? ""
+        let application = focused?.application ?? ""
         if now !== desktop.menu || application != desktop.application {
             closeMenus()
             desktop.menu = now
@@ -97,6 +105,54 @@ extension Compositor: JinxDesktopV1Requests {
         }
 
         shell.sendMenuBarDone()
+    }
+
+    /// Tells the shell of every window that is not as it last heard.
+    fn showWindows() {
+        for window in windows {
+            guard window.isShown else {
+                if let id = window.id {
+                    window.id = none
+                    window.told = none
+                    for shell in desktop.shells {
+                        shell.sendWindowClosed(id: id)
+                    }
+                }
+
+                continue
+            }
+
+            if window.id == none {
+                desktop.windows += 1
+                window.id = desktop.windows
+            }
+
+            var state: U32 = window === focused ? JinxDesktopV1.WindowState.active : 0
+            state |= window.isMinimized ? JinxDesktopV1.WindowState.minimized : 0
+            let now = (window.application, window.title, state)
+            if let told = window.told, told == now {
+                continue
+            }
+
+            window.told = now
+            for shell in desktop.shells {
+                shell.sendWindow(id: window.id ?? 0, application: now.0, title: now.1, state: now.2)
+            }
+        }
+    }
+
+    fn activateWindow(_ object: JinxDesktopV1, id: U32) {
+        if let window = windows.first(where: { $0.id == id }) {
+            bring(window)
+        }
+    }
+
+    fn closeWindow(_ object: JinxDesktopV1, id: U32) {
+        if let window = windows.first(where: { $0.id == id }) {
+            unsafe {
+                wlr_xdg_toplevel_send_close(window.toplevel)
+            }
+        }
     }
 
     fn closeMenus() {

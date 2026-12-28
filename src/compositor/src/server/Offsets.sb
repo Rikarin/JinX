@@ -59,6 +59,9 @@ enum Offsets {
     static let toplevelRequestMove: Int = offset(in: wlr_xdg_toplevel()) { (v: inout wlr_xdg_toplevel, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.request_move, at) }
     static let toplevelRequestResize: Int = offset(in: wlr_xdg_toplevel()) { (v: inout wlr_xdg_toplevel, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.request_resize, at) }
     static let toplevelRequestMaximize: Int = offset(in: wlr_xdg_toplevel()) { (v: inout wlr_xdg_toplevel, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.request_maximize, at) }
+    static let toplevelRequestMinimize: Int = offset(in: wlr_xdg_toplevel()) { (v: inout wlr_xdg_toplevel, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.request_minimize, at) }
+    static let toplevelSetTitle: Int = offset(in: wlr_xdg_toplevel()) { (v: inout wlr_xdg_toplevel, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.set_title, at) }
+    static let toplevelSetAppId: Int = offset(in: wlr_xdg_toplevel()) { (v: inout wlr_xdg_toplevel, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.set_app_id, at) }
     static let toplevelRequestFullscreen: Int = offset(in: wlr_xdg_toplevel()) { (v: inout wlr_xdg_toplevel, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.request_fullscreen, at) }
     static let newVirtualPointer: Int = offset(in: wlr_virtual_pointer_manager_v1()) { (v: inout wlr_virtual_pointer_manager_v1, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.new_virtual_pointer, at) }
     static let scenePointAccepts: Int = offset(in: wlr_scene_buffer()) { (v: inout wlr_scene_buffer, at: (RawPtr<wlr_scene_buffer_point_accepts_input_func_t>) -> Int) in Memory.withPointer(to: &v.point_accepts_input, at) }
@@ -108,6 +111,9 @@ enum Offsets {
         ("wlr_xdg_toplevel.events.request_move", toplevelRequestMove),
         ("wlr_xdg_toplevel.events.request_resize", toplevelRequestResize),
         ("wlr_xdg_toplevel.events.request_maximize", toplevelRequestMaximize),
+        ("wlr_xdg_toplevel.events.request_minimize", toplevelRequestMinimize),
+        ("wlr_xdg_toplevel.events.set_title", toplevelSetTitle),
+        ("wlr_xdg_toplevel.events.set_app_id", toplevelSetAppId),
         ("wlr_xdg_toplevel.events.request_fullscreen", toplevelRequestFullscreen),
         ("wlr_virtual_pointer_manager_v1.events.new_virtual_pointer", newVirtualPointer),
         ("wlr_scene_buffer.point_accepts_input", scenePointAccepts),

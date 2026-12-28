@@ -79,6 +79,13 @@ extension Compositor {
                         self.zoom(window)
                     }
                 }),
+                Listener(field(toplevel, Offsets.toplevelRequestMinimize, as: wl_signal.self), [weak self, weak window] { _ in
+                    if let self, let window {
+                        self.minimize(window)
+                    }
+                }),
+                Listener(field(toplevel, Offsets.toplevelSetTitle, as: wl_signal.self), [weak self] { _ in self?.showWindows() }),
+                Listener(field(toplevel, Offsets.toplevelSetAppId, as: wl_signal.self), [weak self] { _ in self?.showWindows() }),
                 // Not done yet, and it has to be answered.
                 Listener(field(toplevel, Offsets.toplevelRequestFullscreen, as: wl_signal.self)) { _ in decline(base) },
                 Listener(field(toplevel, Offsets.toplevelDestroy, as: wl_signal.self), [weak self] { _ in
@@ -137,6 +144,39 @@ extension Compositor {
         point()
     }
 
+    /// Leaves a window to the dock. Its client is told nothing, but that the
+    /// window is not active; and is asked for no more pictures meanwhile.
+    fn minimize(_ window: Window) {
+        guard window.isUp else { return }
+        window.isMinimized = true
+        forget(window)
+        unsafe {
+            wlr_scene_node_set_enabled(window.node, false)
+            _ = wlr_xdg_toplevel_set_activated(window.toplevel, false)
+        }
+
+        say("window \(window.name) minimized")
+        focusLast()
+        point()
+    }
+
+    /// Makes a window the active one, wherever it was.
+    fn bring(_ window: Window) {
+        guard window.isShown else { return }
+        if window.isMinimized {
+            window.isMinimized = false
+            unsafe {
+                wlr_scene_node_set_enabled(window.node, true)
+            }
+
+            keepOnScreen(window)
+            say("window \(window.name) restored")
+        }
+
+        focus(window)
+        point()
+    }
+
     /// Gives the window its shadow, of its size: what it asks for through
     /// jinx-shell-v1, and an ordinary window's where it does not speak that.
     /// One that fills the screen has none.
@@ -163,6 +203,7 @@ extension Compositor {
         }
 
         window.isShown = true
+        window.isMinimized = false
         unsafe {
             wlr_scene_node_set_enabled(window.node, true)
         }
@@ -181,6 +222,7 @@ extension Compositor {
 
     fn hide(_ window: Window) {
         window.isShown = false
+        window.isMinimized = false
         window.unzoomed = none
         unsafe {
             wlr_scene_node_set_enabled(window.node, false)
@@ -206,6 +248,7 @@ extension Compositor {
 
         giveKeyboard()
         showMenuBar()
+        showWindows()
     }
 
     /// What is typed goes to the part of the desktop that has the keyboard, else
@@ -227,6 +270,8 @@ extension Compositor {
 
     fn closed(_ toplevel: RawPtr<wlr_xdg_toplevel>) {
         if let window = windows.first(where: { $0.toplevel == toplevel }) {
+            window.isShown = false
+            showWindows()
             forget(window)
         }
 
@@ -238,18 +283,19 @@ extension Compositor {
 
     /// The window that was active last, of those shown, gets the keyboard.
     fn focusLast() {
-        if let last = windows.last(where: { $0.isShown }) {
+        if let last = windows.last(where: { $0.isUp }) {
             focus(last)
         } else {
             focused = none
             giveKeyboard()
             showMenuBar()
+            showWindows()
         }
     }
 
     /// The window that has waited longest becomes the active one.
     fn focusNext() {
-        if let next = windows.first(where: { $0.isShown }) {
+        if let next = windows.first(where: { $0.isUp }) {
             focus(next)
             point()
         }

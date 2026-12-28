@@ -24,7 +24,8 @@
   </copyright>
 
   <description summary="what the desktop shell alone may see and do">
-    The shell draws what belongs to no application, the menu bar among it. The
+    The shell draws what belongs to no application: the menu bar, and the dock
+    with the windows there are. The
     menus themselves come to the compositor, by jinx_menu_v1: it knows which
     window is active, and it acts on an item's shortcut without waiting for the
     shell. This protocol is how the shell learns what to draw, and how it says
@@ -39,10 +40,14 @@
   </description>
 
   <interface name="jinx_desktop_v1" version="1">
-    <description summary="the menu bar as it is now">
+    <description summary="the menu bar and the windows as they are now">
       Right after binding, and whenever the menu bar is another or has changed,
       all of it is sent: menu_bar, a menu_item for each item, and
       menu_bar_done.
+
+      Right after binding a window is sent for each window there is, the one
+      that was active longest ago first, and later for each that is opened or
+      has changed.
     </description>
 
     <request name="destroy" type="destructor">
@@ -81,6 +86,21 @@
       <arg name="serial" type="uint" summary="of the menu bar they are in"/>
     </request>
 
+    <request name="activate_window">
+      <description summary="bring a window to the front">
+        It becomes the active one, and is no longer minimized. An id that is
+        gone by now is ignored, here and below.
+      </description>
+      <arg name="id" type="uint"/>
+    </request>
+
+    <request name="close_window">
+      <description summary="ask a window to close">
+        The application may ask the user first, or not close it.
+      </description>
+      <arg name="id" type="uint"/>
+    </request>
+
     <event name="menu_bar">
       <description summary="a menu bar follows">
         The serial stays while the menu bar is the same, whatever changes in
@@ -110,5 +130,26 @@
     <event name="menu_bar_done">
       <description summary="the menu bar is complete"/>
     </event>
+
+    <event name="window">
+      <description summary="a window, new or changed">
+        The id stays for as long as the window is shown or minimized, and no
+        other window gets it.
+      </description>
+      <arg name="id" type="uint"/>
+      <arg name="application" type="string" summary="its application id, empty where it has none"/>
+      <arg name="title" type="string"/>
+      <arg name="state" type="uint" enum="window_state"/>
+    </event>
+
+    <event name="window_closed">
+      <description summary="a window is no more"/>
+      <arg name="id" type="uint"/>
+    </event>
+
+    <enum name="window_state" bitfield="true">
+      <entry name="active" value="1" summary="what is typed goes to it"/>
+      <entry name="minimized" value="2" summary="only the dock shows it"/>
+    </enum>
   </interface>
 </protocol>
