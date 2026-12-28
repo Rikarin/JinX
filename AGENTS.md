@@ -5,7 +5,8 @@ and applications, written in [Sable](https://github.com/Rikarin/Sable).
 [README.md](README.md) has the layout and the commands,
 [docs/design.md](docs/design.md) the settled decisions, and
 [base/recipes/README.md](base/recipes/README.md) how a package is built; this
-file is what to hold to while changing things.
+file is what to hold to while changing things. Before writing an application,
+read [src/app/AGENTS.md](src/app/AGENTS.md) too.
 
 ## Ground rules
 

@@ -1,0 +1,100 @@
+# Writing an application for JinX: notes for coding agents
+
+This is for everything under `src/` that a user opens from the dock. The rules
+of the whole repository are in [AGENTS.md](../../AGENTS.md) and hold here too.
+[`src/hello`](../hello) is the smallest application that follows this page:
+copy how it is laid out. For a large one, read
+[Den](https://github.com/SableLang/Den) and its `ui/`; for the markup,
+[Anbu's page](https://github.com/SableLang/Anbu/blob/master/docs/04-markup.md).
+
+## Layout
+
+| Path | What it is |
+|---|---|
+| `package.sb` | Depends on `../app`; `generatorInputs: ["ui/"]` has the views compiled |
+| `src/main.sb` | `main`, the `@markupCode` enum, the commands |
+| `src/<Model>.sb` | What the application knows and does, a type a file |
+| `ui/<name>.axml` | The window and its other documents |
+| `ui/components/` | Components: a row, a key, a square of a board |
+| `ui/<name>.acss` | Only what utilities cannot say |
+| `tests/` | Tests of the model, and of the views without a window |
+
+What needs no window (a calculator's arithmetic, the rules of chess) is a
+package of its own beside the application, which imports neither Anbu nor
+Platform. It is tested by itself, in seconds, and something else can use it.
+
+## Ground rules
+
+- **The view is markup.** Elements are made in code only where markup cannot.
+  Handlers, text and rows are bound with `@`, never written into elements by
+  hand after they are found.
+- **Style is utility classes in the markup:** `class="flex gap-2 p-4 text-muted"`.
+  Classes that belong together, or that hang on a state, go into the component's
+  `<style>` by `@apply`. A sheet of its own is the exception.
+- **Colors are tokens,** from [`ui/theme.acss`](ui/theme.acss): `bg-surface`,
+  `bg-raised`, `text-fg`, `text-muted`, `border-line`, `bg-accent`. A color
+  written out is wrong in one of the two themes. One that only this application
+  has (the squares of a board) is a variable with a value for light and for dark.
+- **Dark is the primary theme.** Look at it first, then at light.
+- **What only a view needs is in its `@code`,** as in Den: a press, a hover, a
+  text worked out for one row. The model is given as a `@param`, and a component
+  tells its parent by an `@event`.
+- **State a view reads is a `Signal`** in the model; the view follows it.
+- **Use Anbu's controls.** Look in `Anbu.Controls` and `Anbu.Controls.Advanced`
+  before making one. What is missing and any application would want belongs in
+  Anbu: open an issue there, and say so, rather than build a rival here.
+
+## What the package does for you
+
+`App.run` gives an application its window, its colors, and these; none of it is
+made again:
+
+- **Menus.** The desktop adds the one under the application's name (About, Hide,
+  Quit) and Help. The package adds File with Close Window, and Edit with Undo to
+  Select All, which work on what has the focus.
+- **Commands.** `app.add(command, chord, to: "View")` puts one in a menu and
+  binds its shortcut. Everything a user can do is a command, so that Help's
+  search finds it. Write `.Control` in a chord: it is ⌘ on the desktop.
+- **Settings.** `app.setSettings("ui/settings.axml", …)` makes the window and the
+  entry. A setting works at once; there is no OK. It is kept with
+  `app.preferences`.
+- **Documents.** Derive from `FileDocument`, call `touch` with each change, and
+  `app.hold(document)`. New, Open, Save, Save As and the question before
+  something is lost are then there.
+- **Questions.** `app.dialogs`, never a window of your own.
+
+An application never talks Wayland or D-Bus, and does not draw its title bar,
+its corners or its shadow: those are the compositor's.
+
+## How it behaves
+
+- As a Mac user expects: the same shortcuts, the same place in the menus, the
+  same words. Look up what the counterpart does before deciding. Never its
+  artwork, icons, fonts, sounds or name.
+- The keyboard is enough for everything. The focus is always visible.
+- A control has a name for the screen reader, also when it shows only an icon.
+- It fits its smallest window, and a larger one is used.
+- The frame loop never waits: what takes long runs in a task that can be
+  canceled, and wakes the loop with its answer.
+- What is not there yet is left out or says so. No made-up data, no menu entry
+  that does nothing.
+
+## Tests
+
+- The engine is tested as deep as it goes: tables of known answers, and
+  properties over random input with a fixed seed.
+- The application runs without a window over `HeadlessPlatform`, as
+  [`tests/AppTests.sb`](tests/AppTests.sb) does: choose from the menus, press
+  keys, read what is shown. `expect(app.viewProblems.isEmpty)` in every
+  application: it says what is wrong in the markup.
+- No test waits for the clock. A computer that thinks is given a depth or a
+  count, never a number of seconds.
+- Look at it. Say in the report what was seen, in which theme and at which size,
+  and what was not tried.
+
+## Getting it into the image
+
+An application is a folder, `<Name>.app`
+([#35](https://github.com/Rikarin/JinX/issues/35)), packed by the image build.
+It gets no recipe, unit or socket of its own. Until that is there, stop at the
+program, its tests and its icon: `<id>.svg`, drawn for JinX.
