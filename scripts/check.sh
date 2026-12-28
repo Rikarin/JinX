@@ -71,6 +71,11 @@ for path in pathlib.Path("src").glob("*/package.sb"):
         if not any(pin["url"].startswith(url + "/archive/") and pin["version"] == rev for pin in pins.values()):
             problems.append(f"{path} takes {url} at {rev}, which is not pinned")
 
+# The compiler in the image's build is the one `sable` takes in this repository.
+toolchain = pathlib.Path("sable-toolchain").read_text().strip()
+problems += [f"{name} is {pins[name]['version']}, and sable-toolchain says {toolchain}"
+             for name in ("sable-arm64", "sable-x86_64") if pins[name]["version"] != toolchain]
+
 for path in pathlib.Path("base").rglob("*.xml"):
     xml.dom.minidom.parse(str(path))
 

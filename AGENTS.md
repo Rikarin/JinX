@@ -28,6 +28,9 @@ read [src/app/AGENTS.md](src/app/AGENTS.md) too.
 - **Sable code targets the standard Linux triples,**
   `aarch64-unknown-linux-gnu` and `x86_64-unknown-linux-gnu`, with the released
   compiler. The `*-jinx-linux-gnu` triples are for the base system's C and C++.
+- **The compiler's version is in `sable-toolchain`,** which `sable` goes by here,
+  and in the two `sable-*` pins of `base/sources.json`; `check.sh` holds them
+  together.
 - **Nothing unpinned enters a build.** Every download is in
   `base/sources.json` with a version and a sha256, and comes in through
   `jinx-fetch`. Compare a new hash with what upstream publishes.
