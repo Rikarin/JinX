@@ -1,0 +1,120 @@
+module TopBarTests
+
+import Anbu
+import Anbu.Controls
+import Anbu.Testing
+import Sable.Testing
+import Sable.Time
+import TopBar
+
+/// The system's menu, opened.
+fn opened(_ ui: TestDocument) -> Menu {
+    let bar = ui.query("menu-bar").single() as! MenuBar
+    click(ui, bar.items[0])
+    return bar.items[0].menu
+}
+
+fn choose(_ label: String, _ ui: TestDocument) {
+    click(ui, opened(ui).items.first { $0.label == label }!)
+}
+
+/// The button of the system's panel with that label.
+fn button(_ label: String, _ ui: TestDocument) -> Button? {
+    return ui.query("system-panel button").elements.map { $0 as! Button }.first { $0.label == label }
+}
+
+fn isShown(_ ui: TestDocument) -> Bool => ui.query("system-panel").single().bounds.width > 0
+
+@test
+fn theSystemsMenuIsLaidOutAsOnAMac() {
+    let (ui, _, _) = shown()
+    let menu = opened(ui)
+    expect(menu.items.map { $0.label } == ["About This Computer", "System Settings…", "App Store…", "Recent Items", "Force Quit…", "Sleep", "Restart…", "Shut Down…", "Lock Screen", "Log Out…"], "\(menu.items.map { $0.label })")
+    // What there is nothing behind says so.
+    expect(menu.items.filter { !$0.isDisabled }.map { $0.label } == ["About This Computer", "Restart…", "Shut Down…"], "\(menu.items.filter { !$0.isDisabled }.map { $0.label })")
+}
+
+@test
+fn aRestartIsAskedAbout() {
+    let (ui, top, said) = shown()
+    top.powered = { said.lines.append("\($0)") }
+    choose("Restart…", ui)
+    expect(top.isOpen && isShown(ui) && said.lines.isEmpty)
+    click(ui, button("Cancel", ui)!)
+    expect(!top.isOpen && !isShown(ui) && said.lines.isEmpty)
+    choose("Restart…", ui)
+    ui.pressKey(.Enter)
+    choose("Shut Down…", ui)
+    click(ui, button("Shut Down", ui)!)
+    expect(said.lines == ["Restart", "ShutDown"], "\(said.lines)")
+    expect(!top.isOpen)
+}
+
+@test
+fn whatStaysOpenIsNamedAndCanBeLost() {
+    let (ui, top, said) = shown()
+    top.insisted = { said.lines.append("\($0)") }
+    top.show(interrupted: .Restart, by: ["io.jinx.Hello", "io.jinx.Chess"])
+    ui.run(.Layout)
+    let text = ui.query("system-panel panel-text").single().text
+    expect(text.hasPrefix("Hello, Chess are still open"), "\(text)")
+    ui.pressKey(.Enter)
+    expect(said.lines.isEmpty && !top.isOpen)
+    top.show(interrupted: .Restart, by: ["io.jinx.Hello"])
+    ui.run(.Layout)
+    click(ui, button("Restart Anyway", ui)!)
+    expect(said.lines == ["Restart"], "\(said.lines)")
+}
+
+@test
+fn anApplicationIsEndedOnlyAfterAQuestion() {
+    let (ui, top, said) = shown()
+    top.forced = { said.lines.append($0) }
+    top.show(running: ["io.jinx.Chess", "io.jinx.Hello"])
+    choose("Force Quit…", ui)
+    // The active one is chosen.
+    expect(ui.query(".panel-row.chosen").elements.map { ($0 as! Button).label } == ["Hello"])
+    click(ui, button("Chess", ui)!)
+    click(ui, button("Force Quit", ui)!)
+    expect(said.lines.isEmpty)
+    click(ui, button("Force Quit", ui)!)
+    expect(said.lines == ["io.jinx.Chess"], "\(said.lines)")
+    // Still there, with what is left, of which none is chosen.
+    top.show(running: ["io.jinx.Hello"])
+    ui.run(.Layout)
+    expect(isShown(ui) && button("Chess", ui) == none && button("Force Quit", ui)!.isDisabled)
+    ui.pressKey(.Escape)
+    expect(!top.isOpen)
+}
+
+@test
+fn whatWasOpenedLastCanBeOpenedAgain() {
+    let (ui, top, said) = shown()
+    top.launched = { said.lines.append($0) }
+    top.show(recent: ["io.jinx.Chess", "io.jinx.Hello"])
+    let menu = opened(ui).items.first { $0.label == "Recent Items" }!.submenu!
+    expect(menu.items.map { $0.label } == ["Chess", "Hello", "Clear Menu"], "\(menu.items.map { $0.label })")
+    menu.items[0].activate()
+    expect(said.lines == ["io.jinx.Chess"], "\(said.lines)")
+}
+
+@test
+fn whatTheComputerIsIsShown() {
+    let (ui, top, _) = shown()
+    top.computer = { [(name: "Memory", value: "4 GB")] }
+    choose("About This Computer", ui)
+    expect(ui.query("fact-value").single().text == "4 GB")
+    // A press beside it closes it.
+    ui.click(x: 5, y: 390)
+    ui.run(.Layout)
+    expect(!isShown(ui) && !top.isOpen)
+}
+
+@test
+fn aDepartureWaitsForTheWindowsButNotForever() {
+    let start = Instant.now()
+    let departure = Departure(.Restart, at: start)
+    expect(departure.step(windows: 2, at: start) == .Wait)
+    expect(departure.step(windows: 0, at: start + .seconds(5)) == .Go)
+    expect(departure.step(windows: 1, at: start + Departure.patience) == .CallOff)
+}

@@ -99,5 +99,18 @@ for way in in out; do
     kill -KILL "$!"
     hears "closed $([ $way = in ] && echo 5 || echo 6)"
 done
+
+# Command-Option-Escape is for the shell, which can end an application. One that
+# does not answer is ended just so, and no other with it.
+wtype -M logo -M alt -k Escape -m alt -m logo
+hears 'asked to end one'
+open stuck Stuck
+stuck=$!
+hears 'window 7 state 1 of stuck: Stuck'
+kill -STOP "$stuck"
+"$client" ask end nobody
+"$client" ask end stuck
+wait_for "! kill -0 $stuck 2> /dev/null"
+hears 'closed 7'
 stop
-echo 'minimize: windows told of, minimized, brought back and closed by the shell'
+echo 'minimize: windows told of, minimized, brought back, closed and ended by the shell'

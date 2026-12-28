@@ -7,6 +7,7 @@ import GlassStyle
 import Platform
 import Platform.Ui
 import Platform.Wayland
+import Sable.Collections
 import Sable.Drawing
 import Sable.Math.Geometry
 import Sable.Time
@@ -25,9 +26,14 @@ final class Bars {
     /// Those of hidden applications.
     var hidden: U32[] = []
     var docks: [U32: DockPart] = [:]
+    let computer: Computer
 
-    init(on platform: WaylandPlatform, _ applications: Applications) {
+    /// What waits for the windows to close.
+    var departure: Departure? = none
+
+    init(on platform: WaylandPlatform, _ applications: Applications, _ computer: Computer) {
         self.platform = platform
+        self.computer = computer
         self.applications = applications
         do {
             link = try DesktopLink(waker: platform.waker)
@@ -73,6 +79,15 @@ final class Bars {
                 let bar = try Bar(on: platform, display.index, link, applications)
                 bar.show(windows, hidden: hidden, active.application)
                 bar.show(active, isSame: false)
+                bar.top.show(recent: applications.recent)
+                bar.top.powered = [weak self] { request in self?.leave(request) }
+                bar.top.insisted = [weak self] { request in self?.ask(request) }
+                bar.top.launched = [weak self] { application in _ = self?.applications.open(application) }
+                bar.top.cleared = [weak self] {
+                    self?.applications.keep(recent: [])
+                    self?.showRecent()
+                }
+
                 all[display.id] = bar
                 say("bar on \(display.name)")
             } catch {
@@ -80,6 +95,39 @@ final class Bars {
             }
         }
     }
+
+    fn showRecent() {
+        for bar in all.values {
+            bar.top.show(recent: applications.recent)
+        }
+    }
+
+    /// Restarts or shuts down once every window has closed, which are asked to.
+    fn leave(_ request: PowerRequest) {
+        if request == .Sleep {
+            ask(request)
+            return
+        }
+
+        departure = Departure(request, at: Instant.now())
+        if let link {
+            for window in windows {
+                link.desktop.closeWindow(id: window.id)
+            }
+
+            link.flush()
+        }
+    }
+
+    fn ask(_ request: PowerRequest) {
+        departure = none
+        if !computer.ask(request) {
+            first?.top.show(refused: request)
+        }
+    }
+
+    /// The bar that says what belongs to no display.
+    var first: Bar? => all.keys.toArray().sorted().first.flatMap { all[$0] }
 
     /// Called before the events are asked for.
     fn ask() {
@@ -120,6 +168,10 @@ final class Bars {
             if case .Windows(let now, let hiddenNow) = heard {
                 windows = now
                 hidden = hiddenNow
+                if applications.follow(Bars.applications(of: now)) {
+                    showRecent()
+                }
+
                 for bar in all.values {
                     bar.show(now, hidden: hidden, active.application)
                 }
@@ -135,6 +187,10 @@ final class Bars {
                 }
             }
 
+            if case .EndAsked = heard {
+                first?.top.showForceQuit()
+            }
+
             guard case .Menus(let next) = heard else { continue }
             let isSame = next.serial == active.serial
             active = next
@@ -144,6 +200,17 @@ final class Bars {
             }
 
             say("menus of \(next.application.isEmpty ? "nothing" : next.application): \(next.entries.count)")
+        }
+
+        if let departure {
+            match departure.step(windows: windows.count, at: Instant.now()) {
+                case .Wait => ()
+                case .Go   => ask(departure.request)
+                case .CallOff => {
+                    self.departure = none
+                    first?.top.show(interrupted: departure.request, by: Bars.applications(of: windows))
+                }
+            }
         }
 
         let time = now.format(pattern: "ddd d MMM  HH:mm")
@@ -158,6 +225,16 @@ final class Bars {
         }
 
         return wantsFrames
+    }
+
+    /// The applications that have windows, in the order of their names.
+    static fn applications(of windows: DockWindow[]) -> String[] {
+        var all = Set<String>()
+        for window in windows where !window.application.isEmpty {
+            _ = all.insert(window.application)
+        }
+
+        return all.toArray().sorted()
     }
 }
 
@@ -217,6 +294,12 @@ final class Bar {
             }
         }
 
+        top.canSleep = Computer.canSleep
+        top.computer = { Computer.facts() }
+        top.forced = [weak self] { application in
+            self?.tell { desktop, _ in desktop.endApplication(application: application) }
+        }
+
         top.dismissed = [weak self] { self?.tell { $0.closeMenus(serial: $1) } }
     }
 
@@ -234,6 +317,7 @@ final class Bar {
 
     fn show(_ windows: DockWindow[], hidden: U32[], _ application: String) {
         top.show(hasOthers: windows.contains { $0.application != application && !hidden.contains($0.id) }, hasHidden: !hidden.isEmpty)
+        top.show(running: Bars.applications(of: windows))
     }
 
     fn turn() -> Bool {

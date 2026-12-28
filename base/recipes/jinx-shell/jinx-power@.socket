@@ -1,0 +1,18 @@
+# How the shell has the computer restarted, shut down or put to sleep: it is not
+# root, and there is no polkit. An instance is a verb of systemctl, and a
+# connection is all there is to ask: nothing is read from it.
+
+[Unit]
+Description=Asks for %i
+Documentation=https://github.com/Rikarin/JinX
+
+[Socket]
+ListenStream=/run/jinx/power/%i
+SocketUser=jinx
+SocketGroup=jinx
+SocketMode=0600
+# Nobody takes the connection, which would start it over and over.
+FlushPending=yes
+
+[Install]
+WantedBy=graphical.target

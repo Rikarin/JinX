@@ -32,13 +32,33 @@ public final class TopBar {
     /// application of that id.
     public var asked: (ApplicationRequest, String) -> () = { _, _ in }
 
+    /// The system is to be restarted, shut down or to sleep: the user said so.
+    public var powered: (PowerRequest) -> () = { _ in }
+
+    /// The same, whatever is still open.
+    public var insisted: (PowerRequest) -> () = { _ in }
+
+    /// An application is to be ended without being asked.
+    public var forced: (String) -> () = { _ in }
+
+    /// An application was chosen from those opened last.
+    public var launched: (String) -> () = { _ in }
+
+    /// Those opened last are to be forgotten.
+    public var cleared: () -> () = { }
+
+    /// What the computer is, a line for each.
+    public var computer: () -> (name: String, value: String)[] = { [] }
+
     let strip: Element
     let bar: MenuBar
     let clock: Element
-    let system: Menu
+    let system: SystemMenu
     let own: ApplicationMenu
     let search = HelpSearch()
     let about = AboutPanel()
+    let panel = SystemPanel()
+    var running: String[] = []
 
     /// Its own menus beside those of the application, which come between.
     let ownItem: MenuBarItem
@@ -62,22 +82,13 @@ public final class TopBar {
         strip = Element("top-bar")
         bar = MenuBar()
         clock = Element("clock")
-        system = bar.addMenu("JinX")
+        system = SystemMenu(bar.addMenu("JinX"))
         bar.items[0].addClass("system")
         // The name stays for who has the screen read to them.
         let logo = Icon()
         logo.source = Logo.path
         logo.fillRule = .EvenOdd
         bar.items[0].append(logo)
-        // What is behind these is still to be made, and until then they say so.
-        for label in ["About This Computer", "", "Settings…", "Applications…", "", "Force Quit…", "", "Sleep", "Restart…", "Shut Down…", "", "Lock Screen", "Log Out…"] {
-            if label.isEmpty {
-                system.addSeparator()
-            } else {
-                system.addItem(label).isDisabled = true
-            }
-        }
-
         own = ApplicationMenu(bar.addMenu(""))
         ownItem = bar.items[1]
         ownItem.addClass("application")
@@ -90,6 +101,7 @@ public final class TopBar {
         strip.append(clock)
         document.root.append(strip)
         document.root.append(about)
+        document.root.append(panel)
         settle()
         search.chosen = [weak self] { id in self?.choose(id) }
         own.chosen = [weak self] { request in
@@ -101,17 +113,25 @@ public final class TopBar {
             }
         }
 
+        system.chosen = [weak self] { choice in self?.choose(choice) }
+        system.launched = [weak self] { application in self?.launched?(application) }
+        system.cleared = [weak self] { self?.cleared?() }
+
         // Beside it, or anywhere with Escape.
         EventRouter.addHandler(PointerEvent.self, on: document.root, [weak self] { _, event in
             if let self, event.args.phase == .Down, self.about.isOpen, !self.about.holds(event.source) {
                 self.about.close()
+            }
+
+            if let self, event.args.phase == .Down, self.panel.isOpen, self.panel.isLight, !self.panel.holds(event.source) {
+                self.panel.close()
             }
         })
 
         // Tab goes nowhere from a menu: it would close it, and leave the focus
         // on a title.
         EventRouter.addHandler(KeyEvent.self, on: document.root, strategy: .Tunnel, [weak self] { _, event in
-            if let self, event.args.key == .Tab, self.isOpen {
+            if let self, event.args.key == .Tab, self.isOpen, !self.panel.isOpen {
                 event.handled = true
             }
         })
@@ -120,6 +140,16 @@ public final class TopBar {
             if let self, event.args.phase == .Down, event.args.key == .Escape, self.about.isOpen {
                 self.about.close()
                 event.handled = true
+            }
+
+            if let self, event.args.phase == .Down, !event.handled, self.panel.isOpen {
+                if event.args.key == .Escape {
+                    self.panel.close()
+                    event.handled = true
+                } else if event.args.key == .Enter {
+                    self.panel.confirm()
+                    event.handled = true
+                }
             }
         })
     }
@@ -139,6 +169,69 @@ public final class TopBar {
         own.showAll.isDisabled = !hasHidden
     }
 
+    /// The applications that were opened last, the last first.
+    public fn show(recent applications: String[]) {
+        system.show(recent: applications)
+    }
+
+    /// The applications that run.
+    public fn show(running applications: String[]) {
+        if running != applications {
+            running = applications
+            system.forceQuit.isDisabled = applications.isEmpty
+            panel.fill(applications, icons)
+        }
+    }
+
+    /// Whether the computer can sleep.
+    public var canSleep: Bool {
+        get => !system.sleep.isDisabled
+        set { system.sleep.isDisabled = !newValue }
+    }
+
+    /// Says that a restart came to nothing, and by what.
+    public fn show(interrupted request: PowerRequest, by applications: String[]) {
+        let names = applications.map { TopBar.name(of: $0) }.filter { !$0.isEmpty }
+        let who = names.isEmpty ? "A window is" : names.count == 1 ? "\(names[0]) is" : "\(names.joined(separator: ", ")) are"
+        panel.show(request.interrupted, "\(who) still open. What was not saved is lost if it goes on.", [
+            (label: "\(request.verb) Anyway", variant: "danger", run: [weak self] {
+                if let self { self.insisted(request) }
+            }),
+            (label: "OK", variant: "primary", run: { }),
+        ])
+    }
+
+    /// Says that the system refused.
+    public fn show(refused request: PowerRequest) {
+        panel.show(request.interrupted, "The system did not answer.", [(label: "OK", variant: "primary", run: { })])
+    }
+
+    fn choose(_ choice: SystemMenu.Choice) {
+        match choice {
+            case .About     => panel.show(computer: computer())
+            case .ForceQuit => showForceQuit()
+            case .Sleep     => powered(.Sleep)
+            case .Restart   => confirm(.Restart)
+            case .ShutDown  => confirm(.ShutDown)
+        }
+    }
+
+    /// Shows the applications that run, to end one of; the active one is chosen.
+    public fn showForceQuit() {
+        bar.current?.close()
+        about.close()
+        panel.show(running: running, icons: icons, chosen: application, end: [weak self] { application in self?.forced?(application) })
+    }
+
+    fn confirm(_ request: PowerRequest) {
+        panel.show(request.question, "Open applications are asked to quit first.", [
+            (label: "Cancel", variant: "secondary", run: { }),
+            (label: request.verb, variant: "primary", run: [weak self] {
+                if let self { self.powered(request) }
+            }),
+        ])
+    }
+
     fn showAbout() {
         about.show(TopBar.name(of: application), application, icon: icons[application])
     }
@@ -148,7 +241,7 @@ public final class TopBar {
     var hasRoom: Bool => strip.parent?.hasClass("roomy") ?? false
 
     /// Whether a menu is open, so that it needs the room for one.
-    public var isOpen: Bool => bar.current != none || about.isOpen
+    public var isOpen: Bool => bar.current != none || about.isOpen || panel.isOpen
 
     /// Whether what is behind the glass is blurred, so that it can let more of
     /// it through.
@@ -168,9 +261,13 @@ public final class TopBar {
     public fn glass() -> Rect[] {
         var parts = [Glass.cells(of: strip.bounds)]
         var open = menus.values.toArray()
-        open.append(contentsOf: [system, own.menu, help])
+        open.append(contentsOf: [system.menu, system.recent, own.menu, help])
         if hasRoom && about.isOpen {
             Glass.round(Glass.cells(of: about.bounds), corner: AboutPanel.corner, into: &parts)
+        }
+
+        if hasRoom && panel.isOpen {
+            Glass.round(Glass.cells(of: panel.bounds), corner: SystemPanel.corner, into: &parts)
         }
 
         for menu in open where hasRoom && menu.isOpen {
@@ -223,7 +320,7 @@ public final class TopBar {
 
     /// Takes away all but the system's menu.
     fn clear() {
-        for item in bar.items where item.menu !== system {
+        for item in bar.items where item.menu !== system.menu {
             item.menu.close()
             item.removeFromParent()
         }

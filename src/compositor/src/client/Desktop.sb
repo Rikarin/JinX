@@ -104,6 +104,7 @@ async fn windows() throws {
         match shell.heard(try await client.next()) {
             case .Window(let id, let application, let title, let state) => tell("window \(id) state \(state) of \(application): \(title)")
             case .WindowClosed(let id)                                  => tell("closed \(id)")
+            case .EndAsked                                              => tell("asked to end one")
             case _                                                      => ()
         }
     }
@@ -111,7 +112,7 @@ async fn windows() throws {
 
 /// The shell, that asks one thing of a window.
 async fn ask(_ what: String, of number: String) throws {
-    if ["hide", "others", "all", "quit"].contains(what) {
+    if ["hide", "others", "all", "quit", "end"].contains(what) {
         try await ask(what, about: number)
         return
     }
@@ -136,6 +137,7 @@ async fn ask(_ what: String, about application: String) throws {
         case "hide"   => shell.hideApplication(application: application)
         case "others" => shell.hideOthers(application: application)
         case "quit"   => shell.quitApplication(application: application)
+        case "end"    => shell.endApplication(application: application)
         case _        => shell.showAll()
     }
 

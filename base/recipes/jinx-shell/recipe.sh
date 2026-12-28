@@ -15,11 +15,18 @@ jinx_build() {
     shell/generate.sh "$(pkg-config --variable=pkgdatadir jinx-protocols)"
     jinx_sable_build shell jinx-shell
 
+    # Of the icons, which the program has in it.
+    local symbols
+    symbols="$(echo "$SABLE_HOME"/cache/git/checkouts/Anbu-*/*/src/Symbols)"
+    install -D -m 644 -t "$DESTDIR/usr/share/licenses/material-design-icons" \
+        "$symbols"/{MaterialDesignIcons,Apache-2.0}.LICENSE
+
     install -d "$DESTDIR/usr/share/jinx/wallpapers"
     install -m 644 wallpaper/pictures/*.svg "$DESTDIR/usr/share/jinx/wallpapers/"
     # Enabled by the jinx-system recipe.
     install -D -m 644 "$RECIPE_DIR/jinx-shell.service" \
                       "$DESTDIR/usr/lib/systemd/system/jinx-shell.service"
+    install -m 644 "$RECIPE_DIR"/jinx-power@.{socket,service} "$DESTDIR/usr/lib/systemd/system/"
 }
 
 jinx_check() {

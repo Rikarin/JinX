@@ -1,0 +1,84 @@
+module TopBar
+
+import Anbu
+import Anbu.Controls
+import Anbu.Input
+import Anbu.Symbols
+
+/// The menu under the logo, which is the same whatever application is active.
+final class SystemMenu {
+    enum Choice {
+        About
+        ForceQuit
+        Sleep
+        Restart
+        ShutDown
+    }
+
+    let menu: Menu
+    let recent: Menu
+    let sleep: MenuItem
+    let forceQuit: MenuItem
+    var chosen: (Choice) -> () = { _ in }
+    var launched: (String) -> () = { _ in }
+    var cleared: () -> () = { }
+
+    init(_ menu: Menu) {
+        self.menu = menu
+        let about = menu.addItem("About This Computer")
+        SystemMenu.mark(about, "laptop")
+        menu.addSeparator()
+        // What is behind these is still to be made.
+        for (label, icon) in [("System Settings…", "cog-outline"), ("App Store…", "storefront-outline")] {
+            let item = menu.addItem(label)
+            item.isDisabled = true
+            SystemMenu.mark(item, icon)
+        }
+
+        menu.addSeparator()
+        recent = menu.addSubmenu("Recent Items")
+        recent.isDisabled = true
+        menu.addSeparator()
+        forceQuit = menu.addItem("Force Quit…")
+        forceQuit.isDisabled = true
+        // The compositor has the key: it works whatever is active.
+        forceQuit.chord = KeyChord(.Escape, [.Control, .Alt])
+        menu.addSeparator()
+        sleep = menu.addItem("Sleep")
+        sleep.isDisabled = true
+        let restart = menu.addItem("Restart…")
+        let shutDown = menu.addItem("Shut Down…")
+        menu.addSeparator()
+        for (label, modifiers) in [("Lock Screen", KeyModifiers.Meta | KeyModifiers.Control), ("Log Out…", KeyModifiers.Shift | KeyModifiers.Control)] {
+            let item = menu.addItem(label)
+            item.isDisabled = true
+            item.chord = KeyChord(.Q, modifiers)
+        }
+
+        for (item, choice) in [(about, Choice.About), (forceQuit, .ForceQuit), (sleep, .Sleep), (restart, .Restart), (shutDown, .ShutDown)] {
+            EventRouter.addHandler(ClickEvent.self, on: item, [weak self] { _, _ in self?.chosen?(choice) })
+        }
+    }
+
+    // Puts one of the Material Design Icons before what an item says.
+    static fn mark(_ item: MenuItem, _ name: String) {
+        guard let art = SymbolLibrary.material.art(named: name) else { return }
+        let icon = Icon()
+        icon.art = art
+        item.insert(icon, at: 0)
+    }
+
+    fn show(recent applications: String[]) {
+        recent.clearItems()
+        recent.isDisabled = applications.isEmpty
+        for application in applications {
+            let item = recent.addItem(TopBar.name(of: application))
+            EventRouter.addHandler(ClickEvent.self, on: item, [weak self] { _, _ in self?.launched?(application) })
+        }
+
+        if !applications.isEmpty {
+            recent.addSeparator()
+            EventRouter.addHandler(ClickEvent.self, on: recent.addItem("Clear Menu"), [weak self] { _, _ in self?.cleared?() })
+        }
+    }
+}

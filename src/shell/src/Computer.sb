@@ -1,0 +1,75 @@
+module Main
+
+import Sable.Concurrency
+import Sable.IO
+import Sable.Net
+import TopBar
+
+/// The computer: what it is, and what turns it off.
+///
+/// The shell may do neither itself. Each of restarting, shutting down and
+/// sleeping is a socket, on which systemd starts the unit that does it
+/// (`jinx-power@`).
+struct Computer {
+    /// Where the sockets are.
+    let folder: String
+
+    static fn name(of request: PowerRequest) -> String => match request {
+        case .Restart  => "reboot"
+        case .ShutDown => "poweroff"
+        case .Sleep    => "suspend"
+    }
+
+    /// Whether it could be asked for.
+    fn ask(_ request: PowerRequest) -> Bool {
+        let socket = "\(folder)/\(Computer.name(of: request))"
+        do {
+            try Thread.blockOn {
+                let stream = try await UnixStream.connect(socket)
+                stream.close()
+            }
+
+            say("asked for \(Computer.name(of: request))")
+            return true
+        } catch {
+            say("cannot ask for \(Computer.name(of: request)): \(error)")
+            return false
+        }
+    }
+
+    /// Whether its firmware can sleep. Without that there is only a sleep that
+    /// a virtual machine has nothing to wake up from.
+    static var canSleep: Bool => ((try? File.read("/sys/power/mem_sleep")) ?? "").contains("deep")
+
+    /// A line for each thing that is known of it.
+    static fn facts() -> (name: String, value: String)[] {
+        var facts: (name: String, value: String)[] = []
+        for line in lines("/usr/lib/os-release") {
+            if line.hasPrefix("VERSION=") {
+                facts.append((name: "Version", value: String(line.dropFirst(8)).split(separator: '"').joined()))
+            }
+        }
+
+        let processors = lines("/proc/cpuinfo")
+        let cores = processors.filter { $0.hasPrefix("processor") }.count
+        let model = processors.first { $0.hasPrefix("model name") }.map { value(of: $0) }
+        if cores > 0 {
+            facts.append((name: "Processor", value: "\(model.map { "\($0), " } ?? "")\(cores) \(cores == 1 ? "core" : "cores")"))
+        }
+
+        if let line = lines("/proc/meminfo").first(where: { $0.hasPrefix("MemTotal:") }), let word = value(of: line).split(separator: ' ').first, let size = try? Int.parse(String(word)) {
+            // In gigabytes as memory is sold, of which the kernel keeps some.
+            facts.append((name: "Memory", value: "\((size + 1048575) / 1048576) GB"))
+        }
+
+        if let kernel = lines("/proc/sys/kernel/osrelease").first {
+            facts.append((name: "Kernel", value: "Linux \(kernel)"))
+        }
+
+        return facts
+    }
+
+    static fn lines(_ path: String) -> String[] => ((try? File.read(path)) ?? "").split(separator: '\n').map { String($0) }.toArray()
+
+    static fn value(of line: String) -> String => line.split(separator: ':').dropFirst(1).map { String($0) }.joined(separator: ":").trimmed()
+}

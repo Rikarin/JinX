@@ -24,6 +24,9 @@ union Heard: Sendable {
 
     /// The window that was to come to the front had closed by then.
     Missed(U32)
+
+    /// The keys to end an application were pressed.
+    EndAsked
 }
 
 /// The shell's side of `jinx_desktop_v1`, on a connection of its own: Platform's
@@ -91,6 +94,10 @@ final class DesktopLink {
                                 _ = hidden.remove(id)
                                 windows.removeAll { $0.id == id }
                                 heard.trySend(.Windows(windows, hidden.toArray().sorted()))
+                                waker.wake()
+                            }
+                            case .EndAsked => {
+                                heard.trySend(.EndAsked)
                                 waker.wake()
                             }
                             case .Nothing => ()

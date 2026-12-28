@@ -147,7 +147,11 @@ for essential in usr/lib/libwlroots-0.19.so \
                  usr/lib/jinx/applications/Hello.app/Contents/Bin/hello \
                  usr/lib/jinx/applications/Calculator.app/Contents/Bin/calculator \
                  usr/lib/jinx/applications/Chess.app/Contents/Bin/chess \
+                 usr/bin/jinx-splash \
+                 usr/lib/systemd/system/jinx-splash.service \
                  usr/bin/jinx-shell \
+                 usr/lib/systemd/system/jinx-power@.socket \
+                 usr/lib/systemd/system/jinx-power@.service \
                  usr/lib/systemd/system/jinx-shell.service \
                  usr/share/jinx/wallpapers/harbor.svg \
                  usr/lib/systemd/system/seatd.service; do

@@ -1,0 +1,57 @@
+module TopBar
+
+import Sable.Time
+
+/// What the system is asked to do.
+public enum PowerRequest: U8, Sendable {
+    Restart
+    ShutDown
+    Sleep
+
+    var verb: String => match self {
+        case .Restart  => "Restart"
+        case .ShutDown => "Shut Down"
+        case .Sleep    => "Sleep"
+    }
+
+    var question: String => match self {
+        case .Restart  => "Restart the computer now?"
+        case .ShutDown => "Shut down the computer now?"
+        case .Sleep    => "Let the computer sleep now?"
+    }
+
+    var interrupted: String => match self {
+        case .Restart  => "The computer was not restarted"
+        case .ShutDown => "The computer was not shut down"
+        case .Sleep    => "The computer does not sleep"
+    }
+}
+
+/// A restart or a shutdown that waits for every window to close: each
+/// application is asked first, and may have something to save. One that stays
+/// open for long calls it off, as what is closed much later was not closed for
+/// this.
+public struct Departure: Sendable {
+    public enum Step {
+        Wait
+        Go
+        CallOff
+    }
+
+    /// How long the applications have.
+    public static let patience: Duration = .seconds(60)
+
+    public let request: PowerRequest
+    let end: Instant
+
+    public init(_ request: PowerRequest, at now: Instant) {
+        self.request = request
+        end = now + Departure.patience
+    }
+
+    /// What to do with this many windows open.
+    public fn step(windows: Int, at now: Instant) -> Step {
+        if windows == 0 { return .Go }
+        return now < end ? .Wait : .CallOff
+    }
+}

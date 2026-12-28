@@ -440,6 +440,17 @@ _units() {
                 "$DESTDIR/etc/systemd/system/graphical.target.wants/$unit.socket"
     done
 
+    # The bar under the logo, as early as can be.
+    install -d "$DESTDIR/etc/systemd/system/sysinit.target.wants"
+    ln -sfn /usr/lib/systemd/system/jinx-splash.service \
+            "$DESTDIR/etc/systemd/system/sysinit.target.wants/jinx-splash.service"
+
+    # What the system's menu restarts, shuts down and sleeps with.
+    for verb in reboot poweroff suspend; do
+        ln -sfn /usr/lib/systemd/system/jinx-power@.socket \
+                "$DESTDIR/etc/systemd/system/graphical.target.wants/jinx-power@$verb.socket"
+    done
+
     # The virtual console, on tty2 rather than tty1. tty1 is where the
     # compositor draws, and seatd binds a session to whichever VT is active —
     # which at boot is tty1. A getty there would be writing text into the
@@ -553,12 +564,14 @@ jinx_check() {
     for required in etc/systemd/system/default.target \
                     etc/systemd/system/getty.target.wants/getty@tty2.service \
                     etc/systemd/system/multi-user.target.wants/seatd.service \
+                    etc/systemd/system/sysinit.target.wants/jinx-splash.service \
                     etc/systemd/system/graphical.target.wants/jinx-compositor.service \
                     etc/systemd/system/graphical.target.wants/jinx-shell.service \
                     etc/systemd/system/graphical.target.wants/jinx-bus.service \
                     etc/systemd/system/graphical.target.wants/jinx-settings.service \
                     etc/systemd/system/graphical.target.wants/jinx-open.socket \
-                    etc/systemd/system/graphical.target.wants/jinx-picker.socket; do
+                    etc/systemd/system/graphical.target.wants/jinx-picker.socket \
+                    etc/systemd/system/graphical.target.wants/jinx-power@{reboot,poweroff,suspend}.socket; do
         [ -L "$DESTDIR/$required" ] || missing="$missing $required"
     done
     [ -z "$missing" ] || { echo "jinx-system: missing$missing" >&2; return 1; }

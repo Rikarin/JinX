@@ -15,6 +15,11 @@ final class Applications {
     /// Those that are in the dock whether they run or not.
     var kept: String[] = []
 
+    /// Those opened last, the last first.
+    var recent: String[] = []
+    var running: String[] = []
+    let recentList: String?
+
     // What the user changed is in the state directory of the unit.
     let list: String?
 
@@ -23,6 +28,7 @@ final class Applications {
     init(in folders: FilePath[], socket: String) {
         self.socket = socket
         list = Environment.variables()["STATE_DIRECTORY"].map { "\($0)/dock" }
+        recentList = Environment.variables()["STATE_DIRECTORY"].map { "\($0)/recent" }
         for bundle in Bundle.all(in: folders, damaged: { say($0.message) }) {
             bundles[bundle.info.identifier] = bundle.path
             icons[bundle.info.identifier] = bundle.icon.flatMap { try? File.readBytes($0) } ?? Applications.plain
@@ -31,6 +37,36 @@ final class Applications {
         kept = icons.keys.toArray().sorted()
         if let list, let text = try? File.read(list) {
             kept = text.split(separator: '\n').map { String($0) }.filter { icons[$0] != none }
+        }
+
+        if let recentList, let text = try? File.read(recentList) {
+            recent = text.split(separator: '\n').map { String($0) }.filter { icons[$0] != none }
+        }
+    }
+
+    /// Takes the applications that have windows now. Those that had none are
+    /// opened, by whoever it was; whether that changed the recent ones.
+    fn follow(_ now: String[]) -> Bool {
+        let opened = now.filter { !running.contains($0) && bundles[$0] != none }
+        running = now
+        if opened.isEmpty { return false }
+        for application in opened {
+            recent.removeAll { $0 == application }
+            recent.insert(application, at: 0)
+        }
+
+        keep(recent: recent.prefix(10).toArray())
+        return true
+    }
+
+    fn keep(recent applications: String[]) {
+        recent = applications
+        if let recentList {
+            do {
+                try File.write(recentList, applications.map { "\($0)\n" }.joined())
+            } catch {
+                say("the recent applications are not kept: \(error)")
+            }
         }
     }
 

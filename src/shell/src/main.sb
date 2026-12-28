@@ -12,6 +12,7 @@ fn main() -> Int {
     var time: TimeOfDay? = none
     var applications = Bundle.folders(home: Environment.variables()["HOME"])
     var socket = OpenRequest.socket
+    var power = "/run/jinx/power"
     var arguments = Environment.arguments()
     while !arguments.isEmpty {
         let argument = arguments.remove(at: 0)
@@ -19,11 +20,12 @@ fn main() -> Int {
             case "--pictures" where !arguments.isEmpty     => folder = arguments.remove(at: 0)
             case "--applications" where !arguments.isEmpty => applications = [FilePath(arguments.remove(at: 0))]
             case "--socket" where !arguments.isEmpty       => socket = arguments.remove(at: 0)
+            case "--power" where !arguments.isEmpty        => power = arguments.remove(at: 0)
             case "--wallpaper" where !arguments.isEmpty    => picture = arguments.remove(at: 0)
             // For the tests: it stays that time.
             case "--time" where !arguments.isEmpty => time = try? TimeOfDay.parse(arguments.remove(at: 0), pattern: "H:mm")
             case _ => {
-                say("usage: jinx-shell [--pictures <folder>] [--applications <folder>] [--socket <path>] [--wallpaper <name>] [--time <hour>:<minute>]")
+                say("usage: jinx-shell [--pictures <folder>] [--applications <folder>] [--socket <path>] [--power <folder>] [--wallpaper <name>] [--time <hour>:<minute>]")
                 return 2
             }
         }
@@ -39,7 +41,7 @@ fn main() -> Int {
     do {
         let platform = try WaylandPlatform(options)
         let backdrops = try Backdrops(on: platform, pictures: folder, always: picture)
-        let bars = Bars(on: platform, Applications(in: applications, socket: socket))
+        let bars = Bars(on: platform, Applications(in: applications, socket: socket), Computer(folder: power))
         backdrops.follow()
         bars.follow()
         Systemd.notify("READY=1")

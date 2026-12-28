@@ -95,6 +95,16 @@ system's menu cannot do yet is disabled in it. Its menus have the look of Den's:
 glass, dark or light with the system, which lets more through where what is
 behind is blurred.
 
+**The system's menu asks, and others do.** The shell is not root and there is no
+polkit: restarting, shutting down and sleeping are each a socket on which systemd
+starts `systemctl` (`jinx-power@`). Every window is asked to close first, so
+that nothing unsaved is lost; one that is still open after a minute calls it
+off, by name, and the user can go on anyway. Force Quit, by Command-Option-Escape
+too, has the compositor end the processes behind an application's windows, for
+an application's id is only what it says of itself. Sleep is offered only where
+the firmware can: a virtual machine that slept otherwise might never wake up.
+Settings, the App Store, Lock Screen and Log Out are disabled until they exist.
+
 **Every application has a menu under its name and Help, and makes neither.** The
 shell puts About, Hide, Hide Others, Show All and Quit in the first, and what it
 does is the compositor's: a hidden application has all its windows off the
@@ -132,6 +142,12 @@ application the one file, waits for confined applications.
 **The logo is a black cat, one eye open and the other an X:** the unlucky one,
 winking. It is one path in one color (`src/top-bar/src/Logo.svg`), that of the
 text it stands with, and is where the system's menu opens.
+
+**The start shows the logo and a bar, not messages.** The logo is the kernel's
+own boot logo, so it is there before any program runs. The bar under it is
+`jinx-splash` (`src/splash`), which draws on the framebuffer what systemd says of
+its progress until the compositor has the screen. The messages go to the serial
+console, and the rescue entry has them on the screen.
 
 **The desktop is dark until the user says otherwise.** `jinx-settings` answers
 on the session's D-Bus by the desktop portal's own interface

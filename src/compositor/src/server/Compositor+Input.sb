@@ -132,7 +132,8 @@ extension Compositor {
     }
 
     /// Whether a key is the compositor's to act on, which it then has. An
-    /// application's menu comes before all but the way out to a console.
+    /// application's menu comes before all but the way out to a console, and
+    /// that to end an application.
     fn takes(_ symbol: U32, _ modifiers: U32) -> Bool {
         let isConsole = symbol >= 0x1008_fe01 && symbol <= 0x1008_fe0c // XF86Switch_VT_1 to 12
         if isConsole {
@@ -140,6 +141,15 @@ extension Compositor {
                 if !session.isNull {
                     _ = wlr_session_change_vt(session, symbol - 0x1008_fe00)
                 }
+            }
+
+            return true
+        }
+
+        // Before the menu of an application that may be the one to end.
+        if symbol == 0xff1b, modifiers == (JinxMenuV1.Modifier.logo | JinxMenuV1.Modifier.alt) { // Escape
+            for shell in desktop.shells {
+                shell.sendEndAsked()
             }
 
             return true

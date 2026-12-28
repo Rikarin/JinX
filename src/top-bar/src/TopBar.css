@@ -60,3 +60,116 @@ about-name { font-size: 17px; font-weight: bold; }
 about-id { color: var(--glass-muted); font-size: 11px; }
 clock { margin-left: auto; padding: 3px 9px; }
 :root:not(.roomy) menu { opacity: 0; }
+/* What an item has before it: an icon in the color of its text. */
+menu-item > icon { width: 15px; height: 15px; margin-right: 7px; }
+
+/* The system's own questions, with the buttons of applications (ui/theme.acss
+   of src/app). */
+:root {
+    --accent: #007aff;
+    --danger: #e0352b;
+    --bezel-top: #ffffff;
+    --bezel-bottom: #ececee;
+    --bezel-border: #00000033;
+    --bezel-highlight: #ffffffd9;
+    --bezel-drop: #00000024;
+}
+@media (prefers-color-scheme: dark) {
+    :root {
+        --accent: #0a84ff;
+        --danger: #ff5b52;
+        --bezel-top: #4c4c51;
+        --bezel-bottom: #3b3b3f;
+        --bezel-border: #000000b3;
+        --bezel-highlight: #ffffff12;
+        --bezel-drop: #00000059;
+    }
+}
+system-panel {
+    position: absolute;
+    top: 28%;
+    left: 50%;
+    width: 340px;
+    margin-left: -170px;
+    flex-direction: column;
+    align-items: center;
+    padding: 22px;
+    border-width: 1px;
+    border-style: solid;
+    border-color: var(--glass-edge);
+    border-radius: 14px;
+    background-color: var(--glass);
+    color: var(--glass-text);
+    box-shadow: inset 0px 1px 0px var(--glass-highlight), 0px 10px 30px rgba(0, 0, 0, 0.45);
+}
+:root:not(.roomy) system-panel { opacity: 0; }
+system-panel.wide { width: 400px; margin-left: -200px; padding: 14px 20px 20px 20px; align-items: stretch; }
+system-panel > icon { width: 96px; height: 96px; margin-bottom: 10px; }
+panel-title { font-size: 15px; font-weight: bold; text-align: center; }
+panel-text { margin-top: 8px; text-align: center; }
+.wide panel-text { margin-top: 14px; text-align: left; }
+panel-buttons { flex-direction: row; justify-content: center; column-gap: 12px; margin-top: 22px; }
+panel-facts { margin-top: 14px; row-gap: 5px; flex-direction: column; align-self: stretch; }
+panel-fact { flex-direction: row; column-gap: 10px; }
+fact-name { width: 120px; text-align: right; font-weight: 500; }
+fact-value { color: var(--glass-muted); flex-grow: 1; flex-basis: 0px; }
+panel-head { flex-direction: row; align-items: center; }
+panel-name { margin-left: 12px; font-weight: bold; color: var(--glass-muted); }
+panel-list {
+    flex-direction: column;
+    height: 260px;
+    margin-top: 12px;
+    overflow: hidden;
+    border-width: 1px;
+    border-style: solid;
+    border-color: var(--glass-edge);
+    background-color: rgba(0, 0, 0, 0.12);
+}
+panel-foot { flex-direction: row; align-items: center; column-gap: 20px; margin-top: 16px; }
+panel-hint { flex-grow: 1; flex-basis: 0px; font-size: 11px; }
+system-panel button {
+    justify-content: center;
+    padding: 3px 14px;
+    border-width: 1px;
+    border-style: solid;
+    border-color: var(--bezel-border);
+    border-radius: 6px;
+    background-color: transparent;
+    background-image: linear-gradient(180deg, var(--bezel-top), var(--bezel-bottom));
+    box-shadow: inset 0px 1px 0px var(--bezel-highlight), 0px 1px 1px var(--bezel-drop);
+    color: var(--glass-text);
+}
+panel-buttons button { min-width: 96px; }
+system-panel button:disabled { opacity: 0.5; }
+system-panel button.variant-primary:not(:disabled), system-panel button.variant-danger:not(:disabled) {
+    border-color: #00000073;
+    background-color: var(--accent);
+    background-image: linear-gradient(180deg, #ffffff29, #ffffff00);
+    color: #ffffff;
+}
+system-panel button.variant-danger:not(:disabled) { background-color: var(--danger); }
+system-panel button.panel-row {
+    width: 100%;
+    justify-content: flex-start;
+    column-gap: 8px;
+    padding: 4px 10px;
+    border-width: 0px;
+    border-radius: 0px;
+    background-color: transparent;
+    background-image: none;
+    box-shadow: none;
+    color: var(--glass-text);
+}
+system-panel button.panel-row.chosen { background-color: var(--accent); color: #ffffff; }
+button.panel-row image { width: 18px; height: 18px; }
+system-panel button.panel-close {
+    margin-top: 3px;
+    width: 12px;
+    height: 12px;
+    padding: 0px;
+    border-width: 0px;
+    border-radius: 6px;
+    background-color: #ff5f57;
+    background-image: none;
+    box-shadow: none;
+}

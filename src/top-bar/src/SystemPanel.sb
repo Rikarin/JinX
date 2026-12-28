@@ -1,0 +1,212 @@
+module TopBar
+
+import Anbu
+import Anbu.Controls
+import Anbu.Input
+import Sable.Drawing
+
+/// What the system's menu shows in the middle of the screen: what the computer
+/// is, a question before it is restarted, and the applications to end.
+final class SystemPanel: Element {
+    /// How round its corners are, as in the style sheet.
+    static let corner: Int = 14
+
+    var isOpen = false
+
+    /// Whether a press beside it closes it, as one that asks nothing.
+    var isLight = false
+
+    /// The application that is chosen in its list.
+    var chosen: String? = none
+    var isListing = false
+
+    /// The applications that ran last.
+    var listed: String[] = []
+
+    @sideways
+    var rows: (application: String, row: Button)[] = []
+
+    @sideways
+    var list: Element? = none
+
+    @sideways
+    var accept: Button? = none
+
+    init() {
+        super.init("system-panel")
+        setStyle("display", "none")
+    }
+
+    /// Opens it anew with a title, a line of text and what its buttons do. The
+    /// last is the default one, which Return presses.
+    fn show(_ title: String, _ text: String, _ buttons: (label: String, variant: String, run: () -> ())[], isLight: Bool = false) {
+        clear()
+        self.isLight = isLight
+        add("panel-title", title)
+        if !text.isEmpty { add("panel-text", text) }
+        let row = Element("panel-buttons")
+        for (label, variant, run) in buttons {
+            let button = Button(label)
+            button.addClass("variant-\(variant)")
+            EventRouter.addHandler(ClickEvent.self, on: button, [weak self] { _, _ in
+                self?.close()
+                run()
+            })
+
+            row.append(button)
+            accept = button
+        }
+
+        if !buttons.isEmpty { append(row) }
+        isOpen = true
+        removeStyle("display")
+    }
+
+    /// What the computer is, a line for each fact.
+    fn show(computer facts: (name: String, value: String)[]) {
+        show("JinX", "", [], isLight: true)
+        let logo = Icon()
+        logo.source = Logo.path
+        logo.fillRule = .EvenOdd
+        insert(logo, at: 0)
+        let table = Element("panel-facts")
+        for (name, value) in facts {
+            let line = Element("panel-fact")
+            for (tag, text) in [("fact-name", name), ("fact-value", value)] {
+                let part = Element(tag)
+                part.text = text
+                line.append(part)
+            }
+
+            table.append(line)
+        }
+
+        append(table)
+    }
+
+    /// The applications that run, to end one of; it stays until it is closed.
+    fn show(running: String[], icons: [String: String], chosen first: String?, end: @escaping (String) -> ()) {
+        clear()
+        isLight = false
+        isListing = true
+        addClass("wide")
+        let head = Element("panel-head")
+        let closing = Button("")
+        closing.addClass("panel-close")
+        closing.focusable = false
+        EventRouter.addHandler(ClickEvent.self, on: closing, [weak self] { _, _ in self?.close() })
+        head.append(closing)
+        let title = Element("panel-name")
+        title.text = "Force Quit Applications"
+        head.append(title)
+        append(head)
+        add("panel-text", "If an application does not respond for a while, select its name and click Force Quit.")
+        let made = Element("panel-list")
+        list = made
+        append(made)
+        let foot = Element("panel-foot")
+        let hint = Element("panel-hint")
+        hint.text = "You can open this window by pressing Command-Option-Escape."
+        foot.append(hint)
+        let button = Button("Force Quit")
+        button.addClass("variant-primary")
+        EventRouter.addHandler(ClickEvent.self, on: button, [weak self] { _, _ in
+            guard let self, let chosen = self.chosen else { return }
+            let again = [weak self] () => {
+                if let self { self.show(running: self.listed, icons: icons, chosen: none, end: end) }
+            }
+
+            self.show("Force \(TopBar.name(of: chosen)) to quit?", "What was not saved in it is lost.", [
+                (label: "Cancel", variant: "secondary", run: again),
+                (label: "Force Quit", variant: "danger", run: {
+                    end(chosen)
+                    again()
+                }),
+            ])
+        })
+
+        foot.append(button)
+        accept = button
+        append(foot)
+        isOpen = true
+        removeStyle("display")
+        chosen = first
+        fill(running, icons)
+    }
+
+    /// The list as it is now; the one that is chosen stays so while it runs.
+    fn fill(_ running: String[], _ icons: [String: String]) {
+        listed = running
+        guard isOpen && isListing, let list else { return }
+        for (_, row) in rows {
+            row.removeFromParent()
+        }
+
+        rows = []
+        for application in running {
+            let row = Button(TopBar.name(of: application))
+            row.addClass("panel-row")
+            if let icon = icons[application] { row.insert(Picture(source: icon), at: 0) }
+            EventRouter.addHandler(ClickEvent.self, on: row, [weak self] { _, _ in self?.choose(application) })
+            list.append(row)
+            rows.append((application: application, row: row))
+        }
+
+        choose(running.contains(chosen ?? "") ? chosen : none)
+    }
+
+    fn choose(_ application: String?) {
+        chosen = application
+        for (its, row) in rows {
+            if its == application {
+                row.addClass("chosen")
+            } else {
+                row.removeClass("chosen")
+            }
+        }
+
+        accept?.isDisabled = application == none
+    }
+
+    fn close() {
+        if isOpen {
+            isOpen = false
+            isListing = false
+            setStyle("display", "none")
+        }
+    }
+
+    /// Presses the default button.
+    fn confirm() {
+        if let accept, !accept.isDisabled { accept.activate() }
+    }
+
+    fn holds(_ element: Element) -> Bool {
+        var at: Element? = element
+        while let each = at {
+            if each === self { return true }
+            at = each.parent
+        }
+
+        return false
+    }
+
+    fn clear() {
+        for child in children {
+            child.removeFromParent()
+        }
+
+        rows = []
+        list = none
+        accept = none
+        chosen = none
+        isListing = false
+        removeClass("wide")
+    }
+
+    fn add(_ tag: String, _ text: String) {
+        let part = Element(tag)
+        part.text = text
+        append(part)
+    }
+}
