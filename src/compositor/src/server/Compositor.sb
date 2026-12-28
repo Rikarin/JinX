@@ -64,6 +64,13 @@ final class Compositor {
     var globals: Global[] = []
     var clientMenus: [Int: MenuBar] = [:]
 
+    /// In the order they were made, and the last number one was given.
+    var statusItems: StatusItem[] = []
+    var lastStatusItem: U32 = 0
+
+    /// How many times a button was pressed.
+    var presses: Int = 0
+
     /// What the shell is told of the menu bar, and which clients are the shell.
     var desktop = Desktop()
     let shellCgroup: String

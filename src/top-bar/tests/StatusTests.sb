@@ -1,0 +1,104 @@
+module TopBarTests
+
+import Anbu
+import Anbu.Controls
+import Anbu.Testing
+import Sable.Testing
+import TopBar
+
+fn battery(_ text: String = "42%", isTicked: Bool = true) -> StatusItem => StatusItem(id: 1, icon: "M4 4H20V20H4Z", text: text, description: "Battery", entries: [
+    MenuEntry(id: 1, .CheckBox, "Percentage", isChecked: isTicked),
+    MenuEntry(id: 2, .Submenu, "More"),
+    MenuEntry(id: 3, in: 2, .Item, "Deep"),
+])
+
+fn titles(_ ui: TestDocument) -> String[] => (ui.query("menu-bar").single() as! MenuBar).items.map { $0.label }
+
+@test
+fn statusItemsAreAtTheRight() {
+    let (ui, top, _) = shown()
+    top.show(time: "Mon 28 Dec  12:15")
+    top.show(status: [battery(), StatusItem(id: 2, icon: "M4 4H20V20H4Z", description: "Music")])
+    ui.run(.Layout)
+    // The last one leftmost, behind every menu.
+    expect(titles(ui) == ["JinX", "Hello", "File", "Edit", "Help", "Music", "42%"], "\(titles(ui))")
+    let clock = ui.query("clock").single().bounds
+    let last = ui.query(".status").elements[1].bounds
+    expect(last.x > 500 && last.x + last.width <= clock.x && clock.x - (last.x + last.width) < 12, "\(last) \(clock)")
+    // One without a text shows its icon alone.
+    expect(ui.query(".status").elements[0].bounds.width < 32, "\(ui.query(".status").elements[0].bounds)")
+
+    // Whatever application is active.
+    top.show("io.jinx.Chess", file(wrap: true), isSame: false)
+    expect(titles(ui) == ["JinX", "Chess", "File", "Edit", "Help", "Music", "42%"], "\(titles(ui))")
+    top.show("", [], isSame: false)
+    expect(titles(ui) == ["JinX", "Music", "42%"], "\(titles(ui))")
+    top.show(status: [battery()])
+    expect(titles(ui) == ["JinX", "42%"], "\(titles(ui))")
+}
+
+@test
+fn theMenuOfAStatusItemIsItsApplications() {
+    let (ui, top, said) = shown()
+    top.openedStatus = { said.lines.append("opened \($0) \($1)") }
+    top.choseStatus = { said.lines.append("chose \($0) \($1)") }
+    top.dismissedStatus = { said.lines.append("dismissed \($0)") }
+    top.show(status: [battery()])
+    ui.run(.Layout)
+    let menu = (ui.query(".status").single() as! MenuBarItem).menu
+    click(ui, ui.query(".status").single())
+    top.settle()
+    expect(top.isOpen && menu.items.map { $0.label } == ["Percentage", "More"])
+    ui.pressKey(.Escape)
+    top.settle()
+    expect(said.lines == ["opened 1 0", "dismissed 1"], "\(said.lines)")
+
+    said.lines = []
+    click(ui, ui.query(".status").single())
+    top.settle()
+    // A change of its text leaves it open.
+    top.show(status: [battery("41%")])
+    ui.run(.Layout)
+    top.settle()
+    expect(top.isOpen && titles(ui).last == "41%")
+    click(ui, menu.items[0])
+    top.settle()
+    // The tick moves when the application says so.
+    expect(said.lines == ["opened 1 0", "chose 1 1"] && menu.items[0].isChecked, "\(said.lines)")
+    top.show(status: [battery("", isTicked: false)])
+    expect(!menu.items[0].isChecked && titles(ui).last == "Battery")
+}
+
+@test
+fn theKeysGoFromTheMenusToTheStatusItems() {
+    let (ui, top, _) = shown()
+    top.show(status: [battery()])
+    ui.run(.Layout)
+    let bar = ui.query("menu-bar").single() as! MenuBar
+    click(ui, bar.items[4])
+    ui.pressKey(.Right)
+    expect(bar.items[5].menu.isOpen)
+}
+
+@test
+fn whatAnApplicationDrawsHasItsRoom() {
+    let (ui, top, said) = shown()
+    top.show(time: "Mon 28 Dec  12:15")
+    top.openedStatus = { said.lines.append("opened \($0) \($1)") }
+    top.pressedStatus = { item, _ in said.lines.append("pressed \(item)") }
+    top.placedStatus = { item, x in said.lines.append("placed \(item) \(x)") }
+    top.show(status: [StatusItem(id: 7, text: "Load", description: "Load", width: 60)])
+    ui.run(.Layout)
+    top.settle()
+    let title = ui.query(".status").single().bounds
+    expect(title.width == 68 && said.lines == ["placed 7 \(Int(title.x) + 4)"], "\(title) \(said.lines)")
+
+    // It has no menu to open.
+    click(ui, ui.query(".status").single())
+    top.settle()
+    expect(!top.isOpen && said.lines.last == "pressed 7", "\(said.lines)")
+    top.show(status: [StatusItem(id: 7, description: "Load", width: 90)])
+    ui.run(.Layout)
+    top.settle()
+    expect(said.lines.last == "placed 7 \(Int(title.x) - 26)", "\(said.lines)")
+}

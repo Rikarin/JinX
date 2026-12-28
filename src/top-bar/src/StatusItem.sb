@@ -1,0 +1,31 @@
+module TopBar
+
+/// An item of an application's at the right of the bar, as `jinx_desktop_v1`
+/// tells of it.
+@derive(Equatable)
+public struct StatusItem: Sendable {
+    public let id: U32
+
+    /// SVG path data for 24 x 24, shown in the color of the bar's text.
+    public var icon: String
+    public var text: String
+
+    /// What it is, for who does not see it.
+    public var description: String
+
+    /// How wide what the application draws in its place is; 0 where it draws
+    /// nothing, and the icon and the text are shown.
+    public var width: Int
+
+    /// Its menu; those with 0 for a parent are in the menu itself.
+    public var entries: MenuEntry[]
+
+    public init(id: U32, icon: String = "", text: String = "", description: String = "", width: Int = 0, entries: MenuEntry[] = []) {
+        self.id = id
+        self.icon = icon
+        self.text = text
+        self.description = description
+        self.width = width
+        self.entries = entries
+    }
+}

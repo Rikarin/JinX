@@ -24,11 +24,12 @@ for profile in dev release; do
         tests/touch.sh "$program" "$client" & touch=$!
         tests/desktop.sh "$program" "$client" & desktop=$!
         tests/minimize.sh "$program" "$client" & minimize=$!
+        tests/status.sh "$program" "$client" & status=$!
         tests/layers.sh "$program" "$client" & layers=$!
         tests/blur.sh "$program" "$client" & blur=$!
         tests/scale.sh "$program" "$client" & scale=$!
         failed=0
-        for test in $windows $extensions $pointer $touch $desktop $minimize $layers $blur $scale; do wait "$test" || failed=1; done
+        for test in $windows $extensions $pointer $touch $desktop $minimize $status $layers $blur $scale; do wait "$test" || failed=1; done
         [ "$failed" = 0 ]
     done
 done

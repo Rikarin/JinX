@@ -235,6 +235,7 @@ extension Compositor {
     /// that sees to its own is taken from the inside as well as by its own
     /// handles, which are outside.
     fn edges(of window: Window, at x: I32, _ y: I32) -> U32 {
+        if window.isPanel { return 0 }
         unsafe {
             let limits = window.toplevel.load().current
             if limits.max_width > 0 && limits.max_width == limits.min_width && limits.max_height > 0 && limits.max_height == limits.min_height {
@@ -247,7 +248,7 @@ extension Compositor {
     }
 
     fn part(_ under: Under, at place: (F64, F64)? = none) -> Part {
-        guard let window = under.window else { return .Content }
+        guard let window = under.window, !window.isPanel else { return .Content }
         unsafe {
             // A popup that lies over the title bar is not the title bar.
             if wlr_surface_get_root_surface(under.surface) != window.surface {
@@ -415,7 +416,12 @@ extension Compositor {
     /// Whether a press is the compositor's, and not to be passed on.
     fn press(_ button: U32) -> Bool {
         guard case .Free = pointer else { return true }
+        presses += 1
         let found = under()
+        if found?.window == none {
+            closePanels()
+        }
+
         unsafe {
             let state = seat.load().pointer_state
             if state.button_count > 0 || wlr_seat_pointer_has_grab(seat) {
@@ -496,7 +502,7 @@ extension Compositor {
             // The press may be on a part of it that is a surface of its own,
             // such as an edge outside of what the application draws.
             let pressed = seat.load().pointer_state.focused_surface
-            guard window.isShown && !pressed.isNull && wlr_surface_get_root_surface(pressed) == window.surface else {
+            guard window.isShown && !window.isPanel && !pressed.isNull && wlr_surface_get_root_surface(pressed) == window.surface else {
                 return false
             }
 

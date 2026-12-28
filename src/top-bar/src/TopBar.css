@@ -16,7 +16,7 @@ top-bar {
     color: var(--glass-text);
     font-weight: 500;
 }
-top-bar menu-bar { align-items: center; gap: 0px; }
+top-bar menu-bar { align-items: center; gap: 0px; flex-grow: 1; }
 top-bar menu-bar-item { padding: 3px 9px; border-radius: 5px; color: var(--glass-text); }
 top-bar menu-bar-item:hover:not(:disabled):not(:open) { background-color: transparent; }
 /* Nothing in the bar shows the focus but an open menu. */
@@ -26,6 +26,15 @@ top-bar .system { font-weight: bold; }
 top-bar .system label { display: none; }
 top-bar .system icon { width: 18px; height: 18px; }
 top-bar .application { font-weight: bold; }
+/* An application's items at the right, beside the clock. */
+top-bar .status { flex-direction: row-reverse; column-gap: 5px; padding: 3px 7px; flex-shrink: 0; }
+top-bar .status.first { margin-left: auto; }
+top-bar .status icon { width: 16px; height: 16px; }
+top-bar status-picture { display: none; height: 22px; }
+top-bar .status.drawn { padding: 0px 4px; }
+top-bar .status.drawn status-picture { display: flex; }
+top-bar .status.drawn label, top-bar .status.drawn icon,
+top-bar .status.wordless label, top-bar .status.iconless icon { display: none; }
 menu > search-box {
     align-self: stretch;
     width: 220px;

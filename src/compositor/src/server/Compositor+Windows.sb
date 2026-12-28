@@ -117,7 +117,7 @@ extension Compositor {
     fn zoom(_ window: Window) {
         unsafe {
             let wanted = window.toplevel.load().requested.maximized
-            guard window.isShown && wanted != (window.unzoomed != none) else {
+            guard window.isShown && !window.isPanel && wanted != (window.unzoomed != none) else {
                 decline(window.toplevel.load().base)
                 return
             }
@@ -158,7 +158,7 @@ extension Compositor {
     /// Leaves a window to the dock. Its client is told nothing, but that the
     /// window is not active; and is asked for no more pictures meanwhile.
     fn minimize(_ window: Window) {
-        guard window.isUp else { return }
+        guard window.isUp && !window.isPanel else { return }
         window.isMinimized = true
         forget(window)
         _ = fly(window, isIntoDock: true)
@@ -281,10 +281,14 @@ extension Compositor {
         // Each a step down and to the right, so that it is seen that there
         // are several.
         let at = CInt(48 + opened % 6 * 36)
-        opened += 1
-        window.move(x: at, y: at)
-        if let free = screen(of: window)?.free {
-            window.move(x: free.x + at, y: free.y + at)
+        if window.isPanel {
+            place(panel: window)
+        } else {
+            opened += 1
+            window.move(x: at, y: at)
+            if let free = screen(of: window)?.free {
+                window.move(x: free.x + at, y: free.y + at)
+            }
         }
 
         window.isShown = true
@@ -294,7 +298,7 @@ extension Compositor {
             wlr_scene_node_set_enabled(window.node, true)
         }
 
-        say("window \(window.name) \(window.box.width)x\(window.box.height) at \(at)")
+        say("\(window.isPanel ? "panel" : "window") \(window.name) \(window.box.width)x\(window.box.height) at \(window.isPanel ? window.box.x : at)")
         focus(window)
         point()
 
@@ -323,6 +327,7 @@ extension Compositor {
 
     fn focus(_ window: Window) {
         focused = window
+        closePanels(but: window)
         // What was pressed in the dock may have opened it or brought it back.
         clickedPart = none
         windows.removeAll { $0 === window }

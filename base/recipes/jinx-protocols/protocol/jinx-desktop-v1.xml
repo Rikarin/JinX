@@ -148,6 +148,52 @@
       <arg name="application" type="string"/>
     </request>
 
+    <request name="open_status_menu">
+      <description summary="the menu of a status item is about to be shown">
+        As open_menu is for the menu bar. An item that is gone by now is
+        ignored, here and below.
+      </description>
+      <arg name="item" type="uint"/>
+      <arg name="id" type="uint" summary="0 for the item's own menu, or a submenu in it"/>
+    </request>
+
+    <request name="choose_status">
+      <description summary="the user chose from the menu of a status item"/>
+      <arg name="item" type="uint"/>
+      <arg name="id" type="uint"/>
+    </request>
+
+    <request name="close_status_menu">
+      <description summary="the user dismissed the menu of a status item"/>
+      <arg name="item" type="uint"/>
+    </request>
+
+    <request name="place_status">
+      <description summary="where the bar has room for what an item draws">
+        For an item with a width. The compositor shows its surface there, over
+        the bar, until it is placed elsewhere.
+      </description>
+      <arg name="item" type="uint"/>
+      <arg name="output" type="string" summary="the name of the bar's screen"/>
+      <arg name="x" type="int" summary="from the left of the screen"/>
+      <arg name="height" type="uint" summary="of the bar, in the middle of which it is"/>
+    </request>
+
+    <request name="press_status">
+      <description summary="an item with no menu was pressed">
+        Where it is says where the application's panel is to be shown.
+      </description>
+      <arg name="item" type="uint"/>
+      <arg name="output" type="string"/>
+      <arg name="x" type="int"/>
+    </request>
+
+    <request name="style_status">
+      <description summary="what status items are told of the bar"/>
+      <arg name="height" type="uint"/>
+      <arg name="color" type="uint" summary="as in jinx_status_item_v1.style"/>
+    </request>
+
     <event name="menu_bar">
       <description summary="a menu bar follows">
         The serial stays while the menu bar is the same, whatever changes in
@@ -199,6 +245,41 @@
         By the keys for it, Command-Option-Escape. The shell shows those there
         are, for the user to choose.
       </description>
+    </event>
+
+    <event name="status_item">
+      <description summary="a status item, new or changed">
+        A status_menu_item follows for each item of its menu, and
+        status_item_done. All of them are sent right after binding, and one
+        that changes is sent whole again. No other item gets the number.
+      </description>
+      <arg name="item" type="uint"/>
+      <arg name="icon" type="string" summary="as in jinx_status_item_v1.set_icon"/>
+      <arg name="text" type="string"/>
+      <arg name="description" type="string"/>
+      <arg name="width" type="uint" summary="of what the application draws itself, or 0"/>
+    </event>
+
+    <event name="status_menu_item">
+      <description summary="an item of its menu, as menu_item"/>
+      <arg name="item" type="uint"/>
+      <arg name="id" type="uint"/>
+      <arg name="parent" type="uint" summary="0 for the menu itself"/>
+      <arg name="kind" type="uint" summary="as in jinx_menu_v1.kind"/>
+      <arg name="state" type="uint" summary="as in jinx_menu_v1.state"/>
+      <arg name="keysym" type="uint"/>
+      <arg name="modifiers" type="uint"/>
+      <arg name="label" type="string"/>
+    </event>
+
+    <event name="status_item_done">
+      <description summary="the status item is complete"/>
+      <arg name="item" type="uint"/>
+    </event>
+
+    <event name="status_item_removed">
+      <description summary="a status item is no more"/>
+      <arg name="item" type="uint"/>
     </event>
 
     <enum name="window_state" bitfield="true">

@@ -27,6 +27,9 @@ union Heard: Sendable {
 
     /// The keys to end an application were pressed.
     EndAsked
+
+    /// The status items there are.
+    Status(StatusItem[])
 }
 
 /// The shell's side of `jinx_desktop_v1`, on a connection of its own: Platform's
@@ -55,6 +58,8 @@ final class DesktopLink {
                     var next = ActiveMenus()
                     var windows: DockWindow[] = []
                     var hidden = Set<U32>()
+                    var status: StatusItem[] = []
+                    var item = StatusItem(id: 0)
                     while true {
                         match desktop.heard(try await connection.next()) {
                             case .MenuBar(let serial, let application) => next = ActiveMenus(serial: serial, application: application)
@@ -94,6 +99,25 @@ final class DesktopLink {
                                 _ = hidden.remove(id)
                                 windows.removeAll { $0.id == id }
                                 heard.trySend(.Windows(windows, hidden.toArray().sorted()))
+                                waker.wake()
+                            }
+                            case .StatusItem(let id, let icon, let text, let description, let width) => item = StatusItem(id: id, icon: icon, text: text, description: description, width: Int(width))
+                            case .StatusMenuItem(_, let id, let parent, let kind, let state, let keysym, let modifiers, let label) => {
+                                item.entries.append(MenuEntry(id: id, parent: parent, kind: kind, state: state, keysym: keysym, modifiers: modifiers, label: label))
+                            }
+                            case .StatusItemDone(let id) => {
+                                if let at = status.firstIndex(where: { $0.id == id }) {
+                                    status[at] = item
+                                } else {
+                                    status.append(item)
+                                }
+
+                                heard.trySend(.Status(status))
+                                waker.wake()
+                            }
+                            case .StatusItemRemoved(let id) => {
+                                status.removeAll { $0.id == id }
+                                heard.trySend(.Status(status))
                                 waker.wake()
                             }
                             case .EndAsked => {

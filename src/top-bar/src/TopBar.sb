@@ -50,8 +50,26 @@ public final class TopBar {
     /// What the computer is, a line for each.
     public var computer: () -> (name: String, value: String)[] = { [] }
 
+    /// The menu of a status item is about to be shown, 0, or one in it.
+    public var openedStatus: (U32, U32) -> () = { _, _ in }
+
+    /// Something in the menu of a status item was chosen, which closes it.
+    public var choseStatus: (U32, U32) -> () = { _, _ in }
+
+    /// The menu of a status item was dismissed.
+    public var dismissedStatus: (U32) -> () = { _ in }
+
+    /// A status item without a menu was pressed; how far from the left it is.
+    public var pressedStatus: (U32, Int) -> () = { _, _ in }
+
+    /// There is room for what a status item draws, so far from the left.
+    public var placedStatus: (U32, Int) -> () = { _, _ in }
+
     let strip: Element
     let bar: MenuBar
+
+    /// Those of applications, as they are in the bar: the last one leftmost.
+    var status: StatusPart[] = []
     let clock: Element
     let system: SystemMenu
     let own: ApplicationMenu
@@ -261,6 +279,11 @@ public final class TopBar {
     public fn glass() -> Rect[] {
         var parts = [Glass.cells(of: strip.bounds)]
         var open = menus.values.toArray()
+        for part in status {
+            open.append(part.menu)
+            open.append(contentsOf: part.menus.values.toArray())
+        }
+
         open.append(contentsOf: [system.menu, system.recent, own.menu, help])
         if hasRoom && about.isOpen {
             Glass.round(Glass.cells(of: about.bounds), corner: AboutPanel.corner, into: &parts)
@@ -318,9 +341,67 @@ public final class TopBar {
         search.show(self.entries)
     }
 
+    /// Shows these at the right, the last one leftmost.
+    public fn show(status items: StatusItem[]) {
+        for part in status where !items.contains(where: { $0.id == part.item.id }) {
+            part.menu.close()
+            part.title.removeFromParent()
+        }
+
+        var now: StatusPart[] = []
+        for item in items.reversed() {
+            if let part = status.first(where: { $0.item.id == item.id }) {
+                if part.item != item { part.show(item) }
+                now.append(part)
+                continue
+            }
+
+            bar.addMenu("")
+            let part = StatusPart(item, in: bar.items.last!)
+            let id = item.id
+            part.chosen = [weak self, weak part] { entry in
+                part?.open = []
+                self?.choseStatus?(id, entry)
+            }
+
+            // One that has no menu is the application's to answer.
+            EventRouter.addHandler(PointerEvent.self, on: part.title, strategy: .Tunnel, [weak self, weak part] { _, event in
+                if let self, let part, event.args.phase == .Down, !part.hasMenu {
+                    event.handled = true
+                    self.bar.current?.close()
+                    self.pressedStatus(id, Int(part.title.bounds.x))
+                }
+            })
+
+            now.append(part)
+        }
+
+        status = now
+        placeStatus()
+    }
+
+    // Behind all menus, where the keys go from the last one on to them.
+    fn placeStatus() {
+        for (at, part) in status.enumerated() {
+            if at == 0 {
+                part.title.addClass("first")
+            } else {
+                part.title.removeClass("first")
+            }
+        }
+
+        let last = bar.items.suffix(status.count).toArray()
+        if (0..<status.count).contains(where: { last[$0] !== status[$0].title }) {
+            for part in status {
+                part.title.removeFromParent()
+                bar.append(part.title)
+            }
+        }
+    }
+
     /// Takes away all but the system's menu.
     fn clear() {
-        for item in bar.items where item.menu !== system.menu {
+        for item in bar.items where item.menu !== system.menu && !item.hasClass("status") {
             item.menu.close()
             item.removeFromParent()
         }
@@ -394,6 +475,8 @@ public final class TopBar {
                 bar.append(helpItem)
             }
         }
+
+        if parent == 0 { placeStatus() }
     }
 
     fn choose(_ id: U32) {
@@ -433,6 +516,23 @@ public final class TopBar {
 
         open = now
         hasChosen = false
+        for part in status {
+            // By the keys, or from the menu beside it.
+            if part.menu.isOpen && !part.hasMenu { part.menu.close() }
+            let at = part.item.width > 0 ? (Int(part.picture.bounds.x), part.item.width) : none
+            if let at, part.picture.bounds.width > 0, part.placed == none || part.placed! != at {
+                part.placed = at
+                placedStatus(part.item.id, at.0)
+            }
+
+            let its = part.opened()
+            for id in its where !part.open.contains(id) {
+                openedStatus(part.item.id, id)
+            }
+
+            if its.isEmpty && !part.open.isEmpty { dismissedStatus(part.item.id) }
+            part.open = its
+        }
     }
 
     /// Closes any menu, as when another application becomes active.

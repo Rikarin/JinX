@@ -1,0 +1,324 @@
+module Main
+
+import Sable.Interop
+import Sable.Math
+import Wlroots
+
+/// One jinx_status_item_v1. What is set is shown from the next commit, and
+/// nothing of it before the first.
+final class StatusItem: JinxStatusItemV1Requests {
+    let object: JinxStatusItemV1
+
+    /// What the shell knows it by.
+    let id: U32
+
+    /// Its menu, whose items have 0 for a parent.
+    var menu: MenuBar? = none
+    var isOpen = false
+    var isShown = false
+    var pending: (icon: String, text: String, description: String) = (icon: "", text: "", description: "")
+    var shown: (icon: String, text: String, description: String) = (icon: "", text: "", description: "")
+    weak var compositor: Compositor?
+
+    /// What the application draws, and its size: 0 while it is not to be shown.
+    var surface: RawPtr<wlr_surface>? = none
+    var size: (width: CInt, height: CInt) = (0, 0)
+    var listeners: Listener[] = []
+
+    /// Where the bars have room for it, by the names of their screens, and what
+    /// shows it there.
+    var places: [String: (x: CInt, height: CInt)] = [:]
+    var nodes: [String: RawPtr<wlr_scene_node>] = [:]
+    var watches: [String: Listener] = [:]
+
+    /// Where it was pressed last, for its panel.
+    var pressedAt: (output: String, x: CInt)? = none
+
+    /// The press that closed its panel.
+    var dismissedBy: Int = 0
+
+    init(_ object: JinxStatusItemV1, id: U32, in compositor: Compositor) {
+        self.object = object
+        self.id = id
+        self.compositor = compositor
+    }
+
+    fn setIcon(_ object: JinxStatusItemV1, path: String) {
+        pending.icon = path
+    }
+
+    fn setText(_ object: JinxStatusItemV1, text: String) {
+        pending.text = text
+    }
+
+    fn setDescription(_ object: JinxStatusItemV1, description: String) {
+        pending.description = description
+    }
+
+    fn setSurface(_ object: JinxStatusItemV1, surface: RawPtr<wl_resource>?) {
+        unsafe {
+            let its = surface.map { surface in
+                unsafe {
+                    wlr_surface_from_resource(surface)
+                }
+            }
+
+            if let its, !its.load().role.isNull {
+                object.post(error: JinxStatusManagerV1.Error.hasRole, "the surface is something else already")
+                return
+            }
+
+            unplace()
+            self.surface = its
+            listeners = []
+            if let its {
+                listeners = [
+                    Listener(field(its, Offsets.surfaceCommit, as: wl_signal.self), [weak self] { _ in self?.drew() }),
+                    Listener(field(its, Offsets.surfaceDestroy, as: wl_signal.self), [weak self] { _ in
+                        self?.surface = none
+                        self?.listeners = []
+                        self?.drew()
+                    }),
+                ]
+            }
+
+            drew()
+        }
+    }
+
+    /// Its picture may be another, and of another size.
+    fn drew() {
+        var now: (width: CInt, height: CInt) = (0, 0)
+        if let surface {
+            unsafe {
+                let its = surface.load().current
+                if !surface.load().buffer.isNull && its.width <= 400 && its.height <= 64 {
+                    now = (its.width, its.height)
+                }
+            }
+        }
+
+        if now != size {
+            size = now
+            for name in places.keys.toArray() {
+                place(on: name)
+            }
+
+            tell()
+        }
+    }
+
+    /// Shows it in the bar of a screen, where there is room for it.
+    fn place(on name: String) {
+        guard let place = places[name], let surface, size.width > 0, size.height <= place.height,
+            let bar = compositor?.bar(on: name) else {
+            if let node = nodes[name] {
+                unsafe {
+                    wlr_scene_node_destroy(node)
+                }
+            }
+
+            return
+        }
+
+        unsafe {
+            if nodes[name] == none {
+                let made = wlr_scene_surface_create(bar.shown.load().tree, surface).load().buffer
+                field(made, Offsets.scenePointAccepts, as: wlr_scene_buffer_point_accepts_input_func_t.self).store(cFunction(acceptNoInput))
+                let node = made.cast(to: wlr_scene_node.self)
+                nodes[name] = node
+                // With the bar, or with the surface.
+                watches[name] = Listener(field(node, Offsets.nodeDestroy, as: wl_signal.self), [weak self] { _ in
+                    self?.nodes[name] = none
+                    self?.watches[name] = none
+                })
+            }
+
+            if let node = nodes[name] {
+                wlr_scene_node_set_position(node, place.x, (place.height - size.height) / 2)
+            }
+        }
+    }
+
+    /// Takes it out of every bar.
+    fn unplace() {
+        for node in nodes.values.toArray() {
+            unsafe {
+                wlr_scene_node_destroy(node)
+            }
+        }
+    }
+
+    fn setPanel(_ object: JinxStatusItemV1, toplevel: RawPtr<wl_resource>) {
+        guard let window = compositor?.window(of: toplevel), !window.isShown else {
+            object.post(error: JinxStatusManagerV1.Error.alreadyShown, "the window has a picture, or is gone")
+            return
+        }
+
+        window.isPanel = true
+        window.panelOf = self
+    }
+
+    fn getMenu(_ object: JinxStatusItemV1, id: U32) {
+        if menu != none {
+            object.post(error: JinxStatusManagerV1.Error.alreadyHasMenu, "the status item has a menu")
+            return
+        }
+
+        guard let made = JinxMenuV1.create(client: object.client, version: object.version, id: id) else { return }
+        let menu = MenuBar(made)
+        self.menu = menu
+        menu.changed = [weak self] { self?.tell() }
+        made.serve(menu, gone: [weak self] {
+            self?.menu = none
+            self?.isOpen = false
+            self?.tell()
+        })
+    }
+
+    fn commit(_ object: JinxStatusItemV1) {
+        shown = pending
+        isShown = true
+        tell()
+    }
+
+    fn tell() {
+        if isShown, let compositor {
+            for shell in compositor.desktop.shells {
+                describe(to: shell)
+            }
+        }
+    }
+
+    fn describe(to shell: JinxDesktopV1) {
+        guard isShown else { return }
+        shell.sendStatusItem(item: id, icon: shown.icon, text: shown.text, description: shown.description, width: U32(size.width))
+        for item in menu?.shown.outline() ?? [] {
+            shell.sendStatusMenuItem(item: id, id: item.id, parent: item.parent, kind: item.kind, state: item.state, keysym: item.keysym, modifiers: item.modifiers, label: item.label)
+        }
+
+        shell.sendStatusItemDone(item: id)
+    }
+
+    fn close() {
+        if isOpen {
+            isOpen = false
+            menu?.object.sendClosed()
+        }
+    }
+}
+
+// The items at the right of the bar, which are there whatever is active.
+extension Compositor: JinxStatusManagerV1Requests {
+    /// How many one application may have: the bar is everyone's.
+    static var mostStatusItems: Int => 8
+
+    fn offerStatus() {
+        globals.append(Global(display, JinxStatusManagerV1.interface, [weak self] { client, version, id in
+            if let self, let manager = JinxStatusManagerV1.create(client: client, version: version, id: id) {
+                manager.serve(self)
+            }
+        }))
+    }
+
+    fn getStatusItem(_ object: JinxStatusManagerV1, id: U32) {
+        let client = object.client.address
+        if statusItems.filter({ $0.object.client.address == client }).count >= Compositor.mostStatusItems {
+            object.post(error: JinxStatusManagerV1.Error.tooMany, "an application has at most \(Compositor.mostStatusItems) status items")
+            return
+        }
+
+        guard let made = JinxStatusItemV1.create(client: object.client, version: object.version, id: id) else { return }
+        lastStatusItem += 1
+        let item = StatusItem(made, id: lastStatusItem, in: self)
+        statusItems.append(item)
+        if let (height, color) = desktop.style {
+            made.sendStyle(height: height, color: color)
+        }
+
+        let number = item.id
+        made.serve(item, gone: [weak self] {
+            guard let self, let at = self.statusItems.firstIndex(where: { $0.id == number }) else { return }
+            let gone = self.statusItems.remove(at: at)
+            gone.listeners = []
+            gone.unplace()
+            if gone.isShown {
+                for shell in self.desktop.shells {
+                    shell.sendStatusItemRemoved(item: number)
+                }
+            }
+        })
+    }
+
+    /// The shell's bar on a screen.
+    fn bar(on name: String) -> DesktopPart? {
+        return parts.first { part in
+            unsafe {
+                return part.isShown && self.name(of: part.output) == name && CStr.viewing(part.surface.load().namespace).string == "bar"
+            }
+        }
+    }
+
+    /// Asks the panels of status items to close, but for the one that is used.
+    fn closePanels(but used: Window? = none) {
+        for window in windows where window.isPanel && window.isShown && window !== used {
+            window.panelOf?.dismissedBy = presses
+            unsafe {
+                wlr_xdg_toplevel_send_close(window.toplevel)
+            }
+        }
+    }
+
+    /// Puts the panel of a status item below it.
+    fn place(panel window: Window) {
+        let at = window.panelOf?.pressedAt
+        guard let screen = screens.first(where: { name(of: $0.output) == at?.output }) ?? screens.first else { return }
+        let area = screen.area
+        let most = area.x + area.width - window.box.width - 6
+        window.move(x: max(area.x + 6, min(area.x + (at?.x ?? 0), most)), y: screen.free.y + 4)
+    }
+
+    // What the shell says of them.
+    fn placeStatus(_ object: JinxDesktopV1, item: U32, output: String, x: I32, height: U32) {
+        guard let its = statusItem(item), height <= 64 else { return }
+        its.places[output] = (x, CInt(height))
+        its.place(on: output)
+    }
+
+    fn pressStatus(_ object: JinxDesktopV1, item: U32, output: String, x: I32) {
+        guard let its = statusItem(item) else { return }
+        its.pressedAt = (output, x)
+        if its.dismissedBy != presses {
+            its.object.sendPressed()
+        }
+    }
+
+    fn styleStatus(_ object: JinxDesktopV1, height: U32, color: U32) {
+        if let (before, had) = desktop.style, before == height, had == color { return }
+        desktop.style = (height, color)
+        for item in statusItems {
+            item.object.sendStyle(height: height, color: color)
+        }
+    }
+
+    fn statusItem(_ id: U32) -> StatusItem? => statusItems.first { $0.id == id }
+
+    fn openStatusMenu(_ object: JinxDesktopV1, item: U32, id: U32) {
+        guard let its = statusItem(item), let menu = its.menu, id == 0 || menu.shown.items[id]?.kind == JinxMenuV1.Kind.submenu else { return }
+        its.isOpen = true
+        menu.object.sendAboutToShow(id: id)
+    }
+
+    fn chooseStatus(_ object: JinxDesktopV1, item: U32, id: U32) {
+        guard let its = statusItem(item), let menu = its.menu else { return }
+        if let entry = menu.shown.items[id], entry.canBeChosen {
+            menu.object.sendActivated(id: id)
+        }
+
+        its.close()
+    }
+
+    fn closeStatusMenu(_ object: JinxDesktopV1, item: U32) {
+        statusItem(item)?.close()
+    }
+}

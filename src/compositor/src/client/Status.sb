@@ -1,0 +1,194 @@
+module Main
+
+import Sable.Core
+import Wire
+
+/// An application with one status item and no window. Its menu is a tick, a
+/// submenu and what takes the item away; it says what it hears of, and has the
+/// tick follow what is chosen.
+async fn status() throws {
+    let client = try await Connection.open()
+    let manager = JinxStatusManagerV1 { connection: client, object: try await client.bind(JinxStatusManagerV1.name) }
+    let item = manager.getStatusItem()
+    item.setIcon(path: "M4 4H20V20H4Z")
+    item.setText(text: "42%")
+    item.setDescription(description: "Battery")
+    let menu = item.getMenu()
+    menu.add(1, kind: JinxMenuV1.Kind.checkbox, "Percentage")
+    menu.update(id: 1, label: "Percentage", state: 3)
+    menu.add(2, kind: JinxMenuV1.Kind.submenu, "More")
+    menu.add(3, in: 2, "Deep")
+    menu.add(4, "Remove")
+    menu.commit()
+    item.commit()
+    try await client.sync()
+    tell("ready")
+    var isTicked = true
+    while true {
+        match menu.heard(try await client.next()) {
+            case .AboutToShow(let id) => tell("about to show \(id)")
+            case .Closed              => tell("closed")
+            case .Activated(let id) => {
+                tell("chosen \(id)")
+                if id == 1 {
+                    isTicked = !isTicked
+                    menu.update(id: 1, label: "Percentage", state: isTicked ? 3 : 1)
+                    menu.commit()
+                    item.setText(text: isTicked ? "42%" : "")
+                    item.commit()
+                } else if id == 4 {
+                    item.destroy()
+                    try await client.sync()
+                    return
+                }
+            }
+            case .Nothing => ()
+        }
+    }
+}
+
+/// The shell, to a 'status' that is there: chooses the tick, opens its menu and
+/// dismisses it, and takes it away. It says each item as it hears of it.
+async fn statusShell() throws {
+    let client = try await Connection.open()
+    let shell = JinxDesktopV1 { connection: client, object: try await client.bind(JinxDesktopV1.name) }
+    var line = ""
+    var heard = 0
+    while true {
+        match shell.heard(try await client.next()) {
+            case .StatusItem(_, let icon, let text, let description, _)                => line = "\(icon) '\(text)' \(description):"
+            case .StatusMenuItem(_, let id, let parent, _, let state, _, _, let label) => line += " \(id) in \(parent) state \(state) \(label);"
+            case .StatusItemDone(let item) => {
+                tell(line)
+                heard += 1
+                if heard == 1 {
+                    // Nothing comes of what is not there.
+                    shell.openStatusMenu(item: item + 9, id: 0)
+                    shell.openStatusMenu(item: item, id: 1)
+                    shell.chooseStatus(item: item, id: 2)
+                    shell.openStatusMenu(item: item, id: 0)
+                    shell.openStatusMenu(item: item, id: 2)
+                    shell.closeStatusMenu(item: item)
+                    shell.openStatusMenu(item: item, id: 0)
+                    shell.chooseStatus(item: item, id: 1)
+                } else if heard == 3 {
+                    shell.chooseStatus(item: item, id: 4)
+                }
+
+                try await client.flush()
+            }
+            case .StatusItemRemoved(_) => {
+                tell("removed")
+                return
+            }
+            case _ => ()
+        }
+    }
+}
+
+/// More status items than an application may have.
+async fn manyStatus() throws {
+    try await refused("a ninth status item", code: 0) { client in
+        let manager = JinxStatusManagerV1 { connection: client, object: try await client.bind(JinxStatusManagerV1.name) }
+        for _ in 0..<9 {
+            _ = manager.getStatusItem()
+        }
+
+        return manager.object
+    }
+
+    try await refused("a window as what an item draws", code: 2) { client in
+        let manager = JinxStatusManagerV1 { connection: client, object: try await client.bind(JinxStatusManagerV1.name) }
+        let window = try await client.window()
+        try await client.show(window)
+        let item = manager.getStatusItem()
+        item.setSurface(surface: window.0)
+        return item.object
+    }
+
+    try await refused("a window that is shown as a panel", code: 3) { client in
+        let manager = JinxStatusManagerV1 { connection: client, object: try await client.bind(JinxStatusManagerV1.name) }
+        let window = try await client.window()
+        try await client.show(window)
+        let item = manager.getStatusItem()
+        item.setPanel(toplevel: window.2)
+        return item.object
+    }
+}
+
+extension Connection {
+    /// A surface of one color, which has no role yet.
+    async fn plate(_ color: U32, width: I32, height: I32) throws -> U32 {
+        let compositor = try await bind("wl_compositor")
+        let viewports = try await bind("wp_viewporter")
+        let pixels = try await bind("wp_single_pixel_buffer_manager_v1")
+        let surface = newId()
+        send(compositor, 0, Arguments().number(surface))
+        let viewport = newId()
+        send(viewports, 1, Arguments().number(viewport).number(surface))
+        let buffer = newId()
+        var filled = Arguments().number(buffer)
+        for shift in [16 as U32, 8, 0] {
+            filled = filled.number((color >> shift & 0xff) * 0x0101_0101)
+        }
+
+        send(pixels, 1, filled.number(0xffff_ffff))
+        send(viewport, 2, Arguments().signed(width).signed(height))
+        send(surface, 1, Arguments().number(buffer).signed(0).signed(0))
+        send(surface, 2, Arguments().signed(0).signed(0).signed(width).signed(height))
+        send(surface, 6)
+        return surface
+    }
+}
+
+/// An application that draws its status item, a red plate, and shows a window
+/// below it when it is pressed. It says what it hears, and ends once the panel
+/// was asked to close twice.
+async fn drawnStatus() throws {
+    let client = try await Connection.open()
+    let manager = JinxStatusManagerV1 { connection: client, object: try await client.bind(JinxStatusManagerV1.name) }
+    // Before the item, whose first event would be lost while this asks.
+    let plate = try await client.plate(0xff0000, width: 40, height: 16)
+    let viewports = try await client.bind("wp_viewporter")
+    let panels = [try await client.window(), try await client.window()]
+    for panel in panels {
+        let viewport = client.newId()
+        client.send(viewports, 1, Arguments().number(viewport).number(panel.0))
+        client.send(viewport, 2, Arguments().signed(300).signed(200))
+    }
+
+    let item = manager.getStatusItem()
+    item.setDescription(description: "Load")
+    item.setSurface(surface: plate)
+    item.commit()
+    try await client.flush()
+    tell("ready")
+    for panel in panels {
+        item.setPanel(toplevel: panel.2)
+        var isShown = false
+        while true {
+            let message = try await client.next()
+            match item.heard(message) {
+                case .Style(let height, let color) => tell("style \(height) \(color:08x)")
+                case .Pressed => {
+                    tell("pressed")
+                    if !isShown {
+                        isShown = true
+                        try await client.show(panel)
+                        tell("panel")
+                    }
+                }
+                case .Nothing => ()
+            }
+
+            if message.object == panel.2 && message.opcode == 1 {
+                tell("asked to close")
+                client.send(panel.2, 0)
+                client.send(panel.1, 0)
+                client.send(panel.0, 0)
+                try await client.flush()
+                break
+            }
+        }
+    }
+}

@@ -26,6 +26,7 @@ final class Bars {
     /// Those of hidden applications.
     var hidden: U32[] = []
     var docks: [U32: DockPart] = [:]
+    var status: StatusItem[] = []
     let computer: Computer
 
     /// What waits for the windows to close.
@@ -80,6 +81,7 @@ final class Bars {
                 bar.show(windows, hidden: hidden, active.application)
                 bar.show(active, isSame: false)
                 bar.top.show(recent: applications.recent)
+                bar.top.show(status: status)
                 bar.top.powered = [weak self] { request in self?.leave(request) }
                 bar.top.insisted = [weak self] { request in self?.ask(request) }
                 bar.top.launched = [weak self] { application in _ = self?.applications.open(application) }
@@ -187,6 +189,15 @@ final class Bars {
                 }
             }
 
+            if case .Status(let now) = heard {
+                status = now
+                for bar in all.values {
+                    bar.top.show(status: now)
+                }
+
+                say("status items: \(now.count)")
+            }
+
             if case .EndAsked = heard {
                 first?.top.showForceQuit()
             }
@@ -250,6 +261,9 @@ final class Bar {
     var isTall = false
     var isFrosted = false
 
+    /// What status items were told of the bar's look last.
+    var isDark: Bool? = none
+
     init(on whole: WaylandPlatform, _ display: Int, _ link: DesktopLink?, _ applications: Applications) throws {
         self.link = link
         platform = ScreenPlatform(whole)
@@ -294,6 +308,27 @@ final class Bar {
             }
         }
 
+        top.openedStatus = [weak self] { item, id in
+            self?.tell { desktop, _ in desktop.openStatusMenu(item: item, id: id) }
+        }
+
+        top.choseStatus = [weak self] { item, id in
+            self?.tell { desktop, _ in desktop.chooseStatus(item: item, id: id) }
+        }
+
+        top.dismissedStatus = [weak self] { item in
+            self?.tell { desktop, _ in desktop.closeStatusMenu(item: item) }
+        }
+
+        let screen = whole.displays.displays[display].name
+        top.pressedStatus = [weak self] { item, x in
+            self?.tell { desktop, _ in desktop.pressStatus(item: item, output: screen, x: I32(x)) }
+        }
+
+        top.placedStatus = [weak self] { item, x in
+            self?.tell { desktop, _ in desktop.placeStatus(item: item, output: screen, x: I32(x), height: U32(TopBar.height)) }
+        }
+
         top.canSleep = Computer.canSleep
         top.computer = { Computer.facts() }
         top.forced = [weak self] { application in
@@ -327,6 +362,12 @@ final class Bar {
         application.turnFrame()
         blur()
         top.settle()
+        let isDark = application.document.media.colorScheme == .Dark
+        if isDark != self.isDark {
+            self.isDark = isDark
+            tell { desktop, _ in desktop.styleStatus(height: U32(TopBar.height), color: Glass.text(isDark: isDark)) }
+        }
+
         if top.isOpen != isTall {
             isTall = top.isOpen
             // As high as the display while a menu needs it: a press beside the

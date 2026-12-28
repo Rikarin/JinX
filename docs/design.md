@@ -119,6 +119,25 @@ shown, so that what it only fills in then is found as well.
 An entry that says it belongs to the application, as its settings do, is shown
 in the menu under its name, after About, whichever menu it was written in.
 
+**An application's status item is beside the clock, whatever is active.** It is
+an icon, a short text or both, and a menu, over `jinx_status_manager_v1`; the
+application needs no window for it, and it goes when the application does. The
+icon is one path in a square of 24 with no color of its own: the bar draws it in
+the color of its text, so that it fits a light and a dark one. An application has
+eight at most, the newest leftmost. It asks through Platform, which has the same
+call for a Mac's status items.
+
+**What no icon can say, the application draws.** A graph of the processor's load
+or a battery of its own is a surface in place of the icon and the text, as wide
+as it is, no higher than the bar and 400 units at most. The bar leaves room for
+it and the compositor puts it there, on every display, so no picture passes
+through the shell. The bar says how high it is and what color its text has, again
+whenever that changes. Presses stay the bar's: it opens the item's menu, or,
+where there is none, tells the application, which may show one of its windows as
+the item's panel. The compositor hangs that under the item, without a title bar,
+and asks it to close with a press beside it; it is in no list of windows. Status
+items are the only place in the bar an application can draw in.
+
 **What applications share is a package,** `src/app`: a File and an Edit menu
 that are the same everywhere, commands that run by menu and by shortcut alike,
 light and dark with the desktop, a window for the settings and what was chosen

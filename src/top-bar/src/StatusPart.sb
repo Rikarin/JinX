@@ -1,0 +1,123 @@
+module TopBar
+
+import Anbu
+import Anbu.Controls
+
+/// What the bar shows of one status item: its icon, its text and its menu.
+final class StatusPart {
+    var item: StatusItem
+    let title: MenuBarItem
+    let menu: Menu
+    let icon = Icon()
+
+    /// The room for what the application draws.
+    let picture = Element("status-picture")
+
+    /// Its submenus, and what can be chosen, by their ids.
+    var menus: [U32: Menu] = [:]
+    var items: [U32: MenuItem] = [:]
+    var chosen: (U32) -> () = { _ in }
+
+    /// Those that were open at the last look.
+    var open: U32[] = []
+
+    /// Where its picture was at the last look.
+    var placed: (Int, Int)? = none
+
+    /// Whether a press opens a menu.
+    var hasMenu: Bool => item.entries.contains { !$0.isHidden && $0.kind != .Separator }
+
+    init(_ item: StatusItem, in title: MenuBarItem) {
+        self.item = item
+        self.title = title
+        menu = title.menu
+        title.addClass("status")
+        title.append(icon)
+        title.append(picture)
+        build()
+        name()
+    }
+
+    /// Makes it what it is now. Its menu stays open, and is made anew only
+    /// where it has other items than it had.
+    fn show(_ now: StatusItem) {
+        let before = item
+        item = now
+        name()
+        let isAsBefore = before.entries.count == now.entries.count && !(0..<now.entries.count).contains(where: { at in
+            let (one, other) = (before.entries[at], now.entries[at])
+            return one.id != other.id || one.kind != other.kind || one.parent != other.parent || one.isHidden != other.isHidden
+        })
+
+        if isAsBefore {
+            for entry in now.entries {
+                if let submenu = menus[entry.id] {
+                    submenu.label = entry.label
+                    submenu.isDisabled = !entry.isEnabled
+                } else if let its = items[entry.id] {
+                    entry.show(in: its)
+                }
+            }
+        } else {
+            build()
+        }
+    }
+
+    fn name() {
+        menu.label = item.text.isEmpty ? item.description : item.text
+        if icon.source != item.icon {
+            icon.source = item.icon
+        }
+
+        picture.setStyle("width", "\(item.width)px")
+        for (name, isSo) in [("drawn", item.width > 0), ("wordless", item.text.isEmpty), ("iconless", item.icon.isEmpty)] {
+            if isSo {
+                title.addClass(name)
+            } else {
+                title.removeClass(name)
+            }
+        }
+    }
+
+    fn build() {
+        menu.clearItems()
+        menus = [:]
+        items = [:]
+        // A parent comes before its children.
+        for entry in item.entries where !entry.isHidden {
+            guard let parent = entry.parent == 0 ? menu : menus[entry.parent] else { continue }
+            match entry.kind {
+                case .Separator => parent.addSeparator()
+                case .Submenu => {
+                    let made = parent.addSubmenu(entry.label)
+                    made.isDisabled = !entry.isEnabled
+                    menus[entry.id] = made
+                }
+                case _ => {
+                    let made = parent.addItem(entry.label)
+                    made.toggle = entry.toggle
+                    entry.show(in: made)
+                    items[entry.id] = made
+                    let id = entry.id
+                    EventRouter.addHandler(ClickEvent.self, on: made, [weak self] { _, _ in self?.choose(id) })
+                }
+            }
+        }
+    }
+
+    fn choose(_ id: U32) {
+        // The menu has moved the tick, which is the application's to do.
+        for entry in item.entries {
+            items[entry.id]?.isChecked = entry.isChecked
+        }
+
+        chosen(id)
+    }
+
+    /// Its menu and those in it that are open now; 0 is its own.
+    fn opened() -> U32[] {
+        var now = menus.filter { $1.isOpen }.map { $0.0 }.sorted()
+        if menu.isOpen { now.insert(0, at: 0) }
+        return now
+    }
+}

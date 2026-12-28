@@ -16,6 +16,9 @@ struct Desktop {
     var serial: U32 = 1
     var isOpen = false
 
+    /// How high the bar is and the color of its text, once the shell has said.
+    var style: (U32, U32)? = none
+
     /// How many windows have had a number.
     var windows: U32 = 0
 }
@@ -35,6 +38,10 @@ extension Compositor: JinxDesktopV1Requests {
 
             self.desktop.shells.append(made)
             self.describeMenuBar(to: made)
+            for item in self.statusItems {
+                item.describe(to: made)
+            }
+
             for window in self.windows {
                 if let id = window.id, let (application, title, state) = window.told {
                     made.sendWindow(id: id, application: application, title: title, state: state)
@@ -79,11 +86,16 @@ extension Compositor: JinxDesktopV1Requests {
         }
     }
 
+    /// The window whose application is the active one: a status item's panel has
+    /// the keyboard and leaves the rest as it was.
+    var active: Window? => focused?.isPanel ?? false ? windows.last { $0.isUp && !$0.isPanel } : focused
+
     /// Tells the shell of the menu bar where it is another than last time, or
     /// where it is the one that was committed.
     fn showMenuBar(committed: MenuBar? = none) {
-        let now = focused.flatMap { menu(of: $0) }
-        let application = focused?.application ?? ""
+        let active = active
+        let now = active.flatMap { menu(of: $0) }
+        let application = active?.application ?? ""
         if now !== desktop.menu || application != desktop.application {
             closeMenus()
             desktop.menu = now
@@ -109,7 +121,8 @@ extension Compositor: JinxDesktopV1Requests {
 
     /// Tells the shell of every window that is not as it last heard.
     fn showWindows() {
-        for window in windows {
+        let active = active
+        for window in windows where !window.isPanel {
             guard window.isShown else {
                 if let id = window.id {
                     window.id = none
@@ -127,7 +140,7 @@ extension Compositor: JinxDesktopV1Requests {
                 window.id = desktop.windows
             }
 
-            var state: U32 = window === focused ? JinxDesktopV1.WindowState.active : 0
+            var state: U32 = window === active ? JinxDesktopV1.WindowState.active : 0
             state |= window.isMinimized ? JinxDesktopV1.WindowState.minimized : 0
             state |= window.isHidden ? JinxDesktopV1.WindowState.hidden : 0
             let now = (window.application, window.title, state)
