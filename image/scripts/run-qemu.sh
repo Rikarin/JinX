@@ -679,7 +679,7 @@ if [ "$check" -eq 1 ]; then
                 # Its menus are in the bar, and a shortcut of theirs works with
                 # the menu closed.
                 await 'JINX-HELLO: menus in the desktop' 60 || verdict="$verdict app-menus"
-                echo 'sendkey ctrl-k' >&5
+                echo 'sendkey meta_l-k' >&5
                 await 'JINX-HELLO: cleared' 60 || verdict="$verdict app-shortcut"
                 touch_at $((at + ${button%,*})) $((top + ${button#*,}))
                 await 'JINX-HELLO: touched' 60   || verdict="$verdict app-touch"
@@ -704,7 +704,8 @@ if [ "$check" -eq 1 ]; then
 
                 # The dock, with Hello alone in it, opens another in a unit of
                 # its own.
-                type_line 'systemctl stop jinx-hello; m=HELLO; echo "$m-STOPPED"'
+                # shellcheck disable=SC2016
+                type_line 'systemctl stop jinx-hello; m=HELLO; until [[ $(journalctl -u jinx-compositor -o cat --no-pager) == *"window io.jinx.Hello "*"window closed"* ]]; do sleep 1; done; echo "$m-STOPPED"'
                 await 'HELLO-STOPPED' 60 || true
                 click_at $((screen_width / 2)) $((screen_height - 38))
                 # shellcheck disable=SC2016
