@@ -85,6 +85,8 @@ extension Compositor {
                     let mode = mode(for: output)
                     if !mode.isNull {
                         wlr_output_state_set_mode(state, mode)
+                    } else if let (width, height) = size {
+                        wlr_output_state_set_custom_mode(state, width, height, 0)
                     }
 
                     wlr_output_state_set_scale(state, CFloat(scale(for: output, mode)))

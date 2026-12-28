@@ -187,7 +187,7 @@ wait_for 'grep -q "^window ? zoomed" "$log"'
 wait_for 'shot large; [ "$(pixel large 1270 700)" = ff0000 ]'
 # Its bar pressed twice, it is as large as before, and then fills it again: the
 # press alone, by which its client asks for a move, ends nothing.
-zoomed() { [ "$(grep -cE "^window \? (un)?zoomed" "$log")" = "$1" ] && grep -E "^window \? (un)?zoomed" "$log" | tail -n 1 | grep -qx "window ? $2"; }
+zoomed() { [ "$(grep -cE "^window \? (un)?zoomed" "$log")" = "$1" ] && [ "$(grep -E "^window \? (un)?zoomed" "$log" | tail -n 1)" = "window ? $2" ]; }
 turns=$(grep -cE '^window \? (un)?zoomed' "$log")
 point 640,20 down2 up2 641,20 down2 up2
 wait_for "zoomed $((turns + 1)) unzoomed"
@@ -218,10 +218,14 @@ arrow_at() {
         && [ "$(pixel arrow $(($1 - $3)) $(($2 - $4)))" = 000000 ]
 }
 wait_for 'shot own; [ "$(pixel own $((at + 50)) $((at + 100)))" != "$desktop" ]'
-for edge in "$((at - 2)) $((at + 100)) 6 0" "$((at + wide + 1)) $((at + 100)) 6 0" "$((at + 100)) $((at + high + 1)) 0 6" \
+# From a little inside as well, where its client has nothing.
+for edge in "$((at + 3)) $((at + 100)) 6 0" "$((at + wide - 4)) $((at + high - 4)) 5 5" "$((at - 2)) $((at + 100)) 6 0" "$((at + wide + 1)) $((at + 100)) 6 0" "$((at + 100)) $((at + high + 1)) 0 6" \
     "$((at - 2)) $((at + high + 1)) 5 -5" "$((at + wide + 1)) $((at + high + 1)) 5 5"; do
     wait_for "arrow_at $edge"
 done
+arrow_at "$((at + 6))" "$((at + 100))" 6 0 && fail 'the arrow is there too far inside'
+point "$((at + wide - 4)),$((at + 100))" down "$((at + wide + 46)),$((at + 100))" "$((at + wide + 96)),$((at + 100))" up
+wait_for 'shot own; [ "$(pixel own $((at + wide + 60)) $((at + 100)))" != "$desktop" ]'
 kill "$own"
 wait_for 'grep -q "^window closed, 0 left" <(tail -n 1 "$log")'
 

@@ -86,8 +86,10 @@ final class Decoration: JinxShellSurfaceV1Requests {
     /// taken from a little outside too, as far as `reach`.
     static let reach: I32 = 5
 
-    fn edges(at x: I32, _ y: I32, width: I32, height: I32) -> U32 {
-        let inset = current.resizeInset
+    /// Of a window whose client says nothing of it.
+    static let inset: I32 = 5
+
+    static fn edges(at x: I32, _ y: I32, width: I32, height: I32, inset: I32) -> U32 {
         let reach = Decoration.reach
         if x < -reach || y < -reach || x >= width + reach || y >= height + reach {
             return 0

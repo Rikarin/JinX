@@ -222,7 +222,8 @@ extension Compositor {
             }
 
             let its = window.box
-            if let edges = window.decoration?.edges(at: x - its.x, y - its.y, width: its.width, height: its.height), edges != 0 {
+            let edges = edges(of: window, at: x - its.x, y - its.y)
+            if edges != 0 {
                 return (window, edges)
             }
         }
@@ -230,8 +231,23 @@ extension Compositor {
         return none
     }
 
+    /// The edges of a window that a press there resizes it by, 0 for none. One
+    /// that sees to its own is taken from the inside as well as by its own
+    /// handles, which are outside.
+    fn edges(of window: Window, at x: I32, _ y: I32) -> U32 {
+        unsafe {
+            let limits = window.toplevel.load().current
+            if limits.max_width > 0 && limits.max_width == limits.min_width && limits.max_height > 0 && limits.max_height == limits.min_height {
+                return 0
+            }
+        }
+
+        let inset = window.decoration?.current.resizeInset ?? Decoration.inset
+        return Decoration.edges(at: x, y, width: window.box.width, height: window.box.height, inset: inset)
+    }
+
     fn part(_ under: Under, at place: (F64, F64)? = none) -> Part {
-        guard let window = under.window, let decoration = window.decoration else { return .Content }
+        guard let window = under.window else { return .Content }
         unsafe {
             // A popup that lies over the title bar is not the title bar.
             if wlr_surface_get_root_surface(under.surface) != window.surface {
@@ -243,6 +259,11 @@ extension Compositor {
         let (atX, atY) = place ?? position
         let x = whole(atX) - its.x
         let y = whole(atY) - its.y
+        guard let decoration = window.decoration else {
+            let edges = edges(of: window, at: x, y)
+            return edges == 0 ? .Content : .Edge(edges)
+        }
+
         if x < 0 || y < 0 || x >= its.width || y >= its.height {
             return .Content
         }
@@ -251,7 +272,7 @@ extension Compositor {
             return .Control(control)
         }
 
-        let edges = decoration.edges(at: x, y, width: its.width, height: its.height)
+        let edges = edges(of: window, at: x, y)
         if edges != 0 {
             return .Edge(edges)
         }
