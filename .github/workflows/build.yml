@@ -86,6 +86,16 @@ jobs:
         with:
           driver: docker
       - run: ./scripts/build.sh all --arch ${{ matrix.arch }} --verify --progress plain
+      # For scripts/live-vm.sh, on a machine that has not built one.
+      - if: github.event_name == 'workflow_dispatch' && matrix.arch == 'arm64'
+        run: zstd -T0 -q out/jinx-arm64.img -o "$RUNNER_TEMP/jinx-arm64.img.zst"
+      - if: github.event_name == 'workflow_dispatch' && matrix.arch == 'arm64'
+        uses: actions/upload-artifact@v4
+        with:
+          name: image-arm64
+          path: ${{ runner.temp }}/jinx-arm64.img.zst
+          compression-level: 0
+          retention-days: 3
       - run: ./scripts/run-vm.sh --arch ${{ matrix.arch }} --login-check
       - run: ./scripts/run-vm.sh --arch ${{ matrix.arch }} --data-check
       - run: ./scripts/run-vm.sh --arch ${{ matrix.arch }} --graphics-check
