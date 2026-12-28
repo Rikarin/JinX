@@ -48,8 +48,11 @@ fn main() -> Int {
         }
     }
 
+    let bar = MenuBar()
     options.renderer = .Software
     options.content = { document in
+        // In the desktop's bar where it has one, else at the top of the window.
+        document.root.append(bar)
         let page = Element("page")
         document.root.append(page)
         let heading = Element("heading")
@@ -67,6 +70,24 @@ fn main() -> Int {
         let field = TextBox(placeholder: "Type here")
         typed = { field.value }
         page.append(field)
+        let menu = bar.addMenu("Edit")
+        let clear = menu.addItem("Clear")
+        clear.chord = KeyChord(.K, .Control)
+        EventRouter.addHandler(ClickEvent.self, on: clear) { _, _ in
+            field.value = ""
+            say("cleared")
+        }
+
+        menu.addSeparator()
+        let large = menu.addItem("Large Heading")
+        large.toggle = .CheckBox
+        large.isChecked = true
+        EventRouter.addHandler(ClickEvent.self, on: large) { _, _ in
+            heading.setStyle("font-size", large.isChecked ? "28px" : "18px")
+            say("heading \(large.isChecked ? "large" : "small")")
+        }
+
+        menu.addItem("Paste Special").isDisabled = true
         middles = {
             let first = button.bounds
             let second = field.bounds
@@ -75,6 +96,7 @@ fn main() -> Int {
     }
 
     options.started = { application in
+        say("menus in the \(application.showMenuBar(bar) ? "desktop" : "window")")
         say("window \(application.window.size.x)x\(application.window.size.y) on \(application.platform.name), drawn by \(application.renderer == .Gpu ? "the GPU" : "software")")
     }
 

@@ -1,7 +1,6 @@
 import Sable.Build
 
-// What draws all that is not an application. It has no Anbu yet: a wallpaper
-// needs none, and so this can be optimized, as src/hello cannot.
+// What draws all that is not an application.
 
 let manifest = Package {
     name: "shell",
@@ -10,7 +9,11 @@ let manifest = Package {
     targets: [.executable("jinx-shell", path: "src/main.sb")],
     dependencies: [
         .path("wallpaper", "../wallpaper"),
-        .git("platform", "https://github.com/SableLang/Platform", rev: "8f5ac97bbd037f599dd0c0b9c4f5018ca21a6491"),
-        .git("platform-wayland", "https://github.com/SableLang/Platform", rev: "8f5ac97bbd037f599dd0c0b9c4f5018ca21a6491"),
+        .path("top-bar", "../top-bar"),
+        .path("wire", "../wire"),
+        .git("platform", "https://github.com/SableLang/Platform", rev: "8445167d04f803f7e8580494cb07c40efa2a2f74"),
+        .git("platform-ui", "https://github.com/SableLang/Platform", rev: "8445167d04f803f7e8580494cb07c40efa2a2f74"),
+        .git("platform-wayland", "https://github.com/SableLang/Platform", rev: "8445167d04f803f7e8580494cb07c40efa2a2f74"),
+        .git("anbu", "https://github.com/SableLang/Anbu", rev: "a9df9975c03321f90c631e15e0180b6cfbd06acc"),
     ],
 }

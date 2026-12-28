@@ -26,7 +26,9 @@ PowerShell. JinX keeps its build system and its base, and does the rest again.
 | `base/recipes/` | One recipe for each package of the base system; [how to write one](base/recipes/README.md) |
 | `base/sources.json` | Every upstream archive, pinned by version and sha256 |
 | `src/protocol-scanner/` | Writes the Sable that serves a Wayland protocol from the protocol's XML |
-| `src/shell/` | The desktop shell: so far the wallpaper, on every screen |
+| `src/shell/` | The desktop shell: so far the wallpaper and the bar at the top, on every screen |
+| `src/top-bar/` | That bar: the system's menu, the menus of the active application and the clock |
+| `src/wire/` | A small Wayland client, for the protocols that are JinX's own |
 | `src/wallpaper/` | The wallpapers, which change their colors with the time of day; `wallpaper-image` draws one into a file |
 | `src/hello/` | The smallest Anbu application, which the graphics check clicks and types into |
 | `src/compositor/` | The window server, on wlroots; tested, with the shell, without the image by `scripts/test-compositor.sh` |

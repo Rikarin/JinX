@@ -1,0 +1,251 @@
+module TopBar
+
+import Anbu
+import Anbu.Controls
+import Anbu.Input
+import Sable.Drawing
+import Sable.Math.Geometry
+
+/// The bar at the top of a screen: the system's menu, the name and the menus of
+/// the active application, and the clock at the other end.
+///
+/// It says what is done with a menu, which is for who shows it to pass on
+/// (`settle`), and is told what to show.
+public final class TopBar {
+    /// How high it is, in logical pixels.
+    public static let height: Int = 28
+
+    /// Its look, for the document it is in.
+    public static let sheet: String = #embed("TopBar.css")
+
+    /// A menu of the application is about to be shown.
+    public var opened: (U32) -> () = { _ in }
+
+    /// An item of the application was chosen, which closes the menus.
+    public var chosen: (U32) -> () = { _ in }
+
+    /// The application's menus were dismissed.
+    public var dismissed: () -> () = { }
+
+    let strip: Element
+    let bar: MenuBar
+    let name: Element
+    let clock: Element
+    let system: Menu
+    var entries: MenuEntry[] = []
+    var menus: [U32: Menu] = [:]
+    var items: [U32: MenuItem] = [:]
+
+    /// The menus of the application that were open at the last 'settle'.
+    var open: U32[] = []
+    var hasChosen = false
+
+    /// One in a document, whose root it fills from side to side.
+    public init(in document: Document) {
+        strip = Element("top-bar")
+        bar = MenuBar()
+        name = Element("application-name")
+        clock = Element("clock")
+        system = bar.addMenu("JinX")
+        bar.items[0].addClass("system")
+        // What is behind these is still to be made, and until then they say so.
+        for label in ["About This Computer", "", "Settings…", "Applications…", "", "Force Quit…", "", "Sleep", "Restart…", "Shut Down…", "", "Lock Screen", "Log Out…"] {
+            if label.isEmpty {
+                system.addSeparator()
+            } else {
+                system.addItem(label).isDisabled = true
+            }
+        }
+
+        strip.append(bar)
+        strip.append(clock)
+        document.root.append(strip)
+        bar.append(name)
+    }
+
+    /// Whether a menu is open, so that it needs the room for one.
+    public var isOpen: Bool => bar.current != none
+
+    /// Whether what is behind the glass is blurred, so that it can let more of
+    /// it through.
+    public var isFrosted: Bool {
+        get => strip.parent?.hasClass("frosted") ?? false
+        set {
+            if newValue {
+                strip.parent?.addClass("frosted")
+            } else {
+                strip.parent?.removeClass("frosted")
+            }
+        }
+    }
+
+    /// Where there is glass: the bar and the menus that are open, whose round
+    /// corners are left out row by row.
+    public fn glass() -> Rect[] {
+        var parts = [TopBar.cells(of: strip.bounds)]
+        var open = menus.values.toArray()
+        open.append(system)
+        for menu in open where menu.isOpen {
+            TopBar.round(TopBar.cells(of: menu.bounds), into: &parts)
+        }
+
+        return parts
+    }
+
+    /// The rows of a box with round corners, none of them empty: a menu that is
+    /// still to be filled can be too low for its corners.
+    public static fn round(_ whole: Rect, into parts: inout Rect[]) {
+        let least = (whole.width < whole.height ? whole.width : whole.height) / 2
+        let corner = least < TopBar.corner ? least : TopBar.corner
+        for row in 0..<corner {
+            let down = F64(corner - row) - 0.5
+            let inside = Int((F64(corner) - (F64(corner * corner) - down * down).squareRoot()).rounded(.Up))
+            for y in [whole.y + row, whole.y + whole.height - 1 - row] {
+                if whole.width > 2 * inside {
+                    parts.append(Rect(x: whole.x + inside, y: y, width: whole.width - 2 * inside, height: 1))
+                }
+            }
+        }
+
+        if whole.width > 0 && whole.height > 2 * corner {
+            parts.append(Rect(x: whole.x, y: whole.y + corner, width: whole.width, height: whole.height - 2 * corner))
+        }
+    }
+
+    // How round a menu's corners are (`border-radius`).
+    static let corner: Int = 8
+
+    static fn cells(of bounds: RectF) -> Rect {
+        let (left, top) = (Int(bounds.x.rounded()), Int(bounds.y.rounded()))
+        return Rect(x: left, y: top, width: Int((bounds.x + bounds.width).rounded()) - left, height: Int((bounds.y + bounds.height).rounded()) - top)
+    }
+
+    /// Shows the time.
+    public fn show(time: String) {
+        if clock.text != time {
+            clock.text = time
+        }
+    }
+
+    /// Shows an application's name and menus. Those of the same menu bar as
+    /// before (`isSame`) stay open as they are changed.
+    public fn show(_ application: String, _ entries: MenuEntry[], isSame: Bool) {
+        if !isSame {
+            for item in bar.items where item.menu !== system {
+                item.menu.close()
+                item.removeFromParent()
+            }
+
+            menus = [:]
+            items = [:]
+            self.entries = []
+            open = []
+        }
+
+        let title = TopBar.name(of: application)
+        if name.text != title {
+            name.text = title
+        }
+
+        let before = self.entries
+        self.entries = entries
+        fill(0, before)
+    }
+
+    /// What an application is called: the last part of its id, until its bundle
+    /// says it.
+    static fn name(of application: String) -> String {
+        guard let last = application.split(separator: '.').last, !last.isEmpty else { return "" }
+        return last.prefix(1).uppercased() + last.dropFirst(1)
+    }
+
+    /// Makes a menu what it is now: anew where it has other items than it had,
+    /// and otherwise only what changed of them.
+    fn fill(_ parent: U32, _ before: MenuEntry[]) {
+        let wanted = entries.filter { $0.parent == parent && !$0.isHidden }
+        let had = before.filter { $0.parent == parent && !$0.isHidden }
+        let isAsBefore = wanted.count == had.count && !(0..<wanted.count).contains(where: { wanted[$0].id != had[$0].id || wanted[$0].kind != had[$0].kind })
+        if !isAsBefore {
+            build(parent, wanted)
+        }
+
+        for entry in wanted {
+            if let menu = menus[entry.id] {
+                menu.label = entry.label
+                menu.isDisabled = !entry.isEnabled
+                fill(entry.id, isAsBefore ? before : [])
+            } else if let item = items[entry.id] {
+                item.label = entry.label
+                item.isDisabled = !entry.isEnabled
+                item.isChecked = entry.isChecked
+                item.chord = entry.chord
+            }
+        }
+    }
+
+    fn build(_ parent: U32, _ wanted: MenuEntry[]) {
+        if parent == 0 {
+            for item in bar.items where item.menu !== system {
+                item.menu.close()
+                item.removeFromParent()
+            }
+        } else {
+            menus[parent]?.clearItems()
+        }
+
+        for entry in wanted {
+            if entry.kind == .Submenu {
+                let menu = parent == 0 ? bar.addMenu(entry.label) : menus[parent]?.addSubmenu(entry.label)
+                menus[entry.id] = menu
+                items[entry.id] = none
+            } else if let menu = menus[parent] {
+                if entry.kind == .Separator {
+                    menu.addSeparator()
+                    continue
+                }
+
+                let item = menu.addItem(entry.label)
+                item.toggle = match entry.kind {
+                    case .CheckBox => .CheckBox
+                    case .Radio    => .Radio
+                    case _         => .None
+                }
+                let id = entry.id
+                EventRouter.addHandler(ClickEvent.self, on: item, [weak self] { _, _ in self?.choose(id) })
+                items[id] = item
+                menus[id] = none
+            }
+        }
+    }
+
+    fn choose(_ id: U32) {
+        hasChosen = true
+        chosen(id)
+    }
+
+    /// Says what was opened and dismissed since the last time: once for each
+    /// turn, after its events. Going from one menu to the next closes nothing.
+    public fn settle() {
+        let now = menus.filter { $1.isOpen }.map { $0.0 }.sorted()
+        for id in now where !open.contains(id) {
+            opened(id)
+        }
+
+        if hasChosen {
+            // The menu has moved the tick, which is the application's to do.
+            for entry in entries {
+                items[entry.id]?.isChecked = entry.isChecked
+            }
+        } else if now.isEmpty && !open.isEmpty {
+            dismissed()
+        }
+
+        open = now
+        hasChosen = false
+    }
+
+    /// Closes any menu, as when another application becomes active.
+    public fn close() {
+        bar.current?.close()
+    }
+}

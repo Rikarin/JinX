@@ -81,8 +81,23 @@ own. The compositor lays them out and keeps the windows clear of a bar.
 **The shell is one process of small parts.** `jinx-shell` starts with the
 session, and systemd starts it again when it dies, with no harm to windows. What
 it shows is in packages that know of no screen and are tested without one, as
-`src/wallpaper` is. It has no Anbu yet: a wallpaper needs none, and without it
-the shell is 8 MB. Anbu comes with the first part that has controls.
+`src/wallpaper` and `src/top-bar` are. It has one connection to the compositor for
+its windows, which is Platform's, and one for the menus, which speaks our own
+protocol (`src/wire`).
+
+**The bar shows the active application's menus, and only passes on what is done
+with them.** It says which menu is about to be shown, so that the application
+can fill it in, and what was chosen; a tick moves when the application says so.
+An application is called by the last part of its id until its bundle has a name.
+The bar is 28 pixels high and grows down over the screen while a menu is open,
+so that a press beside the menu closes it and reaches no window. What the
+system's menu cannot do yet is disabled in it. Its menus have the look of Den's:
+glass, light or dark with the system.
+
+**The compositor blurs what is behind glass,** where a surface asks for it by
+`ext-background-effect-v1`, which any application may. It is done on the CPU, on
+a quarter of the size and only in the parts that are asked for, right before the
+surface is drawn; what is drawn again near glass has all of it drawn again.
 
 **A wallpaper is an SVG file that knows the hours.** Its classes get their colors
 from a style sheet, and further sheets have those of the morning, the evening and
@@ -110,19 +125,20 @@ can be spoken where the windows are made. It opens `libwayland-client`,
 needs as well. Where there is no GPU, Anbu draws in software and Platform hands
 the compositor the pixels in shared memory.
 
-**Sable code is compiled into each application.** Sable's library, Anbu and
-Platform are linked statically, and only C libraries are shared: Sable documents
-no stable binary interface between its versions. A fix in Anbu's code reaches an
-application when the application is built again.
+**Sable's library, Anbu and Platform become shared libraries of the system,** once
+[Sable can make them](https://github.com/Rikarin/Sable/issues/6554): one copy on
+the disk and in memory, and a fix in Anbu reaches every program with the next
+image. Sable promises no stable binary interface, and the image needs none,
+since all of it is built together by one compiler. Until then they are compiled
+into each program, and only C libraries are shared.
+What is installed apart from the image is not built together with it, so an
+update of the image would break it. Whether such an application carries its own
+copies, or the image keeps the libraries of earlier releases, is still open.
+
 A program names Anbu and Platform by commit, the ones `base/sources.json` pins,
 and the recipe puts them where Sable keeps what it fetched from git, so it
 builds without a network, and a new commit rebuilds only the programs that name
 it.
-This holds only if programs get small: a window with a button is 56 MB today,
-and not optimized, since a program keeps modules it never uses and compiling it
-optimized takes 17 GB of memory
-([Sable issue](https://github.com/Rikarin/Sable/issues/6518)). If that cannot be
-mended, Anbu becomes a shared library that is built and updated with the system.
 
 **A theme is data, and there is one of it.** The look is not compiled in. It is
 one theme of the system's, tokens and stylesheets, that every application loads
@@ -179,6 +195,6 @@ A recipe does that with `RECIPE_SABLE` and `jinx_sable_build`; see
 The `*-jinx-linux-gnu` triples are for the C and C++ of the base system, where
 Clang picks its sysroot and flags by them.
 
-A Sable program (0.27.0) needs `libc`, `libm` and `libgcc_s` at run time. The
+A Sable program (0.28.0) needs `libc`, `libm` and `libgcc_s` at run time. The
 base image has all three; the last is why the toolchain still builds GCC's
 runtime libraries.

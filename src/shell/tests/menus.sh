@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# The bar at the top: it keeps its room, shows the menus of the active
+# application, which fill themselves in as they open; and Escape or a press
+# beside a menu closes it.
+# usage: menus.sh <compositor> <shell> <folder of pictures> <compositor's test client>
+set -euo pipefail
+here=$(sed -n 's/^0:://p' /proc/self/cgroup)
+flags=(--shell-cgroup "$here")
+# shellcheck source=src/compositor/tests/common.sh
+. "$(dirname "$0")/../../compositor/tests/common.sh"
+client=$4
+says() { wait_for "grep -q '$2' '$work/said-$1'"; }
+# <file> <pattern> <how often>
+times() { wait_for "[ \"\$(grep -c '$2' '$work/said-$1')\" = $3 ]"; }
+# The system's menu is below its name while it is open.
+opened() { wait_for "shot menu; [ \"\$(pixel menu 60 100)\" != $bare ]"; }
+
+"$2" --pictures "$3" --wallpaper harbor --time 12:00 > "$work/said-shell" 2>&1 &
+says shell '^bar on HEADLESS-1'
+says shell '^wallpaper harbor'
+wait_for 'shot bare; [ "$(pixel bare 640 4)" != "$(pixel bare 640 40)" ] && [ "$(pixel bare 640 4)" != "$desktop" ]'
+bare=$(pixel bare 60 100)
+
+"$client" lazy > "$work/said-lazy" 2>&1 & lazy=$!
+says shell '^menus of test.lazy: 1$'
+
+# From the system's menu to the application's, and to its first item. What is
+# not under a menu stays as it was. (The names' places are those of the font.)
+"$client" pointer 25,14 down up
+opened
+[ "$(pixel menu 900 600)" = "$(pixel bare 900 600)" ] || fail 'the bar hides the screen while a menu is open'
+"$client" pointer 128,14
+says lazy '^about to show 1'
+says shell '^menus of test.lazy: 3$'
+"$client" pointer 140,44 down up
+says lazy '^chosen 2'
+times lazy '^closed' 1
+
+# Dismissed with Escape, and with a press beside it.
+for time in 2 3; do
+    "$client" pointer 128,14 down up
+    times lazy '^about to show 1' "$time"
+    if [ "$time" = 2 ]; then
+        wtype -k Escape
+    else
+        "$client" pointer 900,600 down up
+    fi
+    times lazy '^closed' "$time"
+done
+wait "$lazy" || fail 'the application failed'
+says shell '^menus of nothing: 0$'
+
+# The room below the bar is a window's again: a click there is not the bar's.
+"$client" window > "$work/said-window" 2>&1 &
+says window '^drawn 300x200'
+wait_for 'grep -q "^window ? 300x200 at" "$log"'
+# As far from the left as from the bar.
+at=$(sed -n 's/^window ? 300x200 at \([0-9]*\)$/\1/p' "$log" | tail -n 1)
+"$client" pointer "$((at + 100)),$((at + 28 + 100))" down up
+says window '^at 100,100'
+says window '^button 272 0'
+"$client" pointer "$((at + 14)),$((at + 28 + 14))" down up
+says window '^activated'
+
+stop
+echo 'menus: opened, chosen from and closed, over the desktop protocol'

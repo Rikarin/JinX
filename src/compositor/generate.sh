@@ -11,7 +11,7 @@ src/wlroots/generate.sh "$protocols" "$@"
 # For this machine, whatever the target is.
 (cd ../protocol-scanner && sable build)
 mkdir -p src/server/Generated src/client/Generated
-for name in jinx-shell-v1 jinx-menu-v1 jinx-desktop-v1; do
+for name in jinx-shell-v1 jinx-menu-v1 jinx-desktop-v1 ext-background-effect-v1; do
     for side in server client; do
         ../protocol-scanner/target/dev/protocol-scanner "$side" "$protocols/$name.xml" "src/$side/Generated/$name.sb"
     done

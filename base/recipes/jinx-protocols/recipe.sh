@@ -51,7 +51,8 @@ EOF
 
 jinx_check() {
     local missing=''
-    for required in jinx-shell-v1.xml jinx-menu-v1.xml jinx-desktop-v1.xml wlr-layer-shell-unstable-v1.xml; do
+    for required in jinx-shell-v1.xml jinx-menu-v1.xml jinx-desktop-v1.xml wlr-layer-shell-unstable-v1.xml \
+                    ext-background-effect-v1.xml; do
         [ -e "$DESTDIR$JINX_PROTOCOL_DIR/$required" ] || missing="$missing $required"
     done
     [ -z "$missing" ] || { echo "jinx-protocols: missing$missing" >&2; return 1; }

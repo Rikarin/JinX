@@ -1,0 +1,67 @@
+module Main
+
+import Platform
+import Sable.Concurrency
+import TopBar
+import Wire
+
+/// The active application and its menus, as the compositor told of them.
+struct ActiveMenus: Sendable {
+    var serial: U32 = 0
+    var application: String = ""
+    var entries: MenuEntry[] = []
+}
+
+/// The shell's side of `jinx_desktop_v1`, on a connection of its own: Platform's
+/// is for windows. A thread listens, and wakes the loop of the windows.
+final class DesktopLink {
+    let heard: Channel<ActiveMenus>
+    let desktop: JinxDesktopV1
+
+    init(waker: PlatformWaker) throws {
+        let heard = Channel<ActiveMenus>()
+        self.heard = heard
+        let (stream, object) = try Thread.blockOn {
+            let connection = try await Connection.open()
+            let object = try await connection.bind(JinxDesktopV1.name)
+            try await connection.flush()
+            return (connection.stream, object)
+        }
+
+        // Two halves of one connection: this one is only written to.
+        desktop = JinxDesktopV1 { connection: Connection(stream), object: object }
+        _ = Thread.spawn(name: "desktop") {
+            do {
+                try Thread.blockOn {
+                    let connection = Connection(stream)
+                    let desktop = JinxDesktopV1 { connection: connection, object: object }
+                    var next = ActiveMenus()
+                    while true {
+                        match desktop.heard(try await connection.next()) {
+                            case .MenuBar(let serial, let application) => next = ActiveMenus(serial: serial, application: application)
+                            case .MenuItem(let id, let parent, let kind, let state, let keysym, let modifiers, let label) => {
+                                next.entries.append(MenuEntry(id: id, parent: parent, kind: kind, state: state, keysym: keysym, modifiers: modifiers, label: label))
+                            }
+                            case .MenuBarDone => {
+                                heard.trySend(next)
+                                waker.wake()
+                            }
+                            case .Nothing => ()
+                        }
+                    }
+                }
+            } catch {
+                say("no menus any more: \(error)")
+            }
+        }
+    }
+
+    /// Sends what was asked of the desktop.
+    fn flush() {
+        do {
+            try desktop.connection.flushNow()
+        } catch {
+            say("the compositor does not hear of the menus: \(error)")
+        }
+    }
+}

@@ -11,6 +11,27 @@ struct Zone {
     let height: I32
 
     fn contains(_ px: I32, _ py: I32) -> Bool => px >= x && py >= y && px < x + width && py < y + height
+
+    /// Those of a wl_region, copied: it is the client's to destroy right after
+    /// it was given.
+    static fn all(of drawn: RawPtr<wl_resource>) -> Zone[] {
+        unsafe {
+            var count: CInt = 0
+            let boxes = Memory.withPointer(to: &count) { count in
+                unsafe {
+                    return pixman_region32_rectangles(wlr_region_from_resource(drawn), count)
+                }
+            }
+
+            var zones: Zone[] = []
+            for index in 0..<Int(count) {
+                let box = boxes.load(at: index)
+                zones.append(Zone { x: box.x1, y: box.y1, width: box.x2 - box.x1, height: box.y2 - box.y1 })
+            }
+
+            return zones
+        }
+    }
 }
 
 /// What a window says of the title bar it draws itself (jinx-shell-v1).
@@ -93,23 +114,7 @@ final class Decoration: JinxShellSurfaceV1Requests {
             return
         }
 
-        unsafe {
-            // Copied: the region is the client's to destroy right after this.
-            var count: CInt = 0
-            let boxes = Memory.withPointer(to: &count) { count in
-                unsafe {
-                    return pixman_region32_rectangles(wlr_region_from_resource(drawn), count)
-                }
-            }
-
-            var zones: Zone[] = []
-            for index in 0..<Int(count) {
-                let box = boxes.load(at: index)
-                zones.append(Zone { x: box.x1, y: box.y1, width: box.x2 - box.x1, height: box.y2 - box.y1 })
-            }
-
-            pending.dragRegion = zones
-        }
+        pending.dragRegion = Zone.all(of: drawn)
     }
 
     fn setResizeInset(_ object: JinxShellSurfaceV1, inset: I32) {

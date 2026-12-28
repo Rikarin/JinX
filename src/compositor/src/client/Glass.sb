@@ -1,0 +1,67 @@
+module Main
+
+import Wire
+import Sable.IO
+
+/// A part of the desktop over the windows, as large as the output, that shows
+/// nothing, and blurs what is behind it in a zone of it. It then does as it is
+/// told, a line at a time: a zone as x,y,width,height, or 'none', or 'gone' to
+/// have no blur object at all.
+async fn glass(_ first: String) throws {
+    let client = try await Connection.open()
+    let shell = ZwlrLayerShellV1 { connection: client, object: try await client.bind(ZwlrLayerShellV1.name) }
+    let effects = ExtBackgroundEffectManagerV1 { connection: client, object: try await client.bind(ExtBackgroundEffectManagerV1.name) }
+    let compositor = try await client.bind("wl_compositor")
+    let viewports = try await client.bind("wp_viewporter")
+    let pixels = try await client.bind("wp_single_pixel_buffer_manager_v1")
+    let surface = client.newId()
+    client.send(compositor, 0, Arguments().number(surface))
+    let viewport = client.newId()
+    client.send(viewports, 1, Arguments().number(viewport).number(surface))
+    let nothing = client.newId()
+    client.send(pixels, 1, Arguments().number(nothing).number(0).number(0).number(0).number(0))
+    // What is pressed is for what is under it.
+    let empty = client.newId()
+    client.send(compositor, 1, Arguments().number(empty))
+    client.send(surface, 5, Arguments().number(empty))
+    let effect = effects.getBackgroundEffect(surface: surface)
+
+    fn blur(_ zone: String) throws {
+        if zone == "none" {
+            effect.setBlurRegion(`region`: none)
+        } else if zone == "gone" {
+            effect.destroy()
+        } else {
+            let numbers = try zone.split(",").map { try I32.parse("\($0)") }.toArray()
+            let area = client.newId()
+            client.send(compositor, 1, Arguments().number(area))
+            client.send(area, 1, Arguments().signed(numbers[0]).signed(numbers[1]).signed(numbers[2]).signed(numbers[3]))
+            effect.setBlurRegion(`region`: area)
+            client.send(area, 0)
+        }
+
+        client.send(surface, 6)
+    }
+
+    let part = shell.getLayerSurface(surface: surface, output: none, layer: 2, namespace: "glass")
+    part.setAnchor(anchor: 15)
+    part.setExclusiveZone(zone: -1)
+    client.send(surface, 6)
+    while true {
+        if case .Configure(let serial, let width, let height) = part.heard(try await client.next()) {
+            part.ackConfigure(serial: serial)
+            client.send(viewport, 2, Arguments().signed(I32(width)).signed(I32(height)))
+            client.send(surface, 1, Arguments().number(nothing).signed(0).signed(0))
+            break
+        }
+    }
+
+    try blur(first)
+    try await client.sync()
+    tell("shown")
+    while let line = try Console.readLine() {
+        try blur(line)
+        try await client.sync()
+        tell("now \(line)")
+    }
+}

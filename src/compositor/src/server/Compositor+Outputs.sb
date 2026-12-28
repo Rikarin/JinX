@@ -69,6 +69,7 @@ extension Compositor {
                 Listener(field(output, Offsets.outputFrame, as: wl_signal.self), [weak self] { _ in
                     unsafe {
                         self?.placeWindows(on: output)
+                        self?.placeGlass(on: shown)
                         _ = wlr_scene_output_commit(shown, .null)
                         var now: I64[2] = [0, 0]
                         Memory.withPointer(to: &now) { (now: RawPtr<I64[2]>) in

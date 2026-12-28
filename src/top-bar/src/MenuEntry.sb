@@ -1,0 +1,123 @@
+module TopBar
+
+import Anbu.Controls
+import Anbu.Input
+
+/// An item of an application's menu bar, as `jinx_desktop_v1` tells of it.
+@derive(Equatable)
+public struct MenuEntry: Sendable {
+    /// What it is, as in `jinx_menu_v1.kind`.
+    @derive(Equatable)
+    public enum Kind: Sendable {
+        Item
+        Separator
+        Submenu
+        CheckBox
+        Radio
+    }
+
+    public var id: U32
+
+    /// The menu it is in; 0 is the bar.
+    public var parent: U32
+    public var kind: Kind
+    public var label: String
+    public var isEnabled: Bool
+    public var isChecked: Bool
+    public var isHidden: Bool
+    public var chord: KeyChord
+
+    public init(id: U32, in parent: U32 = 0, _ kind: Kind = .Item, _ label: String = "", isEnabled: Bool = true, isChecked: Bool = false, isHidden: Bool = false, chord: KeyChord = .unbound) {
+        self.id = id
+        self.parent = parent
+        self.kind = kind
+        self.label = MenuEntry.plain(label)
+        self.isEnabled = isEnabled
+        self.isChecked = isChecked
+        self.isHidden = isHidden
+        self.chord = chord
+    }
+
+    /// One from the protocol's numbers; a kind it does not know is an item.
+    public init(id: U32, parent: U32, kind: U32, state: U32, keysym: U32, modifiers: U32, label: String) {
+        self.init(
+            id: id, in: parent, MenuEntry.kind(kind), label,
+            isEnabled: (state & 1) != 0, isChecked: (state & 2) != 0, isHidden: (state & 4) != 0,
+            chord: MenuEntry.chord(keysym, modifiers)
+        )
+    }
+
+    static fn kind(_ number: U32) -> Kind => match number {
+        case 1 => .Separator
+        case 2 => .Submenu
+        case 3 => .CheckBox
+        case 4 => .Radio
+        case _ => .Item
+    }
+
+    /// The label without the underscore before its mnemonic; two are one.
+    static fn plain(_ label: String) -> String {
+        var made = ""
+        var isMarked = false
+        for character in label {
+            if character == '_' && !isMarked {
+                isMarked = true
+            } else {
+                made += "\(character)"
+                isMarked = false
+            }
+        }
+
+        return made
+    }
+
+    /// The shortcut of an xkb keysym. Command is where Anbu's chords have
+    /// Control: its keymap for a Mac shows that as ⌘.
+    static fn chord(_ keysym: U32, _ modifiers: U32) -> KeyChord {
+        var held = KeyModifiers.None
+        held = (modifiers & 1) != 0 ? held | .Shift : held
+        held = (modifiers & 4) != 0 ? held | .Meta : held
+        held = (modifiers & 8) != 0 ? held | .Alt : held
+        held = (modifiers & 64) != 0 ? held | .Control : held
+        return KeyChord(key(keysym), held)
+    }
+
+    static fn key(_ keysym: U32) -> KeyCode {
+        // By their places in the USB table, which KeyCode is numbered by.
+        let usage = match keysym {
+            case 0x61...0x7a     => keysym - 0x61 + 4
+            case 0x41...0x5a     => keysym - 0x41 + 4
+            case 0x31...0x39     => keysym - 0x31 + 30
+            case 0x30            => 39
+            case 0xffbe...0xffc9 => keysym - 0xffbe + 58
+            case 0xff0d          => 40
+            case 0xff1b          => 41
+            case 0xff08          => 42
+            case 0xff09          => 43
+            case 0x20            => 44
+            case 0x2d            => 45
+            case 0x3d, 0x2b      => 46
+            case 0x5b            => 47
+            case 0x5d            => 48
+            case 0x5c            => 49
+            case 0x3b            => 51
+            case 0x27            => 52
+            case 0x60            => 53
+            case 0x2c            => 54
+            case 0x2e            => 55
+            case 0x2f            => 56
+            case 0xffff          => 76
+            case 0xff50          => 74
+            case 0xff57          => 77
+            case 0xff55          => 75
+            case 0xff56          => 78
+            case 0xff53          => 79
+            case 0xff51          => 80
+            case 0xff54          => 81
+            case 0xff52          => 82
+            case _               => 0
+        }
+
+        return KeyCode.of(usage: Int(usage))
+    }
+}

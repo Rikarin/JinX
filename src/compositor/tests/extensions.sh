@@ -11,7 +11,7 @@ client=$2 demo=$3
 said() { grep -qxF -- "$1" "$2" || fail "'$1' was not said"; }
 
 timeout 60 "$client" > "$work/said-mistakes" || fail 'the mistakes went wrong'
-[ "$(grep -c '^refused: ' "$work/said-mistakes")" = 12 ] || fail 'not every mistake was refused'
+[ "$(grep -c '^refused: ' "$work/said-mistakes")" = 14 ] || fail 'not every mistake was refused'
 [ "$(grep -c '^allowed: ' "$work/said-mistakes")" = 11 ] || fail 'not every oddity was allowed'
 said 'menu of 7: 3 1 5 4 6 7 2' "$log"
 said 'menu of 5: 3 1 5 4 2' "$log"

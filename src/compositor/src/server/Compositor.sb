@@ -32,6 +32,12 @@ final class Compositor {
     let session: RawPtr<wlr_session>
     let renderer: RawPtr<wlr_renderer>
     let rounding = Rounding()
+
+    /// What is behind which surface is blurred, by the surface's address.
+    var glasses: [Int: Glass] = [:]
+
+    /// The outputs to draw whole, since one of them has another region.
+    var newGlass: [Int: Bool] = [:]
     let allocator: RawPtr<wlr_allocator>
     let scene: RawPtr<wlr_scene>
     let layout: RawPtr<wlr_output_layout>

@@ -35,6 +35,10 @@ final class Rounding {
     /// place, not by picture: one of a single pixel is drawn with no texture.
     var surfaces: (wlr_box, wlr_box)[] = []
 
+    /// Where the surfaces lie that are of glass, and what of the output is
+    /// blurred behind each.
+    var glasses: (wlr_box, Zone[])[] = []
+
     init() { }
 
     fn window(drawnAt place: wlr_box) -> wlr_box? {
@@ -232,6 +236,7 @@ fn roundAddRect(_ pass: RawPtr<wlr_render_pass>, _ options: RawPtr<wlr_render_re
         let whole = pass.cast(to: RoundPass.self).load()
         whole.rounding.round(options.load().box, on: whole.target) {
             unsafe {
+                whole.rounding.blur(behind: options.load().box, clip: options.load().clip, on: whole.target)
                 wlr_render_pass_add_rect(whole.inner, options)
             }
         }
@@ -243,6 +248,7 @@ fn roundAddTexture(_ pass: RawPtr<wlr_render_pass>, _ options: RawPtr<wlr_render
         let whole = pass.cast(to: RoundPass.self).load()
         whole.rounding.round(options.load().dst_box, on: whole.target) {
             unsafe {
+                whole.rounding.blur(behind: options.load().dst_box, clip: options.load().clip, on: whole.target)
                 wlr_render_pass_add_texture(whole.inner, options)
             }
         }

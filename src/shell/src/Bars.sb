@@ -1,0 +1,164 @@
+module Main
+
+import Anbu
+import Anbu.Input
+import Platform
+import Platform.Ui
+import Platform.Wayland
+import Sable.Drawing
+import Sable.Math.Geometry
+import Sable.Time
+import TopBar
+
+/// The bar at the top of every display, and the menus in it.
+final class Bars {
+    let platform: WaylandPlatform
+    var link: DesktopLink? = none
+    var active = ActiveMenus()
+    var all: [U32: Bar] = [:]
+
+    init(on platform: WaylandPlatform) {
+        self.platform = platform
+        do {
+            link = try DesktopLink(waker: platform.waker)
+        } catch {
+            say("no menus: \(error)")
+        }
+    }
+
+    /// Has one on each display, and none for a display that has gone.
+    fn follow() {
+        let displays = platform.displays.displays
+        for (id, bar) in all where !displays.contains(where: { $0.id == id }) {
+            bar.end()
+            all[id] = none
+        }
+
+        for display in displays where all[display.id] == none {
+            do {
+                let bar = try Bar(on: platform, display.index, link)
+                bar.show(active, isSame: false)
+                all[display.id] = bar
+                say("bar on \(display.name)")
+            } catch {
+                say("no bar on \(display.name): \(error)")
+            }
+        }
+    }
+
+    fn take(_ event: PlatformEvent) {
+        for (id, bar) in all {
+            if event.kind == .WindowCloseRequested && event.windowId == bar.window.id {
+                // The compositor closes one as its display goes.
+                bar.end()
+                all[id] = none
+            } else if event.windowId == bar.window.id || event.windowId == 0 {
+                bar.platform.waiting.append(event)
+            }
+        }
+    }
+
+    /// Shows what is active now, and draws; whether any wants another frame.
+    fn turn(_ now: ZonedDateTime) -> Bool {
+        while let next = link?.heard.tryReceive() {
+            let isSame = next.serial == active.serial
+            active = next
+            for bar in all.values {
+                bar.show(next, isSame: isSame)
+            }
+
+            say("menus of \(next.application.isEmpty ? "nothing" : next.application): \(next.entries.count)")
+        }
+
+        let time = now.format(pattern: "ddd d MMM  HH:mm")
+        var wantsFrames = false
+        for bar in all.values {
+            bar.top.show(time: time)
+            wantsFrames = bar.turn() || wantsFrames
+        }
+
+        return wantsFrames
+    }
+}
+
+/// One display's.
+final class Bar {
+    let platform: ScreenPlatform
+    let window: WaylandWindow
+    let application: UiApplication
+    let top: TopBar
+    let link: DesktopLink?
+    let room: Int
+    var serial: U32 = 0
+    var isTall = false
+    var isFrosted = false
+
+    init(on whole: WaylandPlatform, _ display: Int, _ link: DesktopLink?) throws {
+        self.link = link
+        platform = ScreenPlatform(whole)
+        room = whole.displays.displays[display].bounds.height as Int
+        var place = WindowOptions(title: "bar")
+        place.displayIndex = display
+        place.size = Int2(0, TopBar.height as I32)
+        window = try whole.create(place, layer: WaylandLayer(level: .Top, edges: WaylandLayer.Edges.Top | .Left | .Right, reserved: TopBar.height, keyboard: .Asked, isTransparent: true))
+
+        var options = UiApplicationOptions()
+        options.title = "bar"
+        options.renderer = .Software
+        // The rest of the screen shows through while a menu is open.
+        options.ground = Color(r: 0, g: 0, b: 0, a: 0)
+        options.styles = [TopBar.sheet]
+        // Command is written as on a mac.
+        options.editingKeymap = .MacOs
+        application = UiApplication(options, platform: platform, window: window)
+        top = TopBar(in: application.document)
+        application.begin()
+        window.show()
+
+        top.opened = [weak self] { id in
+            self?.tell { $0.openMenu(serial: $1, id: id) }
+        }
+
+        top.chosen = [weak self] { id in
+            self?.tell { $0.choose(serial: $1, id: id) }
+        }
+
+        top.dismissed = [weak self] { self?.tell { $0.closeMenus(serial: $1) } }
+    }
+
+    fn tell(_ what: (JinxDesktopV1, U32) -> ()) {
+        if let link {
+            what(link.desktop, serial)
+            link.flush()
+        }
+    }
+
+    fn show(_ active: ActiveMenus, isSame: Bool) {
+        serial = active.serial
+        top.show(active.application, active.entries, isSame: isSame)
+    }
+
+    fn turn() -> Bool {
+        application.turnFrame()
+        top.settle()
+        if top.isOpen != isTall {
+            isTall = top.isOpen
+            // As high as the display while a menu needs it: a press beside the
+            // menu is then the bar's too, and closes it.
+            window.size = Int2(0, (isTall ? room : TopBar.height) as I32)
+        }
+
+        // Shown with the picture of the next frame.
+        if window.blur(behind: top.glass()) != isFrosted {
+            isFrosted = !isFrosted
+            top.isFrosted = isFrosted
+        }
+
+        return application.document.wantsFrames || isTall != top.isOpen
+    }
+
+    fn end() {
+        _ = application.end()
+        window.dispose()
+    }
+}

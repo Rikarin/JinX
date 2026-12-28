@@ -2,13 +2,17 @@
 # jinx-shell — the desktop shell, from src/shell, and its wallpapers.
 
 RECIPE_SOURCE=""
-RECIPE_EXTRA_SOURCES="platform"
-RECIPE_SABLE="shell wallpaper"
-# Platform opens the libraries it needs as it runs.
-RECIPE_DEPENDS="glibc-runtime llvm-runtime wayland libxkbcommon"
+RECIPE_EXTRA_SOURCES="anbu platform"
+RECIPE_SABLE="shell wallpaper top-bar wire protocol-scanner"
+# Platform opens the libraries it needs as it runs. The font is the one it
+# looks for.
+RECIPE_DEPENDS="glibc-runtime llvm-runtime wayland libxkbcommon \
+                jinx-protocols dejavu-fonts"
 
 jinx_build() {
-    jinx_sable_packages platform=https://github.com/SableLang/Platform
+    jinx_sable_packages anbu=https://github.com/SableLang/Anbu \
+                        platform=https://github.com/SableLang/Platform
+    shell/generate.sh "$(pkg-config --variable=pkgdatadir jinx-protocols)"
     jinx_sable_build shell jinx-shell
 
     install -d "$DESTDIR/usr/share/jinx/wallpapers"

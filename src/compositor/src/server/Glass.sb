@@ -1,0 +1,394 @@
+module Main
+
+import Sable.Interop
+import Wlroots
+
+/// What a surface has blurred behind it (ext-background-effect-v1): from its
+/// next wl_surface.commit, and none once the surface is gone.
+final class Glass: ExtBackgroundEffectSurfaceV1Requests {
+    /// How far a pixel is spread: what Den's `blur(24px)` is. It is done on a
+    /// picture a quarter as large, by three passes over boxes of 11.
+    static let scale: Int = 4
+    static let reach: Int = 5
+    static let margin: CInt = 64
+
+    var pending: Zone[] = []
+    var current: Zone[] = []
+    var listeners: Listener[] = []
+    var isGone = false
+
+    init() { }
+
+    fn setBlurRegion(_ object: ExtBackgroundEffectSurfaceV1, `region`: RawPtr<wl_resource>?) {
+        if isGone {
+            object.post(error: ExtBackgroundEffectSurfaceV1.Error.surfaceDestroyed, "the surface is gone")
+            return
+        }
+
+        pending = `region`.map { Zone.all(of: $0) } ?? []
+    }
+}
+
+/// What a walk over the surfaces on an output adds to.
+struct GlassWalk {
+    let compositor: Compositor
+    let x: CInt
+    let y: CInt
+}
+
+fn gatherGlass(_ buffer: RawPtr<wlr_scene_buffer>, _ x: CInt, _ y: CInt, _ data: RawPtr<Opaque>) {
+    unsafe {
+        let shown = wlr_scene_surface_try_from_buffer(buffer)
+        if shown.isNull { return }
+        let walk = data.cast(to: GlassWalk.self).load()
+        let surface = shown.load().surface
+        guard let glass = walk.compositor.glasses[surface.address], !glass.current.isEmpty else { return }
+        let size = surface.load().current
+        var place = wlr_box()
+        place.x = x - walk.x
+        place.y = y - walk.y
+        place.width = size.width
+        place.height = size.height
+        // What it has asked for beyond its own size it does not get.
+        var zones: Zone[] = []
+        for zone in glass.current {
+            let (left, top) = (zone.x > 0 ? zone.x : 0, zone.y > 0 ? zone.y : 0)
+            let (right, bottom) = (zone.x + zone.width, zone.y + zone.height)
+            let (width, height) = ((right < size.width ? right : size.width) - left, (bottom < size.height ? bottom : size.height) - top)
+            if width > 0 && height > 0 {
+                zones.append(Zone { x: place.x + left, y: place.y + top, width: width, height: height })
+            }
+        }
+
+        if !zones.isEmpty {
+            walk.compositor.rounding.glasses.append((place, zones))
+        }
+    }
+}
+
+extension Compositor: ExtBackgroundEffectManagerV1Requests {
+    fn offerGlass() {
+        globals.append(Global(display, ExtBackgroundEffectManagerV1.interface, [weak self] { client, version, id in
+            if let self, let manager = ExtBackgroundEffectManagerV1.create(client: client, version: version, id: id) {
+                manager.serve(self)
+                manager.sendCapabilities(flags: ExtBackgroundEffectManagerV1.Capability.blur)
+            }
+        }))
+    }
+
+    fn getBackgroundEffect(_ object: ExtBackgroundEffectManagerV1, id: U32, surface: RawPtr<wl_resource>) {
+        unsafe {
+            let its = wlr_surface_from_resource(surface)
+            if glasses[its.address] != none {
+                object.post(error: ExtBackgroundEffectManagerV1.Error.backgroundEffectExists, "the surface has a background effect")
+                return
+            }
+
+            guard let made = ExtBackgroundEffectSurfaceV1.create(client: object.client, version: object.version, id: id) else { return }
+            let glass = Glass()
+            glasses[its.address] = glass
+            glass.listeners = [
+                Listener(field(its, Offsets.surfaceCommit, as: wl_signal.self), [weak self, weak glass] { _ in
+                    if let glass, glass.pending != glass.current {
+                        glass.current = glass.pending
+                        self?.drawGlassAnew()
+                    }
+                }),
+                Listener(field(its, Offsets.surfaceDestroy, as: wl_signal.self), [weak self, weak glass] { _ in
+                    // wlroots stops the program where one is left listening.
+                    glass?.listeners = []
+                    glass?.isGone = true
+                    self?.glasses[its.address] = none
+                }),
+            ]
+            made.serve(glass, gone: [weak self, weak glass] {
+                if let self, let glass, !glass.isGone {
+                    glass.listeners = []
+                    self.glasses[its.address] = none
+                    self.drawGlassAnew()
+                }
+            })
+        }
+    }
+
+    fn drawGlassAnew() {
+        for screen in screens {
+            newGlass[screen.output.address] = true
+            unsafe {
+                wlr_output_schedule_frame(screen.output)
+            }
+        }
+    }
+
+    /// Says where glass lies on an output, before it is drawn. What is blurred
+    /// comes from all around it, so where any of that is drawn all of it is:
+    /// else the blur would be of a picture with the glass in it already.
+    fn placeGlass(on shown: RawPtr<wlr_scene_output>) {
+        rounding.glasses = []
+        unsafe {
+            let isNew = newGlass.remove(shown.load().output.address) != none
+            if glasses.isEmpty && !isNew {
+                return
+            }
+
+            var walk = GlassWalk { compositor: self, x: shown.load().x, y: shown.load().y }
+            Memory.withPointer(to: &walk) { (walk: RawPtr<GlassWalk>) in
+                unsafe {
+                    wlr_scene_output_for_each_buffer(shown, cFunction(gatherGlass), walk.cast(to: Opaque.self))
+                }
+            }
+
+            let ring = field(shown, Offsets.sceneDamageRing, as: wlr_damage_ring.self)
+            let damage = field(shown, Offsets.scenePendingDamage, as: pixman_region32.self)
+            let output = shown.load().output.load()
+            fn redraw(_ box: wlr_box) {
+                var box = box
+                unsafe {
+                    Memory.withPointer(to: &box) { (box: RawPtr<wlr_box>) in
+                        unsafe {
+                            wlr_damage_ring_add_box(ring, box)
+                        }
+                    }
+
+                    _ = pixman_region32_union_rect(damage, damage, box.x, box.y, U32(box.width), U32(box.height))
+                }
+            }
+
+            if isNew {
+                var whole = wlr_box()
+                whole.width = output.width
+                whole.height = output.height
+                redraw(whole)
+                return
+            }
+
+            // Again after each, since it may reach into another.
+            var left = rounding.glasses.map { Rounding.bounds(of: $0.1, margin: Glass.margin, width: output.width, height: output.height) }
+            var isMore = true
+            while isMore {
+                isMore = false
+                for index in 0..<left.count {
+                    if Rounding.touches(damage, left[index]) {
+                        redraw(left.remove(at: index))
+                        isMore = true
+                        break
+                    }
+                }
+            }
+        }
+    }
+}
+
+extension Rounding {
+    /// The box around zones, wider by a margin, as far as the output goes.
+    static fn bounds(of zones: Zone[], margin: CInt, width: CInt, height: CInt) -> wlr_box {
+        var (left, top, right, bottom) = (width, height, 0 as CInt, 0 as CInt)
+        for zone in zones {
+            left = zone.x - margin < left ? zone.x - margin : left
+            top = zone.y - margin < top ? zone.y - margin : top
+            right = zone.x + zone.width + margin > right ? zone.x + zone.width + margin : right
+            bottom = zone.y + zone.height + margin > bottom ? zone.y + zone.height + margin : bottom
+        }
+
+        var made = wlr_box()
+        made.x = left > 0 ? left : 0
+        made.y = top > 0 ? top : 0
+        made.width = (right < width ? right : width) - made.x
+        made.height = (bottom < height ? bottom : height) - made.y
+        return made
+    }
+
+    static fn touches(_ damage: RawPtr<pixman_region32>, _ box: wlr_box) -> Bool {
+        var edges = pixman_box32()
+        edges.x1 = box.x
+        edges.y1 = box.y
+        edges.x2 = box.x + box.width
+        edges.y2 = box.y + box.height
+        return Memory.withPointer(to: &edges) { (edges: RawPtr<pixman_box32>) in
+            unsafe {
+                // PIXMAN_REGION_OUT
+                return pixman_region32_contains_rectangle(damage, edges).rawValue != 0
+            }
+        }
+    }
+
+    /// Blurs what is on the output behind a surface, right before the surface
+    /// is drawn there; nothing where none of its zones are drawn this time.
+    fn blur(behind place: wlr_box, clip: RawPtr<pixman_region32>, on target: RawPtr<pixman_image_t>) {
+        guard let zones = glasses.first(where: { $0.0.x == place.x && $0.0.y == place.y && $0.0.width == place.width && $0.0.height == place.height })?.1 else {
+            return
+        }
+
+        unsafe {
+            let (width, height) = (pixman_image_get_width(target), pixman_image_get_height(target))
+            if !clip.isNull && !Rounding.touches(clip, Rounding.bounds(of: zones, margin: 0, width: width, height: height)) {
+                return
+            }
+
+            let area = Rounding.bounds(of: zones, margin: Glass.margin, width: width, height: height)
+            if area.width <= 0 || area.height <= 0 {
+                return
+            }
+
+            let stride = Int(pixman_image_get_stride(target)) / 4
+            let start = pixman_image_get_data(target).advanced(by: Int(area.y) * stride + Int(area.x))
+            let small = SmallPicture(of: start, stride: stride, width: Int(area.width), height: Int(area.height))
+            small.blur()
+            small.saturate()
+            for zone in zones {
+                small.draw(on: start, stride: stride, x: Int(zone.x - area.x), y: Int(zone.y - area.y), width: Int(zone.width), height: Int(zone.height))
+            }
+
+            small.free()
+        }
+    }
+}
+
+/// A part of the output at a quarter of its size, with 6 bits after the point:
+/// three numbers to a pixel, blue first.
+struct SmallPicture {
+    let width: Int
+    let height: Int
+    let values: RawPtr<I32>
+    let other: RawPtr<I32>
+
+    init(of start: RawPtr<U32>, stride: Int, width full: Int, height fullHeight: Int) {
+        let scale = Glass.scale
+        width = (full + scale - 1) / scale
+        height = (fullHeight + scale - 1) / scale
+        unsafe {
+            values = RawPtr<I32>.allocate(count: width * height * 3)
+            other = RawPtr<I32>.allocate(count: width * height * 3)
+            for y in 0..<height {
+                let row = start.advanced(by: y * scale * stride)
+                let down = y * scale + scale < fullHeight ? scale : fullHeight - y * scale
+                for x in 0..<width {
+                    let across = x * scale + scale < full ? scale : full - x * scale
+                    // Blue and red are added in one number, with room between.
+                    var (ends, middle) = (0 as U32, 0 as U32)
+                    for line in 0..<down {
+                        let from = row.advanced(by: line &* stride &+ x &* scale)
+                        for at in 0..<across {
+                            let pixel = from.load(at: at)
+                            ends = ends &+ (pixel & 0x00ff_00ff)
+                            middle = middle &+ (pixel >> 8 & 0xff)
+                        }
+                    }
+
+                    let count = U32(down &* across)
+                    let at = (y &* width &+ x) &* 3
+                    values.initialize(to: I32((ends & 0xffff) &* 64 / count), at: at)
+                    values.initialize(to: I32(middle &* 64 / count), at: at &+ 1)
+                    values.initialize(to: I32((ends >> 16) &* 64 / count), at: at &+ 2)
+                    other.initialize(to: 0, at: at)
+                    other.initialize(to: 0, at: at &+ 1)
+                    other.initialize(to: 0, at: at &+ 2)
+                }
+            }
+        }
+    }
+
+    fn free() {
+        unsafe {
+            values.deallocate()
+            other.deallocate()
+        }
+    }
+
+    fn blur() {
+        for _ in 0..<3 {
+            SmallPicture.spread(values, into: other, lines: height, line: width * 3, count: width, step: 3)
+            SmallPicture.spread(other, into: values, lines: width, line: 3, count: height, step: width * 3)
+        }
+    }
+
+    // Each value the mean of those around it along its line; what is beyond an
+    // end is as the end is.
+    static fn spread(_ from: RawPtr<I32>, into: RawPtr<I32>, lines: Int, line: Int, count: Int, step: Int) {
+        let reach = Glass.reach
+        // Divides by how many they are: exact for all there can be.
+        let part = I32(65_536 / (2 * reach + 1) + 1)
+        unsafe {
+            for number in 0..<lines {
+                for channel in 0..<3 {
+                    let source = from.advanced(by: number &* line &+ channel)
+                    let target = into.advanced(by: number &* line &+ channel)
+                    let first = source.load()
+                    let last = source.load(at: (count &- 1) &* step)
+                    var sum = first &* I32(reach &+ 1)
+                    for ahead in 1...reach {
+                        sum = sum &+ (ahead < count ? source.load(at: ahead &* step) : last)
+                    }
+
+                    for at in 0..<count {
+                        target.store((sum &* part &+ 32_768) >> 16, at: at &* step)
+                        let (ahead, behind) = (at &+ reach &+ 1, at &- reach)
+                        sum = sum &+ (ahead < count ? source.load(at: ahead &* step) : last)
+                        sum = sum &- (behind >= 0 ? source.load(at: behind &* step) : first)
+                    }
+                }
+            }
+        }
+    }
+
+    /// 1.8 times as far from gray, as CSS's `saturate(1.8)` has it.
+    fn saturate() {
+        unsafe {
+            for at in 0..<width * height {
+                let (blue, green, red) = (values.load(at: at * 3), values.load(at: at * 3 + 1), values.load(at: at * 3 + 2))
+                let gray = (red * 218 + green * 732 + blue * 74) / 1024
+                for (channel, value) in [blue, green, red].enumerated() {
+                    let made = gray + (value - gray) * 9 / 5
+                    values.store(made < 0 ? 0 : made > 255 * 64 ? 255 * 64 : made, at: at * 3 + channel)
+                }
+            }
+        }
+    }
+
+    /// Draws a zone of it at its full size, smoothly.
+    fn draw(on start: RawPtr<U32>, stride: Int, x left: Int, y top: Int, width across: Int, height down: Int) {
+        // In eighths of a pixel here: where the middle of one there is, which
+        // is four times (Glass.scale) as small.
+        fn place(_ at: Int, _ count: Int) -> (Int, Int, I32) {
+            let eighths = 2 &* at &- 3
+            let before = eighths < 0 ? 0 : eighths >> 3
+            let next = before + 1 < count ? before + 1 : count - 1
+            return (before < count ? before : count - 1, next, eighths < 0 ? 0 : I32(eighths & 7))
+        }
+
+        unsafe {
+            // Between two rows first, as far across as the zone goes: blue and
+            // red in one number, with room between, and green in another.
+            let row = RawPtr<U32>.allocate(count: width * 2)
+            defer { row.deallocate() }
+            for x in 0..<width * 2 {
+                row.initialize(to: 0, at: x)
+            }
+
+            let (from, _, _) = place(left, width)
+            let (_, to, _) = place(left + across - 1, width)
+            for y in top..<top + down {
+                let (above, below, low) = place(y, height)
+                for x in from...to {
+                    let upper = values.advanced(by: (above &* width &+ x) &* 3)
+                    let lower = values.advanced(by: (below &* width &+ x) &* 3)
+                    // 0 to 255 in eighths, 11 bits.
+                    let blue = U32((upper.load() &* (8 &- low) &+ lower.load() &* low) >> 6)
+                    let green = U32((upper.load(at: 1) &* (8 &- low) &+ lower.load(at: 1) &* low) >> 6)
+                    let red = U32((upper.load(at: 2) &* (8 &- low) &+ lower.load(at: 2) &* low) >> 6)
+                    row.store(blue | red << 16, at: x &* 2)
+                    row.store(green, at: x &* 2 &+ 1)
+                }
+
+                let line = start.advanced(by: y * stride)
+                for x in left..<left + across {
+                    let (before, after, far) = place(x, width)
+                    let near = 8 &- U32(far)
+                    let ends = (row.load(at: before &* 2) &* near &+ row.load(at: after &* 2) &* U32(far) &+ 0x0020_0020) >> 6
+                    let middle = (row.load(at: before &* 2 &+ 1) &* near &+ row.load(at: after &* 2 &+ 1) &* U32(far) &+ 32) >> 6
+                    line.store(0xff00_0000 | ends & 0x00ff_00ff | middle << 8, at: x)
+                }
+            }
+        }
+    }
+}

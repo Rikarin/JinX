@@ -30,6 +30,9 @@ enum Offsets {
     static let surfaceMap: Int = offset(in: wlr_surface()) { (v: inout wlr_surface, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.map, at) }
     static let surfaceUnmap: Int = offset(in: wlr_surface()) { (v: inout wlr_surface, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.unmap, at) }
     static let surfaceCommit: Int = offset(in: wlr_surface()) { (v: inout wlr_surface, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.commit, at) }
+    static let surfaceDestroy: Int = offset(in: wlr_surface()) { (v: inout wlr_surface, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.destroy, at) }
+    static let sceneDamageRing: Int = offset(in: wlr_scene_output()) { (v: inout wlr_scene_output, at: (RawPtr<wlr_damage_ring>) -> Int) in Memory.withPointer(to: &v.damage_ring, at) }
+    static let scenePendingDamage: Int = offset(in: wlr_scene_output()) { (v: inout wlr_scene_output, at: (RawPtr<pixman_region32>) -> Int) in Memory.withPointer(to: &v.WLR_PRIVATE.pending_commit_damage, at) }
     static let toplevelDestroy: Int = offset(in: wlr_xdg_toplevel()) { (v: inout wlr_xdg_toplevel, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.destroy, at) }
     static let popupDestroy: Int = offset(in: wlr_xdg_popup()) { (v: inout wlr_xdg_popup, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.destroy, at) }
     static let nodeDestroy: Int = offset(in: wlr_scene_node()) { (v: inout wlr_scene_node, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.destroy, at) }
@@ -76,6 +79,9 @@ enum Offsets {
         ("wlr_surface.events.map", surfaceMap),
         ("wlr_surface.events.unmap", surfaceUnmap),
         ("wlr_surface.events.commit", surfaceCommit),
+        ("wlr_surface.events.destroy", surfaceDestroy),
+        ("wlr_scene_output.damage_ring", sceneDamageRing),
+        ("wlr_scene_output.WLR_PRIVATE.pending_commit_damage", scenePendingDamage),
         ("wlr_xdg_toplevel.events.destroy", toplevelDestroy),
         ("wlr_xdg_popup.events.destroy", popupDestroy),
         ("wlr_scene_node.events.destroy", nodeDestroy),

@@ -1,11 +1,20 @@
 module Main
 
+import Wire
 import Sable.IO
 
 extension Connection {
     async fn menus() throws -> JinxMenuManagerV1 => JinxMenuManagerV1 { connection: self, object: try await bind(JinxMenuManagerV1.name) }
 
     async fn menuBar() throws -> JinxMenuV1 => (try await menus()).getMenuBar()
+
+    async fn blurring() throws -> (ExtBackgroundEffectManagerV1, U32) {
+        let effects = ExtBackgroundEffectManagerV1 { connection: self, object: try await bind(ExtBackgroundEffectManagerV1.name) }
+        let compositor = try await bind("wl_compositor")
+        let surface = newId()
+        send(compositor, 0, Arguments().number(surface))
+        return (effects, surface)
+    }
 
     async fn shell() throws -> JinxShellV1 => JinxShellV1 { connection: self, object: try await bind(JinxShellV1.name) }
 
@@ -53,6 +62,21 @@ async fn mistakes() throws {
         manager.getMenuBar()
         manager.getMenuBar()
         return manager.object
+    }
+
+    try await refused("a second blur object", code: ExtBackgroundEffectManagerV1.Error.backgroundEffectExists) { client in
+        let (effects, surface) = try await client.blurring()
+        effects.getBackgroundEffect(surface: surface)
+        effects.getBackgroundEffect(surface: surface)
+        return effects.object
+    }
+
+    try await refused("to blur behind a surface that is gone", code: ExtBackgroundEffectSurfaceV1.Error.surfaceDestroyed) { client in
+        let (effects, surface) = try await client.blurring()
+        let effect = effects.getBackgroundEffect(surface: surface)
+        client.send(surface, 0)
+        effect.setBlurRegion(`region`: none)
+        return effect.object
     }
 
     try await refused("a second menu bar for a window", code: 0) { client in
@@ -362,6 +386,8 @@ async fn main() -> Int {
             try await desktop()
         } else if arguments.first == "part" {
             try await part(arguments.dropFirst(1).toArray())
+        } else if arguments.first == "glass" {
+            try await glass(arguments[1])
         } else if arguments.first == "guess" {
             try await guess()
         } else if arguments.first == "globals" {

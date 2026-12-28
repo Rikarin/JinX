@@ -24,8 +24,9 @@ for profile in dev release; do
         tests/touch.sh "$program" "$client" & touch=$!
         tests/desktop.sh "$program" "$client" & desktop=$!
         tests/layers.sh "$program" "$client" & layers=$!
+        tests/blur.sh "$program" "$client" & blur=$!
         failed=0
-        for test in $windows $extensions $pointer $touch $desktop $layers; do wait "$test" || failed=1; done
+        for test in $windows $extensions $pointer $touch $desktop $layers $blur; do wait "$test" || failed=1; done
         [ "$failed" = 0 ]
     done
 done

@@ -1,0 +1,155 @@
+module TopBarTests
+
+import Anbu
+import Anbu.Controls
+import Anbu.Input
+import Anbu.Testing
+import Sable.Drawing
+import Sable.Testing
+import TopBar
+
+final class Said {
+    var lines: String[] = []
+}
+
+/// A bar with a File menu of New, a ticked Wrap and a More that is empty.
+fn shown() -> (TestDocument, TopBar, Said) {
+    let ui = TestDocument(width: 800, height: 400)
+    ControlTheme.install(in: ui.document)
+    ui.load(TopBar.sheet)
+    let bar = TopBar(in: ui.document)
+    let said = Said()
+    bar.opened = { said.lines.append("opened \($0)") }
+    bar.chosen = { said.lines.append("chosen \($0)") }
+    bar.dismissed = { said.lines.append("dismissed") }
+    bar.show("io.jinx.Hello", file(wrap: true), isSame: false)
+    ui.run(.Layout)
+    return (ui, bar, said)
+}
+
+fn file(wrap: Bool) -> MenuEntry[] => [
+    MenuEntry(id: 1, .Submenu, "_File"),
+    MenuEntry(id: 2, in: 1, .Item, "_New", chord: KeyChord(.N, .Control)),
+    MenuEntry(id: 3, in: 1, .Separator),
+    MenuEntry(id: 4, in: 1, .CheckBox, "Wrap", isChecked: wrap),
+    MenuEntry(id: 5, in: 1, .Submenu, "More"),
+    MenuEntry(id: 6, .Submenu, "Edit"),
+]
+
+fn click(_ ui: TestDocument, _ element: Element) {
+    let its = element.bounds
+    ui.click(x: its.x + its.width / 2, y: its.y + its.height / 2)
+    ui.run(.Layout)
+}
+
+@test
+fn theMenusOfAnApplicationAreInTheBar() {
+    let (ui, _, _) = shown()
+    let bar = ui.query("menu-bar").single() as! MenuBar
+    expect(bar.items.map { $0.label } == ["JinX", "File", "Edit"])
+    expect(ui.query("application-name").single().text == "Hello")
+    let menu = bar.items[1].menu
+    expect(menu.items.map { $0.label } == ["New", "Wrap", "More"])
+    expect(menu.items[1].isChecked && menu.items[2].submenu != none)
+}
+
+@test
+fn whatIsDoneWithAMenuIsSaid() {
+    let (ui, top, said) = shown()
+    let bar = ui.query("menu-bar").single() as! MenuBar
+    click(ui, bar.items[1])
+    top.settle()
+    expect(top.isOpen)
+    click(ui, bar.items[1].menu.items[0])
+    top.settle()
+    expect(!top.isOpen && said.lines == ["opened 1", "chosen 2"])
+
+    said.lines = []
+    click(ui, bar.items[1])
+    top.settle()
+    ui.pressKey(.Right)
+    top.settle()
+    ui.pressKey(.Escape)
+    top.settle()
+    expect(said.lines == ["opened 1", "opened 6", "dismissed"])
+}
+
+@test
+fn aMenuFilledInAsItOpensStaysOpen() {
+    let (ui, top, _) = shown()
+    let bar = ui.query("menu-bar").single() as! MenuBar
+    click(ui, bar.items[2])
+    var entries = file(wrap: false)
+    entries.append(MenuEntry(id: 7, in: 6, .Item, "Cut", isEnabled: false))
+    top.show("io.jinx.Hello", entries, isSame: true)
+    expect(top.isOpen && bar.items[2].menu.items.map { $0.label } == ["Cut"] && bar.items[2].menu.items[0].isDisabled)
+    expect(!bar.items[1].menu.items[1].isChecked)
+    top.show("other", [], isSame: false)
+    expect(!top.isOpen && bar.items.count == 1 && ui.query("application-name").single().text == "Other")
+}
+
+@test
+fn aMenuIsGlassAndWhatIsChosenIsBlue() {
+    let (ui, _, _) = shown()
+    let bar = ui.query("menu-bar").single() as! MenuBar
+    click(ui, bar.items[1])
+    let item = bar.items[1].menu.items[0]
+    let its = item.bounds
+    ui.movePointer(x: its.x + its.width / 2, y: its.y + its.height / 2)
+    ui.run(.Style)
+    expect(ui.styleText(of: item, "background-color") == "#0071e3" && ui.styleText(of: item, "color") == "#ffffff")
+    let glass = ui.styleText(of: bar.items[1].menu, "background-color") ?? ""
+    expect(glass.hasPrefix("rgba(255, 255, 255") || glass.hasPrefix("#ffffff") && glass.count == 9, "\(glass)")
+}
+
+@test
+fn aTickIsTheApplicationsToMove() {
+    let (ui, top, said) = shown()
+    let bar = ui.query("menu-bar").single() as! MenuBar
+    click(ui, bar.items[1])
+    let wrap = bar.items[1].menu.items[1]
+    let tick = wrap.children[0].bounds
+    expect(tick.x >= wrap.bounds.x + 4 && tick.width > 0, "\(tick) in \(wrap.bounds)")
+    click(ui, wrap)
+    top.settle()
+    expect(wrap.isChecked && said.lines == ["chosen 4"])
+}
+
+@test
+fn aShortcutIsReadFromTheProtocol() {
+    let entry = MenuEntry(id: 1, parent: 2, kind: 3, state: 3, keysym: 0x6e, modifiers: 65, label: "_Save __as")
+    expect(entry.label == "Save _as" && entry.kind == .CheckBox && entry.isEnabled && entry.isChecked && !entry.isHidden)
+    expect(entry.chord == KeyChord(.N, KeyModifiers.Control | .Shift))
+    expect(MenuEntry(id: 1, parent: 0, kind: 9, state: 0, keysym: 0, modifiers: 0, label: "").chord == .unbound)
+}
+
+@test
+fn theKeyboardLeavesAMenuInWhichNothingCanBeChosen() {
+    let (ui, top, said) = shown()
+    let bar = ui.query("menu-bar").single() as! MenuBar
+    click(ui, bar.items[0])
+    top.settle()
+    ui.pressKey(.Right)
+    top.settle()
+    expect(said.lines == ["opened 1"] && bar.items[1].menu.isOpen)
+}
+
+@test
+fn theGlassIsTheBarAndTheMenusThatAreOpen() {
+    let (ui, top, _) = shown()
+    let bar = ui.query("menu-bar").single() as! MenuBar
+    expect(top.glass() == [Rect(x: 0, y: 0, width: 800, height: 28)])
+    click(ui, bar.items[1])
+    let menu = bar.items[1].menu.bounds
+    let glass = top.glass()
+    expect(glass.count == 18 && glass[17].width == Int(menu.width.rounded()) && glass[1].width < glass[15].width)
+    for (width, height) in [(140, 12), (3, 40), (0, 0), (1, 1)] {
+        var parts: Rect[] = []
+        TopBar.round(Rect(x: 0, y: 0, width: width, height: height), into: &parts)
+        expect(parts.allSatisfy { $0.width > 0 && $0.height > 0 && $0.y + $0.height <= height })
+    }
+
+    top.isFrosted = true
+    ui.run(.Style)
+    expect(top.isFrosted)
+}

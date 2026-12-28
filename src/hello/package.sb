@@ -2,9 +2,6 @@ import Sable.Build
 
 // Anbu in a window, by Platform's Wayland backend. Both are taken at the
 // commits base/sources.json pins, where a recipe has them without a network.
-//
-// Not optimized: that needs more memory than a CI runner has
-// (Rikarin/JinX#131, Rikarin/Sable#6518).
 
 let manifest = Package {
     name: "hello",
@@ -12,10 +9,9 @@ let manifest = Package {
     publish: false,
     targets: [.executable("jinx-hello", path: "src/main.sb")],
     dependencies: [
-        .git("platform", "https://github.com/SableLang/Platform", rev: "8f5ac97bbd037f599dd0c0b9c4f5018ca21a6491"),
-        .git("platform-ui", "https://github.com/SableLang/Platform", rev: "8f5ac97bbd037f599dd0c0b9c4f5018ca21a6491"),
-        .git("platform-wayland", "https://github.com/SableLang/Platform", rev: "8f5ac97bbd037f599dd0c0b9c4f5018ca21a6491"),
-        .git("anbu", "https://github.com/SableLang/Anbu", rev: "a0d57d07f7b8615055dc175ae281a5d9d006f7c9"),
+        .git("platform", "https://github.com/SableLang/Platform", rev: "8445167d04f803f7e8580494cb07c40efa2a2f74"),
+        .git("platform-ui", "https://github.com/SableLang/Platform", rev: "8445167d04f803f7e8580494cb07c40efa2a2f74"),
+        .git("platform-wayland", "https://github.com/SableLang/Platform", rev: "8445167d04f803f7e8580494cb07c40efa2a2f74"),
+        .git("anbu", "https://github.com/SableLang/Anbu", rev: "a9df9975c03321f90c631e15e0180b6cfbd06acc"),
     ],
-    profiles: [.release(optLevel: 0, lto: .off, strip: .symbols)],
 }

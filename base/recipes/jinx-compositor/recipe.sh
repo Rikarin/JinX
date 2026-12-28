@@ -5,7 +5,7 @@
 # installed, so that every struct is laid out as the library it runs on has it.
 
 RECIPE_SOURCE=""
-RECIPE_SABLE="compositor protocol-scanner"
+RECIPE_SABLE="compositor protocol-scanner wire"
 RECIPE_DEPENDS="glibc-runtime llvm-runtime wlroots wayland wayland-protocols \
                 wayland-scanner jinx-protocols libxkbcommon pixman \
                 xkeyboard-config seatd"

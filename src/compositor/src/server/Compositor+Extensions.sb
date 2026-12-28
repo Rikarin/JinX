@@ -11,7 +11,7 @@ extension Compositor: JinxShellV1Requests, JinxMenuManagerV1Requests {
         globals.append(Global(display, JinxShellV1.interface, [weak self] { client, version, id in
             if let self, let shell = JinxShellV1.create(client: client, version: version, id: id) {
                 shell.serve(self)
-                shell.sendCapabilities(capabilities: JinxShellV1.Capability.shadow)
+                shell.sendCapabilities(capabilities: JinxShellV1.Capability.shadow | JinxShellV1.Capability.blur)
             }
         }))
 
@@ -21,6 +21,7 @@ extension Compositor: JinxShellV1Requests, JinxMenuManagerV1Requests {
             }
         }))
 
+        offerGlass()
         offerDesktop()
         offerLayers()
     }

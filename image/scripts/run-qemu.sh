@@ -584,13 +584,14 @@ if [ "$check" -eq 1 ]; then
 
             type_line 'systemctl start jinx-wl-demo'
             await 'JINX-WL-DEMO: jinx globals shell=1 menu=1' 120 || verdict="$verdict jinx-protocols"
-            # Only what is drawn: a shadow, and no blur.
-            await 'capabilities shadow=1 blur=0' 60 || verdict="$verdict shell-capabilities"
+            # What is drawn around a window, and behind it.
+            await 'capabilities shadow=1 blur=1' 60 || verdict="$verdict shell-capabilities"
             await 'shadow margins 18,12,18,24' 60 || verdict="$verdict shadow-margins"
             await 'menu exported' 60              || verdict="$verdict menu"
             await 'JINX-WL-DEMO-OK' 120           || verdict="$verdict client"
 
-            # Another that stays open, to look at. Its border is one color all
+            # Another that stays open, to look at. A window is as far below the
+            # bar, which is 28 high, as from the left. Its border is one color all
             # around, so that is the pixel at its left edge, and its corners
             # are round.
             type_line 'systemd-run --unit=held --uid=jinx -E XDG_RUNTIME_DIR=/run/user/1000 -E WAYLAND_DISPLAY=wayland-0 jinx-wl-demo --frames 100000000'
@@ -610,11 +611,32 @@ if [ "$check" -eq 1 ]; then
                     [ "$window" != 'ff6020' ] || break
                 done
                 [ "$window" = 'ff6020' ] || verdict="$verdict window-on-screen($window)"
-                corner="$(pixel "$images/screen-$arch.ppm" "${at:-0}" "${at:-0}")"
+                corner="$(pixel "$images/screen-$arch.ppm" "${at:-0}" "$((${at:-0} + 28))")"
                 [ "$corner" != 'ff6020' ] || verdict="$verdict round-corners"
-                # The wallpaper, and not the compositor's own background.
-                desktop="$(pixel "$images/screen-$arch.ppm" 4 4)"
+                # The wallpaper, and not the compositor's own background, and
+                # the bar over it.
+                desktop="$(pixel "$images/screen-$arch.ppm" 4 100)"
                 [ "$desktop" != '1e2128' ] || verdict="$verdict wallpaper-on-screen"
+                bar="$(pixel "$images/screen-$arch.ppm" 4 4)"
+                [[ "$bar" != "$desktop" && "$bar" != '1e2128' ]] || verdict="$verdict bar-on-screen"
+
+                # Its menus are the window's: from the system's to File, and
+                # its first item.
+                size="$(grep -ao 'output [^ ]* [0-9]*x[0-9]*' "$serial_log" | tail -n 1 | sed 's/.* //')"
+                screen_width="${size%x*}" screen_height="${size#*x}"
+                click_at 25 14
+                echo 'sendkey right' >&5; sleep 2
+                echo "screendump $images/menu-$arch.ppm" >&5; sleep 2
+                echo 'sendkey down' >&5; sleep 1
+                echo 'sendkey ret' >&5
+                # shellcheck disable=SC2016
+                type_line 'm=MENU; until [[ $(journalctl -u held -o cat --no-pager) == *"menu item 2 activated"* ]]; do sleep 1; done; echo "$m-CHOSEN"'
+                if ! await 'MENU-CHOSEN' 60; then
+                    verdict="$verdict menu-bar"
+                    # Out of the loop, for what is typed next.
+                    printf '\003' >&3
+                    type_line 'journalctl -u held -u jinx-shell -o cat --no-pager'
+                fi
             else
                 verdict="$verdict second-window"
             fi
@@ -647,13 +669,18 @@ if [ "$check" -eq 1 ]; then
                 line="$(grep -ao 'window io.jinx.Hello [0-9]*x[0-9]* at [0-9]*' "$serial_log" | tail -n 1)"
                 at="${line##* }"
                 # Down to what the application draws: the rest is the title bar.
-                line="${line% at *}" top=$((at + ${line##*x} - 260))
+                line="${line% at *}" top=$((at + 28 + ${line##*x} - 260))
                 read -r button field <<< "$(grep -ao 'JINX-HELLO: button at .*' "$serial_log" | tail -n 1 | tr -d '\r' | sed 's/.*button at \([^ ]*\) field at \([^ ]*\).*/\1 \2/')"
                 click_at $((at + ${button%,*})) $((top + ${button#*,}))
                 await 'JINX-HELLO: clicked 1' 60 || verdict="$verdict app-pointer"
                 click_at $((at + ${field%,*})) $((top + ${field#*,}))
                 for key in j i n x; do echo "sendkey $key" >&5; sleep 1; done
                 await 'JINX-HELLO: typed jinx' 60 || verdict="$verdict app-keyboard"
+                # Its menus are in the bar, and a shortcut of theirs works with
+                # the menu closed.
+                await 'JINX-HELLO: menus in the desktop' 60 || verdict="$verdict app-menus"
+                echo 'sendkey ctrl-k' >&5
+                await 'JINX-HELLO: cleared' 60 || verdict="$verdict app-shortcut"
                 touch_at $((at + ${button%,*})) $((top + ${button#*,}))
                 await 'JINX-HELLO: touched' 60   || verdict="$verdict app-touch"
                 await 'JINX-HELLO: clicked 2' 60 || verdict="$verdict app-tap"

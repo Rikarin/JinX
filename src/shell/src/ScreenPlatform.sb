@@ -1,0 +1,57 @@
+module Main
+
+import Platform
+import Sable.IO
+import Sable.Time
+
+/// The platform as one bar's application sees it: with the events of its own
+/// window, since the shell has several applications on one connection.
+final class ScreenPlatform: Platform {
+    var whole: any Platform
+    var waiting: PlatformEvent[] = []
+
+    init(_ whole: any Platform) {
+        self.whole = whole
+    }
+
+    fn pumpEvents() -> PlatformEvent[] {
+        let given = waiting
+        waiting = []
+        return given
+    }
+
+    /// The shell waits for all of them.
+    fn waitForEvents(timeout: Duration?) { }
+    fn drawWhileHeld(_ draw: (() -> ())?) { }
+    fn dispose() { }
+
+    var name: String => whole.name
+    var capabilities: PlatformCapabilities => whole.capabilities
+    var windows: (any Window)[] => whole.windows
+    var displays: any Displays => whole.displays
+    var colorScheme: SystemColorScheme => whole.colorScheme
+    var accessibility: SystemAccessibility => whole.accessibility
+    var pointers: SystemPointers => whole.pointers
+    var accent: SystemAccent => whole.accent
+    var semanticColors: SystemSemanticColors => whole.semanticColors
+    var fileSystem: any FileSystemHost => whole.fileSystem
+    var clipboard: any Clipboard => whole.clipboard
+    var dialogs: any NativeDialogs => whole.dialogs
+    var lifecycle: any Lifecycle => whole.lifecycle
+    var input: any InputSource => whole.input
+    var textInput: any TextInput => whole.textInput
+    var power: any PowerInfo => whole.power
+    var droppedEventCount: Int => whole.droppedEventCount
+    var waker: PlatformWaker => whole.waker
+
+    var keepsDisplayAwake: Bool {
+        get => whole.keepsDisplayAwake
+        set { whole.keepsDisplayAwake = newValue }
+    }
+
+    fn createWindow(_ options: WindowOptions) throws(WindowUnavailable) -> any Window => try whole.createWindow(options)
+    fn window(id: U32) -> (any Window)? => whole.window(id: id)
+
+    @discardable
+    fn openUrl(_ url: String) -> Bool => whole.openUrl(url)
+}

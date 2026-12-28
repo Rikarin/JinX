@@ -44,12 +44,16 @@ COPY base/recipes/jinx-wl-demo/src/demo.c /demo.c
 COPY src /work
 RUN /work/compositor/tests/run.sh /protocol /demo.c
 
-# Platform where Sable keeps what it fetched from git, as jinx_sable_packages in
-# base/scripts/build-base.sh puts it.
-RUN url=https://github.com/SableLang/Platform \
- && dir=~/.sable/cache/git/checkouts/Platform-$(printf '%s' $url | sha256sum | cut -c1-16)/$(jinx-fetch --version platform) \
- && archive=$(jinx-fetch platform) \
- && mkdir -p "$dir" && tar xf "$archive" -C "$dir" --strip-components=1 && rm "$archive"
+# Platform and Anbu where Sable keeps what it fetched from git, as
+# jinx_sable_packages in base/scripts/build-base.sh puts them.
+RUN for name in Platform Anbu; do \
+      url=https://github.com/SableLang/$name pin=${name,}; \
+      dir=~/.sable/cache/git/checkouts/$name-$(printf '%s' $url | sha256sum | cut -c1-16)/$(jinx-fetch --version $pin); \
+      archive=$(jinx-fetch $pin); \
+      mkdir -p "$dir"; tar xf "$archive" -C "$dir" --strip-components=1; rm "$archive"; \
+    done
 RUN cd /work/wallpaper && sable fmt --check && sable test --doc
-RUN cd /work/shell && sable fmt --check && sable build --release --locked --offline \
- && for _ in 1 2 3; do tests/shell.sh /work/compositor/target/release/jinx-compositor target/release/jinx-shell /work/wallpaper/pictures; done
+RUN cd /work/wire && sable fmt --check && cd ../top-bar && sable fmt --check && sable test --locked --offline
+RUN cd /work/shell && ./generate.sh /protocol && sable fmt --check package.sb src/*.sb && sable build --release --locked --offline \
+ && for _ in 1 2 3; do tests/shell.sh /work/compositor/target/release/jinx-compositor target/release/jinx-shell /work/wallpaper/pictures; \
+      tests/menus.sh /work/compositor/target/release/jinx-compositor target/release/jinx-shell /work/wallpaper/pictures /work/compositor/target/release/compositor-test-client; done
