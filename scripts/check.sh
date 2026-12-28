@@ -65,6 +65,12 @@ scripts = "\n".join(p.read_text() for d in ("toolchain", "docker", "base/scripts
 problems += [f"nothing uses the pin {n}" for n in sorted(set(pins) - used)
              if not re.search(rf"\b{re.escape(n)}\b", scripts)]
 
+# A program names a git package by the commit that is pinned.
+for path in pathlib.Path("src").glob("*/package.sb"):
+    for url, rev in re.findall(r'\.git\("[^"]*",\s*"([^"]*)",\s*rev:\s*"([^"]*)"', path.read_text()):
+        if not any(pin["url"].startswith(url + "/archive/") and pin["version"] == rev for pin in pins.values()):
+            problems.append(f"{path} takes {url} at {rev}, which is not pinned")
+
 for path in pathlib.Path("base").rglob("*.xml"):
     xml.dom.minidom.parse(str(path))
 

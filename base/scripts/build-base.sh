@@ -249,11 +249,29 @@ prepare_sable() {
     ln -sfn "$JINX_TOOLCHAIN/lib/gcc/$TARGET_TRIPLE" "$SYSROOT/usr/lib/gcc/$SABLE_TRIPLE"
 }
 
+# jinx_sable_packages <pin>=<repository>... — puts pinned packages where Sable
+# keeps the ones it fetched from git, for a build without a network: a
+# directory for each commit, under the repository's name and the start of its
+# URL's sha256. The pin's version is that commit, and a program whose package.sb
+# names another does not build.
+jinx_sable_packages() {
+    export SABLE_HOME="$BUILDDIR/sable-home"
+    local package url name dir
+    for package in "$@"; do
+        url="${package#*=}"
+        name="${url##*/}-$(printf '%s' "$url" | sha256sum | cut -c1-16)"
+        dir="$SABLE_HOME/cache/git/checkouts/$name"
+        mkdir -p "$dir"
+        cp -R "$(jinx-extract "${package%%=*}" "$srcroot")" \
+              "$dir/$(jinx-fetch --version "${package%%=*}")"
+    done
+}
+
 # jinx_sable_build <package> <program> — builds a program for the target and
 # installs it in /usr/bin.
 jinx_sable_build() {
     local built="$BUILDDIR/$1/target/$SABLE_TRIPLE/release/$2"
-    ( cd "$BUILDDIR/$1" && sable build --release --locked \
+    ( cd "$BUILDDIR/$1" && sable build --release --locked --offline \
         --target "$SABLE_TRIPLE" --sysroot "$SYSROOT" --bin "$2" )
     # The directory has no triple where that is the build machine's own.
     [ -e "$built" ] || built="$BUILDDIR/$1/target/release/$2"

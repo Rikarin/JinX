@@ -1,0 +1,106 @@
+module Main
+
+import Anbu
+import Anbu.Controls
+import Anbu.Input
+import Platform
+import Platform.Ui
+import Platform.Wayland
+import Sable.IO
+import Sable.Math.Geometry
+
+let sheet: String = """
+root { background-color: #f4f1ea; color: #222222; }
+@media (prefers-color-scheme: dark) { root { background-color: #1d2027; color: #e8e6e3; } }
+page { flex-direction: column; padding: 24px; row-gap: 16px; }
+heading { font-size: 28px; }
+textbox { width: 300px; }
+"""
+
+/// A line at once, for the journal and for who tests with it.
+fn say(_ line: String) {
+    print("JINX-HELLO: \(line)")
+    try? Console.flush()
+}
+
+/// A window with a button and a text box, which says what is done to it: the
+/// smallest Anbu application there is on JinX, and what the graphics check runs.
+fn main() -> Int {
+    var options = UiApplicationOptions()
+    options.title = "Hello"
+    options.application = "Hello"
+    options.organization = "JinX"
+    options.size = Int2(480, 260)
+    options.styles = [sheet]
+
+    // Where a test finds them, once they have been laid out.
+    var middles: () -> String = { "" }
+    var typed: () -> String = { "" }
+    var last = ""
+    options.frame = { application, _ in
+        if application.frameCount == 2 {
+            say(middles())
+        }
+
+        if typed() != last {
+            last = typed()
+            say("typed \(last)")
+        }
+    }
+
+    options.renderer = .Software
+    options.content = { document in
+        let page = Element("page")
+        document.root.append(page)
+        let heading = Element("heading")
+        heading.text = "Hello from JinX"
+        page.append(heading)
+
+        let button = Button(label: "Click me")
+        var clicks = 0
+        EventRouter.addHandler(ClickEvent.self, on: button) { _, _ in
+            clicks += 1
+            say("clicked \(clicks)")
+        }
+
+        page.append(button)
+        let field = TextBox(placeholder: "Type here")
+        typed = { field.value }
+        page.append(field)
+        middles = {
+            let first = button.bounds
+            let second = field.bounds
+            return "button at \(Int(first.x + first.width / 2)),\(Int(first.y + first.height / 2)) field at \(Int(second.x + second.width / 2)),\(Int(second.y + second.height / 2))"
+        }
+    }
+
+    options.started = { application in
+        say("window \(application.window.size.x)x\(application.window.size.y) on \(application.platform.name), drawn by \(application.renderer == .Gpu ? "the GPU" : "software")")
+    }
+
+    options.event = { application, event in
+        match event.kind {
+            case .WindowResized => say("resized to \(event.size.x)x\(event.size.y)")
+            case .TouchDown     => say("touched")
+            case .WindowExposed => say("shown")
+            case _              => { }
+        }
+    }
+
+    options.read(Environment.arguments())
+    let status = UiApplication.run(options) { given in
+        var wayland = WaylandPlatformOptions()
+        wayland.organization = given.organization
+        wayland.application = given.application
+        wayland.identifier = "io.jinx.Hello"
+        do {
+            return try WaylandPlatform(wayland)
+        } catch {
+            say("no window: \(error.description())")
+            return none
+        }
+    }
+
+    say("ended with \(status)")
+    return status
+}
