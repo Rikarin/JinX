@@ -145,6 +145,9 @@ extension Compositor: JinxDesktopV1Requests {
     fn activateWindow(_ object: JinxDesktopV1, id: U32) {
         if let window = windows.first(where: { $0.id == id }) {
             bring(window)
+        } else {
+            // Asked for before it was heard that it is closed.
+            object.sendWindowClosed(id: id)
         }
     }
 

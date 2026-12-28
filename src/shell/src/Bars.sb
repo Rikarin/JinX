@@ -117,6 +117,12 @@ final class Bars {
                 }
             }
 
+            if case .Missed(let id) = heard {
+                for dock in docks.values {
+                    dock.dock.missed(id)
+                }
+            }
+
             guard case .Menus(let next) = heard else { continue }
             let isSame = next.serial == active.serial
             active = next

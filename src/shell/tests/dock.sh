@@ -50,8 +50,10 @@ says shell '^opened io.jinx.Lime'
 says shell '^cannot open io.jinx.Blue'
 
 # Two windows of it: a click brings the last one forward, and no other opens.
+foots=()
 for name in one two; do
     foot --app-id=io.jinx.Lime --title="$name" --window-size-pixels=500x300 sh -c "read line; echo \"\$line\" > $work/$name" 2> "$work/said-$name" &
+    foots+=($!)
     says shell '^menus of io.jinx.Lime'
     wait_for '[ "$(grep -c "^window io.jinx.Lime [0-9]" "$log")" = '"$([ "$name" = one ] && echo 1 || echo 2)"' ]'
 done
@@ -99,6 +101,16 @@ wait_for 'shot now; [ "$(pixel now 612 682)" != 00ff00 ]'
 run
 is 612 682 00ff00
 is 668 682 0000ff
+
+# Its last window closes, and it is chosen before the shell has heard of that:
+# it is opened all the same.
+kill -STOP "$shell"
+closed=$(grep -c '^window closed' "$log")
+kill "${foots[0]}"
+wait_for '[ "$(grep -c "^window closed" "$log")" -gt '"$closed"' ]'
+"$client" pointer 612,682 down up 640,300
+kill -CONT "$shell"
+wait_for '[ "$(grep -c "^opened" "$work/said-lime")" = 2 ]'
 
 # A menu goes when something else is pressed: the dock no longer has the
 # keyboard then, so there has to be one.

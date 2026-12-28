@@ -46,6 +46,9 @@ public final class Dock {
     /// A window is to come to the front.
     public var activate: (U32) -> () = { _ in }
 
+    // The window that was last to come to the front, and whose it is.
+    var asked: (U32, String)? = none
+
     /// A window is to be asked to close.
     public var close: (U32) -> () = { _ in }
 
@@ -323,9 +326,20 @@ public final class Dock {
 
         let its = windows.filter { $0.application == tile.application }
         if let last = its.last(where: { !$0.isMinimized }) ?? its.last {
+            asked = (last.id, tile.application)
             activate(last.id)
         } else if installed.contains(tile.application) {
             tile.mark("launching", launch(tile.application))
+        }
+    }
+
+    /// The window that `activate` named had closed, which was not heard yet
+    /// when its application was chosen: that is chosen again.
+    public fn missed(_ window: U32) {
+        guard let (id, application) = asked, id == window else { return }
+        asked = none
+        if let tile = tiles.first(where: { $0.application == application && $0.window == none }) {
+            choose(tile)
         }
     }
 

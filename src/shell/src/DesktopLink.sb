@@ -21,6 +21,9 @@ union Heard: Sendable {
     /// The windows there are, the one that is active last, and which of them
     /// are of a hidden application.
     Windows(DockWindow[], U32[])
+
+    /// The window that was to come to the front had closed by then.
+    Missed(U32)
 }
 
 /// The shell's side of `jinx_desktop_v1`, on a connection of its own: Platform's
@@ -78,6 +81,10 @@ final class DesktopLink {
                                 }
 
                                 heard.trySend(.Windows(windows, hidden.toArray().sorted()))
+                                waker.wake()
+                            }
+                            case .WindowClosed(let id) where !windows.contains(where: { $0.id == id }) => {
+                                heard.trySend(.Missed(id))
                                 waker.wake()
                             }
                             case .WindowClosed(let id) => {

@@ -185,3 +185,20 @@ fn itsMenuKeepsAndQuits() {
     choose("Keep in Dock")
     expect(said.lines == ["kept Notes Paint"] && names(ui) == ["Notes", "Paint", "Files"])
 }
+
+@test
+fn opensWhatClosedAsItWasChosen() {
+    let (ui, dock, said) = shown()
+    dock.show([DockWindow(id: 7, "io.jinx.Notes", "One")])
+    ui.run(.Layout)
+    let (x, y) = middle(ui, 1)
+    ui.click(x: x, y: y)
+    expect(said.lines == ["activate 7"])
+
+    dock.show([])
+    dock.missed(8)
+    expect(said.lines == ["activate 7"])
+    dock.missed(7)
+    dock.missed(7)
+    expect(said.lines == ["activate 7", "launch io.jinx.Notes"])
+}
