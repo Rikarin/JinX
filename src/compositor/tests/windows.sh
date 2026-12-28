@@ -36,11 +36,11 @@ foot --app-id=three --window-size-pixels=500x300 -o key-bindings.maximize=Contro
 wait_for 'grep -q "^window three" "$log"'
 wtype -M ctrl m -m ctrl
 wait_for 'grep -q "^window three zoomed" "$log"'
-filled() { shot zoomed; [ "$(pixel zoomed 1278 718)" != "$desktop" ] && [ "$(pixel zoomed 1 1)" != "$desktop" ]; }
+filled() { shot zoomed; [ "$(pixel zoomed 1270 700)" != "$desktop" ] && [ "$(pixel zoomed 640 5)" != "$desktop" ]; }
 wait_for filled
-# To the very corners.
-expect zoomed 0 0 window
-expect zoomed 1279 719 window
+# To the very edges, and its corners are round as ever.
+[ "$(pixel zoomed 1279 700)" = "$(pixel zoomed 1270 700)" ] || fail 'a zoomed window does not reach the edge'
+[ "$(pixel zoomed 1279 719)" != "$(pixel zoomed 1270 700)" ] || fail 'a zoomed window has square corners'
 wtype -M ctrl m -m ctrl
 wait_for 'grep -q "^window three unzoomed" "$log"'
 at=$(sed -n 's/^window three .* at //p' "$log")

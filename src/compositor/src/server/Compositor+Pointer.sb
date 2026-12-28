@@ -130,6 +130,14 @@ extension Compositor {
         }
 
         cursorName = name
+        if let arrow = Arrow.all.first(where: { $0.name == name }), let picture = picture(of: arrow) {
+            unsafe {
+                wlr_cursor_set_buffer(cursor, picture, Arrow.middle, Arrow.middle, 1.0)
+            }
+
+            return
+        }
+
         name.withCString {
             unsafe {
                 wlr_cursor_set_xcursor(cursor, cursorImages, $0.pointer)
@@ -139,6 +147,17 @@ extension Compositor {
 
     fn under(at place: (F64, F64)? = none) -> Under? {
         unsafe {
+            // What flies is not there to be pressed, but what is behind it is.
+            for flight in flights {
+                wlr_scene_node_set_enabled(flight.cover.cast(to: wlr_scene_node.self), false)
+            }
+
+            defer {
+                for flight in flights {
+                    wlr_scene_node_set_enabled(flight.cover.cast(to: wlr_scene_node.self), true)
+                }
+            }
+
             var x: CDouble = 0.0
             var y: CDouble = 0.0
             let (atX, atY) = place ?? position
@@ -171,6 +190,40 @@ extension Compositor {
 
             return Under { surface: drawn.load().surface, x: x, y: y, window: none }
         }
+    }
+
+    /// The window whose edge the pointer is right outside of, and which edges
+    /// those are: an edge could hardly be hit from the inside alone.
+    fn grab(beside under: Under?) -> (Window, U32)? {
+        if let under {
+            unsafe {
+                let root = wlr_surface_get_root_surface(under.surface)
+                if let window = under.window {
+                    // A popup is not beside anything.
+                    if root != window.surface {
+                        return none
+                    }
+                } else if !(parts.contains { $0.surface.load().surface == root && $0.state.layer.rawValue < 2 }) {
+                    // Nor is what lies over the windows.
+                    return none
+                }
+            }
+        }
+
+        let (x, y) = (whole(position.0), whole(position.1))
+        for window in windows.reversed() where window.isUp && !(flights.contains { $0.window === window }) {
+            // It lies over all that are left.
+            if under?.window === window {
+                return none
+            }
+
+            let its = window.box
+            if let edges = window.decoration?.edges(at: x - its.x, y - its.y, width: its.width, height: its.height), edges != 0 {
+                return (window, edges)
+            }
+        }
+
+        return none
     }
 
     fn part(_ under: Under, at place: (F64, F64)? = none) -> Part {
@@ -243,7 +296,13 @@ extension Compositor {
                 return
             }
 
-            guard let under = under() else {
+            let found = under()
+            if let (_, edges) = grab(beside: found) {
+                leave(cursorFor(edges))
+                return
+            }
+
+            guard let under = found else {
                 leave("left_ptr")
                 return
             }
@@ -282,16 +341,7 @@ extension Compositor {
         show(cursor: cursor)
     }
 
-    fn cursorFor(_ edges: U32) -> String => match edges {
-        case Edges.top                 => "top_side"
-        case Edges.bottom              => "bottom_side"
-        case Edges.left                => "left_side"
-        case Edges.right               => "right_side"
-        case Edges.top | Edges.left    => "top_left_corner"
-        case Edges.top | Edges.right   => "top_right_corner"
-        case Edges.bottom | Edges.left => "bottom_left_corner"
-        case _                         => "bottom_right_corner"
-    }
+    fn cursorFor(_ edges: U32) -> String => Arrow.of(edges).name
 
     /// Tells a client what the pointer does to a control, where that is news.
     /// The window that is left hears of it first.
@@ -337,7 +387,7 @@ extension Compositor {
     /// Whether a press is the compositor's, and not to be passed on.
     fn press(_ button: U32) -> Bool {
         guard case .Free = pointer else { return true }
-        guard let under = under() else { return false }
+        let found = under()
         unsafe {
             let state = seat.load().pointer_state
             if state.button_count > 0 || wlr_seat_pointer_has_grab(seat) {
@@ -345,6 +395,21 @@ extension Compositor {
             }
         }
 
+        if let (window, edges) = grab(beside: found) {
+            firstButton = button
+            clicked(none)
+            if focused !== window {
+                focus(window)
+            }
+
+            if button == 0x110 { // BTN_LEFT
+                startResize(window, edges)
+            }
+
+            return true
+        }
+
+        guard let under = found else { return false }
         firstButton = button
 
         heldAt = (position.0 - under.x, position.1 - under.y)
@@ -411,22 +476,15 @@ extension Compositor {
         }
     }
 
-    // One that fills the screen stays where it is, here and below.
     fn startMove(_ window: Window, from: (F64, F64)? = none) {
-        if window.unzoomed != none {
-            return
-        }
-
+        letGo(ofZoomed: window)
         let (x, y) = from ?? position
         pointer = .Moving(window, x - F64(window.box.x), y - F64(window.box.y))
         leave("fleur")
     }
 
     fn startResize(_ window: Window, _ edges: U32) {
-        if window.unzoomed != none {
-            return
-        }
-
+        letGo(ofZoomed: window)
         let its = window.box
         let (x, y) = position
         let right = its.x + its.width

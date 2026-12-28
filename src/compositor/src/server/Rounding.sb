@@ -39,6 +39,9 @@ final class Rounding {
     /// blurred behind each.
     var glasses: (wlr_box, Zone[])[] = []
 
+    /// Where windows lie that fly, and the output's corner.
+    var flights: (wlr_box, Flight, CInt, CInt)[] = []
+
     init() { }
 
     fn window(drawnAt place: wlr_box) -> wlr_box? {
@@ -234,7 +237,13 @@ fn roundSubmit(_ pass: RawPtr<wlr_render_pass>) -> Bool {
 fn roundAddRect(_ pass: RawPtr<wlr_render_pass>, _ options: RawPtr<wlr_render_rect_options>) {
     unsafe {
         let whole = pass.cast(to: RoundPass.self).load()
-        whole.rounding.round(options.load().box, on: whole.target) {
+        let box = options.load().box
+        if let (_, flight, x, y) = whole.rounding.flights.first(where: { $0.0.x == box.x && $0.0.y == box.y && $0.0.width == box.width && $0.0.height == box.height }) {
+            flight.draw(on: whole.target, clip: options.load().clip, x: x, y: y)
+            return
+        }
+
+        whole.rounding.round(box, on: whole.target) {
             unsafe {
                 whole.rounding.blur(behind: options.load().box, clip: options.load().clip, on: whole.target)
                 wlr_render_pass_add_rect(whole.inner, options)
@@ -278,8 +287,7 @@ fn gather(_ surface: RawPtr<wlr_surface>, _ x: CInt, _ y: CInt, _ data: RawPtr<O
 }
 
 extension Compositor {
-    /// Says where the windows lie on an output, before it is drawn. One that
-    /// fills the screen has square corners.
+    /// Says where the windows lie on an output, before it is drawn.
     fn placeWindows(on output: RawPtr<wlr_output>) {
         rounding.surfaces = []
         unsafe {
@@ -290,7 +298,7 @@ extension Compositor {
                 }
             }
 
-            for window in windows where window.isUp && window.unzoomed == none {
+            for window in windows where window.isUp {
                 let inside = window.toplevel.load().base.load().geometry
                 var box = window.box
                 box.x -= screen.x

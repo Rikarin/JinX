@@ -34,6 +34,25 @@ fn actOnSignal(_ signal: CInt, _ data: RawPtr<Opaque>) -> CInt {
 }
 
 extension Compositor {
+    /// The mode of the size that was asked for, where the screen has it, else
+    /// the one it prefers.
+    unsafe fn mode(for output: RawPtr<wlr_output>) -> RawPtr<wlr_output_mode> {
+        if let (width, height) = size {
+            let modes = field(output, Offsets.outputModes, as: wl_list.self)
+            var next = modes.load().next
+            while !next.isNull && next != modes {
+                let mode = next.cast(to: U8.self).advanced(by: -Offsets.modeLink).cast(to: wlr_output_mode.self)
+                if mode.load().width == width && mode.load().height == height {
+                    return mode
+                }
+
+                next = next.load().next
+            }
+        }
+
+        return wlr_output_preferred_mode(output)
+    }
+
     fn add(output: RawPtr<wlr_output>) {
         unsafe {
             _ = wlr_output_init_render(output, allocator, renderer)
@@ -42,7 +61,7 @@ extension Compositor {
                 unsafe {
                     wlr_output_state_init(state)
                     wlr_output_state_set_enabled(state, true)
-                    let mode = wlr_output_preferred_mode(output)
+                    let mode = mode(for: output)
                     if !mode.isNull {
                         wlr_output_state_set_mode(state, mode)
                     }
@@ -68,9 +87,11 @@ extension Compositor {
             watch.listeners = [
                 Listener(field(output, Offsets.outputFrame, as: wl_signal.self), [weak self] { _ in
                     unsafe {
+                        self?.placeFlights(on: output)
                         self?.placeWindows(on: output)
                         self?.placeGlass(on: shown)
                         _ = wlr_scene_output_commit(shown, .null)
+                        self?.keepFlying(on: output)
                         var now: I64[2] = [0, 0]
                         Memory.withPointer(to: &now) { (now: RawPtr<I64[2]>) in
                             unsafe {

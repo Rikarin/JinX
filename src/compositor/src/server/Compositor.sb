@@ -58,6 +58,7 @@ final class Compositor {
 
     /// In the order they were last active, the active one last.
     var windows: Window[] = []
+    var flights: Flight[] = []
     var watches: [Int: Watch] = [:]
     var listeners: Listener[] = []
     var globals: Global[] = []
@@ -80,6 +81,7 @@ final class Compositor {
     var firstButton: U32 = 0
     var hover = Hover()
     var cursorName = ""
+    var arrows: [String: RawPtr<wlr_buffer>] = [:]
 
     /// The fingers on applications, by their numbers, and the one that is the
     /// pointer.
@@ -91,7 +93,11 @@ final class Compositor {
     /// motion outside of it too.
     var heldAt: (F64, F64) = (0.0, 0.0)
 
-    init(testing: Bool, shellCgroup: String) throws(StartError) {
+    /// What the screens are to be, where they can.
+    let size: (I32, I32)?
+
+    init(testing: Bool, shellCgroup: String, size: (I32, I32)?) throws(StartError) {
+        self.size = size
         self.testing = testing
         self.shellCgroup = shellCgroup
         hasTouch = testing
@@ -225,6 +231,10 @@ final class Compositor {
             listeners = []
             globals = []
             wlr_scene_node_destroy(scene.cast(to: wlr_scene_node.self))
+            for (_, picture) in arrows {
+                wlr_buffer_drop(picture)
+            }
+
             wlr_xcursor_manager_destroy(cursorImages)
             wlr_cursor_destroy(cursor)
             wlr_allocator_destroy(allocator)

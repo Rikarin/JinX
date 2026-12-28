@@ -3,6 +3,7 @@ module Main
 import Wire
 import Sable.Core
 import Sable.IO
+import Sable.Time
 
 // Fixed-point numbers have 8 bits after the point.
 fn fixed(_ value: U32) -> Int => Int(I32.truncating(value)) / 256
@@ -11,6 +12,9 @@ fn tell(_ line: String) {
     print(line)
     try? Console.flush()
 }
+
+// The time that a mouse gives its events, by which a press is a long one or not.
+fn now() -> U32 => U32.truncating(I64((Instant.now() - Instant.origin).inMilliseconds))
 
 /// Does with a pointer of its own what the words say: 'x,y' goes there,
 /// 'down' and 'up' are the left button, 'down2' and 'up2' the right, 'touch' and
@@ -24,18 +28,18 @@ async fn pointer(_ steps: String[]) throws {
     client.send(manager, 0, Arguments().number(0).number(id))
     var at = (0 as U32, 0 as U32)
     fn go(_ x: U32, _ y: U32) {
-        client.send(id, 1, Arguments().number(0).number(x).number(y).number(1280).number(720))
+        client.send(id, 1, Arguments().number(now()).number(x).number(y).number(1280).number(720))
         client.send(id, 4)
     }
 
     for step in steps {
         match step {
-            case "down"  => client.send(id, 2, Arguments().number(0).number(0x110).number(1))
-            case "up"    => client.send(id, 2, Arguments().number(0).number(0x110).number(0))
-            case "down2" => client.send(id, 2, Arguments().number(0).number(0x111).number(1))
-            case "up2"   => client.send(id, 2, Arguments().number(0).number(0x111).number(0))
-            case "touch" => client.send(id, 2, Arguments().number(0).number(0x14a).number(1))
-            case "lift"  => client.send(id, 2, Arguments().number(0).number(0x14a).number(0))
+            case "down"  => client.send(id, 2, Arguments().number(now()).number(0x110).number(1))
+            case "up"    => client.send(id, 2, Arguments().number(now()).number(0x110).number(0))
+            case "down2" => client.send(id, 2, Arguments().number(now()).number(0x111).number(1))
+            case "up2"   => client.send(id, 2, Arguments().number(now()).number(0x111).number(0))
+            case "touch" => client.send(id, 2, Arguments().number(now()).number(0x14a).number(1))
+            case "lift"  => client.send(id, 2, Arguments().number(now()).number(0x14a).number(0))
             case "wait"  => _ = try Console.readLine()
             case "many" => {
                 for turn in 0..<100_000 {
@@ -59,8 +63,9 @@ async fn pointer(_ steps: String[]) throws {
 /// it hears of, takes the size it is asked for, and lets itself be moved by
 /// the right button. The close button and xdg_toplevel.close end it.
 ///
-/// With `takesTouch` it hears of fingers too.
-async fn window(takesTouch: Bool) throws {
+/// With `takesTouch` it hears of fingers too, and with `isLarge` it asks to fill
+/// the screen.
+async fn window(takesTouch: Bool, isLarge: Bool = false) throws {
     let client = try await Connection.open()
     let seat = try await client.bind("wl_seat")
     let compositor = try await client.bind("wl_compositor")
@@ -85,6 +90,10 @@ async fn window(takesTouch: Bool) throws {
     decoration.setControl(control: JinxShellSurfaceV1.Control.close, x: 8, y: 8, width: 12, height: 12)
     let viewport = client.newId()
     client.send(viewports, 1, Arguments().number(viewport).number(surface))
+    if isLarge {
+        client.send(toplevel, 9)
+    }
+
     let red = client.newId()
     client.send(pixels, 1, Arguments().number(red).number(0xffff_ffff).number(0).number(0).number(0xffff_ffff))
     client.send(surface, 6)

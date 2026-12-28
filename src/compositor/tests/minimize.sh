@@ -40,16 +40,29 @@ wtype -M logo m -m logo
 hears 'window 1 state 1 of one: First'
 wtype -M logo m -m logo
 hears 'window 1 state 2 of one: First'
+# Both are seen to go there, and one to come back.
+wait_for 'grep -q "^window two in the dock" "$log" && grep -q "^window one in the dock" "$log"'
 wtype -M logo -k Tab -m logo
 wtype 'nobody hears' -k Return
 "$client" ask activate 1
 hears 'window 1 state 1 of one: First'
-wtype 'hello' -k Return
+wtype 'hello'
+wait_for 'grep -q "^window one out of the dock" "$log"'
+wtype -k Return
 hears 'closed 1'
 [ "$(cat "$work/one")" = hello ] || fail "the first window got '$(cat "$work/one")'"
 
-# One that is minimized can be closed as well.
+# One that is minimized can be closed as well, and so can one on its way.
+"$client" ask activate 2
 "$client" ask close 2
 hears 'closed 2'
+for way in in out; do
+    open three Third
+    hears "window $([ $way = in ] && echo 3 || echo 4) state 1 of three: Third"
+    wtype -M logo m -m logo
+    [ $way = in ] || "$client" ask activate 4
+    pkill -KILL -P $$ -x foot
+    hears "closed $([ $way = in ] && echo 3 || echo 4)"
+done
 stop
 echo 'minimize: windows told of, minimized, brought back and closed by the shell'

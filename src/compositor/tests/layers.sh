@@ -36,7 +36,7 @@ wait_for 'hides 0 0 204060'
 part bar 2 13 0 30 30 0 -1 c0c0c0
 wait_for 'shows 640 29 c0c0c0'
 wait_for 'hides 640 31 204060'
-wait_for 'shows 1278 718 000000'
+wait_for 'shows 1270 700 000000'
 part dock 2 2 400 60 70 0 -1 a0a000
 wait_for 'shows 640 700 a0a000'
 wait_for 'shows 100 700 204060'

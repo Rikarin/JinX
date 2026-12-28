@@ -48,8 +48,29 @@ done
 point 148,148 down up
 wait_for '[ "$(count "button 272 0")" = 1 ]'
 [ "$(count 'at 100,100')" -ge 1 ] || fail 'the click is not where it was made'
-point 200,252 down up 640,600
+point 200,262 down up 640,600
 [ "$(count 'button 272 1')" = 1 ] || fail 'the shadow was clicked'
+
+# At every edge and corner, from inside as from right outside of it, there is an
+# arrow: black, and white around that.
+# Each with where one of its ends is, from the middle.
+for at in 49,150,6,0 44,150,6,0 346,150,6,0 351,150,6,0 200,49,0,6 200,44,0,6 200,246,0,6 200,251,0,6 \
+    46,46,5,5 350,46,5,-5 46,250,5,-5 350,250,5,5; do
+    IFS=, read -r x y right down <<< "$at"
+    at=$x,$y
+    point "$at"
+    grim -c -t ppm "$work/arrow.ppm"
+    [ "$(pixel arrow "$x" "$y")" = 000000 ] || fail "no arrow at $at, but $(pixel arrow "$x" "$y")"
+    [ "$(pixel arrow $((x + right)) $((y + down)))" = 000000 ] && [ "$(pixel arrow $((x - right)) $((y - down)))" = 000000 ] \
+        || fail "the arrow at $at lies wrong"
+done
+point 640,600
+
+# Taken from outside, it is resized as well.
+point 351,150 down 371,150 391,150 up 640,600
+wait_for 'grep -q "^drawn 340x200" "$said"'
+point 391,150 down 371,150 351,150 up 640,600
+wait_for '[ "$(tail -n 1 <(grep "^drawn" "$said"))" = "drawn 300x200" ]'
 
 # Held down, the client hears of the pointer outside of it as well.
 point 148,148 down 1000,600 up 640,600
@@ -158,6 +179,17 @@ bare unshaded "$at" $((at + 5))
 echo >&4
 exec 4>&-
 wait "$hidden" || fail 'the hidden window failed'
+
+# A window that fills the screen can be dragged all the same. It is an ordinary
+# one then, of the size it had.
+"$client" large > "$work/said-large" 2>&1 & large=$!
+wait_for 'grep -q "^window ? zoomed" "$log"'
+wait_for 'shot large; [ "$(pixel large 1270 700)" = ff0000 ]'
+point 640,20 down 650,30 660,40 700,80 740,120 up
+wait_for '[ "$(tail -n 1 "$log")" = "window ? moved to 100,100" ]'
+wait_for 'shot large; [ "$(pixel large 50 300)" = "$desktop" ] && [ "$(pixel large 1270 700)" = ff0000 ]'
+kill "$large"
+wait_for 'grep -q "^window closed, 0 left" <(tail -n 1 "$log")'
 
 # One that has not read for long is not kept more and more for: its connection
 # is given up, which it finds as it goes on.

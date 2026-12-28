@@ -80,9 +80,17 @@ final class Decoration: JinxShellSurfaceV1Requests {
     fn drags(at x: I32, _ y: I32) -> Bool => current.dragRegion?.contains { $0.contains(x, y) } ?? true
 
     /// The edges a press there would resize by; 0 is none. Along an edge the
-    /// ends count as corners, for further than the inset is deep.
+    /// ends count as corners, for further than the inset is deep. It can be
+    /// taken from a little outside too, as far as `reach`.
+    static let reach: I32 = 5
+
     fn edges(at x: I32, _ y: I32, width: I32, height: I32) -> U32 {
         let inset = current.resizeInset
+        let reach = Decoration.reach
+        if x < -reach || y < -reach || x >= width + reach || y >= height + reach {
+            return 0
+        }
+
         if x >= inset && y >= inset && x < width - inset && y < height - inset {
             return 0
         }

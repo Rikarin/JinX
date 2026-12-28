@@ -15,6 +15,7 @@ fn main() -> Int {
     var socket: String? = none
     var testing = false
     var shellCgroup = "/system.slice/jinx-shell.service"
+    var size: (I32, I32)? = none
     var arguments = Environment.arguments()
     while !arguments.isEmpty {
         let argument = arguments.remove(at: 0)
@@ -24,6 +25,16 @@ fn main() -> Int {
             // screen, which no client may do otherwise.
             case "--testing"                               => testing = true
             case "--shell-cgroup" where !arguments.isEmpty => shellCgroup = arguments.remove(at: 0)
+            // A virtual screen prefers what its window is, which changes.
+            case "--size" where !arguments.isEmpty => {
+                let parts = arguments.remove(at: 0).split(separator: 'x').map { try? I32.parse("\($0)") }.toArray()
+                guard parts.count == 2, let width = parts[0], let height = parts[1] else {
+                    say("a size is <width>x<height>")
+                    return 2
+                }
+
+                size = (width, height)
+            }
             case "--layout" => {
                 for (name, value) in Offsets.all {
                     print("\(name) \(value)")
@@ -32,7 +43,7 @@ fn main() -> Int {
                 return 0
             }
             case _ => {
-                say("usage: jinx-compositor [--socket <name>] [--shell-cgroup <path>] [--testing | --layout]")
+                say("usage: jinx-compositor [--socket <name>] [--shell-cgroup <path>] [--size <width>x<height>] [--testing | --layout]")
                 return 2
             }
         }
@@ -43,7 +54,7 @@ fn main() -> Int {
     }
 
     do {
-        let compositor = try Compositor(testing: testing, shellCgroup: shellCgroup)
+        let compositor = try Compositor(testing: testing, shellCgroup: shellCgroup, size: size)
         let name = try compositor.start(socket)
         say("socket \(name)")
         Systemd.notify("READY=1\nSTATUS=on \(name)")

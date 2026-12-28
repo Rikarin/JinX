@@ -144,12 +144,24 @@ extension Compositor {
         point()
     }
 
+    /// Ends the zoom of a window that is dragged by its bar or an edge: it is
+    /// an ordinary one from then on, of the size it has.
+    fn letGo(ofZoomed window: Window) {
+        guard window.unzoomed != none else { return }
+        window.unzoomed = none
+        unsafe {
+            _ = wlr_xdg_toplevel_set_maximized(window.toplevel, false)
+            _ = wlr_xdg_toplevel_set_size(window.toplevel, window.box.width, window.box.height)
+        }
+    }
+
     /// Leaves a window to the dock. Its client is told nothing, but that the
     /// window is not active; and is asked for no more pictures meanwhile.
     fn minimize(_ window: Window) {
         guard window.isUp else { return }
         window.isMinimized = true
         forget(window)
+        _ = fly(window, isIntoDock: true)
         unsafe {
             wlr_scene_node_set_enabled(window.node, false)
             _ = wlr_xdg_toplevel_set_activated(window.toplevel, false)
@@ -165,11 +177,14 @@ extension Compositor {
         guard window.isShown else { return }
         if window.isMinimized {
             window.isMinimized = false
-            unsafe {
-                wlr_scene_node_set_enabled(window.node, true)
+            keepOnScreen(window)
+            // Shown again once it has arrived.
+            if !fly(window, isIntoDock: false) {
+                unsafe {
+                    wlr_scene_node_set_enabled(window.node, true)
+                }
             }
 
-            keepOnScreen(window)
             say("window \(window.name) restored")
         }
 
@@ -179,10 +194,8 @@ extension Compositor {
 
     /// Gives the window its shadow, of its size: what it asks for through
     /// jinx-shell-v1, and an ordinary window's where it does not speak that.
-    /// One that fills the screen has none.
     fn castShadow(of window: Window) {
-        let asked = window.decoration.map { $0.current.shadow } ?? JinxShellSurfaceV1.ShadowStyle.window
-        let style = window.unzoomed == none ? asked : 0
+        let style = window.decoration.map { $0.current.shadow } ?? JinxShellSurfaceV1.ShadowStyle.window
         if style != (window.shadow?.style ?? 0) {
             window.shadow?.remove()
             window.shadow = Shadow.cast(style: style, under: window.tree)
@@ -221,6 +234,7 @@ extension Compositor {
     }
 
     fn hide(_ window: Window) {
+        ground(window)
         window.isShown = false
         window.isMinimized = false
         window.unzoomed = none
@@ -235,6 +249,8 @@ extension Compositor {
 
     fn focus(_ window: Window) {
         focused = window
+        // What was pressed in the dock may have opened it or brought it back.
+        clickedPart = none
         windows.removeAll { $0 === window }
         windows.append(window)
         unsafe {
@@ -270,6 +286,7 @@ extension Compositor {
 
     fn closed(_ toplevel: RawPtr<wlr_xdg_toplevel>) {
         if let window = windows.first(where: { $0.toplevel == toplevel }) {
+            ground(window)
             window.isShown = false
             showWindows()
             forget(window)

@@ -1,0 +1,381 @@
+module Main
+
+import Sable.Interop
+import Sable.Math
+import Wlroots
+
+/// A window on its way into its tile in the dock, or out of it: a picture of
+/// it that is drawn through a funnel, whose wide end is where the window was
+/// and whose narrow one is the tile. Its client knows nothing of it.
+final class Flight {
+    /// From the one to the other, in milliseconds.
+    static let length: F64 = 400
+
+    let window: Window
+    let picture: U32[]
+    let from: wlr_box
+    var tile: wlr_box
+
+    /// Takes its place in the scene, for what is under it to be drawn again
+    /// each time. The renderer draws the window in its stead.
+    let cover: RawPtr<wlr_scene_rect>
+    var isIntoDock: Bool
+
+    /// 0 where the window was, 1 in the dock.
+    var progress: F64
+    var time: U32
+    var isOdd = false
+
+    init(_ window: Window, _ picture: U32[], to tile: wlr_box, isIntoDock: Bool, under tree: RawPtr<wlr_scene_tree>) {
+        self.window = window
+        self.picture = picture
+        self.tile = tile
+        self.isIntoDock = isIntoDock
+        from = window.box
+        progress = isIntoDock ? 0 : 1
+        time = milliseconds()
+        let color: CFloat[] = [0.0, 0.0, 0.0, 0.01]
+        cover = color.withPointer {
+            unsafe {
+                return wlr_scene_rect_create(tree, 1, 1, $0)
+            }
+        }
+    }
+
+    /// All it can be drawn in.
+    var area: wlr_box {
+        get {
+            let left = tile.x < from.x ? tile.x : from.x
+            let top = tile.y < from.y ? tile.y : from.y
+            let (right, bottom) = (from.x + from.width, from.y + from.height)
+            let (tileRight, tileBottom) = (tile.x + tile.width, tile.y + tile.height)
+            var made = wlr_box()
+            made.x = left
+            made.y = top
+            made.width = (tileRight > right ? tileRight : right) - left
+            made.height = (tileBottom > bottom ? tileBottom : bottom) - top
+            return made
+        }
+    }
+
+    /// Goes on for as long as has passed; whether it has arrived.
+    fn step() -> Bool {
+        let now = milliseconds()
+        let passed = F64(now &- time) / Flight.length
+        time = now
+        progress += isIntoDock ? passed : -passed
+        // Only at the end that it goes to: it may be asked in the very
+        // millisecond that it starts in, and is still at the other then.
+        if isIntoDock ? progress >= 1 : progress <= 0 {
+            return true
+        }
+
+        isOdd = !isOdd
+        let area = area
+        let color: CFloat[] = [0.0, 0.0, 0.0, isOdd ? 0.02 : 0.01]
+        unsafe {
+            let node = cover.cast(to: wlr_scene_node.self)
+            wlr_scene_node_raise_to_top(node)
+            wlr_scene_node_set_position(node, area.x, area.y)
+            wlr_scene_rect_set_size(cover, area.width, area.height)
+            // Another color is what has it drawn again.
+            color.withPointer {
+                unsafe {
+                    wlr_scene_rect_set_color(cover, $0)
+                }
+            }
+        }
+
+        return false
+    }
+
+    static fn smooth(_ value: F64) -> F64 {
+        let at = value < 0 ? 0.0 : value > 1 ? 1.0 : value
+        return at * at * (3 - 2 * at)
+    }
+
+    static fn between(_ from: CInt, _ to: CInt, _ part: F64) -> F64 => F64(from) + F64(to - from) * part
+
+    /// Draws it on an output whose upper left corner is at `x` and `y`.
+    fn draw(on target: RawPtr<pixman_image_t>, clip: RawPtr<pixman_region32>, x: CInt, y: CInt) {
+        unsafe {
+            var whole = pixman_box32()
+            whole.x2 = pixman_image_get_width(target)
+            whole.y2 = pixman_image_get_height(target)
+            if clip.isNull {
+                draw(on: target, whole, x, y)
+                return
+            }
+
+            var count: CInt = 0
+            let boxes = Memory.withPointer(to: &count) { count in
+                unsafe {
+                    return pixman_region32_rectangles(clip, count)
+                }
+            }
+
+            for at in 0..<Int(count) {
+                var box = boxes.load(at: at)
+                box.x1 = box.x1 > 0 ? box.x1 : 0
+                box.y1 = box.y1 > 0 ? box.y1 : 0
+                box.x2 = box.x2 < whole.x2 ? box.x2 : whole.x2
+                box.y2 = box.y2 < whole.y2 ? box.y2 : whole.y2
+                draw(on: target, box, x, y)
+            }
+        }
+    }
+
+    fn draw(on target: RawPtr<pixman_image_t>, _ box: pixman_box32, _ x: CInt, _ y: CInt) {
+        // The sides are drawn in first, then the lower edge arrives, and last
+        // the upper one.
+        let squeeze = Flight.smooth(progress / 0.45)
+        let top = Flight.between(from.y, tile.y, Flight.smooth((progress - 0.2) / 0.8)) - F64(y)
+        let bottom = Flight.between(from.y + from.height, tile.y + tile.height, Flight.smooth(progress / 0.7)) - F64(y)
+        // It is lost in the tile at the end.
+        let strength = progress < 0.85 ? 1.0 : (1 - progress) / 0.15
+        let depth = tile.y > from.y ? F64(tile.y - from.y) : 1.0
+        let (width, height) = (Int(from.width), Int(from.height))
+        guard bottom - top >= 1 else { return }
+        unsafe {
+            let pixels = pixman_image_get_data(target)
+            let stride = Int(pixman_image_get_stride(target)) / 4
+            picture.withPointer { (picture: RawPtr<U32>) in
+                unsafe {
+                    for row in Int(box.y1)..<Int(box.y2) {
+                        let middle = F64(row) + 0.5
+                        if middle < top || middle >= bottom {
+                            continue
+                        }
+
+                        let bend = Flight.smooth((middle + F64(y) - F64(from.y)) / depth) * squeeze
+                        let left = Flight.between(from.x, tile.x, bend) - F64(x)
+                        let right = Flight.between(from.x + from.width, tile.x + tile.width, bend) - F64(x)
+                        let (first, end) = (Int(left.floor()), Int(right.ceiling()))
+                        let source = picture.advanced(by: Int((middle - top) / (bottom - top) * F64(height)) * width)
+                        // How far one pixel is in the picture, in 65,536ths.
+                        let step = Int(F64(width) * 65_536.0 / (right - left))
+                        let start = first > Int(box.x1) ? first : Int(box.x1)
+                        let stop = end < Int(box.x2) ? end : Int(box.x2)
+                        var at = Int((F64(start) + 0.5 - left) * F64(step))
+                        let line = pixels.advanced(by: row * stride)
+                        for column in start..<(stop > start ? stop : start) {
+                            let across = at < 0 ? 0 : at >> 16
+                            let pixel = source.load(at: across < width ? across : width - 1)
+                            at += step
+                            // An edge has the part of its pixel that is its own.
+                            var part = strength
+                            if column == first {
+                                part *= F64(first + 1) - left
+                            } else if column == end - 1 {
+                                part *= right - F64(end - 1)
+                            }
+
+                            if part >= 1 && pixel >> 24 == 255 {
+                                line.store(pixel, at: column)
+                            } else {
+                                line.store(Flight.over(line.load(at: column), pixel, U32(Int(part * 256))), at: column)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// A pixel whose colors are times its alpha over another, `part` of 256.
+    static fn over(_ under: U32, _ pixel: U32, _ part: U32) -> U32 {
+        let ends = ((pixel & 0x00ff_00ff) &* part >> 8) & 0x00ff_00ff
+        let rest = ((pixel >> 8 & 0x00ff_00ff) &* part) & 0xff00_ff00
+        let left = 256 &- (rest >> 24)
+        let underEnds = ((under & 0x00ff_00ff) &* left >> 8) & 0x00ff_00ff
+        let underRest = ((under >> 8 & 0x00ff_00ff) &* left) & 0xff00_ff00
+        // Each stays below 256: what is over takes no more than it leaves.
+        return (ends | rest) &+ (underEnds | underRest)
+    }
+}
+
+/// What a walk over a window's surfaces draws on.
+struct Portrait {
+    let pass: RawPtr<wlr_render_pass>
+    let x: CInt
+    let y: CInt
+}
+
+fn portray(_ surface: RawPtr<wlr_surface>, _ x: CInt, _ y: CInt, _ data: RawPtr<Opaque>) {
+    unsafe {
+        let walk = data.cast(to: Portrait.self).load()
+        var options = wlr_render_texture_options()
+        options.texture = wlr_surface_get_texture(surface)
+        if options.texture.isNull {
+            return
+        }
+
+        Memory.withPointer(to: &options.src_box) { source in
+            unsafe {
+                wlr_surface_get_buffer_source_box(surface, source)
+            }
+        }
+
+        options.dst_box.x = x - walk.x
+        options.dst_box.y = y - walk.y
+        options.dst_box.width = surface.load().current.width
+        options.dst_box.height = surface.load().current.height
+        Memory.withPointer(to: &options) { options in
+            unsafe {
+                wlr_render_pass_add_texture(walk.pass, options)
+            }
+        }
+    }
+}
+
+extension Compositor {
+    /// What a window looks like now, with its round corners; none where it
+    /// cannot be drawn.
+    fn picture(of window: Window) -> U32[]? {
+        let its = window.box
+        guard its.width > 0, its.height > 0 else { return none }
+        unsafe {
+            let format = wlr_drm_format_set_get(roundRenderFormats(renderer), 0x3432_5241) // AR24
+            guard !format.isNull else { return none }
+            let buffer = wlr_allocator_create_buffer(allocator, its.width, its.height, format)
+            guard !buffer.isNull else { return none }
+            defer {
+                wlr_buffer_drop(buffer)
+            }
+
+            let pass = wlr_renderer_begin_buffer_pass(innerOf(renderer), buffer, .null)
+            guard !pass.isNull else { return none }
+            let image = wlr_pixman_renderer_get_buffer_image(innerOf(renderer), buffer)
+            let pixels = pixman_image_get_data(image)
+            let stride = Int(pixman_image_get_stride(image)) / 4
+            let (width, height) = (Int(its.width), Int(its.height))
+            for at in 0..<height * stride {
+                pixels.store(0, at: at)
+            }
+
+            let inside = window.toplevel.load().base.load().geometry
+            var walk = Portrait { pass: pass, x: inside.x, y: inside.y }
+            Memory.withPointer(to: &walk) { (walk: RawPtr<Portrait>) in
+                unsafe {
+                    wlr_surface_for_each_surface(window.surface, cFunction(portray), walk.cast(to: Opaque.self))
+                }
+            }
+
+            var box = wlr_box()
+            box.width = its.width
+            box.height = its.height
+            Rounding.eachPixel(of: box, on: image) { (pixel: RawPtr<U32>, cover: U32) in
+                unsafe {
+                    pixel.store(Rounding.mix(pixel.load(), 0, cover))
+                }
+            }
+
+            var made: U32[] = []
+            made.reserveCapacity(width * height)
+            for y in 0..<height {
+                for x in 0..<width {
+                    made.append(pixels.load(at: y * stride + x))
+                }
+            }
+
+            _ = wlr_render_pass_submit(pass)
+            return made
+        }
+    }
+
+    /// Sends a window into the dock, or has it come out; whether it does. One
+    /// that is under way turns round.
+    fn fly(_ window: Window, isIntoDock: Bool) -> Bool {
+        if let flight = flights.first(where: { $0.window === window }) {
+            flight.isIntoDock = isIntoDock
+            return true
+        }
+
+        guard let screen = screen(of: window), let picture = picture(of: window) else { return false }
+        flights.append(Flight(window, picture, to: window.tile ?? someTile(on: screen), isIntoDock: isIntoDock, under: layers.windows))
+        unsafe {
+            wlr_output_schedule_frame(screen.output)
+        }
+
+        return true
+    }
+
+    // Until the shell has said where its tile is: the middle of the lower edge.
+    fn someTile(on screen: Screen) -> wlr_box {
+        var made = wlr_box()
+        made.width = 40
+        made.height = 40
+        made.x = screen.area.x + (screen.area.width - made.width) / 2
+        made.y = screen.area.y + screen.area.height - 58
+        return made
+    }
+
+    /// Has every flight go on, before an output is drawn, and says where on it
+    /// they are.
+    fn placeFlights(on output: RawPtr<wlr_output>) {
+        rounding.flights = []
+        if flights.isEmpty {
+            return
+        }
+
+        for flight in flights where flight.step() {
+            let window = flight.window
+            ground(window)
+            if !flight.isIntoDock {
+                unsafe {
+                    wlr_scene_node_set_enabled(window.node, true)
+                }
+            }
+
+            say("window \(window.name) \(flight.isIntoDock ? "in the dock" : "out of the dock")")
+            point()
+        }
+
+        guard let screen = screens.first(where: { $0.output == output }) else { return }
+        for flight in flights {
+            var place = flight.area
+            place.x -= screen.area.x
+            place.y -= screen.area.y
+            rounding.flights.append((place, flight, screen.area.x, screen.area.y))
+        }
+    }
+
+    /// After an output was drawn: another picture is wanted.
+    fn keepFlying(on output: RawPtr<wlr_output>) {
+        if !flights.isEmpty {
+            unsafe {
+                wlr_output_schedule_frame(output)
+            }
+        }
+    }
+
+    /// Ends the flight of a window, if it is on one, wherever it is.
+    fn ground(_ window: Window) {
+        for flight in flights where flight.window === window {
+            unsafe {
+                wlr_scene_node_destroy(flight.cover.cast(to: wlr_scene_node.self))
+            }
+        }
+
+        flights.removeAll { $0.window === window }
+        // The last frame's as well: a window that is kept is still listening
+        // when it is destroyed, for which wlroots stops the program.
+        rounding.flights.removeAll { $0.1.window === window }
+    }
+
+    fn setTile(_ object: JinxDesktopV1, id: U32, x: I32, y: I32, width: I32, height: I32) {
+        guard width > 0, height > 0, let window = windows.first(where: { $0.id == id }), let area = screen(of: window)?.area else { return }
+        // The dock of each screen has one: that of its own is where it goes.
+        let (middle, center) = (x + width / 2, y + height / 2)
+        guard middle >= area.x, middle < area.x + area.width, center >= area.y, center < area.y + area.height else { return }
+        var tile = wlr_box()
+        tile.x = x
+        tile.y = y
+        tile.width = width
+        tile.height = height
+        window.tile = tile
+        for flight in flights where flight.window === window {
+            flight.tile = tile
+        }
+    }
+}
