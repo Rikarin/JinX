@@ -628,10 +628,16 @@ if [ "$check" -eq 1 ]; then
             # An Anbu application: it opens, draws, and takes the pointer, the
             # keyboard, a finger and another size.
             type_line 'systemctl start jinx-hello'
+            # The compositor says where it is in the journal alone.
+            hello_window() {
+                # shellcheck disable=SC2016
+                type_line 'until w=$(journalctl -u jinx-compositor -o cat --no-pager); [[ $w == *"window io.jinx.Hello "* ]]; do sleep 1; done; read -r w <<< "${w##*window io.jinx.Hello }"; echo "window io.jinx.Hello $w"'
+                await 'window io.jinx.Hello [0-9]*x[0-9]* at [0-9]' 60
+            }
             size="$(grep -ao 'output [^ ]* [0-9]*x[0-9]*' "$serial_log" | tail -n 1 | sed 's/.* //')"
             screen_width="${size%x*}" screen_height="${size#*x}"
             if await 'JINX-HELLO: window 480x260' 120 && await 'JINX-HELLO: button at [0-9,]* field at [0-9,]*' 120 \
-                    && await 'window io.jinx.Hello [0-9]*x[0-9]* at [0-9]' 60; then
+                    && hello_window; then
                 line="$(grep -ao 'window io.jinx.Hello [0-9]*x[0-9]* at [0-9]*' "$serial_log" | tail -n 1)"
                 at="${line##* }"
                 # Down to what the application draws: the rest is the title bar.
