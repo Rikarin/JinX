@@ -26,6 +26,7 @@ cd "$(dirname "$0")/.."
 
 live="$PWD/out/live"
 console="$live/console" log="$live/console.log" monitor="$live/monitor"
+size=1920x1080
 programs='jinx-shell jinx-compositor jinx-hello'
 
 die() { echo "live-vm.sh: $*" >&2; exit 1; }
@@ -88,7 +89,9 @@ start() {
     share="$(dirname "$(command -v "$qemu")")/../share/qemu"
     [ -f "$share/$firmware" ] || die "QEMU's firmware is not at $share/$firmware"
 
-    local accel=kvm display=gtk
+    # QEMU's View menu has "Zoom To Fit" for a window of another size; one that
+    # starts with it is small on a Mac, whatever its screen is.
+    local accel=kvm display=gtk,zoom-to-fit=on
     [ "$(uname -s)" != Darwin ] || { accel=hvf; display=cocoa; }
 
     mkdir -p "$live/files"
@@ -99,13 +102,34 @@ start() {
         forward="$forward,guestfwd=tcp:10.0.2.100:$(port_of "$name")-cmd:cat '$live/files/$name'"
     done
 
-    "$qemu" -name JinX -machine "$machine" -accel "$accel" -cpu host -smp 4 -m 4096 \
+    # On a Retina screen QEMU's window has the guest's pixels as they are, half
+    # as large as a Mac's. In an application that knows of no such screens, macOS
+    # draws it twice as large.
+    if [ "$(uname -s)" = Darwin ]; then
+        local app="$live/JinX.app/Contents"
+        mkdir -p "$app/MacOS"
+        cp -f "$(command -v "$qemu")" "$app/MacOS/JinX"
+        cat > "$app/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>io.jinx.live-vm</string>
+<key>CFBundleName</key><string>JinX</string>
+<key>CFBundleExecutable</key><string>JinX</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>NSHighResolutionCapable</key><false/>
+</dict></plist>
+PLIST
+        qemu="$app/MacOS/JinX"
+    fi
+
+    "$qemu" -name JinX -L "$share" -machine "$machine" -accel "$accel" -cpu host -smp 4 -m 4096 \
         -drive "if=pflash,format=raw,unit=0,readonly=on,file=$share/$firmware" \
         -drive "if=none,id=root,format=raw,snapshot=on,file=$image" \
         -device virtio-blk-pci,drive=root,bootindex=0 \
         -device virtio-rng-pci \
         -netdev "user,id=net0,restrict=on$forward" -device virtio-net-pci,netdev=net0 \
-        -vga none -device virtio-gpu-pci,xres=1440,yres=900 \
+        -vga none -device virtio-gpu-pci,xres=${size%x*},yres=${size#*x} \
         -device virtio-keyboard-pci -device virtio-tablet-pci \
         -display "$display" \
         -chardev "socket,id=console,path=$console,server=on,wait=off,logfile=$log" -serial chardev:console \
@@ -136,8 +160,11 @@ push() {
     # A program that runs cannot be written over, but its name can be given away.
     run "cat < /dev/tcp/10.0.2.100/$port > /data/live/$1.new && echo '${sum%% *}  /data/live/$1.new' | sha256sum -c --quiet && chmod 755 /data/live/$1.new && mv /data/live/$1.new /data/live/$1" 120 \
         || die "$1 did not arrive whole"
+    # The screen stays as it was started, whichever monitor the window is on.
+    local more=''
+    [ "$1" != jinx-compositor ] || more=" --size $size"
     # What the dock opens is a template beside the service.
-    run "s=/usr/lib/systemd/system; for u in $1.service $1@.service; do [ -e \$s/\$u ] || continue; d=/run/systemd/system/\$u.d; mkdir -p \$d; c=\$(while read -r l; do [[ \$l != ExecStart=* ]] || echo \"\$l\"; done < \$s/\$u); printf '[Service]\\nExecStart=\\n%s\\n' \"\${c/\\/usr\\/bin\\/$1//data/live/$1}\" > \$d/live.conf; done; systemctl daemon-reload"
+    run "s=/usr/lib/systemd/system; for u in $1.service $1@.service; do [ -e \$s/\$u ] || continue; d=/run/systemd/system/\$u.d; mkdir -p \$d; c=\$(while read -r l; do [[ \$l != ExecStart=* ]] || echo \"\$l\"; done < \$s/\$u); printf '[Service]\\nExecStart=\\n%s\\n' \"\${c/\\/usr\\/bin\\/$1//data/live/$1}$more\" > \$d/live.conf; done; systemctl daemon-reload"
     # An application is only for the next time it is opened.
     [ "$1" = jinx-hello ] || run "systemctl restart $1 && systemctl is-active $1"
 }
