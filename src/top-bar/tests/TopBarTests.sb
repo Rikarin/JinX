@@ -76,6 +76,25 @@ fn whatIsDoneWithAMenuIsSaid() {
 }
 
 @test
+fn tabGoesNowhereFromAMenu() {
+    let (ui, top, said) = shown()
+    let bar = ui.query("menu-bar").single() as! MenuBar
+    click(ui, bar.items[2])
+    top.settle()
+    ui.pressKey(.Tab)
+    ui.run(.Layout)
+    top.settle()
+    expect(top.isOpen && bar.items[2].menu.isOpen && said.lines == ["opened 1"], "\(said.lines)")
+
+    // A title that has the focus all the same does not show it.
+    ui.pressKey(.Escape)
+    _ = ui.document.focus(bar.items[3])
+    ui.run(.Layout)
+    expect(ui.styleText(of: bar.items[3], "outline-width") == "0px")
+    expect(ui.styleText(of: bar.items[3], "background-color") == ui.styleText(of: bar.items[2], "background-color"))
+}
+
+@test
 fn aMenuFilledInAsItOpensStaysOpen() {
     let (ui, top, _) = shown()
     let bar = ui.query("menu-bar").single() as! MenuBar
