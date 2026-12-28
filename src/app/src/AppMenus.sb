@@ -1,0 +1,101 @@
+module App
+
+import Anbu
+import Anbu.Controls
+import Anbu.Input
+
+/// What is in a menu.
+union MenuPart {
+    /// A command by its id, what the menu calls it, and its shortcut.
+    Command(String, String, KeyChord, isToggle: Bool)
+    Separator
+}
+
+/// The menus of an application: described first, and made once all that is in
+/// them is known, for File and Edit to be where they are everywhere.
+final class AppMenus {
+    var parts: [String: MenuPart[]] = [:]
+    var order: String[] = []
+    var items: (String, MenuItem)[] = []
+
+    // What the control with the focus does, or the document's undo.
+    static let editing: MenuPart[] = [
+        .Command(UndoCommands.undo, "Undo", KeyChord(.Z, .Control), isToggle: false),
+        .Command(UndoCommands.redo, "Redo", KeyChord(.Z, KeyModifiers.Control | .Shift), isToggle: false),
+        .Separator,
+        .Command(UndoCommands.cut, "Cut", KeyChord(.X, .Control), isToggle: false),
+        .Command(UndoCommands.copy, "Copy", KeyChord(.C, .Control), isToggle: false),
+        .Command(UndoCommands.paste, "Paste", KeyChord(.V, .Control), isToggle: false),
+        .Command(UndoCommands.selectAll, "Select All", KeyChord(.A, .Control), isToggle: false),
+    ]
+
+    fn add(_ part: MenuPart, to menu: String) {
+        if parts[menu] == none {
+            order.append(menu)
+        }
+
+        parts[menu, default: []].append(part)
+    }
+
+    /// Makes the menus in a bar. The settings are last in Edit, from where a
+    /// desktop with a menu under the application's name takes them.
+    fn fill(_ bar: MenuBar, hasSettings: Bool, choose: @escaping (String) -> ()) {
+        let close = MenuPart.Command("window.close", "Close Window", KeyChord(.W, .Control), isToggle: false)
+        make(bar, "File", AppMenus.joined(parts["File"] ?? [], [close]), choose)
+        let settings = MenuPart.Command("app.settings", "Settings…", KeyChord(.Comma, .Control), isToggle: false)
+        make(bar, "Edit", AppMenus.joined(AppMenus.joined(AppMenus.editing, parts["Edit"] ?? []), hasSettings ? [settings] : []), choose)
+        if hasSettings {
+            items.last?.1.addClass("system-settings")
+        }
+
+        for menu in order where menu != "File" && menu != "Edit" {
+            make(bar, menu, parts[menu] ?? [], choose)
+        }
+    }
+
+    static fn joined(_ first: MenuPart[], _ second: MenuPart[]) -> MenuPart[] {
+        var all = first
+        if !first.isEmpty && !second.isEmpty {
+            all.append(.Separator)
+        }
+
+        all.append(contentsOf: second)
+        return all
+    }
+
+    fn make(_ bar: MenuBar, _ label: String, _ parts: MenuPart[], _ choose: @escaping (String) -> ()) {
+        let menu = bar.addMenu(label)
+        for part in parts {
+            match part {
+                case .Separator => menu.addSeparator()
+                case .Command(let id, let title, let chord, let isToggle) => {
+                    let item = menu.addItem(title)
+                    if chord.isBound {
+                        item.chord = chord
+                    }
+
+                    if isToggle {
+                        item.toggle = .CheckBox
+                    }
+
+                    EventRouter.addHandler(ClickEvent.self, on: item) { _, _ in choose(id) }
+                    items.append((id, item))
+                }
+            }
+        }
+    }
+
+    /// Whether each can be chosen now, and is on.
+    fn update(_ commands: CommandRegistry, in document: Document) {
+        for (id, item) in items {
+            let isDisabled = !commands.canExecute(id, in: document)
+            if item.isDisabled != isDisabled {
+                item.isDisabled = isDisabled
+            }
+
+            if let command = commands.command(id), command.isCheckable, item.isChecked != command.isChecked {
+                item.isChecked = command.isChecked
+            }
+        }
+    }
+}

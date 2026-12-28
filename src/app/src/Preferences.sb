@@ -1,0 +1,50 @@
+module App
+
+import Sable.IO
+import Sable.Serialize.Json
+
+/// What the user has chosen in an application, by name, kept in a file of its
+/// own until there is a store of all settings
+/// (https://github.com/Rikarin/JinX/issues/34).
+public final class Preferences {
+    let path: FilePath
+    var values: [String: JsonValue] = [:]
+
+    /// Those in a file; none where it is not there or cannot be read.
+    public init(in path: FilePath) {
+        self.path = path
+        if let text = try? File.read(path), let members = (try? JsonValue.parse(text))?.members {
+            for member in members {
+                values[member.key] = member.value
+            }
+        }
+    }
+
+    public fn bool(_ name: String, _ otherwise: Bool) -> Bool => values[name]?.bool ?? otherwise
+
+    public fn number(_ name: String, _ otherwise: F64) -> F64 => values[name]?.float ?? otherwise
+
+    public fn text(_ name: String, _ otherwise: String) -> String => values[name]?.string ?? otherwise
+
+    public fn set(_ name: String, _ value: Bool) {
+        keep(name, .Bool(value: value))
+    }
+
+    public fn set(_ name: String, _ value: F64) {
+        keep(name, .Number(value: value))
+    }
+
+    public fn set(_ name: String, _ value: String) {
+        keep(name, .Text(value: value))
+    }
+
+    fn keep(_ name: String, _ value: JsonValue) {
+        values[name] = value
+        let members = values.keys.toArray().sorted().map { Member($0, values[$0]!) }
+        do {
+            try File.replaceContents(path, JsonValue.Object(members: members).text())
+        } catch {
+            Console.writeErrorLine("the preferences are not kept: \(error)")
+        }
+    }
+}

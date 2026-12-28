@@ -1,0 +1,64 @@
+module App
+
+import Anbu
+import Anbu.Controls
+import Sable.IO
+
+/// What an application edits and keeps in a file. One derives from it to say
+/// what is in the file, and calls `touch` with every change.
+public open class FileDocument: EditableDocument {
+    /// The file it is in; none before it was saved.
+    public private(set) var path: FilePath? = none
+
+    var isTouched: Bool = false
+    weak var filing: Filing? = none
+
+    public override init() {
+        super.init()
+    }
+
+    public override var name: String => path?.fileName ?? "Untitled"
+    public override var hasUnsavedChanges: Bool => isTouched
+
+    /// Says that it is no longer what is in the file.
+    public fn touch() {
+        isTouched = true
+    }
+
+    /// Takes what is in a file. What it throws is told to the user, and it must
+    /// be as it was then.
+    public open fn read(_ bytes: U8[]) throws { }
+
+    /// What is to be in the file.
+    public open fn written() throws -> U8[] => []
+
+    /// Whether it was saved. One without a file asks for one first, and is
+    /// saved once the user has answered.
+    public override fn save() -> Bool => filing?.save() ?? false
+
+    fn open(_ path: FilePath) throws {
+        try read(try File.readBytes(path))
+        self.path = path
+        isTouched = false
+    }
+
+    // Whole or not at all: what was there stays where it cannot be written.
+    fn store(in path: FilePath) throws {
+        let bytes = try written()
+        try File.replaceBytes(path, bytes)
+        self.path = path
+        isTouched = false
+    }
+}
+
+/// Where a close asks which documents are not saved.
+final class DocumentHolder: Element, DocumentHost {
+    let held: FileDocument
+
+    init(_ held: FileDocument) {
+        self.held = held
+        super.init("document-holder")
+    }
+
+    var hostedDocument: EditableDocument? => held
+}

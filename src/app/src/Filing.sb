@@ -1,0 +1,165 @@
+module App
+
+import Anbu
+import Anbu.Controls
+import Anbu.Input.{ KeyModifiers }
+import Platform
+import Sable.Concurrency
+import Sable.IO
+import Sable.Process
+
+/// What choosing a file was for.
+enum Choice: Sendable {
+    Open
+    Save
+}
+
+/// The document of an application between the window and its file.
+final class Filing {
+    let document: FileDocument
+    let types: FileFilter[]
+    unowned let app: App
+
+    // The answers of the file dialogs, which are given on other threads.
+    let chosen: Channel<(Choice, FilePath?)> = Channel()
+    var isChoosing: Bool = false
+
+    // The window was to be closed, and is once it is saved.
+    var isClosing: Bool = false
+    var title: String = ""
+
+    // It listens for as long as it is kept.
+    var prompt: DocumentClosePrompt? = none
+
+    init(_ document: FileDocument, _ types: FileFilter[], of app: App) {
+        self.document = document
+        self.types = types
+        self.app = app
+        document.filing = self
+    }
+
+    fn addCommands() {
+        app.root.append(DocumentHolder(document))
+        let hasPickers = app.platform.pickers != none
+        fn add(_ id: String, _ title: String, _ chord: KeyChord, _ enablement: @escaping () -> Bool, _ run: @escaping () -> ()) {
+            let command = EditorCommand(id, title: title, run: run)
+            command.enablement = enablement
+            app.add(command, chord, to: "File")
+        }
+
+        add("file.new", "New", KeyChord(.N, .Control), { true }, [weak self] { self?.startAnother() })
+        add("file.open", "Open…", KeyChord(.O, .Control), [weak self] { hasPickers && self?.isChoosing == false }, [weak self] { self?.choose(.Open) })
+        app.separate(in: "File")
+        add("file.save", "Save", KeyChord(.S, .Control), [weak self] { self?.canSave(hasPickers) ?? false }, [weak self] { _ = self?.save() })
+        add("file.save-as", "Save As…", KeyChord(.S, KeyModifiers.Control | .Shift), [weak self] { hasPickers && self?.isChoosing == false }, [weak self] { self?.choose(.Save) })
+        prompt = DocumentClosePrompt(on: app.root, dialogs: app.dialogs, close: [weak self] { self?.app.application?.stop() }, answered: [weak self] { answer in
+            // It has no file yet, and is asked for one.
+            if let self {
+                self.isClosing = answer == .SaveFailed && self.isChoosing
+            }
+        })
+    }
+
+    fn startAnother() {
+        app.another(none)
+    }
+
+    fn canSave(_ hasPickers: Bool) -> Bool => !isChoosing && (document.path != none ? document.isTouched : hasPickers)
+
+    fn begin() {
+        if let first = app.arguments.first {
+            open(FilePath(first))
+        }
+
+        show()
+    }
+
+    fn turn() {
+        while let (choice, path) = chosen.tryReceive() {
+            isChoosing = false
+            let wasClosing = isClosing
+            isClosing = false
+            guard let path else { continue }
+            match choice {
+                case .Open => take(path)
+                case .Save => {
+                    if store(in: path) && wasClosing {
+                        app.application?.stop()
+                    }
+                }
+            }
+        }
+
+        show()
+    }
+
+    // The window is called by its document, with a point where that is not saved.
+    fn show() {
+        let now = document.isTouched ? "\(document.name) — Edited" : document.name
+        if now != title {
+            title = now
+            app.application?.window.title = now
+        }
+    }
+
+    fn save() -> Bool {
+        if let path = document.path { return store(in: path) }
+        choose(.Save)
+        return false
+    }
+
+    fn store(in path: FilePath) -> Bool {
+        do {
+            try document.store(in: path)
+            return true
+        } catch {
+            app.dialogs.choose("“\(path.fileName ?? "")” could not be saved.", message: "\(error)", choices: ["OK"]) { _ in }
+            return false
+        }
+    }
+
+    fn take(_ path: FilePath) {
+        if document.path == none && !document.isTouched {
+            open(path)
+        } else {
+            app.another(path)
+        }
+    }
+
+    fn open(_ path: FilePath) {
+        do {
+            try document.open(path)
+        } catch {
+            app.dialogs.choose("“\(path.fileName ?? "")” could not be opened.", message: "\(error)", choices: ["OK"]) { _ in }
+        }
+    }
+
+    fn choose(_ choice: Choice) {
+        guard let pickers = app.platform.pickers, let window = app.application?.window, !isChoosing else { return }
+        isChoosing = true
+        let options = FileDialogOptions(suggestedFileName: choice == .Save ? document.name : none, filters: types)
+
+        let owner = window.id
+        let chosen = chosen
+        let waker = app.platform.waker
+        _ = Task.detached {
+            let path = choice == .Open ? await pickers.openFile(options, owner: owner) : await pickers.saveFile(options, owner: owner)
+            chosen.trySend((choice, path))
+            waker.wake()
+        }
+    }
+}
+
+extension App {
+    /// Starts another of this program, which goes on when this one ends: the
+    /// unit it is in must last as long as any (`ExitType=cgroup`).
+    static fn start(_ path: FilePath?) {
+        do {
+            guard let program = Environment.executablePath else { return }
+            let command = Command(program).arguments(path.map { ["\($0)"] } ?? [])
+            _ = try command.spawn()
+        } catch {
+            Console.writeErrorLine("no other window: \(error)")
+        }
+    }
+}

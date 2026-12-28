@@ -1,0 +1,330 @@
+module AppTests
+
+import Anbu
+import Anbu.Controls
+import Anbu.Input
+import App
+import Platform
+import Platform.Headless
+import Platform.Ui
+import Sable.IO
+import Sable.Math.Geometry
+import Sable.Testing
+import Sable.Text
+
+/// A text in a file; "bad" cannot be read or written.
+final class Note: FileDocument {
+    var text: String = ""
+
+    override fn read(_ bytes: U8[]) throws {
+        let text = String.fromUtf8Lossy(bytes)
+        if text == "bad" { throw IoError.InvalidData(what: "it is bad") }
+        self.text = text
+    }
+
+    override fn written() throws -> U8[] {
+        if text == "bad" { throw IoError.InvalidData(what: "it is bad") }
+        return text.utf8.toArray()
+    }
+
+    fn write(_ text: String) {
+        self.text = text
+        touch()
+    }
+}
+
+/// An application on a platform of the test's.
+final class Trial {
+    let platform: HeadlessPlatform
+    let files: HeadlessFileSystemHost
+    let app: App
+    let running: UiApplication
+    var others: String[] = []
+
+    init(_ files: HeadlessFileSystemHost? = none, hasPickers: Bool = true, arguments: String[] = [], build: @escaping (App) -> ()) {
+        self.files = files ?? (try! HeadlessFileSystemHost())
+        var options = HeadlessPlatformOptions(fileSystem: self.files)
+        if hasPickers {
+            options.capabilities = [.MultiWindow, .WindowPositioning, .NativeDialogs]
+        }
+
+        platform = try! HeadlessPlatform(options)
+        platform.hasMenuBar = true
+        app = App("io.jinx.Trial", size: Int2(400, 300), on: platform)
+        app.arguments = arguments
+        var given = app.hooked(build)
+        given.editingKeymap = .MacOs
+        given.frameInterval = .zero
+        given.installSystemFont = false
+        running = UiApplication(given, platform: platform, window: platform.createWindow(WindowOptions(size: Int2(400, 300))))
+        app.another = [weak self] { self?.others.append($0.map { "\($0)" } ?? "new") }
+        running.begin()
+        turn()
+    }
+
+    fn turn() {
+        _ = running.turnFrame()
+        _ = running.turnFrame()
+    }
+
+    /// Turns until something is so, which another thread sees to.
+    fn turn(until isSo: () -> Bool) {
+        while !isSo() {
+            platform.waitForEvents(timeout: .seconds(10))
+            turn()
+        }
+    }
+
+    fn press(_ key: KeyCode, _ modifiers: Anbu.Input.KeyModifiers) {
+        running.document.dispatch(Anbu.Input.KeyEvent(key: key, phase: .Down, modifiers: modifiers))
+        running.document.dispatch(Anbu.Input.KeyEvent(key: key, phase: .Up, modifiers: modifiers))
+        turn()
+    }
+
+    static fn button(_ label: String, in element: Element) -> Button? {
+        for child in element.children {
+            if let button = child as? Button, button.label == label { return button }
+            if let found = button(label, in: child) { return found }
+        }
+
+        return none
+    }
+
+    fn end() {
+        _ = running.end()
+        platform.dispose()
+        try! files.remove()
+    }
+
+    /// The labels of a menu, a line being empty.
+    fn menu(_ title: String) -> String[] {
+        guard let menu = platform.menuBar?.menus.first(where: { $0.title == title }) else { return ["no \(title)"] }
+        return menu.entries.map { entry in
+            guard case .Item(let item) = entry else { return "" }
+            return item.isEnabled ? item.title : "(\(item.title))"
+        }
+    }
+
+    fn item(_ menu: String, _ title: String) -> SystemMenuItem {
+        for entry in platform.menuBar!.menus.first(where: { $0.title == menu })!.entries {
+            if case .Item(let item) = entry, item.title == title { return item }
+        }
+
+        fatalError("there is no \(title) in \(menu)")
+    }
+
+    fn choose(_ menu: String, _ title: String) {
+        _ = platform.choose(menuItem: item(menu, title).id)
+        turn()
+    }
+
+    fn answer(_ label: String) {
+        Trial.button(label, in: running.document.root)!.activate(by: .Keyboard, count: 1, modifiers: .None)
+        turn()
+    }
+}
+
+let command: Anbu.Input.KeyModifiers = .Meta
+
+@test
+fn everyApplicationHasTheSameMenus() {
+    var isOn = false
+    var ran = 0
+    let trial = Trial { app in
+        app.add(EditorCommand("count.add", title: "Add", run: { ran += 1 }), KeyChord(.J, .Control), to: "Count")
+        let loud = EditorCommand("count.loud", title: "Loud", run: { isOn = !isOn })
+        loud.checked = { isOn }
+        app.add(loud, to: "Count")
+        let never = EditorCommand("count.never", title: "Never", run: { })
+        never.enablement = { false }
+        app.separate(in: "Count")
+        app.add(never, to: "Count")
+    }
+
+    expect(trial.platform.menuBar?.menus.map { $0.title } == ["File", "Edit", "Count"])
+    expect(trial.menu("File") == ["Close Window"])
+    expect(trial.menu("Edit") == ["(Undo)", "(Redo)", "", "(Cut)", "(Copy)", "(Paste)", "(Select All)"], "\(trial.menu("Edit"))")
+    expect(trial.menu("Count") == ["Add", "Loud", "", "(Never)"])
+
+    // By its shortcut and by its menu, once each.
+    trial.press(.J, command)
+    expect(ran == 1)
+    trial.choose("Count", "Add")
+    expect(ran == 2)
+    trial.choose("Count", "Loud")
+    expect(isOn && trial.item("Count", "Loud").mark == .Checked)
+    trial.end()
+}
+
+@test
+fn editIsWhatHasTheFocus() {
+    let field = TextBox()
+    let trial = Trial { app in app.root.append(field) }
+    trial.running.document.focus(field)
+    field.replaceSelection(with: "some words")
+    trial.turn()
+    expect(trial.menu("Edit")[0] == "Undo")
+    trial.choose("Edit", "Select All")
+    expect(field.selectedText == "some words")
+    trial.choose("Edit", "Undo")
+    expect(field.value == "")
+    trial.end()
+}
+
+@test
+fn itIsDarkWithTheDesktop() {
+    let trial = Trial { _ in }
+    trial.platform.colorScheme = .Dark
+    trial.turn()
+    expect(trial.running.document.theme === ControlTheme.dark)
+    trial.platform.colorScheme = .Light
+    trial.turn()
+    expect(trial.running.document.theme === ControlTheme.light)
+    trial.end()
+}
+
+@test
+fn theSettingsAreInAWindowOfTheirOwn() {
+    var filled = 0
+    let trial = Trial { app in
+        app.setSettings { page in
+            filled += 1
+            page.append(Switch(label: "Loud"))
+        }
+    }
+
+    let item = trial.item("Edit", "Settings…")
+    expect(item.place == .Settings && item.key == .Comma)
+    trial.choose("Edit", "Settings…")
+    trial.choose("Edit", "Settings…")
+    expect(filled == 1 && trial.running.host.windows.map { $0.title } == ["Trial Settings"])
+
+    // Closing the window in front closes that, and the application goes on.
+    trial.running.host.windows[0].focus()
+    trial.turn()
+    trial.press(.W, command)
+    expect(trial.running.host.windows.isEmpty && trial.running.isRunning)
+    trial.choose("Edit", "Settings…")
+    expect(filled == 2)
+    trial.running.host.windows[0].close()
+    trial.turn()
+    trial.press(.W, command)
+    expect(!trial.running.isRunning)
+    trial.end()
+}
+
+@test
+fn preferencesOutlastIt() {
+    let files = try! HeadlessFileSystemHost()
+    let path = files.dataDirectory.appending("preferences.json")
+    let first = Preferences(in: path)
+    expect(first.bool("loud", true) && first.number("size", 12) == 12 && first.text("name", "?") == "?")
+    first.set("loud", false)
+    first.set("size", 14.5)
+    first.set("name", "a \"b\"")
+    let second = Preferences(in: path)
+    expect(!second.bool("loud", true) && second.number("size", 12) == 14.5 && second.text("name", "?") == "a \"b\"")
+    // One that is something else is as if it were not there.
+    expect(second.number("name", 3) == 3)
+    try! File.write(path, "{ not")
+    expect(Preferences(in: path).bool("loud", true))
+    try! files.remove()
+}
+
+@test
+fn aDocumentIsKeptInItsFile() {
+    let note = Note()
+    let trial = Trial { app in app.hold(note) }
+    let path = trial.files.dataDirectory.appending("one.txt")
+    expect(trial.menu("File") == ["New", "Open…", "", "Save", "Save As…", "", "Close Window"], "\(trial.menu("File"))")
+    expect(trial.running.window.title == "Untitled")
+    note.write("first")
+    trial.turn()
+    expect(trial.running.window.title == "Untitled — Edited")
+
+    trial.platform.simulatedDialogs.answerNext(files: [path])
+    trial.press(.S, command)
+    trial.turn(until: { !note.hasUnsavedChanges })
+    expect(try! File.read(path) == "first")
+    expect(trial.running.window.title == "one.txt" && trial.menu("File")[3] == "(Save)")
+
+    // With a file nothing is asked.
+    note.write("second")
+    trial.press(.S, command)
+    expect(try! File.read(path) == "second" && trial.platform.simulatedDialogs.requests.count == 1)
+
+    // What cannot be saved is said, and what was there stays.
+    note.write("bad")
+    trial.press(.S, command)
+    expect(note.hasUnsavedChanges && trial.app.dialogs.isOpen)
+    expect(try! File.read(path) == "second")
+    trial.answer("OK")
+    expect(!trial.app.dialogs.isOpen)
+    trial.end()
+}
+
+@test
+fn aFileIsOpenedWhereThereIsRoom() {
+    let files = try! HeadlessFileSystemHost()
+    let path = files.dataDirectory.appending("one.txt")
+    try! File.write(path, "words")
+    let note = Note()
+    let trial = Trial(files) { app in app.hold(note) }
+    trial.platform.simulatedDialogs.answerNext(files: [path])
+    trial.press(.O, command)
+    trial.turn(until: { note.path != none })
+    expect(note.text == "words" && trial.running.window.title == "one.txt")
+
+    // This window has its document now.
+    trial.platform.simulatedDialogs.answerNext(files: [path])
+    trial.press(.O, command)
+    trial.turn(until: { !trial.others.isEmpty })
+    trial.press(.N, command)
+    expect(trial.others == ["\(path)", "new"])
+    trial.end()
+
+    let again = Note()
+    let started = Trial(arguments: ["/nowhere/none.txt"]) { app in app.hold(again) }
+    expect(started.app.dialogs.isOpen && again.path == none)
+    started.end()
+}
+
+@test
+fn nothingIsLostByClosing() {
+    let note = Note()
+    let trial = Trial { app in app.hold(note) }
+    let path = trial.files.dataDirectory.appending("one.txt")
+    note.write("words")
+    trial.press(.W, command)
+    expect(trial.running.isRunning && trial.app.dialogs.isOpen)
+    trial.answer("Cancel")
+    expect(trial.running.isRunning && note.hasUnsavedChanges)
+
+    // Saving asks for the file first; no answer to that is no answer to closing.
+    trial.press(.W, command)
+    trial.platform.simulatedDialogs.answerNext(files: [])
+    trial.answer("Save")
+    trial.turn(until: { trial.menu("File")[4] == "Save As…" })
+    expect(trial.running.isRunning)
+    trial.press(.W, command)
+    trial.platform.simulatedDialogs.answerNext(files: [path])
+    trial.answer("Save")
+    trial.turn(until: { !trial.running.isRunning })
+    expect(try! File.read(path) == "words")
+    trial.end()
+
+    let thrown = Note()
+    let other = Trial { app in app.hold(thrown) }
+    thrown.write("words")
+    other.press(.W, command)
+    other.answer("Don't Save")
+    expect(!other.running.isRunning)
+    other.end()
+}
+
+@test
+fn withoutADesktopsDialogsNoFileIsAskedFor() {
+    let trial = Trial(hasPickers: false) { app in app.hold(Note()) }
+    expect(trial.menu("File") == ["New", "(Open…)", "", "(Save)", "(Save As…)", "", "Close Window"])
+    trial.end()
+}

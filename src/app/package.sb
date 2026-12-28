@@ -1,0 +1,21 @@
+import Sable.Build
+
+// What every application does the same way: its menus and shortcuts, its
+// colors, its settings and its document. Anbu has the controls, and this is the
+// application around them.
+
+let manifest = Package {
+    name: "app",
+    version: "0.1.0",
+    publish: false,
+    targets: [.library(path: "src/App.sb")],
+    dependencies: [
+        .git("platform", "https://github.com/SableLang/Platform", rev: "61ac1beb1dbeb41e472a59bdf71c81fefa0c939e"),
+        .git("platform-ui", "https://github.com/SableLang/Platform", rev: "61ac1beb1dbeb41e472a59bdf71c81fefa0c939e"),
+        .git("platform-wayland", "https://github.com/SableLang/Platform", rev: "61ac1beb1dbeb41e472a59bdf71c81fefa0c939e"),
+        .git("anbu", "https://github.com/SableLang/Anbu", rev: "f1fdd3ab3cb85402bfbfe5109b06c66c1d39bfcf"),
+    ],
+    devDependencies: [
+        .git("platform-headless", "https://github.com/SableLang/Platform", rev: "61ac1beb1dbeb41e472a59bdf71c81fefa0c939e"),
+    ],
+}

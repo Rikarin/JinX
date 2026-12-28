@@ -1,0 +1,246 @@
+module App
+
+import Anbu
+import Anbu.Controls
+import Anbu.Input
+import Anbu.Styling
+import Platform
+import Platform.Ui
+import Platform.Wayland
+import Sable.Drawing
+import Sable.IO
+import Sable.Math.Geometry
+
+/// An application: one window with what is its own in it, and around that what
+/// every application has.
+///
+/// The desktop itself gives each one a menu under its name, with About, Hide
+/// and Quit, and Help. This adds File and Edit, runs a command by its menu or
+/// its shortcut alike, follows the desktop between light and dark, opens a
+/// window for the settings, and asks before work is lost.
+///
+/// ```sable
+/// fn main() -> Int => App.run("io.jinx.Counter", size: Int2(300, 200)) { app in
+///     let count = Element("count")
+///     var clicks = 0
+///     app.root.append(count)
+///     app.add(EditorCommand("count.add", title: "Add One", run: {
+///         clicks += 1
+///         count.text = "\(clicks)"
+///     }), KeyChord(.Equal, .Control), to: "Count")
+/// }
+/// ```
+public final class App {
+    /// Its id, whose last part is its name until there are bundles.
+    public let id: String
+    public let platform: any Platform
+
+    /// What can be done in it, by menu and by shortcut.
+    public let commands: CommandRegistry = CommandRegistry()
+    public let keys: KeyMap = KeyMap()
+
+    /// What the user has chosen, from one start to the next.
+    public let preferences: Preferences
+
+    /// How it is run. What it makes of the document and its hooks are `App`'s;
+    /// an application's own are `frame` and `event`.
+    public private(set) var options: UiApplicationOptions = UiApplicationOptions()
+
+    /// Run at the start of each frame.
+    public var frame: (UiApplication) -> () = { _ in }
+
+    /// Hears each of the platform's events.
+    public var event: (PlatformEvent) -> () = { _ in }
+
+    /// Run once, before the first frame.
+    public var started: (UiApplication) -> () = { _ in }
+
+    /// Opens another of this application, with a file or without one.
+    public var another: (FilePath?) -> () = { App.start($0) }
+
+    /// What it was started with that is no option: files to open.
+    public var arguments: String[] = []
+
+    public private(set) var application: UiApplication? = none
+
+    let menus: AppMenus = AppMenus()
+    let bar: MenuBar = MenuBar()
+    var made: Document? = none
+    var questions: DialogService? = none
+    var theme: Bool? = none
+
+    // The window of the settings, and what fills it.
+    var settingsPage: ((Element) -> ())? = none
+    var settings: (any Anbu.Window)? = none
+
+    // The document that is open, and what is to come of choosing a file.
+    var filing: Filing? = none
+
+    // An application on a platform; `sheet` is how its interface looks.
+    package init(_ id: String, size: Int2, sheet: String = "", on platform: any Platform) {
+        self.id = id
+        self.platform = platform
+        preferences = Preferences(in: platform.fileSystem.dataDirectory.appending("preferences.json"))
+        options.title = name
+        options.application = name
+        options.organization = "JinX"
+        options.size = size
+        options.renderer = .Software
+        options.styles = [#embed("App.css"), sheet]
+    }
+
+    // The hooks hold it, so they are given out and not kept.
+    package fn hooked(_ build: @escaping (App) -> ()) -> UiApplicationOptions {
+        var hooked = options
+        hooked.content = { document in self.make(document, build) }
+        hooked.started = { application in self.begin(application) }
+        hooked.frame = { application, _ in self.turn(application) }
+        hooked.event = { _, event in self.event(event) }
+        return hooked
+    }
+
+    /// Runs an application until it is quit, and gives the exit code. `build`
+    /// puts its interface in `root` and adds its commands, and `sheet` is how
+    /// that looks.
+    public static fn run(_ id: String, size: Int2, sheet: String = "", build: @escaping (App) -> ()) -> Int {
+        var wayland = WaylandPlatformOptions()
+        wayland.organization = "JinX"
+        wayland.application = App.name(of: id)
+        wayland.identifier = id
+        let platform: WaylandPlatform
+        do {
+            platform = try WaylandPlatform(wayland)
+        } catch {
+            Console.writeErrorLine("\(id): no window: \(error.description())")
+            return 1
+        }
+
+        let app = App(id, size: size, sheet: sheet, on: platform)
+        let given = Environment.arguments()
+        app.options.read(given)
+        app.arguments = given.filter { !$0.hasPrefix("-") }
+        // It disposes the platform.
+        return UiApplication.run(app.hooked(build)) { _ in platform }
+    }
+
+    /// What an application is called: the last part of its id.
+    public static fn name(of id: String) -> String {
+        guard let last = id.split(separator: '.').last else { return id }
+        return String(last)
+    }
+
+    public var name: String => App.name(of: id)
+
+    /// The document its interface is in.
+    public var document: Document => made!
+
+    /// What its interface goes into.
+    public var root: Element => document.root
+
+    /// Whether the desktop is dark, and the application with it.
+    public var isDark: Bool => document.media.colorScheme == .Dark
+
+    /// Asks the user something, in the window.
+    public var dialogs: DialogService => questions!
+
+    /// Adds a command to a menu, which is made where there is none of that name,
+    /// after File and Edit; and runs it by its shortcut. Control in one is
+    /// Command on the desktop.
+    public fn add(_ command: EditorCommand, _ chord: KeyChord = .unbound, to menu: String) {
+        commands.add(command)
+        if chord.isBound {
+            _ = keys.setDefault(command.id, chord)
+        }
+
+        menus.add(.Command(command.id, command.title, chord, isToggle: command.isCheckable), to: menu)
+    }
+
+    /// A line between what was added to a menu and what will be.
+    public fn separate(in menu: String) {
+        menus.add(.Separator, to: menu)
+    }
+
+    /// Gives it a window of settings, which `page` fills each time it is opened,
+    /// and Settings in the menu under its name.
+    public fn setSettings(_ page: @escaping (Element) -> ()) {
+        settingsPage = page
+    }
+
+    /// Opens the settings, or brings them forward.
+    public fn showSettings() {
+        if let open = settings, !open.isClosed {
+            open.focus()
+            return
+        }
+
+        guard let settingsPage else { return }
+        let request = WindowRequest(title: "\(name) Settings", bounds: RectF(x: 120, y: 120, width: 460, height: 320), owner: root)
+        guard let window = document.openWindow(request) else { return }
+        let page = Element("settings-page")
+        window.surface.root.append(page)
+        settingsPage(page)
+        settings = window
+    }
+
+    /// Makes it an application of one document, with New, Open, Save and Save As
+    /// in File. A window has one: another file is opened in another window,
+    /// unless nothing was done yet in this one.
+    public fn hold(_ document: FileDocument, types: FileFilter[] = []) {
+        precondition(filing == none, "an application has one document")
+        filing = Filing(document, types, of: self)
+    }
+
+    /// Closes the window that is in front: the settings, or the application's.
+    public fn closeWindow() {
+        if let front = document.keySurface, !front.isPrimary, let window = front.window {
+            window.askToClose()
+        } else {
+            _ = application?.quit(.WindowClosed)
+        }
+    }
+
+    fn make(_ document: Document, _ build: (App) -> ()) {
+        made = document
+        questions = DialogService(document)
+        root.append(bar)
+        build(self)
+        filing?.addCommands()
+        if settingsPage != none {
+            commands.add(EditorCommand("app.settings", title: "Settings…", run: [weak self] { self?.showSettings() }))
+            _ = keys.setDefault("app.settings", KeyChord(.Comma, .Control))
+        }
+
+        commands.add(EditorCommand("window.close", title: "Close Window", run: [weak self] { self?.closeWindow() }))
+        _ = keys.setDefault("window.close", KeyChord(.W, .Control))
+        menus.fill(bar, hasSettings: settingsPage != none, choose: [weak self] { id in
+            if let self {
+                _ = self.commands.execute(id, in: self.document)
+            }
+        })
+
+        CommandDispatcher(commands, keys).attach(to: document)
+    }
+
+    fn begin(_ application: UiApplication) {
+        self.application = application
+        follow(application)
+        _ = application.showMenuBar(bar)
+        filing?.begin()
+        started(application)
+    }
+
+    fn turn(_ application: UiApplication) {
+        follow(application)
+        filing?.turn()
+        frame(application)
+        menus.update(commands, in: document)
+    }
+
+    // The controls have their own colors, which no style sheet switches.
+    fn follow(_ application: UiApplication) {
+        if theme != isDark {
+            theme = isDark
+            application.document.theme = isDark ? ControlTheme.dark : ControlTheme.light
+        }
+    }
+}
