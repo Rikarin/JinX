@@ -1,18 +1,11 @@
 @param calculator: Calculator
 <!-- The whole window. `calculator` is src/Calculator.sb. -->
-<style>
-    entry-trail { @apply max-w-full overflow-hidden whitespace-nowrap text-[13px] text-muted; }
-    entry-trail.failed { @apply text-danger; }
-    entry-line { @apply max-w-full overflow-hidden whitespace-nowrap text-fg text-[40px]; }
-    entry-line.medium { @apply text-[26px]; }
-    entry-line.small { @apply text-[17px]; }
-</style>
 <calculator-page class="flex grow min-h-0 min-w-0">
     <calculator-face class="window-drag flex flex-col grow min-w-0 min-h-0 gap-2 p-3 pt-0">
         <window-strip class="window-bar shrink-0 h-7 -mx-3 -mb-2"/>
         <EntryArea class="flex flex-col shrink-0 h-[84px] justify-end items-end min-w-0 px-1 rounded-md">
-            <entry-trail class="@trailClass">@calculator.trail.value</entry-trail>
-            <entry-line class="@lineClass">@calculator.shown.value</entry-line>
+            <entry-trail class="max-w-full overflow-hidden whitespace-nowrap text-[13px] @trailClass">@calculator.trail.value</entry-trail>
+            <entry-line class="max-w-full overflow-hidden whitespace-nowrap text-fg @lineClass">@calculator.shown.value</entry-line>
         </EntryArea>
         @if (calculator.conversion.isOn.value && calculator.mode.value != .Programmer) {
             <ConversionPane conversion="@calculator.conversion"/>
@@ -24,7 +17,7 @@
             @if (!calculator.functionRows.value.isEmpty) {
                 <key-block class="flex flex-col grow-[6] basis-0 min-w-0 gap-2">
                     @for (var row in calculator.functionRows.value) {
-                        <KeyStrip key="@row.id" row="@row" columns="six" on:pressed="@calculator.press"/>
+                        <KeyStrip key="@row.id" row="@row" columns="grid-cols-6" on:pressed="@calculator.press"/>
                     }
                 </key-block>
             }
@@ -41,9 +34,11 @@
 </calculator-page>
 
 @code {
-    // Classes of the rules above and of the components': a utility that only
-    // an expression gives later would have no rule (SableLang/Anbu#4098).
-    var columns: String => calculator.mode.value == .Programmer ? "six" : "four"
-    var trailClass: String => calculator.hasFailed.value ? "failed" : ""
-    var lineClass: String => calculator.size.value
+    var columns: String => calculator.mode.value == .Programmer ? "grid-cols-6" : "grid-cols-4"
+    var trailClass: String => calculator.hasFailed.value ? "text-danger" : "text-muted"
+    var lineClass: String => match calculator.size.value {
+        case "medium" => "text-[26px]"
+        case "small"  => "text-[17px]"
+        case _        => "text-[40px]"
+    }
 }

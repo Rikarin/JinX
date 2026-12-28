@@ -6,20 +6,9 @@
 <!-- A row of keys, all of the same width but for a wide one. -->
 <style>
     :host { @apply flex grow basis-0 min-h-0; }
-    /* Not utilities on the tags: SableLang/Anbu#4098. */
-    key-grid { @apply grid grow min-w-0 gap-2 grid-cols-4; }
-    key-grid.six { @apply grid-cols-6; }
-    key-cap.wide { @apply col-span-2; }
 </style>
-<key-grid class="@columns">
+<key-grid class="grid grow min-w-0 gap-2 @columns">
     @for (var one in row.keys) {
-        <KeyCap key="@one.id" class="@(one.isWide ? "wide" : "")" face="@one" on:pressed="@press"/>
+        <KeyCap key="@one.id" class="@(one.isWide ? "col-span-2" : "")" face="@one" on:pressed="@pressed"/>
     }
 </key-grid>
-
-@code {
-    // The event itself cannot be named above: SableLang/Anbu#4099.
-    fn press(_ action: Action) {
-        pressed(action)
-    }
-}
