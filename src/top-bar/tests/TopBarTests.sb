@@ -281,3 +281,15 @@ fn theLogoStandsForTheName() {
     expect(logo.geometry != none && logo.bounds.width == 18 && logo.bounds.height == 18, "\(logo.bounds)")
     expect(bar.items[0].label == "JinX" && bar.items[0].bounds.width < 45, "\(bar.items[0].bounds)")
 }
+
+@test
+fn theBarIsNoTextToSelect() {
+    let (ui, top, _) = shown()
+    top.show(time: "Mon 28 Dec  12:15")
+    ui.run(.Layout)
+    let clock = ui.query("clock").single().bounds
+    ui.drag(fromX: clock.x + 2, fromY: clock.y + clock.height / 2, toX: clock.x + clock.width - 2, toY: clock.y + clock.height / 2)
+    expect(ui.document.selection.isEmpty, "\(ui.document.selection.text)")
+    ui.document.selection.selectAll()
+    expect(ui.document.selection.isEmpty, "\(ui.document.selection.text)")
+}
