@@ -38,6 +38,9 @@ wtype -M ctrl m -m ctrl
 wait_for 'grep -q "^window three zoomed" "$log"'
 filled() { shot zoomed; [ "$(pixel zoomed 1278 718)" != "$desktop" ] && [ "$(pixel zoomed 1 1)" != "$desktop" ]; }
 wait_for filled
+# To the very corners.
+expect zoomed 0 0 window
+expect zoomed 1279 719 window
 wtype -M ctrl m -m ctrl
 wait_for 'grep -q "^window three unzoomed" "$log"'
 at=$(sed -n 's/^window three .* at //p' "$log")

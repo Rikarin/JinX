@@ -169,9 +169,8 @@ static void shell_capabilities(void *data, struct jinx_shell_v1 *shell,
     (void)shell;
 
     demo->shell_capabilities = capabilities;
-    printf("%s: shell capabilities shadow=%d rounded=%d blur=%d\n", TAG,
+    printf("%s: shell capabilities shadow=%d blur=%d\n", TAG,
            (capabilities & JINX_SHELL_V1_CAPABILITY_SHADOW) != 0,
-           (capabilities & JINX_SHELL_V1_CAPABILITY_ROUNDED_CORNERS) != 0,
            (capabilities & JINX_SHELL_V1_CAPABILITY_BLUR) != 0);
     fflush(stdout);
 }
@@ -285,7 +284,6 @@ static void declare_decorations(struct demo *demo) {
 
     jinx_shell_surface_v1_set_shadow(demo->shell_surface,
                                        JINX_SHELL_SURFACE_V1_SHADOW_STYLE_WINDOW);
-    jinx_shell_surface_v1_set_corner_radius(demo->shell_surface, 10);
     jinx_shell_surface_v1_set_resize_inset(demo->shell_surface, 4);
 
     for (uint32_t control = 0; control < 3; control++) {

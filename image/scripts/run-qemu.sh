@@ -547,14 +547,15 @@ if [ "$check" -eq 1 ]; then
 
             type_line 'systemctl start jinx-wl-demo'
             await 'JINX-WL-DEMO: jinx globals shell=1 menu=1' 120 || verdict="$verdict jinx-protocols"
-            # Only what is drawn: a shadow, no rounded corners and no blur.
-            await 'capabilities shadow=1 rounded=0 blur=0' 60 || verdict="$verdict shell-capabilities"
+            # Only what is drawn: a shadow, and no blur.
+            await 'capabilities shadow=1 blur=0' 60 || verdict="$verdict shell-capabilities"
             await 'shadow margins 18,12,18,24' 60 || verdict="$verdict shadow-margins"
             await 'menu exported' 60              || verdict="$verdict menu"
             await 'JINX-WL-DEMO-OK' 120           || verdict="$verdict client"
 
             # Another that stays open, to look at. Its border is one color all
-            # around, so that is the pixel at its corner.
+            # around, so that is the pixel at its left edge, and its corners
+            # are round.
             type_line 'systemd-run --unit=held --uid=jinx -E XDG_RUNTIME_DIR=/run/user/1000 -E WAYLAND_DISPLAY=wayland-0 jinx-wl-demo --frames 100000000'
             await 'Running as unit: held.service' 60 || verdict="$verdict second-client"
             # shellcheck disable=SC2016
@@ -568,10 +569,12 @@ if [ "$check" -eq 1 ]; then
                 for _ in 1 2 3 4 5 6 7 8 9 10; do
                     echo "screendump $images/screen-$arch.ppm" >&5
                     sleep 2
-                    window="$(pixel "$images/screen-$arch.ppm" "${at:-0}" "${at:-0}")"
+                    window="$(pixel "$images/screen-$arch.ppm" "${at:-0}" "$((${at:-0} + 100))")"
                     [ "$window" != 'ff6020' ] || break
                 done
                 [ "$window" = 'ff6020' ] || verdict="$verdict window-on-screen($window)"
+                corner="$(pixel "$images/screen-$arch.ppm" "${at:-0}" "${at:-0}")"
+                [ "$corner" != 'ff6020' ] || verdict="$verdict round-corners"
                 desktop="$(pixel "$images/screen-$arch.ppm" 4 4)"
                 [ "$desktop" = '1e2128' ] || verdict="$verdict desktop-on-screen($desktop)"
             else

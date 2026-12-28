@@ -4,7 +4,7 @@ import Sable.IO
 
 // jinx_shell_v1 and jinx_menu_manager_v1: destroy 0, get_shell_surface or
 // get_menu_bar 1, get_toplevel_menu_bar 2. jinx_shell_surface_v1: set_shadow 1,
-// set_corner_radius 2, set_drag_region 3, set_control 5, unset_control 6.
+// set_drag_region 2, set_resize_inset 3, set_control 4, unset_control 5.
 // jinx_menu_v1: insert 1, update 2, set_accelerator 3, remove 4, commit 5.
 
 fn item(_ id: U32, in parent: U32 = 0, at index: I32 = -1, kind: U32 = 0, _ label: String = "x") -> Arguments {
@@ -111,13 +111,13 @@ async fn mistakes() throws {
 
     try await refused("a fourth control", code: 1) { client in
         let surface = try await shellSurface(client, (try await client.window()).2)
-        client.send(surface, 5, control(3, 10, 10))
+        client.send(surface, 4, control(3, 10, 10))
         return surface
     }
 
     try await refused("a control of no size", code: 1) { client in
         let surface = try await shellSurface(client, (try await client.window()).2)
-        client.send(surface, 5, control(0, 0, 10))
+        client.send(surface, 4, control(0, 0, 10))
         return surface
     }
 
@@ -152,7 +152,7 @@ async fn oddities() throws {
         let menu = client.newId()
         client.send(manager, 2, Arguments().number(menu).number(window.2))
         client.send(window.2, 0)
-        client.send(surface, 5, control(0, 10, 10))
+        client.send(surface, 4, control(0, 10, 10))
         client.send(menu, 1, item(1))
         client.send(menu, 5)
         client.send(menu, 0)
@@ -315,6 +315,33 @@ async fn menus() throws {
     }
 }
 
+/// A window of 300 by 200 whose surface is all behind another of its own, which
+/// is red and as large: corners and all.
+async fn covered() throws {
+    let client = try await Connection.open()
+    let window = try await client.window()
+    let viewports = try await client.bind("wp_viewporter")
+    let pixels = try await client.bind("wp_single_pixel_buffer_manager_v1")
+    let compositor = try await client.bind("wl_compositor")
+    let subcompositor = try await client.bind("wl_subcompositor")
+    let over = client.newId()
+    client.send(compositor, 0, Arguments().number(over))
+    client.send(subcompositor, 1, Arguments().number(client.newId()).number(over).number(window.0))
+    let red = client.newId()
+    client.send(pixels, 1, Arguments().number(red).number(0xffff_ffff).number(0).number(0).number(0xffff_ffff))
+    for surface in [window.0, over] {
+        let viewport = client.newId()
+        client.send(viewports, 1, Arguments().number(viewport).number(surface))
+        client.send(viewport, 2, Arguments().signed(300).signed(200))
+    }
+
+    client.send(over, 1, Arguments().number(red).signed(0).signed(0))
+    client.send(over, 6)
+    try await client.show(window)
+    tell("shown")
+    _ = try Console.readLine()
+}
+
 /// A window with a shadow that takes its picture away, and stays.
 async fn hidden() throws {
     let client = try await Connection.open()
@@ -339,6 +366,8 @@ async fn main() -> Int {
             try await pointer(arguments.dropFirst(1).toArray())
         } else if arguments.first == "window" {
             try await window()
+        } else if arguments.first == "covered" {
+            try await covered()
         } else if arguments.first == "hidden" {
             try await hidden()
         } else if arguments.first == "globals" {

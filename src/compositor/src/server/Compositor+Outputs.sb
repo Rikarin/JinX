@@ -53,8 +53,9 @@ extension Compositor {
             let watch = Watch()
             watches[output.address] = watch
             watch.listeners = [
-                Listener(field(output, Offsets.outputFrame, as: wl_signal.self)) { _ in
+                Listener(field(output, Offsets.outputFrame, as: wl_signal.self), [weak self] { _ in
                     unsafe {
+                        self?.placeWindows(on: output)
                         _ = wlr_scene_output_commit(shown, .null)
                         var now: I64[2] = [0, 0]
                         Memory.withPointer(to: &now) { (now: RawPtr<I64[2]>) in
@@ -65,7 +66,7 @@ extension Compositor {
                             }
                         }
                     }
-                },
+                }),
                 Listener(field(output, Offsets.outputRequestState, as: wl_signal.self)) { event in
                     unsafe {
                         _ = wlr_output_commit_state(output, event.cast(to: wlr_output_event_request_state.self).load().state)

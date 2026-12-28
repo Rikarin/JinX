@@ -3,7 +3,7 @@
 # screen.
 # Nothing waits for a time, only for a line or a file.
 work=$(mktemp -d)
-export XDG_RUNTIME_DIR=$work WLR_BACKENDS=headless WLR_RENDERER=pixman LC_ALL=C.UTF-8
+export XDG_RUNTIME_DIR=$work WLR_BACKENDS=headless LC_ALL=C.UTF-8
 log=$work/log
 
 # <file> <x> <y>: the pixel of a 1280x720 PPM, as six hex digits.

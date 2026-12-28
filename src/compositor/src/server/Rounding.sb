@@ -1,0 +1,301 @@
+module Main
+
+import Sable.Interop
+import Sable.Math
+import Wlroots
+
+/// The renderer the compositor draws with: wlroots' own for the CPU, which knows
+/// nothing of curves, with the corners of every window made round as it is
+/// drawn. What a window is drawn over is kept where its corners are, and put
+/// back outside of the curve. No client has a say in it, or knows of it.
+///
+/// One that draws with a GPU has to do this its own way.
+struct RoundRenderer {
+    var base: wlr_renderer
+    let inner: RawPtr<wlr_renderer>
+    let rounding: Rounding
+}
+
+struct RoundPass {
+    var base: wlr_render_pass
+    let inner: RawPtr<wlr_render_pass>
+    let target: RawPtr<pixman_image_t>
+    let rounding: Rounding
+}
+
+/// What of a frame is a window's, by where it is drawn.
+final class Rounding {
+    /// The same for every window, in pixels.
+    static let radius: Int = 10
+
+    /// How much of each pixel of an upper left corner is the window's, of 255.
+    static let cover: U32[] = makeCover()
+
+    /// Where on the output each surface of a window lies, and its window. By
+    /// place, not by picture: one of a single pixel is drawn with no texture.
+    var surfaces: (wlr_box, wlr_box)[] = []
+
+    init() { }
+
+    fn window(drawnAt place: wlr_box) -> wlr_box? {
+        return surfaces.last { $0.0.x == place.x && $0.0.y == place.y && $0.0.width == place.width && $0.0.height == place.height }?.1
+    }
+
+    /// Has `draw` draw what lies at `place`, and puts back what was there
+    /// before outside of its window's corners.
+    fn round(_ place: wlr_box, on target: RawPtr<pixman_image_t>, _ draw: () -> ()) {
+        guard let window = window(drawnAt: place) else {
+            draw()
+            return
+        }
+
+        var kept: U32[] = []
+        Rounding.eachPixel(of: window, on: target) { (pixel: RawPtr<U32>, _) in
+            unsafe {
+                kept.append(pixel.load())
+            }
+        }
+
+        draw()
+        var next = 0
+        Rounding.eachPixel(of: window, on: target) { (pixel: RawPtr<U32>, cover: U32) in
+            unsafe {
+                pixel.store(Rounding.mix(pixel.load(), kept[next], cover))
+                next += 1
+            }
+        }
+    }
+
+    static fn makeCover() -> U32[] {
+        var made: U32[] = []
+        for y in 0..<radius {
+            for x in 0..<radius {
+                let (across, down) = (F64(radius - x) - 0.5, F64(radius - y) - 0.5)
+                let inside = F64(radius) - (across * across + down * down).squareRoot() + 0.5
+                made.append(inside <= 0 ? 0 : inside >= 1 ? 255 : U32(Int(inside * 255.0 + 0.5)))
+            }
+        }
+
+        return made
+    }
+
+    /// Calls `act` with each pixel of a window's corners that is not all its
+    /// own, and how much of it is. One with no room for four has none.
+    static fn eachPixel(of box: wlr_box, on target: RawPtr<pixman_image_t>, _ act: (RawPtr<U32>, U32) -> ()) {
+        unsafe {
+            let pixels = pixman_image_get_data(target)
+            let stride = Int(pixman_image_get_stride(target)) / 4
+            let (width, height) = (Int(pixman_image_get_width(target)), Int(pixman_image_get_height(target)))
+            let (left, top) = (Int(box.x), Int(box.y))
+            if Int(box.width) < 2 * radius || Int(box.height) < 2 * radius {
+                return
+            }
+
+            let (right, bottom) = (left + Int(box.width) - 1, top + Int(box.height) - 1)
+            for down in 0..<radius {
+                for across in 0..<radius {
+                    let cover = cover[down * radius + across]
+                    if cover == 255 {
+                        continue
+                    }
+
+                    for (x, y) in [(left + across, top + down), (right - across, top + down), (left + across, bottom - down), (right - across, bottom - down)] {
+                        if x >= 0 && x < width && y >= 0 && y < height {
+                            act(pixels.advanced(by: y * stride + x), cover)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    static fn mix(_ new: U32, _ old: U32, _ cover: U32) -> U32 {
+        var made: U32 = 0
+        for shift in [0, 8, 16, 24] as U32[] {
+            made |= (((new >> shift) & 0xFF) * cover + ((old >> shift) & 0xFF) * (255 - cover) + 127) / 255 << shift
+        }
+
+        return made
+    }
+
+    static let renderer: RawPtr<wlr_renderer_impl> = makeRenderer()
+    static let pass: RawPtr<wlr_render_pass_impl> = makePass()
+
+    static fn makeRenderer() -> RawPtr<wlr_renderer_impl> {
+        unsafe {
+            var made = wlr_renderer_impl()
+            made.get_texture_formats = cFunction(roundTextureFormats)
+            made.get_render_formats = cFunction(roundRenderFormats)
+            made.destroy = cFunction(roundDestroy)
+            made.get_drm_fd = cFunction(roundDevice)
+            made.texture_from_buffer = cFunction(roundTexture)
+            made.begin_buffer_pass = cFunction(roundBegin)
+            let place = RawPtr<wlr_renderer_impl>.allocate(count: 1)
+            place.initialize(to: made)
+            return place
+        }
+    }
+
+    static fn makePass() -> RawPtr<wlr_render_pass_impl> {
+        unsafe {
+            var made = wlr_render_pass_impl()
+            made.submit = cFunction(roundSubmit)
+            made.add_texture = cFunction(roundAddTexture)
+            made.add_rect = cFunction(roundAddRect)
+            let place = RawPtr<wlr_render_pass_impl>.allocate(count: 1)
+            place.initialize(to: made)
+            return place
+        }
+    }
+
+    /// Takes `inner` over: it goes with the one this gives.
+    fn around(_ inner: RawPtr<wlr_renderer>) -> RawPtr<wlr_renderer> {
+        unsafe {
+            let made = RawPtr<RoundRenderer>.allocate(count: 1)
+            made.initialize(to: RoundRenderer { base: wlr_renderer(), inner: inner, rounding: self })
+            let renderer = made.cast(to: wlr_renderer.self)
+            wlr_renderer_init(renderer, Rounding.renderer, inner.load().render_buffer_caps)
+            return renderer
+        }
+    }
+}
+
+fn innerOf(_ renderer: RawPtr<wlr_renderer>) -> RawPtr<wlr_renderer> {
+    unsafe {
+        return renderer.cast(to: RoundRenderer.self).load().inner
+    }
+}
+
+fn roundTextureFormats(_ renderer: RawPtr<wlr_renderer>, _ caps: U32) -> RawPtr<wlr_drm_format_set> {
+    unsafe {
+        return wlr_renderer_get_texture_formats(innerOf(renderer), caps)
+    }
+}
+
+fn roundRenderFormats(_ renderer: RawPtr<wlr_renderer>) -> RawPtr<wlr_drm_format_set> {
+    unsafe {
+        let inner = innerOf(renderer)
+        return inner.load().WLR_PRIVATE.impl_.load().get_render_formats.function()(inner)
+    }
+}
+
+fn roundDevice(_ renderer: RawPtr<wlr_renderer>) -> CInt {
+    unsafe {
+        return wlr_renderer_get_drm_fd(innerOf(renderer))
+    }
+}
+
+fn roundTexture(_ renderer: RawPtr<wlr_renderer>, _ buffer: RawPtr<wlr_buffer>) -> RawPtr<wlr_texture> {
+    unsafe {
+        return wlr_texture_from_buffer(innerOf(renderer), buffer)
+    }
+}
+
+fn roundDestroy(_ renderer: RawPtr<wlr_renderer>) {
+    unsafe {
+        wlr_renderer_destroy(innerOf(renderer))
+        let whole = renderer.cast(to: RoundRenderer.self)
+        whole.deinitialize()
+        whole.deallocate()
+    }
+}
+
+fn roundBegin(_ renderer: RawPtr<wlr_renderer>, _ buffer: RawPtr<wlr_buffer>, _ options: RawPtr<wlr_buffer_pass_options>) -> RawPtr<wlr_render_pass> {
+    unsafe {
+        let whole = renderer.cast(to: RoundRenderer.self).load()
+        let inner = wlr_renderer_begin_buffer_pass(whole.inner, buffer, options)
+        if inner.isNull {
+            return .null
+        }
+
+        let made = RawPtr<RoundPass>.allocate(count: 1)
+        let target = wlr_pixman_renderer_get_buffer_image(whole.inner, buffer)
+        made.initialize(to: RoundPass { base: wlr_render_pass(), inner: inner, target: target, rounding: whole.rounding })
+        let pass = made.cast(to: wlr_render_pass.self)
+        wlr_render_pass_init(pass, Rounding.pass)
+        return pass
+    }
+}
+
+fn roundSubmit(_ pass: RawPtr<wlr_render_pass>) -> Bool {
+    unsafe {
+        let whole = pass.cast(to: RoundPass.self)
+        let inner = whole.load().inner
+        whole.deinitialize()
+        whole.deallocate()
+        return wlr_render_pass_submit(inner)
+    }
+}
+
+fn roundAddRect(_ pass: RawPtr<wlr_render_pass>, _ options: RawPtr<wlr_render_rect_options>) {
+    unsafe {
+        let whole = pass.cast(to: RoundPass.self).load()
+        whole.rounding.round(options.load().box, on: whole.target) {
+            unsafe {
+                wlr_render_pass_add_rect(whole.inner, options)
+            }
+        }
+    }
+}
+
+fn roundAddTexture(_ pass: RawPtr<wlr_render_pass>, _ options: RawPtr<wlr_render_texture_options>) {
+    unsafe {
+        let whole = pass.cast(to: RoundPass.self).load()
+        whole.rounding.round(options.load().dst_box, on: whole.target) {
+            unsafe {
+                wlr_render_pass_add_texture(whole.inner, options)
+            }
+        }
+    }
+}
+
+/// What a walk over a window's surfaces adds to.
+struct Gathering {
+    let rounding: Rounding
+    let window: wlr_box
+
+    /// Where the window's own surface starts.
+    let x: CInt
+    let y: CInt
+}
+
+fn gather(_ surface: RawPtr<wlr_surface>, _ x: CInt, _ y: CInt, _ data: RawPtr<Opaque>) {
+    unsafe {
+        let walk = data.cast(to: Gathering.self).load()
+        var place = wlr_box()
+        place.x = walk.x + x
+        place.y = walk.y + y
+        place.width = surface.load().current.width
+        place.height = surface.load().current.height
+        walk.rounding.surfaces.append((place, walk.window))
+    }
+}
+
+extension Compositor {
+    /// Says where the windows lie on an output, before it is drawn. One that
+    /// fills the screen has square corners.
+    fn placeWindows(on output: RawPtr<wlr_output>) {
+        rounding.surfaces = []
+        unsafe {
+            var screen = wlr_box()
+            Memory.withPointer(to: &screen) { screen in
+                unsafe {
+                    wlr_output_layout_get_box(layout, output, screen)
+                }
+            }
+
+            for window in windows where window.isShown && window.unzoomed == none {
+                let inside = window.toplevel.load().base.load().geometry
+                var box = window.box
+                box.x -= screen.x
+                box.y -= screen.y
+                var walk = Gathering { rounding: rounding, window: box, x: box.x - inside.x, y: box.y - inside.y }
+                Memory.withPointer(to: &walk) { (walk: RawPtr<Gathering>) in
+                    unsafe {
+                        wlr_surface_for_each_surface(window.surface, cFunction(gather), walk.cast(to: Opaque.self))
+                    }
+                }
+            }
+        }
+    }
+}

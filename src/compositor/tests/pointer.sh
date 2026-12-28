@@ -12,6 +12,18 @@ point() { "$client" pointer "$@" || fail "pointer $*"; }
 red() { [ "$(pixel "$1" "$2" "$3")" = ff0000 ] || fail "$1 at $2,$3 is $(pixel "$1" "$2" "$3"), not the window"; }
 not_red() { [ "$(pixel "$1" "$2" "$3")" != ff0000 ] || fail "$1 at $2,$3 is the window"; }
 bare() { [ "$(pixel "$1" "$2" "$3")" = "$desktop" ] || fail "$1 at $2,$3 is $(pixel "$1" "$2" "$3"), not the desktop"; }
+# <file> <x> <y> <width> <height>: the red window there has round corners, 10 deep.
+round() {
+    local file=$1 left=$2 top=$3 right=$(($2 + $4 - 1)) bottom=$(($3 + $5 - 1)) in
+    for in in 0 2; do
+        not_red "$file" $((left + in)) $((top + in)); not_red "$file" $((right - in)) $((top + in))
+        not_red "$file" $((left + in)) $((bottom - in)); not_red "$file" $((right - in)) $((bottom - in))
+    done
+    red "$file" $((left + 3)) $((top + 3)); red "$file" $((right - 3)) $((top + 3))
+    red "$file" $((left + 3)) $((bottom - 3)); red "$file" $((right - 3)) $((bottom - 3))
+    red "$file" $((left + 10)) "$top"; red "$file" "$left" $((top + 10))
+    red "$file" $((right - 10)) "$bottom"; red "$file" "$right" $((bottom - 10))
+}
 count() { grep -cxF -- "$1" "$said" || true; }
 
 "$client" window > "$said" 2>&1 &
@@ -21,7 +33,7 @@ wait_for 'grep -q "^window ? 300x200 at 48" "$log" && grep -q "^drawn 300x200" "
 # Its shadow is around it, darkest below, and as wide as the client is told.
 [ "$(count 'shadow 18,12,18,24')" = 1 ] || fail 'the client was not told of its shadow'
 shot open
-red open 48 48; red open 347 247; not_red open 348 247; not_red open 347 248
+round open 48 48 300 200; not_red open 348 150; not_red open 200 248
 for at in '200 252' '200 45' '40 150' '352 150'; do
     # shellcheck disable=SC2086
     [ "$(pixel open $at)" != "$desktop" ] || fail "no shadow at $at"
@@ -48,7 +60,7 @@ point 150,60 down 250,160 up 640,600
 wait_for 'grep -q "^window ? moved to 148,148" "$log"'
 [ "$(count 'button 272 0')" = 2 ] || fail 'the client was told of the end of a drag'
 shot moved
-bare moved 60 60; red moved 148 148; red moved 447 347
+bare moved 60 60; round moved 148 148 300 200
 
 # By a corner, and by the left edge, which leaves the right one in place.
 point 446,346 down 496,396 up 640,600
@@ -56,7 +68,7 @@ wait_for '[ "$(count "drawn 350x250")" -ge 1 ]'
 point 149,250 down 99,250 up 640,600
 wait_for '[ "$(count "drawn 400x250")" -ge 1 ]'
 shot resized
-red resized 98 250; red resized 497 397; not_red resized 97 250; not_red resized 498 250
+round resized 98 148 400 250; not_red resized 97 250; not_red resized 498 250
 # No smaller than can be taken hold of.
 point 99,250 down 900,250 up 640,600
 wait_for '[ "$(count "drawn 64x250")" -ge 1 ]'
@@ -107,11 +119,29 @@ wait_for 'grep -q "^window closed, 0 left" "$log"'
 wait_for 'grep -q "^drawn" "$work/said-first"'
 "$client" window > "$work/said-second" 2>&1 & second=$!
 wait_for 'grep -q "^drawn" "$work/said-second"'
+# Past a corner is what the window lies on: the first, in the second's shadow.
+at=$(sed -n 's/^window ? 300x200 at //p' "$log" | tail -n 1)
+shot over
+round over "$at" "$at" 300 200
+[[ $(pixel over "$at" "$at") =~ ^[1-9a-f][0-9a-f]0000$ ]] || fail "past the corner is $(pixel over "$at" "$at"), not the first window"
 wtype -M logo -k Tab -k q -m logo
 wait "$first" || fail 'the first window failed'
 grep -q '^asked to close' "$work/said-first" || fail 'the wrong window was asked to close'
 wtype -M logo q -m logo
 wait "$second" || fail 'the second window failed'
+
+# Nor does a client keep its corners by drawing over them once more.
+mkfifo "$work/uncover"
+"$client" covered < "$work/uncover" > "$work/said-covered" & covered=$!
+exec 4> "$work/uncover"
+wait_for 'grep -q "^shown" "$work/said-covered"'
+at=$(sed -n 's/^window ? 300x200 at //p' "$log" | tail -n 1)
+shot covered
+round covered "$at" "$at" 300 200
+echo >&4
+exec 4>&-
+wait "$covered" || fail 'the covered window failed'
+wait_for 'grep -q "^window closed, 0 left" <(tail -n 1 "$log")'
 
 # A window's shadow goes with its picture, not with the window.
 mkfifo "$work/hide"
@@ -153,4 +183,4 @@ WAYLAND_DISPLAY=wayland-7 "$client" globals > "$work/said-globals"
 grep -qx xdg_wm_base "$work/said-globals" || fail 'no windows without --testing'
 if grep -E 'virtual|screencopy|capture' "$work/said-globals"; then fail 'any client can type or look at the screen'; fi
 stop
-echo 'pointer: clicked, dragged, resized, closed, and a client that hangs is no harm'
+echo 'pointer: clicked, dragged, resized, closed, round at the corners, and a client that hangs is no harm'

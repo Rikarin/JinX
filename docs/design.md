@@ -39,8 +39,17 @@ Sable, as wayland-scanner does into C.
 application says through `jinx-shell-v1` where its title bar, edges and close
 button are, and the compositor does the dragging, the resizing and the clicking,
 so a window can be moved even while its application hangs. The protocol's
-capabilities name only what is drawn: a shadow. Rounded corners and blur need a
-renderer that can clip, which pixman's in wlroots cannot.
+capabilities name only what is drawn: a shadow. Blur is not drawn yet.
+
+**The compositor rounds the corners of every window,** by the same 10 pixels,
+whether its application knows JinX or not, and none can ask for others: left to
+applications, no two would be alike. A window that fills the screen is square.
+wlroots draws nothing but rectangles, so the compositor has a renderer around
+wlroots' own: it keeps the pixels behind a window's corners, lets the window be
+drawn, and puts them back outside of the curve. wlroots must then draw what is
+hidden behind windows too, which about doubles the time a frame takes, to
+0.7 ms with five windows on a screen of 1280 by 720. A renderer that uses a GPU
+will need a way of its own.
 
 For now Anbu's windows do this with what every Wayland compositor has: Platform
 draws the bar and its buttons and asks for a move or a resize at a press, which

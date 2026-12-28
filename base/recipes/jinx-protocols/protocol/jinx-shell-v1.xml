@@ -79,8 +79,7 @@
 
     <enum name="capability" bitfield="true">
       <entry name="shadow" value="1" summary="the compositor can draw drop shadows"/>
-      <entry name="rounded_corners" value="2" summary="the compositor can round and clip corners"/>
-      <entry name="blur" value="4" summary="the compositor can blur what is behind a surface"/>
+      <entry name="blur" value="2" summary="the compositor can blur what is behind a surface"/>
     </enum>
 
     <enum name="error">
@@ -99,6 +98,9 @@
       Coordinates are surface-local, in the same space as
       xdg_surface.set_window_geometry — which is to say they exclude whatever
       invisible margin the client reserves for its own shadows, if any.
+
+      Nothing here is about corners: the compositor rounds those of every
+      window, all alike, and a client can neither ask for others nor for none.
     </description>
 
     <request name="destroy" type="destructor">
@@ -115,15 +117,6 @@
         compositor did not advertise the shadow capability.
       </description>
       <arg name="style" type="uint" enum="shadow_style"/>
-    </request>
-
-    <request name="set_corner_radius">
-      <description summary="round the window's corners">
-        In surface-local pixels; zero means square. The compositor clips the
-        surface to the rounded rectangle, so the client need not punch its own
-        corners out and need not care what is behind them.
-      </description>
-      <arg name="radius" type="int"/>
     </request>
 
     <request name="set_drag_region">

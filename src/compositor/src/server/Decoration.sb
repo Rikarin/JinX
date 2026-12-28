@@ -17,7 +17,6 @@ struct Zone {
 @derive(Equatable)
 struct DecorationState {
     var shadow: U32 = 0
-    var radius: I32 = 0
     var resizeInset: I32 = 0
 
     /// Where dragging moves the window; none is all of it, which a client has
@@ -86,10 +85,6 @@ final class Decoration: JinxShellSurfaceV1Requests {
 
     fn setShadow(_ object: JinxShellSurfaceV1, style: U32) {
         pending.shadow = style
-    }
-
-    fn setCornerRadius(_ object: JinxShellSurfaceV1, radius: I32) {
-        pending.radius = radius < 0 ? 0 : radius
     }
 
     fn setDragRegion(_ object: JinxShellSurfaceV1, `region`: RawPtr<wl_resource>?) {

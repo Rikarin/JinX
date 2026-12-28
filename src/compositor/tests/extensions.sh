@@ -31,7 +31,7 @@ chosen 10 of the client's" ] || fail 'the wrong menu was asked'
 
 stdbuf -oL "$demo" --frames 100000 > "$work/said-demo" 2>&1 &
 shown=$!
-wait_for 'grep -q "^decoration shadow 2 radius 10 inset 4 controls 3 drag 1" "$log"'
+wait_for 'grep -q "^decoration shadow 2 inset 4 controls 3 drag 1" "$log"'
 wait_for 'grep -q "^window io.jinx.WaylandDemo 640x480" "$log"'
 wtype -M logo n -m logo
 wait_for 'grep -q "menu item 2 activated" "$work/said-demo"'
