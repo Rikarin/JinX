@@ -8,12 +8,38 @@ import ChessEngine
 import Platform
 import Sable.Math
 
+/// Its views, compiled with it.
+public fn views() -> AppViews => AppViews(Views.markupFiles(), code: Views.markupCode(), components: Views.markupComponents())
+
+/// Puts it into an application. The computer varies its openings from one
+/// start to the next, by how often it was started.
+@discardable
+public fn build(_ app: App) -> ChessApp {
+    let starts = app.preferences.number("starts", 0) + 1
+    app.preferences.set("starts", starts)
+    let waker = app.platform.waker
+    let table = Table(app.preferences, seed: starts as U64) { waker.wake() }
+    let chess = ChessApp(app, table)
+    for piece in ChessApp.pieces {
+        let name = String(piece.path.dropLast(4))
+        if (try? app.document.images.add(encoded: piece.bytes, named: name)) == none {
+            fatalError("the piece \(name) cannot be drawn")
+        }
+    }
+
+    app.document.undoManager = table.undone
+    app.show("ui/chess.axml", "table", table)
+    app.setSettings("ui/settings.axml", "table", table)
+    app.hold(table, types: [FileFilter(name: "Chess game", extensions: ["pgn"])])
+    chess.addCommands()
+    app.started = { _ in table.think() }
+    app.frame = { _ in chess.turn() }
+    return chess
+}
+
 /// Chess as an application: its window, its menus and its settings around a
 /// table.
 public final class ChessApp {
-    /// The views in `ui`, compiled with it.
-    public static var views: AppViews => AppViews(Views.markupFiles(), code: Views.markupCode(), components: Views.markupComponents())
-
     // The pieces, drawn for JinX: a file for each, by the names the views use.
     static let pieces: (path: String, bytes: U8[])[] = #embed(directory: "../pieces", matching: "*.svg", bytes: true)
 
@@ -24,32 +50,6 @@ public final class ChessApp {
     init(_ app: App, _ table: Table) {
         self.app = app
         self.table = table
-    }
-
-    /// Puts it into an application. The computer varies its openings from one
-    /// start to the next, by how often it was started.
-    @discardable
-    public static fn build(in app: App) -> ChessApp {
-        let starts = app.preferences.number("starts", 0) + 1
-        app.preferences.set("starts", starts)
-        let waker = app.platform.waker
-        let table = Table(app.preferences, seed: starts as U64) { waker.wake() }
-        let chess = ChessApp(app, table)
-        for piece in pieces {
-            let name = String(piece.path.dropLast(4))
-            if (try? app.document.images.add(encoded: piece.bytes, named: name)) == none {
-                fatalError("the piece \(name) cannot be drawn")
-            }
-        }
-
-        app.document.undoManager = table.undone
-        app.show("ui/chess.axml", "table", table)
-        app.setSettings("ui/settings.axml", "table", table)
-        app.hold(table, types: [FileFilter(name: "Chess game", extensions: ["pgn"])])
-        chess.addCommands()
-        app.started = { _ in table.think() }
-        app.frame = { _ in chess.turn() }
-        return chess
     }
 
     fn addCommands() {

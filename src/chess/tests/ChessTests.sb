@@ -14,35 +14,28 @@ import Sable.Math.Geometry
 import Sable.Testing
 import Sable.Text
 
-/// Chess in a window of a platform of the test's.
+/// Chess in a window of a size of the test's, with a mouse.
 final class Trial {
-    let platform: HeadlessPlatform
-    let files: HeadlessFileSystemHost
-    let app: App
-    let running: UiApplication
+    let base: AppTrial
     let table: Table
 
+    var platform: HeadlessPlatform => base.platform
+    var files: HeadlessFileSystemHost => base.files
+    var app: App => base.app
+    var running: UiApplication => base.running
+
     /// Two people play, or a person and the weakest computer.
-    init(_ seats: Seats = .Both, files: HeadlessFileSystemHost? = none, hasFont: Bool = false, size: Int2 = Int2(860, 620)) {
-        self.files = files ?? (try! HeadlessFileSystemHost())
-        var options = HeadlessPlatformOptions(fileSystem: self.files)
-        options.capabilities = [.MultiWindow, .WindowPositioning, .NativeDialogs]
-        platform = try! HeadlessPlatform(options)
-        platform.hasMenuBar = true
-        app = App("io.jinx.Chess", size: size, views: ChessApp.views, on: platform)
+    init(_ seats: Seats = .Both, hasFont: Bool = false, size: Int2 = Int2(860, 620)) {
         var made: ChessApp? = none
-        var given = app.hooked { app in
-            made = .build(in: app)
+        base = AppTrial(views: views()) { app in
+            made = build(app)
             made!.table.setLevel(0)
             made!.table.setSeats(seats)
         }
 
-        given.editingKeymap = .MacOs
-        given.frameInterval = .zero
-        given.installSystemFont = hasFont
-        running = UiApplication(given, platform: platform, window: platform.createWindow(WindowOptions(size: size)))
-        running.begin()
         table = made!.table
+        if hasFont { SystemFonts.install(in: base.running.document) }
+        base.running.window.size = size
         turn()
     }
 
@@ -50,23 +43,15 @@ final class Trial {
     var moves: String => table.game.turns.map { $0.text }.joined(separator: " ")
 
     fn turn() {
-        for _ in 0..<3 {
-            running.turnFrame()
-        }
+        base.turn()
     }
 
-    /// Turns until something is so, which another thread sees to.
     fn turn(until isSo: () -> Bool) {
-        while !isSo() {
-            platform.waitForEvents(timeout: .seconds(10))
-            turn()
-        }
+        base.turn(until: isSo)
     }
 
     fn end() {
-        _ = running.end()
-        platform.dispose()
-        try! files.remove()
+        base.end()
     }
 
     static fn all(in element: Element, _ isSo: (Element) -> Bool) -> Element[] {
@@ -124,17 +109,10 @@ final class Trial {
         }
     }
 
-    fn item(_ menu: String, _ title: String) -> SystemMenuItem {
-        for entry in platform.menuBar!.menus.first(where: { $0.title == menu })!.entries {
-            if case .Item(let item) = entry, item.title == title { return item }
-        }
-
-        fatalError("there is no \(title) in \(menu)")
-    }
+    fn item(_ menu: String, _ title: String) -> SystemMenuItem => base.item(menu, title)
 
     fn choose(_ menu: String, _ title: String) {
-        platform.choose(menuItem: item(menu, title).id)
-        turn()
+        base.choose(menu, title)
     }
 
     /// Opens a text as a file.
@@ -323,8 +301,7 @@ fn anEndedGameIsOver() {
 
 @test
 fn whatIsChosenIsKept() {
-    let files = try! HeadlessFileSystemHost()
-    let trial = Trial(.Black, files: files)
+    let trial = Trial(.Black)
     trial.table.setLevel(3)
     trial.press(.Comma, with: .Meta)
     trial.turn()
