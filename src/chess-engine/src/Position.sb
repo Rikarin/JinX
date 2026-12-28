@@ -27,8 +27,9 @@ public struct Position {
 
     init() { }
 
-    /// How a game begins.
-    public static let initial: Position = try! Position(fen: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1")
+    /// How a game begins. (Computed each time: kept, it would be made before the
+    /// tables that it reads. https://github.com/Rikarin/JinX/issues/136)
+    public static var initial: Position => try! Position(fen: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1")
 
     var occupied: U64 => sides[0] | sides[1]
 
