@@ -16,21 +16,5 @@ jinx_build() {
 }
 
 jinx_check() {
-    local binary="$DESTDIR/usr/lib/jinx/applications/Hello.app/Contents/Bin/hello" machine header needed lib said
-    case "$JINX_ARCH" in arm64) machine=AArch64 ;; x86_64) machine=X86-64 ;; esac
-    header="$(llvm-readelf --file-header "$binary")"
-    [[ "$header" == *"$machine"* ]] \
-        || { echo 'jinx-hello: wrong machine type' >&2; return 1; }
-
-    needed="$(llvm-readelf --needed-libs "$binary" | grep '\.so')"
-    for lib in $needed; do
-        [ -e "$SYSROOT/usr/lib/$lib" ] \
-            || { echo "jinx-hello: needs $lib, which is not there" >&2; return 1; }
-    done
-
-    # It runs, up to where it finds no compositor.
-    said="$(env -u WAYLAND_DISPLAY XDG_RUNTIME_DIR=/nonexistent HOME="$BUILDDIR" \
-        "$QEMU" -L "$SYSROOT" "$binary" 2>&1 || true)"
-    [[ "$said" == *'io.jinx.Hello: no window: '* ]] \
-        || { echo "jinx-hello: does not start: $said" >&2; return 1; }
+    jinx_check_application "$DESTDIR/usr/lib/jinx/applications/Hello.app/Contents/Bin/hello" io.jinx.Hello
 }

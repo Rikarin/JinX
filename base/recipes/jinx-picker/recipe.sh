@@ -24,22 +24,6 @@ jinx_build() {
 }
 
 jinx_check() {
-    local binary="$DESTDIR/usr/bin/jinx-picker" machine header needed lib said
-    case "$JINX_ARCH" in arm64) machine=AArch64 ;; x86_64) machine=X86-64 ;; esac
-    header="$(llvm-readelf --file-header "$binary")"
-    [[ "$header" == *"$machine"* ]] \
-        || { echo 'jinx-picker: wrong machine type' >&2; return 1; }
-
-    needed="$(llvm-readelf --needed-libs "$binary" | grep '\.so')"
-    for lib in $needed; do
-        [ -e "$SYSROOT/usr/lib/$lib" ] \
-            || { echo "jinx-picker: needs $lib, which is not there" >&2; return 1; }
-    done
-
-    # It runs, up to where it finds no compositor, and answers that nothing was
-    # chosen only to a question.
-    said="$(env -u WAYLAND_DISPLAY XDG_RUNTIME_DIR=/nonexistent HOME="$BUILDDIR" \
-        "$QEMU" -L "$SYSROOT" "$binary" <<< '{"kind": "file"}' 2>&1 || true)"
-    [[ "$said" == *'io.jinx.Picker: no window: '* ]] \
-        || { echo "jinx-picker: does not start: $said" >&2; return 1; }
+    # It does nothing without a question.
+    jinx_check_application "$DESTDIR/usr/bin/jinx-picker" io.jinx.Picker <<< '{"kind": "file"}'
 }

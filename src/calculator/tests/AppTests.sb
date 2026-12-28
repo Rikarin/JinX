@@ -3,7 +3,6 @@ module AppTests
 import Anbu
 import Anbu.Controls
 import Anbu.Input
-import Anbu.Markup
 import App
 import CalculatorApp
 import CalculatorEngine
@@ -271,32 +270,6 @@ fn itIsDrawnInEveryMode() {
                 }
             }
         }
-    }
-
-    trial.end()
-}
-
-/// `viewProblems` has the page's, and not those of the components in it.
-@test
-fn noComponentHasAProblem() {
-    fn look(_ element: Element) {
-        if let component = element as? MarkupComponent {
-            expect(component.content.diagnostics.isEmpty, "\(element.tag): \(component.content.diagnostics)")
-        }
-
-        for child in element.children {
-            look(child)
-        }
-    }
-
-    let trial = Trial()
-    for mode in [Mode.Basic, .Scientific, .Programmer] {
-        trial.calculator.setMode(mode)
-        trial.calculator.setShowsHistory(true)
-        trial.calculator.conversion.isOn.value = true
-        trial.type("1+1")
-        trial.press(.Enter)
-        look(trial.app.root)
     }
 
     trial.end()

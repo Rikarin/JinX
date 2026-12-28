@@ -33,6 +33,8 @@ PowerShell. JinX keeps its build system and its base, and does the rest again.
 | `src/app/` | What every application shares: its menus and shortcuts, light and dark, a window of settings, a document and its file |
 | `src/bundle/` | An application as a folder, `<Name>.app`: reading, packing (`jinx-bundle`) and opening it (`open`) |
 | `src/hello/` | The smallest application on that, which the graphics check clicks and types into |
+| `src/calculator/`, `src/calculator-engine/` | The calculator, and what it works out |
+| `src/chess/`, `src/chess-engine/` | Chess, and its rules and the player |
 | `src/folders/` | What is in a folder and what can be chosen there, without a window |
 | `src/picker/` | The window in which files and folders are chosen, for every application |
 | `src/settings/` | The desktop portal, over D-Bus: the user's settings, so far whether the desktop is dark, and the questions for files, which it passes to the picker |

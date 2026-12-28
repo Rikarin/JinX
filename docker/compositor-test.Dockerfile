@@ -63,6 +63,10 @@ RUN cd /work/wire && sable fmt --check && cd ../glass && sable fmt --check && cd
 RUN cd /work/dock && sable fmt --check && sable test --locked --offline
 RUN cd /work/app && sable fmt --check && sable test --locked --offline
 RUN cd /work/hello && sable fmt --check && sable test --locked --offline
+RUN cd /work/calculator-engine && sable fmt --check && sable test --locked --offline
+RUN cd /work/calculator && sable fmt --check && sable test --locked --offline
+RUN cd /work/chess-engine && sable fmt --check && sable test --locked --offline
+RUN cd /work/chess && sable fmt --check && sable test --locked --offline
 RUN cd /work/bundle && sable fmt --check && sable test --locked --offline && sable build --release --locked --offline && tests/open.sh target/release
 RUN cd /work/folders && sable fmt --check && sable test --locked --offline
 RUN cd /work/picker && sable fmt --check && sable test --locked --offline

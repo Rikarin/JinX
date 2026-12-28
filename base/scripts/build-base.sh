@@ -291,6 +291,28 @@ jinx_sable_application() {
         "$staged/$binary" "$DESTDIR/usr/lib/jinx/applications" "$@"
 }
 
+# What every program with a window is checked for: its machine, that the
+# libraries it needs are there, and that it runs, up to where it finds no
+# compositor. $1: the binary, $2: its identifier. What it reads is its input.
+jinx_check_application() {
+    local binary="$1" identifier="$2" machine header needed lib said
+    case "$JINX_ARCH" in arm64) machine=AArch64 ;; x86_64) machine=X86-64 ;; esac
+    header="$(llvm-readelf --file-header "$binary")"
+    [[ "$header" == *"$machine"* ]] \
+        || { echo "$identifier: wrong machine type" >&2; return 1; }
+
+    needed="$(llvm-readelf --needed-libs "$binary" | grep '\.so')"
+    for lib in $needed; do
+        [ -e "$SYSROOT/usr/lib/$lib" ] \
+            || { echo "$identifier: needs $lib, which is not there" >&2; return 1; }
+    done
+
+    said="$(env -u WAYLAND_DISPLAY XDG_RUNTIME_DIR=/nonexistent HOME="$BUILDDIR" \
+        "$QEMU" -L "$SYSROOT" "$binary" 2>&1 || true)"
+    [[ "$said" == *"$identifier: no window: "* ]] \
+        || { echo "$identifier: does not start: $said" >&2; return 1; }
+}
+
 build_recipe() {
     local name="$1"
     local stamp="$stampdir/$name.stamp"

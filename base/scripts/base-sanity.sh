@@ -145,6 +145,8 @@ for essential in usr/lib/libwlroots-0.19.so \
                  usr/bin/jinx-picker \
                  usr/lib/systemd/system/jinx-picker.socket \
                  usr/lib/jinx/applications/Hello.app/Contents/Bin/hello \
+                 usr/lib/jinx/applications/Calculator.app/Contents/Bin/calculator \
+                 usr/lib/jinx/applications/Chess.app/Contents/Bin/chess \
                  usr/bin/jinx-shell \
                  usr/lib/systemd/system/jinx-shell.service \
                  usr/share/jinx/wallpapers/harbor.svg \
