@@ -69,6 +69,7 @@ scripts/build.sh host-tools --verify              # minutes
 scripts/build.sh toolchain --arch arm64 --verify
 scripts/build.sh base image --arch arm64 --verify
 scripts/run-vm.sh --arch arm64 --login-check      # also --check, --data-check, --graphics-check
+scripts/live-vm.sh start                          # a window on this machine; push replaces a program in it
 ```
 
 - **Everything is built in Docker.** Install nothing on the host for a build.
