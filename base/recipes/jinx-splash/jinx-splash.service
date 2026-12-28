@@ -1,0 +1,23 @@
+# The bar under the logo while the system starts.
+#
+# As early as there are units, and nothing waits for it: a start without a
+# screen, or one where this fails, is no other start.
+
+[Unit]
+Description=Progress of the start
+Documentation=https://github.com/Rikarin/JinX
+DefaultDependencies=no
+Conflicts=shutdown.target
+Before=shutdown.target
+ConditionPathExists=/dev/fb0
+# The rescue entry has the messages on the screen instead.
+ConditionKernelCommandLine=!console=tty0
+
+[Service]
+ExecStart=/usr/bin/jinx-splash
+# If there is never a desktop, what the screen says instead is not drawn over.
+RuntimeMaxSec=60
+SuccessExitStatus=SIGTERM
+
+[Install]
+WantedBy=sysinit.target

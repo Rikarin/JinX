@@ -36,6 +36,12 @@ jinx_build() {
     # than individual CC/LD assignments, and it is officially supported.
     local kmake=(make -C "$SRCDIR" O="$BUILDDIR" ARCH="$KERNEL_ARCH" LLVM=1)
 
+    # The logo, white on black in 16 grays, from src/top-bar/src/Logo.svg. The
+    # kernel wants its pictures as text.
+    { echo 'P3'; echo '224 224'; echo 255
+      tail -c $((224 * 224)) "$RECIPE_DIR/logo.pgm" | od -An -v -tu1 -w1 | awk '{ print $1, $1, $1 }'
+    } > "$SRCDIR/drivers/video/logo/logo_linux_clut224.ppm"
+
     "${kmake[@]}" defconfig
 
     # merge_config.sh applies the fragment and reports anything the kernel
@@ -106,6 +112,7 @@ jinx_check() {
         CONFIG_INPUT_EVDEV                      # the Phase 4 compositor's only
                                                 # route to a keyboard
         CONFIG_DRM_VIRTIO_GPU                   # and its only route to a screen
+        CONFIG_LOGO_LINUX_CLUT224               # what is seen until then
         CONFIG_VT                               # no VTs, no seat0, no session
         CONFIG_EROFS_FS                         # what a .tdi distribution image
         CONFIG_BLK_DEV_LOOP                     # is, and how it gets mounted

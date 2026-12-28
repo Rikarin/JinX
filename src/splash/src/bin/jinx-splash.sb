@@ -1,0 +1,54 @@
+module Main
+
+import Sable.Concurrency
+import Sable.Hosting
+import Sable.IO
+import Sable.Process
+import Sable.Text
+import Sable.Time
+import Splash
+
+/// What systemd has done of what it started with, from 0 to 1.
+fn done() -> F64? {
+    guard let said = try? Process.run("/usr/bin/systemctl", ["show", "--property=Progress", "--value"]) else { return none }
+    return try? F64.parse(said.output.trimmed())
+}
+
+fn text(_ name: String) -> String => (try? File.read("/sys/class/graphics/fb0/\(name)")) ?? ""
+
+/// The compositor's socket: from then on the screen is its own.
+const Desktop = "/run/user/1000/wayland-0"
+
+/// Draws until the desktop is there.
+fn main() -> Int {
+    guard let screen = Screen.from(size: text("virtual_size"), stride: text("stride"), bits: text("bits_per_pixel")) else {
+        // Not every machine has one, and the system starts without.
+        print("no screen to draw on")
+        return 0
+    }
+
+    let bar = ProgressBar(on: screen)
+    do {
+        var options = OpenOptions()
+        options.write = true
+        let memory = try File.open("/dev/fb0", options)
+        var progress = Progress()
+        var known = 0.0
+        while !File.exists(Desktop) {
+            known = done() ?? known
+            for _ in 0..<4 {
+                progress.step(to: known)
+                for row in 0..<bar.height {
+                    try memory.write(at: bar.offset(of: row), bar.row(row, done: progress.shown))
+                }
+
+                Thread.sleep(.milliseconds(16))
+            }
+        }
+
+        return 0
+    } catch {
+        print("cannot draw: \(error)")
+        return 1
+    }
+}

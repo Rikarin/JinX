@@ -1,0 +1,15 @@
+import Sable.Build
+
+// The bar under the logo while the system starts. The logo is the kernel's
+// (base/recipes/linux/logo.pgm), and is there before any program runs.
+
+let manifest = Package {
+    name: "splash",
+    version: "0.1.0",
+    publish: false,
+    targets: [
+        // Apart from the program, so that the tests can build it.
+        .library(path: "src/Splash.sb"),
+        .executable("jinx-splash", path: "src/bin/jinx-splash.sb"),
+    ],
+}

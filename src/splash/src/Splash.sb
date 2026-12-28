@@ -1,0 +1,86 @@
+module Splash
+
+import Sable.Math
+
+/// What the kernel says of a screen that it draws on itself, in
+/// `/sys/class/graphics/fb0`.
+public struct Screen: Sendable {
+    public let width: Int
+    public let height: Int
+
+    /// Bytes from one row to the next.
+    public let stride: Int
+
+    /// Reads it from its files' texts. Only one with 32 bits for a pixel is
+    /// known, which is what the kernel's drivers have.
+    public static fn from(size: String, stride: String, bits: String) -> Screen? {
+        let sizes = size.trimmed().split(separator: ',').compactMap { try? Int.parse(String($0)) }.toArray()
+        guard sizes.count == 2, sizes[0] > 0, sizes[1] > 0,
+            let stride = try? Int.parse(stride.trimmed()), stride >= sizes[0] * 4,
+            bits.trimmed() == "32" else { return none }
+        return Screen { width: sizes[0], height: sizes[1], stride: stride }
+    }
+}
+
+/// The bar: a round-ended track in the middle near the bottom, and as much of
+/// it white as is done.
+public struct ProgressBar: Sendable {
+    public let screen: Screen
+
+    /// Twice as large on a screen with twice the pixels.
+    public var height: Int => max(screen.height / 180, 4)
+    public var width: Int => screen.width / 8
+    public var left: Int => (screen.width - width) / 2
+    public var top: Int => screen.height * 86 / 100
+
+    /// How bright what is not done yet is, of 255.
+    public static let rest: Int = 56
+
+    public init(on screen: Screen) {
+        self.screen = screen
+    }
+
+    /// Where a row of it is in the screen's memory.
+    public fn offset(of row: Int) -> Int => (top + row) * screen.stride + left * 4
+
+    /// The pixels of a row, for what is done from 0 to 1.
+    public fn row(_ row: Int, done: F64) -> U8[] {
+        let radius = height as F64 / 2
+        let filled = radius * 2 + (width as F64 - radius * 2) * min(max(done, 0), 1)
+        var pixels: U8[] = []
+        for column in 0..<width {
+            let x = column as F64 + 0.5
+            let y = row as F64 + 0.5
+            let track = ProgressBar.cover(x, y, width as F64, radius)
+            let white = ProgressBar.cover(x, y, filled, radius)
+            let level = U8(max(track * ProgressBar.rest as F64, white * 255))
+            pixels.append(contentsOf: [level, level, level, 255])
+        }
+
+        return pixels
+    }
+
+    // How much of a pixel is in a bar of that length, whose ends are round.
+    static fn cover(_ x: F64, _ y: F64, _ length: F64, _ radius: F64) -> F64 {
+        let across = x - min(max(x, radius), length - radius)
+        let down = y - radius
+        return min(max(radius - (across * across + down * down).squareRoot() + 0.5, 0), 1)
+    }
+}
+
+/// How far the start is. What systemd says jumps, and can go back as it finds
+/// more to do; what is shown does neither.
+public struct Progress: Sendable {
+    /// How much is done as the compositor takes the screen, as measured: the
+    /// bar is nearly full by then, and the rest starts behind the desktop.
+    public static let desktop: F64 = 0.8
+
+    public private(set) var shown: F64 = 0
+
+    public init() { }
+
+    /// A frame's step to what is done now.
+    public mutating fn step(to done: F64) {
+        shown += max(min(done / Progress.desktop, 1) - shown, 0) * 0.25
+    }
+}

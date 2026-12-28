@@ -85,20 +85,23 @@ case "$JINX_ARCH" in
         kernel_image='Image'
         # QEMU's arm64 `virt` machine puts its console on the PL011 at ttyAMA0.
         #
-        # The serial console is listed *last* deliberately. The kernel prints to
-        # every console= it is given, but /dev/console — and therefore where
-        # systemd's getty generator puts the login prompt — is the last one.
-        # Reverse these two and the boot messages still scroll past on the
-        # serial line while the prompt appears on a virtual terminal that
-        # `-display none` means nobody will ever see.
-        console_args='console=tty0 console=ttyAMA0,115200'
+        # Boot messages go there alone: the screen has the logo
+        # (splash_args). The rescue entry has them on the screen too, by a
+        # console=tty0 *before* this one: the kernel prints to every console=
+        # it is given, but /dev/console, and therefore systemd's login prompt,
+        # is the last.
+        console_args='console=ttyAMA0,115200'
         ;;
     x86_64)
         efi_stub='systemd-bootx64.efi'; efi_fallback='BOOTX64.EFI'
         kernel_image='bzImage'
-        console_args='console=tty0 console=ttyS0,115200'
+        console_args='console=ttyS0,115200'
         ;;
 esac
+
+# The kernel's logo in the middle of the screen, once, and no cursor under it.
+# Not `quiet`: with that the kernel draws no logo.
+splash_args='fbcon=logo-pos:center,logo-count:1 vt.global_cursor_default=0'
 
 [ -d "$ROOTFS" ] || die "no rootfs at $ROOTFS — build the base stage first"
 
@@ -152,9 +155,10 @@ install -m644 "$boot_efi" "$esp/EFI/BOOT/$efi_fallback"
 install -m644 "$boot_efi" "$esp/EFI/systemd/$efi_stub"
 install -m644 "$ROOTFS/usr/lib/jinx/vmlinuz" "$esp/jinx/a/vmlinuz"
 
+# No menu: a key held down while it starts, such as Space, shows it.
 cat > "$esp/loader/loader.conf" <<EOF
 default  jinx-a.conf
-timeout  3
+timeout  0
 console-mode keep
 editor   yes
 EOF
@@ -168,7 +172,7 @@ cat > "$esp/loader/entries/jinx-a.conf" <<EOF
 title      JinX $version (slot A)
 version    $kernel_release
 linux      /jinx/a/vmlinuz
-options    root=PARTUUID=$ROOT_A_UUID ro rootfstype=ext4 $console_args systemd.show_status=yes
+options    root=PARTUUID=$ROOT_A_UUID ro rootfstype=ext4 $splash_args $console_args systemd.show_status=yes
 EOF
 
 # The rescue entry. systemd's rescue target runs sulogin, which execs root's
@@ -178,7 +182,7 @@ cat > "$esp/loader/entries/jinx-a-rescue.conf" <<EOF
 title      JinX $version (slot A, rescue shell)
 version    $kernel_release
 linux      /jinx/a/vmlinuz
-options    root=PARTUUID=$ROOT_A_UUID ro rootfstype=ext4 $console_args systemd.unit=rescue.target
+options    root=PARTUUID=$ROOT_A_UUID ro rootfstype=ext4 console=tty0 $console_args systemd.unit=rescue.target
 EOF
 
 esp_img="$WORK/esp.img"

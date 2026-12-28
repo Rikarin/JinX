@@ -1,0 +1,57 @@
+module SplashTests
+
+import Sable.Testing
+import Splash
+
+let screen: Screen = Screen.from(size: "1920,1080\n", stride: "7680\n", bits: "32\n")!
+
+@test
+fn aScreenIsReadFromWhatTheKernelSays() {
+    expect(screen.width == 1920 && screen.height == 1080 && screen.stride == 7680)
+    expect(Screen.from(size: "", stride: "", bits: "") == none)
+    expect(Screen.from(size: "1920,1080", stride: "3840", bits: "16") == none)
+    // Rows cannot be shorter than what is in them.
+    expect(Screen.from(size: "1920,1080", stride: "100", bits: "32") == none)
+}
+
+@test
+fn theBarIsInTheMiddleAndInsideTheScreen() {
+    let bar = ProgressBar(on: screen)
+    expect(bar.left * 2 + bar.width == screen.width)
+    expect(bar.top > screen.height / 2 && bar.top + bar.height < screen.height)
+    expect(bar.offset(of: 1) - bar.offset(of: 0) == screen.stride)
+}
+
+@test
+fn asMuchOfItIsWhiteAsIsDone() {
+    let bar = ProgressBar(on: screen)
+    fn white(_ done: F64) -> Int {
+        let row = bar.row(bar.height / 2, done: done)
+        return (0..<bar.width).filter { row[$0 * 4] == 255 }.count
+    }
+
+    let half = white(0.5)
+    expect(white(0) < 12 && half > bar.width * 45 / 100 && half < bar.width * 55 / 100, "\(white(0)) \(half)")
+    expect(white(1) >= bar.width - 4 && white(7) == white(1), "\(white(1))")
+    // The rest of it is seen as well, and its corners are not.
+    let row = bar.row(bar.height / 2, done: 0)
+    expect(row[(bar.width / 2) * 4] == 56 && bar.row(0, done: 1)[0] < 128)
+}
+
+@test
+fn itNeverGoesBack() {
+    var progress = Progress()
+    for _ in 0..<40 {
+        progress.step(to: 0.6 * Progress.desktop)
+    }
+
+    let before = progress.shown
+    expect(before > 0.59 && before <= 0.6)
+    progress.step(to: 0.2)
+    expect(progress.shown == before)
+    for _ in 0..<40 {
+        progress.step(to: 1)
+    }
+
+    expect(progress.shown > 0.99 && progress.shown <= 1)
+}

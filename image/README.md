@@ -49,6 +49,9 @@ Slot A has two entries: the normal one, and a rescue entry that boots
 root's shell, and root's shell is deliberately bash: a broken zsh does not lock
 anybody out.
 
+Neither is asked for: the normal one starts at once, under the logo. Holding a
+key (the space bar) as the machine starts brings up the menu with both.
+
 ## `/data` — subvolumes
 
 Doc 10 asks for four subvolumes, "so a restore of the home directory does not
