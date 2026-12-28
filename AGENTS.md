@@ -89,6 +89,10 @@ scripts/live-vm.sh start                          # a window on this machine; pu
   stages and which architectures were built, and which were not.
 - Never delete the build caches (`docker builder prune`, `.cache/`) to get past
   an error: they are hours of work, and may be other projects' as well.
+- What a recipe built is kept in Docker's build cache, which Docker empties from
+  the oldest on when it is over its limit (`builder.gc.defaultKeepStorage` in
+  `daemon.json`). With 20 GB the whole base was compiled again and again; give it
+  40 GB.
 - The machine may be shared: `nice`, one image build at a time, and look at the
   free disk first. A full build wants about 40 GB.
 
