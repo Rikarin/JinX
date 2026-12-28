@@ -1,0 +1,17 @@
+# How applications are opened: `open`, the dock and all else ask here. Each is
+# started in a unit and a control group of its own, so that none is a part of
+# who asked, and none can pass for the shell.
+
+[Unit]
+Description=Opens applications
+Documentation=https://github.com/Rikarin/JinX
+
+[Socket]
+ListenStream=/run/jinx/open
+Accept=yes
+SocketUser=jinx
+SocketGroup=jinx
+SocketMode=0600
+
+[Install]
+WantedBy=graphical.target

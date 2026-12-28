@@ -61,6 +61,8 @@ RUN for name in Platform Anbu; do \
 RUN cd /work/wallpaper && sable fmt --check && sable test --doc
 RUN cd /work/wire && sable fmt --check && cd ../glass && sable fmt --check && cd ../top-bar && sable fmt --check && sable test --locked --offline
 RUN cd /work/dock && sable fmt --check && sable test --locked --offline
+RUN cd /work/app && sable fmt --check && sable test --locked --offline
+RUN cd /work/bundle && sable fmt --check && sable test --locked --offline && sable build --release --locked --offline && tests/open.sh target/release
 RUN cd /work/settings && sable fmt --check && sable build --release --locked --offline && tests/settings.sh target/release/jinx-settings
 RUN cd /work/shell && ./generate.sh /protocol && sable fmt --check package.sb src/*.sb && sable build --release --locked --offline \
  && for _ in 1 2 3; do for test in shell menus dock application; do \

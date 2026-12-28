@@ -1,0 +1,69 @@
+module Bundle
+
+import Sable.Concurrency
+import Sable.IO
+import Sable.Net
+import Sable.Serialize.Json
+import Sable.Text
+import Sable.Time
+
+/// What is asked of the system to open an application: by its socket, of which
+/// systemd starts `open --serve` for each connection, in a unit and a control
+/// group of its own. So no application is a part of the one that opened it, and
+/// none can pass for the shell.
+@derive(Equatable)
+public struct OpenRequest: Sendable {
+    public static let socket: String = "/run/jinx/open"
+
+    /// The bundle's folder.
+    public var bundle: String
+
+    /// What it is started with: files to open.
+    public var arguments: String[]
+
+    public init(_ bundle: String, _ arguments: String[] = []) {
+        self.bundle = bundle
+        self.arguments = arguments
+    }
+
+    /// One line.
+    public fn text() -> String => JsonValue.Object(members: [Member("bundle", .Text(value: bundle)), Member("arguments", .Array(items: arguments.map { JsonValue.Text(value: $0) }))]).text()
+
+    public static fn parse(_ text: String) -> OpenRequest? {
+        guard let json = try? JsonValue.parse(text), let bundle = json["bundle"]?.string else { return none }
+        return OpenRequest(bundle, (json["arguments"]?.items ?? []).compactMap { $0.string })
+    }
+
+    /// Asks, and waits until it was started or was not. Without waiting, only
+    /// that nobody listens is told, and the rest is in the journal.
+    public fn send(to socket: String = OpenRequest.socket, waits: Bool = true) throws(BundleError) {
+        let answer: String
+        do {
+            answer = try Thread.blockOn {
+                let stream = try await UnixStream.connect(socket)
+                try await stream.write("\(text())\n".utf8.toArray())
+                if !waits {
+                    stream.close()
+                    return "opened\n"
+                }
+
+                var heard: U8[] = []
+                while !heard.contains(10) {
+                    let more = try await stream.read(upTo: 4096)
+                    if more.isEmpty { break }
+                    heard.append(contentsOf: more)
+                }
+
+                stream.close()
+                return String.fromUtf8Lossy(heard)
+            }
+        } catch {
+            throw .NotOpened(bundle, "\(error)")
+        }
+
+        let line = answer.hasSuffix("\n") ? String(answer.dropLast(1)) : answer
+        if line != "opened" {
+            throw .NotOpened(bundle, line.isEmpty ? "it did not start" : line)
+        }
+    }
+}

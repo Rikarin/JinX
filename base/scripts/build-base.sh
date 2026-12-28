@@ -278,6 +278,19 @@ jinx_sable_build() {
     install -D -m 755 "$built" "$DESTDIR/usr/bin/$2"
 }
 
+# <package> <binary> [<resource> ...]: the same, as
+# an application of the system's, from the package's Info.json. The recipe
+# depends on jinx-open, which has the program that packs it.
+jinx_sable_application() {
+    local package="$1" binary="$2" staged="$BUILDDIR/packed"; shift 2
+    jinx_sable_build "$package" "$binary"
+    install -d "$DESTDIR/usr/lib/jinx/applications" "$staged"
+    mv "$DESTDIR/usr/bin/$binary" "$staged/$binary"
+    rmdir "$DESTDIR/usr/bin"
+    "$QEMU" -L "$SYSROOT" "$SYSROOT/usr/bin/jinx-bundle" pack "$package/Info.json" \
+        "$staged/$binary" "$DESTDIR/usr/lib/jinx/applications" "$@"
+}
+
 build_recipe() {
     local name="$1"
     local stamp="$stampdir/$name.stamp"

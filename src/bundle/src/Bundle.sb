@@ -1,0 +1,70 @@
+module Bundle
+
+import Sable.IO
+
+/// An application: a folder `<Name>.app`, installed by copying it and removed by
+/// deleting it.
+///
+/// ```text
+/// Hello.app/Contents/Info.json     what it is (BundleInfo)
+/// Hello.app/Contents/Bin/          its programs
+/// Hello.app/Contents/Resources/    its icon, and other files it reads
+/// Hello.app/Contents/_Signature/   kept for the signature: nothing else may be there
+/// ```
+public struct Bundle: Sendable {
+    /// Its folder.
+    public let path: FilePath
+    public let info: BundleInfo
+
+    /// Reads one, and that its program and its icon are there.
+    public init(at path: FilePath) throws(BundleError) {
+        let file = path.appending("Contents").appending("Info.json")
+        guard "\(path)".hasSuffix(".app"), let text = try? File.read(file) else { throw .Missing("\(path)") }
+        self.path = path
+        info = try BundleInfo.parse(text, of: "\(path)")
+        for each in [info.entryPoint, info.icon ?? info.entryPoint] where !File.exists(FilePath("\(path)/\(each)")) {
+            throw .Invalid("\(path)", ["\(each) is not there"])
+        }
+    }
+
+    public var program: FilePath => FilePath("\(path)/\(info.entryPoint)")
+    public var icon: FilePath? => info.icon.map { FilePath("\(path)/\($0)") }
+
+    /// Whether it opens a file, by the end of its name.
+    public fn opens(_ file: FilePath) -> Bool {
+        let name = (file.fileName ?? "").lowercased()
+        return info.documentTypes.contains { $0.extensions.contains { name.hasSuffix(".\($0)") } }
+    }
+
+    /// The folders applications are in: those that came with the system, which
+    /// nothing can change, what was installed for everybody, and the user's own.
+    public static fn folders(home: String?) -> FilePath[] {
+        var all = [FilePath("/usr/lib/jinx/applications"), FilePath("/Applications")]
+        if let home, !home.isEmpty {
+            all.append(FilePath("\(home)/Applications"))
+        }
+
+        return all
+    }
+
+    /// Those in folders, by their names. Of two with one identifier the first
+    /// folder's is taken: the user's cannot pass for the system's. What is
+    /// damaged is told, and left out.
+    public static fn all(in folders: FilePath[], damaged: (BundleError) -> () = { _ in }) -> Bundle[] {
+        var found: Bundle[] = []
+        for folder in folders {
+            for name in ((try? Directory.list(folder)) ?? []).sorted() where name.hasSuffix(".app") {
+                do {
+                    let bundle = try Bundle(at: folder.appending(name))
+                    if !found.contains(where: { $0.info.identifier == bundle.info.identifier }) {
+                        found.append(bundle)
+                    }
+                } catch let error as BundleError {
+                    damaged(error)
+                } catch { }
+            }
+        }
+
+        return found
+    }
+}

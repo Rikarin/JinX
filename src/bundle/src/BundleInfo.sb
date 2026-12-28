@@ -1,0 +1,153 @@
+module Bundle
+
+import Sable.Serialize.Json
+
+/// What an application says it is: its `Contents/Info.json`.
+///
+/// ```sable
+/// let info = try! BundleInfo.parse("""
+/// {
+///   "schema": "jinx.bundle/1",
+///   "identifier": "io.jinx.Hello",
+///   "name": "Hello",
+///   "version": "1.0",
+///   "entryPoint": "Contents/Bin/hello"
+/// }
+/// """)
+/// assert(info.name == "Hello" && info.documentTypes.isEmpty)
+/// ```
+@derive(Equatable)
+public struct BundleInfo: Sendable {
+    /// The format, for a later one to be told from a damaged file.
+    public static let schema: String = "jinx.bundle/1"
+
+    /// Which application it is, whatever it is called: a name in reverse, as
+    /// `io.jinx.Hello`. Its windows say it too.
+    public var identifier: String
+
+    /// What the user reads.
+    public var name: String
+
+    /// Numbers with points between them, which can be put in order.
+    public var version: String
+
+    /// The program, from the bundle's folder.
+    public var entryPoint: String
+
+    /// Its icon, an SVG, from the bundle's folder.
+    public var icon: String?
+    public var documentTypes: DocumentType[]
+
+    public init(identifier: String, name: String, version: String, entryPoint: String, icon: String? = none, documentTypes: DocumentType[] = []) {
+        self.identifier = identifier
+        self.name = name
+        self.version = version
+        self.entryPoint = entryPoint
+        self.icon = icon
+        self.documentTypes = documentTypes
+    }
+
+    /// Reads one; what is wrong with it is all told at once. Names it does not
+    /// know are passed over, for the format to grow.
+    public static fn parse(_ text: String, of path: String = "Info.json") throws(BundleError) -> BundleInfo {
+        guard let json = try? JsonValue.parse(text), json.members != none else {
+            throw .Invalid(path, ["it is no JSON object"])
+        }
+
+        var wrong: String[] = []
+        fn required(_ name: String) -> String {
+            if let found = json[name]?.string, !found.isEmpty { return found }
+            wrong.append("it has no \(name)")
+            return ""
+        }
+
+        let schema = required("schema")
+        var info = BundleInfo(identifier: required("identifier"), name: required("name"), version: required("version"), entryPoint: required("entryPoint"), icon: json["icon"]?.string)
+        for each in json["documentTypes"]?.items ?? [] {
+            let extensions = (each["extensions"]?.items ?? []).compactMap { $0.string }
+            guard let name = each["name"]?.string, !extensions.isEmpty else {
+                wrong.append("a document type has no name or no extensions")
+                continue
+            }
+
+            info.documentTypes.append(DocumentType(name, extensions: extensions))
+        }
+
+        if !schema.isEmpty && schema != BundleInfo.schema {
+            wrong.append("its schema is \(schema), and this system knows \(BundleInfo.schema)")
+        }
+
+        // What is missing was told already.
+        wrong.append(contentsOf: info.problems().filter { !$0.hasPrefix("it has no ") })
+        if !wrong.isEmpty { throw .Invalid(path, wrong) }
+        return info
+    }
+
+    /// All that is wrong with what it says.
+    public fn problems() -> String[] {
+        var wrong: String[] = []
+        if identifier.isEmpty || name.isEmpty || version.isEmpty || entryPoint.isEmpty {
+            wrong.append("it has no identifier, name, version or entryPoint")
+        }
+
+        if !identifier.isEmpty && !BundleInfo.isIdentifier(identifier) {
+            wrong.append("its identifier \(identifier) is no name in reverse, such as io.jinx.Hello")
+        }
+
+        if name.contains("/") || name.hasPrefix(".") {
+            wrong.append("its name \(name) cannot be a folder's")
+        }
+
+        if !version.isEmpty && !version.split(".", omittingEmpty: false).allSatisfy({ !$0.isEmpty && $0.allSatisfy { $0 >= '0' && $0 <= '9' } }) {
+            wrong.append("its version \(version) is not numbers with points between them")
+        }
+
+        for path in [entryPoint, icon ?? ""] where !path.isEmpty && !(BundleInfo.isInside(path) && path.hasPrefix("Contents/")) {
+            wrong.append("\(path) is not in its Contents")
+        }
+
+        for each in documentTypes.flatMap({ $0.extensions }) where each.isEmpty || each != each.lowercased() || each.contains(".") || each.contains("/") {
+            wrong.append("a document's extension is \(each), and has to be small letters without a point")
+        }
+
+        return wrong
+    }
+
+    /// Two parts or more, of letters, digits, '-' and '_'.
+    public static fn isIdentifier(_ text: String) -> Bool {
+        let parts = text.split(".", omittingEmpty: false)
+        return parts.count > 1 && parts.allSatisfy { part in
+            !part.isEmpty && part.allSatisfy { ($0 >= 'a' && $0 <= 'z') || ($0 >= 'A' && $0 <= 'Z') || ($0 >= '0' && $0 <= '9') || $0 == '-' || $0 == '_' }
+        }
+    }
+
+    /// Whether a path stays in the folder it is read from.
+    public static fn isInside(_ path: String) -> Bool {
+        if path.isEmpty || path.hasPrefix("/") || path.contains("\\") { return false }
+        return path.split("/", omittingEmpty: false).allSatisfy { !$0.isEmpty && $0 != "." && $0 != ".." }
+    }
+
+    /// Its text, as `jinx-bundle` writes it.
+    public fn text() -> String {
+        var members = [
+            Member("schema", .Text(value: BundleInfo.schema)),
+            Member("identifier", .Text(value: identifier)),
+            Member("name", .Text(value: name)),
+            Member("version", .Text(value: version)),
+            Member("entryPoint", .Text(value: entryPoint)),
+        ]
+        if let icon {
+            members.append(Member("icon", .Text(value: icon)))
+        }
+
+        if !documentTypes.isEmpty {
+            let types = documentTypes.map { type in
+                JsonValue.Object(members: [Member("name", .Text(value: type.name)), Member("extensions", .Array(items: type.extensions.map { JsonValue.Text(value: $0) }))])
+            }
+
+            members.append(Member("documentTypes", .Array(items: types)))
+        }
+
+        return JsonValue.Object(members: members).text()
+    }
+}
