@@ -37,7 +37,16 @@ fn main() -> Int {
     var middles: () -> String = { "" }
     var typed: () -> String = { "" }
     var last = ""
+    // The controls' own colors, which no style sheet switches.
+    var isDark = false
     options.frame = { application, _ in
+        let wantsDark = application.document.media.colorScheme == .Dark
+        if wantsDark != isDark {
+            isDark = wantsDark
+            application.document.theme = isDark ? ControlTheme.dark : ControlTheme.light
+            say("colors \(isDark ? "dark" : "light")")
+        }
+
         if application.frameCount == 2 {
             say(middles())
         }

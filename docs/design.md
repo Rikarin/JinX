@@ -92,7 +92,22 @@ An application is called by the last part of its id until its bundle has a name.
 The bar is 28 pixels high and grows down over the screen while a menu is open,
 so that a press beside the menu closes it and reaches no window. What the
 system's menu cannot do yet is disabled in it. Its menus have the look of Den's:
-glass, light or dark with the system.
+glass, dark or light with the system, which lets more through where what is
+behind is blurred.
+
+**The desktop is dark until the user says otherwise.** `jinx-settings` answers
+on the session's D-Bus by the desktop portal's own interface
+(`org.freedesktop.portal.Settings`), so whatever knows how to ask a Linux desktop
+follows it, and hears of a change: Platform does for our applications, and
+JinX has no protocol of its own for it. `jinx-settings light` changes it. The
+rest of the settings are to come from the same place
+([#34](https://github.com/Rikarin/JinX/issues/34)).
+
+**A screen has a number of pixels to a unit,** a whole one. Places and sizes are
+in units, and what is drawn has all the pixels: text, corners, blur, shadows and
+cursors. A screen as fine as a Mac's, 192 to an inch or more, is at 2. The
+compositor draws the pointer, the text cursor and the arrows itself, since those
+that wlroots brings have one size.
 
 **The dock has what is kept in it, what runs, and what is minimized.** The
 compositor tells the shell of every window over `jinx_desktop_v1`, and the shell
@@ -111,10 +126,11 @@ lower edge.
 
 **A zoomed window is a window like any other:** it keeps its round corners and
 its shadow, and can be dragged and resized. Either ends the zoom, and leaves the
-window the size it had.
+window the size it had. Pressing its bar alone does not, so a double click brings
+it back.
 
-**A window is resized from a little outside of its edges too,** 5 pixels, since
-nobody hits the few inside. The compositor draws the arrows for that, also for a
+**A window is resized from 5 units on either side of its edges,** since nobody
+hits less, whatever it sees to itself; one of a fixed size from neither. The compositor draws the arrows for that, also for a
 window that sees to its own edges: an application says which cursor it wants
 (`wp_cursor_shape_v1`), and has no theme of its own.
 

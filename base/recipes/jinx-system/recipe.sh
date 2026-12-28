@@ -430,6 +430,10 @@ _units() {
             "$DESTDIR/etc/systemd/system/graphical.target.wants/jinx-compositor.service"
     ln -sfn /usr/lib/systemd/system/jinx-shell.service \
             "$DESTDIR/etc/systemd/system/graphical.target.wants/jinx-shell.service"
+    for unit in jinx-bus jinx-settings; do
+        ln -sfn "/usr/lib/systemd/system/$unit.service" \
+                "$DESTDIR/etc/systemd/system/graphical.target.wants/$unit.service"
+    done
     # What the dock can open.
     ln -sfn /usr/lib/systemd/system/jinx-hello.socket \
             "$DESTDIR/etc/systemd/system/graphical.target.wants/jinx-hello.socket"
@@ -549,6 +553,8 @@ jinx_check() {
                     etc/systemd/system/multi-user.target.wants/seatd.service \
                     etc/systemd/system/graphical.target.wants/jinx-compositor.service \
                     etc/systemd/system/graphical.target.wants/jinx-shell.service \
+                    etc/systemd/system/graphical.target.wants/jinx-bus.service \
+                    etc/systemd/system/graphical.target.wants/jinx-settings.service \
                     etc/systemd/system/graphical.target.wants/jinx-hello.socket; do
         [ -L "$DESTDIR/$required" ] || missing="$missing $required"
     done

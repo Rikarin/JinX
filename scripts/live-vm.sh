@@ -3,7 +3,8 @@
 #
 #   scripts/live-vm.sh start [<image>]          boot it (out/jinx-<arch>.img)
 #   scripts/live-vm.sh push <program> <file>    run this build of jinx-shell,
-#                                               jinx-compositor or jinx-hello
+#                                               jinx-compositor, jinx-hello or
+#                                               jinx-settings
 #   scripts/live-vm.sh reset [<program>]        run the image's own again
 #   scripts/live-vm.sh run '<command>'          as root, in the guest
 #   scripts/live-vm.sh screenshot <file.png>
@@ -25,12 +26,12 @@ here="$PWD"
 cd "$(dirname "$0")/.."
 
 live="$PWD/out/live"
-console="$live/console" log="$live/console.log" monitor="$live/monitor"
+console="$live/console" log="$live/console.log" monitor="$live/monitor" qmp="$live/qmp"
 # On a Mac the window has a pixel of the guest to each of the screen's, of which
 # there are two to a unit.
 size=1920x1080 scale=1
 [ "$(uname -s)" != Darwin ] || { size=3840x2160; scale=2; }
-programs='jinx-shell jinx-compositor jinx-hello'
+programs='jinx-shell jinx-compositor jinx-hello jinx-settings'
 
 die() { echo "live-vm.sh: $*" >&2; exit 1; }
 is_running() { [ -s "$live/pid" ] && kill -0 "$(cat "$live/pid")" 2>/dev/null; }
@@ -98,7 +99,7 @@ start() {
     [ "$(uname -s)" != Darwin ] || { accel=hvf; display=cocoa; }
 
     mkdir -p "$live/files"
-    rm -f "$console" "$monitor"
+    rm -f "$console" "$monitor" "$qmp"
     : > "$log"
     # Each program has an address in the guest's network, where this is read.
     for name in $programs; do
@@ -116,6 +117,7 @@ start() {
         -display "$display" \
         -chardev "socket,id=console,path=$console,server=on,wait=off,logfile=$log" -serial chardev:console \
         -chardev "socket,id=monitor,path=$monitor,server=on,wait=off" -mon chardev=monitor \
+        -qmp "unix:$qmp,server=on,wait=off" \
         -pidfile "$live/pid" > "$live/qemu.log" 2>&1 < /dev/null &
     disown
     sleep 1
@@ -173,5 +175,5 @@ case "${1:-}" in
     start|push|reset|screenshot) command="$1"; shift; "$command" "$@" ;;
     run)  [ $# -eq 2 ] || die "run '<command>'"; run "$2" ;;
     stop) if is_running; then kill "$(cat "$live/pid")"; fi ;;
-    *)    sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; [ "${1:-}" = --help ] || exit 1 ;;
+    *)    sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; [ "${1:-}" = --help ] || exit 1 ;;
 esac

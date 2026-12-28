@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.10
 #
-# Builds src/compositor and src/shell against Debian's libraries and tests
+# Builds src/compositor, src/settings and src/shell against Debian's libraries and tests
 # them, without
 # the toolchain or the image. That it builds is that the test passed.
 #
@@ -19,6 +19,8 @@ RUN apt-get update -qq \
       libinput-dev libseat-dev libudev-dev libdisplay-info-dev hwdata xkb-data \
       `# the clients of the test` \
       foot foot-terminfo fonts-dejavu-core grim wtype unzip \
+      `# the settings, and a bus for their test` \
+      libdbus-1-dev dbus-daemon dbus-bin \
  && rm -rf /var/lib/apt/lists/*
 
 COPY docker/scripts/jinx-fetch /usr/local/bin/
@@ -59,7 +61,9 @@ RUN for name in Platform Anbu; do \
 RUN cd /work/wallpaper && sable fmt --check && sable test --doc
 RUN cd /work/wire && sable fmt --check && cd ../glass && sable fmt --check && cd ../top-bar && sable fmt --check && sable test --locked --offline
 RUN cd /work/dock && sable fmt --check && sable test --locked --offline
+RUN cd /work/settings && sable fmt --check && sable build --release --locked --offline && tests/settings.sh target/release/jinx-settings
 RUN cd /work/shell && ./generate.sh /protocol && sable fmt --check package.sb src/*.sb && sable build --release --locked --offline \
  && for _ in 1 2 3; do tests/shell.sh /work/compositor/target/release/jinx-compositor target/release/jinx-shell /work/wallpaper/pictures; \
       tests/menus.sh /work/compositor/target/release/jinx-compositor target/release/jinx-shell /work/wallpaper/pictures /work/compositor/target/release/compositor-test-client; \
-      tests/dock.sh /work/compositor/target/release/jinx-compositor target/release/jinx-shell /work/wallpaper/pictures /work/compositor/target/release/compositor-test-client; done
+      tests/dock.sh /work/compositor/target/release/jinx-compositor target/release/jinx-shell /work/wallpaper/pictures /work/compositor/target/release/compositor-test-client; done \
+ && tests/dark.sh /work/compositor/target/release/jinx-compositor target/release/jinx-shell /work/wallpaper/pictures /work/settings/target/release/jinx-settings

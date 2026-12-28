@@ -1,0 +1,104 @@
+module Main
+
+import Sable.Interop
+
+// What is used here of libdbus, by hand: its header brings a hundred times as
+// much.
+
+enum DBusConnection { }
+
+enum DBusMessage { }
+
+struct DBusError {
+    var name: RawPtr<CChar> = .null
+    var message: RawPtr<CChar> = .null
+    var bits: U32 = 0
+    var padding: RawPtr<Opaque> = .null
+}
+
+struct DBusMessageIter {
+    var pointers: (RawPtr<Opaque>, RawPtr<Opaque>) = (.null, .null)
+    var numbers: (U32, U32, U32, U32, U32, U32, U32, U32, U32, U32) = (0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+    var more: (RawPtr<Opaque>, RawPtr<Opaque>) = (.null, .null)
+}
+
+@extern("c")
+unsafe fn dbus_error_init(_ error: RawPtr<DBusError>)
+
+@extern("c")
+unsafe fn dbus_connection_open_private(_ address: RawPtr<CChar>, _ error: RawPtr<DBusError>) -> RawPtr<DBusConnection>
+
+@extern("c")
+unsafe fn dbus_bus_register(_ connection: RawPtr<DBusConnection>, _ error: RawPtr<DBusError>) -> U32
+
+@extern("c")
+unsafe fn dbus_bus_request_name(_ connection: RawPtr<DBusConnection>, _ name: RawPtr<CChar>, _ flags: U32, _ error: RawPtr<DBusError>) -> CInt
+
+@extern("c")
+unsafe fn dbus_connection_set_exit_on_disconnect(_ connection: RawPtr<DBusConnection>, _ exits: U32)
+
+@extern("c")
+unsafe fn dbus_connection_read_write(_ connection: RawPtr<DBusConnection>, _ milliseconds: CInt) -> U32
+
+@extern("c")
+unsafe fn dbus_connection_pop_message(_ connection: RawPtr<DBusConnection>) -> RawPtr<DBusMessage>
+
+@extern("c")
+unsafe fn dbus_connection_send(_ connection: RawPtr<DBusConnection>, _ message: RawPtr<DBusMessage>, _ serial: RawPtr<U32>) -> U32
+
+@extern("c")
+unsafe fn dbus_connection_send_with_reply_and_block(_ connection: RawPtr<DBusConnection>, _ message: RawPtr<DBusMessage>, _ milliseconds: CInt, _ error: RawPtr<DBusError>) -> RawPtr<DBusMessage>
+
+@extern("c")
+unsafe fn dbus_connection_flush(_ connection: RawPtr<DBusConnection>)
+
+@extern("c")
+unsafe fn dbus_message_new_method_call(_ to: RawPtr<CChar>, _ path: RawPtr<CChar>, _ interface: RawPtr<CChar>, _ member: RawPtr<CChar>) -> RawPtr<DBusMessage>
+
+@extern("c")
+unsafe fn dbus_message_new_signal(_ path: RawPtr<CChar>, _ interface: RawPtr<CChar>, _ member: RawPtr<CChar>) -> RawPtr<DBusMessage>
+
+@extern("c")
+unsafe fn dbus_message_new_method_return(_ call: RawPtr<DBusMessage>) -> RawPtr<DBusMessage>
+
+@extern("c")
+unsafe fn dbus_message_new_error(_ call: RawPtr<DBusMessage>, _ name: RawPtr<CChar>, _ text: RawPtr<CChar>) -> RawPtr<DBusMessage>
+
+@extern("c")
+unsafe fn dbus_message_unref(_ message: RawPtr<DBusMessage>)
+
+@extern("c")
+unsafe fn dbus_message_get_type(_ message: RawPtr<DBusMessage>) -> CInt
+
+@extern("c")
+unsafe fn dbus_message_get_interface(_ message: RawPtr<DBusMessage>) -> RawPtr<CChar>
+
+@extern("c")
+unsafe fn dbus_message_get_member(_ message: RawPtr<DBusMessage>) -> RawPtr<CChar>
+
+@extern("c")
+unsafe fn dbus_message_iter_init(_ message: RawPtr<DBusMessage>, _ at: RawPtr<DBusMessageIter>) -> U32
+
+@extern("c")
+unsafe fn dbus_message_iter_init_append(_ message: RawPtr<DBusMessage>, _ at: RawPtr<DBusMessageIter>)
+
+@extern("c")
+unsafe fn dbus_message_iter_get_arg_type(_ at: RawPtr<DBusMessageIter>) -> CInt
+
+@extern("c")
+unsafe fn dbus_message_iter_get_basic(_ at: RawPtr<DBusMessageIter>, _ value: RawPtr<Opaque>)
+
+@extern("c")
+unsafe fn dbus_message_iter_recurse(_ at: RawPtr<DBusMessageIter>, _ inner: RawPtr<DBusMessageIter>)
+
+@extern("c")
+unsafe fn dbus_message_iter_next(_ at: RawPtr<DBusMessageIter>) -> U32
+
+@extern("c")
+unsafe fn dbus_message_iter_append_basic(_ at: RawPtr<DBusMessageIter>, _ type: CInt, _ value: RawPtr<Opaque>) -> U32
+
+@extern("c")
+unsafe fn dbus_message_iter_open_container(_ at: RawPtr<DBusMessageIter>, _ type: CInt, _ signature: RawPtr<CChar>, _ inner: RawPtr<DBusMessageIter>) -> U32
+
+@extern("c")
+unsafe fn dbus_message_iter_close_container(_ at: RawPtr<DBusMessageIter>, _ inner: RawPtr<DBusMessageIter>) -> U32
