@@ -23,7 +23,7 @@ fn played(_ text: String, from fen: String? = none) throws -> Game {
 ])
 fn aGameEnds(_ text: String, _ ending: Ending) throws {
     var game = try played(text)
-    expect(game.ending == ending, "\(game.ending)")
+    expect(game.ending == ending, "\(game.ending:?)")
     let last = game.turns.last!
     expect(game.takeBack() == last.ply && game.ending == none)
     expect(game.play(last.ply) && game.ending == ending)

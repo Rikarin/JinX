@@ -1,0 +1,269 @@
+module ChessEngine
+
+// A mate is worth this, less one for each move of either side until then.
+const MateWorth = 30_000
+const NearMate = 29_000
+
+// Moves of either side from the first position, at most.
+const DeepestPly = 96
+
+// What was found out about a position before.
+struct Known {
+    var key: U64 = 0
+    var ply: Move? = none
+    var worth: I32 = 0
+    var depth: I8 = -1
+    var bound: Bound = .Exact
+}
+
+enum Bound: U8 { Exact, AtLeast, AtMost }
+
+// Looks ahead from one position: every move is answered by the best answer to
+// it. It has no clock and no chance in it, so that it finds the same each time.
+final class Search {
+    let limit: Int
+    let isCanceled: () -> Bool
+    var positions: Int = 0
+    var isStopped: Bool = false
+
+    // Not before every first move was looked at once.
+    var mayStop: Bool = false
+    var wasCanceled: Bool = false
+
+    // The keys of what stood on the board, in the game and on the way here.
+    var past: U64[]
+    var known: Known[] = Known[](repeating: Known(), count: 1 << 16)
+
+    // Quiet moves that were too good for the other side, by ply, and how often
+    // one from a square to another was.
+    var killers: Move?[] = Move?[](repeating: none, count: DeepestPly * 2 + 2)
+    var history: Int[] = Int[](repeating: 0, count: 2 * 64 * 64)
+
+    init(_ game: Game, limit: Int, isCanceled: @escaping () -> Bool) {
+        self.limit = limit
+        self.isCanceled = isCanceled
+        past = (0..<game.turns.count).map { game.position(after: $0).key }
+    }
+
+    // What each of the first moves is worth, looking so far ahead: exactly where
+    // it is within slack of the best, else at most what is said. None where it
+    // was stopped before it was done.
+    fn look(_ position: Position, _ moves: Move[], depth: Int, slack: Int) -> Int[]? {
+        var worths: Int[] = []
+        var best = -MateWorth
+        mayStop = depth > 1
+        past.append(position.key)
+        defer {
+            past.removeLast()
+        }
+
+        for ply in moves {
+            let floor = (best - slack - 1).max(-MateWorth)
+            let worth = -value(position.made(ply), depth - 1, -MateWorth, -floor, 1, mayPass: true)
+            if isStopped { return none }
+            worths.append(worth)
+            best = best.max(worth)
+        }
+
+        return worths
+    }
+
+    // Counts a position, and says whether to stop.
+    fn count() -> Bool {
+        positions += 1
+        if (positions & 1023) == 0 && isCanceled() {
+            wasCanceled = true
+            isStopped = true
+        }
+
+        if positions > limit && mayStop { isStopped = true }
+        return isStopped
+    }
+
+    // What a position is worth to the side to move, if that is between low and
+    // high; else a bound of it.
+    fn value(_ position: Position, _ asked: Int, _ asLow: Int, _ asHigh: Int, _ ply: Int, mayPass: Bool) -> Int {
+        // No mate is nearer than here.
+        var low = asLow.max(-MateWorth + ply)
+        let high = asHigh.min(MateWorth - ply - 1)
+        if low >= high { return low }
+        if position.isDead || isRepeated(position) { return 0 }
+        let isCheck = position.isCheck
+        // What a check leads to is looked at to its end.
+        let depth = isCheck ? asked + 1 : asked
+        if depth <= 0 || ply >= DeepestPly { return calm(position, low, high, ply) }
+        if count() { return 0 }
+
+        let slot = (position.key & (known.count - 1) as U64) as Int
+        let entry = known[slot]
+        let isKnown = entry.key == position.key && entry.depth >= 0
+        // Not near the fifty moves, which a key says nothing about.
+        if isKnown && entry.depth as Int >= depth && position.quietPlies < 80 {
+            let worth = unrooted(entry.worth as Int, ply)
+            match entry.bound {
+                case .Exact => return worth
+                case .AtLeast => {
+                    if worth >= high { return worth }
+                }
+                case .AtMost => {
+                    if worth <= low { return worth }
+                }
+            }
+        }
+
+        // Where even doing nothing is too good, something is. Not with pawns
+        // alone, where having to move is often what loses.
+        if mayPass && !isCheck && depth >= 3 && high < NearMate && position.hasPieces && position.worth >= high {
+            let worth = -value(position.passed(), depth - 3, -high, -high + 1, ply + 1, mayPass: false)
+            if isStopped { return 0 }
+            if worth >= high { return high }
+        }
+
+        var moves: Move[] = []
+        position.addMoves(to: &moves)
+        if moves.isEmpty { return isCheck ? -MateWorth + ply : 0 }
+        if position.quietPlies >= 100 { return 0 }
+
+        var scores = moves.map { score($0, position, isKnown ? entry.ply : none, ply) }
+        var best = -MateWorth
+        var bestPly: Move? = none
+        let floor = low
+        past.append(position.key)
+        defer {
+            past.removeLast()
+        }
+
+        for index in 0..<moves.count {
+            let next = Search.pick(&moves, &scores, index)
+            let isQuiet = scores[index] < Search.killer + 1
+            let after = position.made(next)
+            var worth: Int
+            if index == 0 {
+                worth = -value(after, depth - 1, -high, -low, ply + 1, mayPass: true)
+            } else {
+                // The first is most likely the best: of the others it is only
+                // asked whether they are better, and of late ones less deeply.
+                let less = depth >= 3 && index >= 5 && isQuiet && !isCheck ? 1 : 0
+                worth = -value(after, depth - 1 - less, -low - 1, -low, ply + 1, mayPass: true)
+                if worth > low && (less > 0 || worth < high) {
+                    worth = -value(after, depth - 1, -high, -low, ply + 1, mayPass: true)
+                }
+            }
+
+            if isStopped { return 0 }
+            if worth > best {
+                best = worth
+                bestPly = next
+            }
+
+            low = low.max(worth)
+            if low >= high {
+                if !position.isCapture(next) { remember(next, position.turn, depth, ply) }
+                break
+            }
+        }
+
+        let bound: Bound = best >= high ? .AtLeast : best > floor ? .Exact : .AtMost
+        known[slot] = Known(key: position.key, ply: bestPly, worth: rooted(best, ply) as I32, depth: depth.min(100) as I8, bound: bound)
+        return best
+    }
+
+    // Goes on with what takes something until nothing does, so that no position
+    // is judged in the middle of an exchange.
+    fn calm(_ position: Position, _ asLow: Int, _ high: Int, _ ply: Int) -> Int {
+        if count() { return 0 }
+        if ply >= DeepestPly { return position.worth }
+        let isCheck = position.isCheck
+        var low = asLow
+        var best = -MateWorth + ply
+        if !isCheck {
+            // Nobody has to take.
+            best = position.worth
+            if best >= high { return best }
+            low = low.max(best)
+        }
+
+        var moves: Move[] = []
+        position.addMoves(to: &moves, onlySharp: !isCheck)
+        var scores = moves.map { score($0, position, none, ply) }
+        for index in 0..<moves.count {
+            let next = Search.pick(&moves, &scores, index)
+            let worth = -calm(position.made(next), -high, -low, ply + 1)
+            if isStopped { return 0 }
+            best = best.max(worth)
+            low = low.max(worth)
+            if low >= high { break }
+        }
+
+        return best
+    }
+
+    fn isRepeated(_ position: Position) -> Bool {
+        let since = (past.count - position.quietPlies).max(0)
+        // Once is enough: who can go around once can do so again.
+        return past[since...].contains(position.key)
+    }
+
+    static let first: Int = 1 << 40
+    static let capture: Int = 1 << 30
+    static let killer: Int = 1 << 28
+
+    // Which moves to look at first: the one that was best before, then what
+    // takes most with least, then what was good elsewhere.
+    fn score(_ next: Move, _ position: Position, _ best: Move?, _ ply: Int) -> Int {
+        if next == best { return Search.first }
+        let kind = position.kind(at: next.from.index)!
+        let promoted = next.promotion.map { MiddleWorth[$0 as Int] } ?? 0
+        if let taken = position.kind(at: next.to.index) {
+            return Search.capture + MiddleWorth[taken as Int] * 8 + promoted - kind as Int
+        }
+
+        if promoted > 0 || next.to == position.enPassant && kind == .Pawn { return Search.capture + promoted }
+        if killers[ply * 2] == next { return Search.killer }
+        if killers[ply * 2 + 1] == next { return Search.killer - 1 }
+        return history[Search.index(next, position.turn)]
+    }
+
+    static fn index(_ next: Move, _ side: Side) -> Int => ((side as Int) * 64 + next.from.index) * 64 + next.to.index
+
+    fn remember(_ next: Move, _ side: Side, _ depth: Int, _ ply: Int) {
+        if killers[ply * 2] != next {
+            killers[ply * 2 + 1] = killers[ply * 2]
+            killers[ply * 2] = next
+        }
+
+        let index = Search.index(next, side)
+        history[index] = (history[index] + depth * depth).min(Search.killer - 2)
+    }
+
+    // Brings the best of those left to a place, and gives it.
+    static fn pick(_ moves: inout Move[], _ scores: inout Int[], _ index: Int) -> Move {
+        var best = index
+        for other in index + 1..<moves.count where scores[other] > scores[best] {
+            best = other
+        }
+
+        moves.swapAt(index, best)
+        scores.swapAt(index, best)
+        return moves[index]
+    }
+
+    // A mate is so many moves from the first position, and is kept as so many
+    // from the one it is known for.
+    fn rooted(_ worth: Int, _ ply: Int) -> Int => worth > NearMate ? worth + ply : worth < -NearMate ? worth - ply : worth
+    fn unrooted(_ worth: Int, _ ply: Int) -> Int => worth > NearMate ? worth - ply : worth < -NearMate ? worth + ply : worth
+}
+
+extension Position {
+    // Whether the side to move has more than pawns.
+    var hasPieces: Bool => (sides[turn as Int] & ~(kinds[Kind.Pawn as Int] | kinds[Kind.King as Int])) != 0
+
+    // The same with the other side to move.
+    fn passed() -> Position {
+        var next = self
+        next.setEnPassant(none)
+        next.passTurn()
+        next.quietPlies += 1
+        return next
+    }
+}

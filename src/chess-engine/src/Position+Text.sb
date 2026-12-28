@@ -38,7 +38,7 @@ extension Position {
     /// as people write it, or both squares ("e2e4", "Ng1-f3"). None where no
     /// allowed move is meant, or more than one.
     public fn move(_ text: String) -> Move? {
-        let marks: Char[] = ['+', '#', '!', '?', '=', '-', 'x', ':']
+        let marks = ['+', '#', '!', '?', '=', '-', 'x', ':']
         var letters = text.filter { !marks.contains($0) }.toArray()
         if letters == ['O', 'O'] || letters == ['0', '0'] { return castling(by: 2) }
         if letters == ['O', 'O', 'O'] || letters == ['0', '0', '0'] { return castling(by: -2) }
@@ -60,7 +60,7 @@ extension Position {
         let found = moves().filter { ply in
             guard ply.to == to && ply.promotion == promotion else { return false }
             guard self.kind(at: ply.from.index) == kind || isBothSquares && kind == .Pawn else { return false }
-            return hints.allSatisfy { $0 == ply.from.fileLetter || $0.codePoint as Int == 49 + ply.from.rank }
+            return hints.allSatisfy { $0 == ply.from.fileLetter || $0.codePoint == 49 + ply.from.rank }
         }
 
         return found.count == 1 ? found[0] : none
@@ -74,5 +74,5 @@ extension Position {
     // Whether nothing that can be played differs.
     fn isSame(as other: Position) -> Bool =>
         key == other.key && sides == other.sides && kinds == other.kinds && turn == other.turn
-            && castling == other.castling && enPassant == other.enPassant
+        && castling == other.castling && enPassant == other.enPassant
 }

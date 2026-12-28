@@ -28,7 +28,9 @@ struct PgnReader {
     mutating fn skip() {
         while at < bytes.count {
             if next == 0x25 && (at == 0 || bytes[at - 1] == 0x0A) {
-                while at < bytes.count && next != 0x0A { step() }
+                while at < bytes.count && next != 0x0A {
+                    step()
+                }
             } else if next <= 0x20 {
                 step()
             } else {
@@ -96,7 +98,7 @@ struct PgnReader {
         skip()
         guard next == 0x5D else { throw .Tag(line: line) }
         step()
-        return (name: name, value: String.fromUtf8Lossy(value))
+        return (name: name, value: .fromUtf8Lossy(value))
     }
 
     // Letters, digits and what else is in a move, a tag's name or a result:
@@ -108,7 +110,7 @@ struct PgnReader {
             step()
         }
 
-        return String.fromUtf8Lossy(bytes[start..<at])
+        return .fromUtf8Lossy(bytes[start..<at])
     }
 
     // Up to the result, or to the tags of the next game where there is none.
@@ -117,11 +119,11 @@ struct PgnReader {
             skip()
             guard at < bytes.count else { return }
             match next {
-                case 0x5B => return
+                case 0x5B       => return
                 case 0x7B, 0x3B => game.note(.Comment(try comment()))
-                case 0x28 => game.note(.Variation(try variation()))
+                case 0x28       => game.note(.Variation(try variation()))
                 case 0x29, 0x7D => throw .Bracket(line: line)
-                case 0x2E => step()
+                case 0x2E       => step()
                 case 0x24 => {
                     step()
                     game.note(.Glyph((try? Int.parse(word())) ?? 0))
@@ -143,15 +145,15 @@ struct PgnReader {
         let line = line
         let word = word()
         match word {
-            case "1-0" => game.conclude(.WhiteWins)
-            case "0-1" => game.conclude(.BlackWins)
+            case "1-0"     => game.conclude(.WhiteWins)
+            case "0-1"     => game.conclude(.BlackWins)
             case "1/2-1/2" => game.conclude(.Draw)
             default => {
                 // The number of a move.
                 if !word.isEmpty && word.allSatisfy({ $0.isDigit }) { return false }
                 guard let ply = game.position.move(word) else {
                     let end = (at + 1).min(bytes.count)
-                    throw .Move(word.isEmpty ? String.fromUtf8Lossy(bytes[at..<end]) : word, line: line)
+                    throw .Move(word.isEmpty ? .fromUtf8Lossy(bytes[at..<end]) : word, line: line)
                 }
 
                 game.play(ply)
@@ -164,15 +166,18 @@ struct PgnReader {
 
     mutating fn glyph() -> Int {
         let start = at
-        while next == 0x21 || next == 0x3F { step() }
+        while next == 0x21 || next == 0x3F {
+            step()
+        }
+
         return match String.fromUtf8Lossy(bytes[start..<at]) {
-            case "!" => 1
-            case "?" => 2
+            case "!"  => 1
+            case "?"  => 2
             case "!!" => 3
             case "??" => 4
             case "!?" => 5
             case "?!" => 6
-            default => 0
+            default   => 0
         }
     }
 
@@ -182,7 +187,10 @@ struct PgnReader {
         let end: U8 = next == 0x7B ? 0x7D : 0x0A
         step()
         let start = at
-        while at < bytes.count && next != end { step() }
+        while at < bytes.count && next != end {
+            step()
+        }
+
         guard at < bytes.count || end == 0x0A else { throw .Bracket(line: line) }
         let text = String.fromUtf8Lossy(bytes[start..<at])
         if at < bytes.count { step() }
@@ -206,7 +214,7 @@ struct PgnReader {
             if next == 0x29 { depth -= 1 }
             let byte = next
             step()
-            if depth == 0 { return PgnReader.joined(String.fromUtf8Lossy(text)) }
+            if depth == 0 { return PgnReader.joined(.fromUtf8Lossy(text)) }
             text.append(byte)
         }
 

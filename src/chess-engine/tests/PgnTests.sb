@@ -52,6 +52,12 @@ fn whatIsWrittenBesideTheMovesIsKept() throws {
 }
 
 @test
+fn judgmentsHaveNumbers() throws {
+    let game = try PgnGame.read("\u{FEFF}1. e4! e5? 2. Nf3!! Nc6?? 3. Bb5!? a6?! 4. Ba4???")[0].game
+    expect(game.turns.map { $0.notes } == [1, 2, 3, 4, 5, 6, 0].map { [Note.Glyph($0)] })
+}
+
+@test
 fn severalGamesAreReadInTheirOrder() throws {
     // The second has no result, and the third no tags.
     let games = try PgnGame.read("[White \"A\"]\n1. e4 1/2-1/2\n[White \"B\"]\n1. d4\n[White \"C\"]\n1. c4 0-1 1. f3 *")
@@ -107,8 +113,8 @@ fn anyGameIsReadBack() throws {
         expect(text.split(separator: '\n').allSatisfy { $0.count <= 80 })
         let characters = text.toArray()
         var broken = ""
-        for character in characters where Int.random(in: 0..<30, using: &random) != 0 {
-            broken += "\(Int.random(in: 0..<60, using: &random) == 0 ? characters.randomElement(using: &random)! : character)"
+        for character in characters where .random(in: 0..<30, using: &random) != 0 {
+            broken += "\(.random(in: 0..<60, using: &random) == 0 ? characters.randomElement(using: &random)! : character)"
         }
 
         _ = try? PgnGame.read(broken)

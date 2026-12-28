@@ -16,7 +16,7 @@ extension Position {
         }
 
         try readCastling(parts[2])
-        let passed: Square? = parts[3] == "-" ? none : Square.named(parts[3])
+        let passed = parts[3] == "-" ? none : Square.named(parts[3])
         if parts[3] != "-" {
             guard let passed, passed.rank == (turn == .White ? 5 : 2) else { throw .EnPassant }
         }

@@ -1,0 +1,32 @@
+module ChessEngine
+
+/// How well the computer plays: how many moves of either side it looks ahead,
+/// how many positions it looks at before it stops doing so, and how much worse
+/// than the best a move may be for it to be played. Never a time: a level plays
+/// the same on every machine.
+@derive(Equatable)
+public struct Level {
+    public let depth: Int
+    public let positions: Int
+
+    /// In hundredths of a pawn.
+    public let slack: Int
+
+    public init(depth: Int, positions: Int, slack: Int = 0) {
+        precondition(depth > 0 && positions > 0 && slack >= 0, "a level looks at least one move ahead")
+        self.depth = depth
+        self.positions = positions
+        self.slack = slack
+    }
+
+    /// Those there are to choose from, the easiest first. One that looks 1, 3 or
+    /// 5 moves ahead sees a mate in 1, 2 or 3.
+    public static let all: Level[] = [
+        Level(depth: 1, positions: 1_000, slack: 150),
+        Level(depth: 2, positions: 10_000, slack: 80),
+        Level(depth: 3, positions: 50_000, slack: 30),
+        Level(depth: 5, positions: 200_000, slack: 10),
+        Level(depth: 8, positions: 800_000),
+        Level(depth: 40, positions: 3_000_000),
+    ]
+}

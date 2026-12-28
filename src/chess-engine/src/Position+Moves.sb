@@ -136,10 +136,10 @@ extension Position {
             while pieces != 0 {
                 let from = pieces.trailingZeroCount
                 pieces &= pieces - 1
-                var targets = reach(kind, from, occupied) & open & pinLine(from, king, occupied)
-                while targets != 0 {
-                    found.append(Move(Square(from), Square(targets.trailingZeroCount)))
-                    targets &= targets - 1
+                var reached = reach(kind, from, occupied) & open & pinLine(from, king, occupied)
+                while reached != 0 {
+                    found.append(Move(Square(from), Square(reached.trailingZeroCount)))
+                    reached &= reached - 1
                 }
             }
         }
@@ -206,7 +206,7 @@ extension Position {
             guard (ray & (1 as U64 << square)) != 0 else { continue }
             let without = occupied & ~(1 as U64 << square)
             let line = slide(direction, king, without)
-            let sliders = kinds[Kind.Queen as Int] | kinds[((direction & 1) == 0 ? Kind.Rook : Kind.Bishop) as Int]
+            let sliders = kinds[Kind.Queen as Int] | kinds[((direction & 1) == 0 ? .Rook : Kind.Bishop) as Int]
             let isPinned = (line & (1 as U64 << square)) != 0 && (line & without & sliders & sides[turn.opponent as Int]) != 0
             return isPinned ? line : ~0
         }
