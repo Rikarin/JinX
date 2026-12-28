@@ -6,6 +6,7 @@ import Anbu.Controls.Advanced
 import Anbu.Input
 import Anbu.Markup
 import Anbu.Markup.Core
+import Anbu.Reactive
 import Anbu.Symbols
 import App
 import Folders
@@ -31,11 +32,8 @@ public fn build(_ app: App, _ picker: Picker) {
         app.add(command, KeyChord(key, modifiers), to: menu)
     }
 
-    add("folder.new", "New Folder…", .N, [.Control, .Shift], to: "File", if: { picker.canMakeFolder }) {
-        app.dialogs.prompt("New Folder", message: "The name of the folder:", initial: "Untitled Folder", confirm: "Create") { name in
-            guard let name, let problem = picker.makeFolder(name) else { return }
-            picker.tell(problem)
-        }
+    add("folder.new", "New Folder", .N, [.Control, .Shift], to: "File", if: { picker.canMakeFolder }) {
+        picker.newFolder()
     }
 
     add("go.back", "Back", .LeftBracket, to: "Go", if: { picker.canGoBack }) { picker.goBack() }
@@ -59,6 +57,7 @@ public fn build(_ app: App, _ picker: Picker) {
         event.handled = picker.key(pressed.key)
     }
 
+    picker.begins = { beginNaming(app, picker) }
     picker.asks = { name in
         app.dialogs.confirm("“\(name)” already exists. Do you want to replace it?", message: "What is in it now will be lost.", confirm: "Replace", danger: true) { agreed in
             if agreed { picker.accept(replaces: true) }
@@ -69,4 +68,54 @@ public fn build(_ app: App, _ picker: Picker) {
     picker.ended = { _ = app.application?.quit(.WindowClosed) }
     app.started = { running in running.window.title = picker.title }
     app.frame = { _ in picker.turn() }
+}
+
+// Gives the keyboard to the name in the new folder's line, all of it selected.
+fn beginNaming(_ app: App, _ picker: Picker) {
+    let document = app.document
+    // The line is there once the list was laid out where it is seen.
+    EffectScheduler.shared.flush()
+    document.update()
+    guard let field = nameField(in: app.root) else {
+        // Sorted out of sight: it stays unnamed.
+        picker.nameFolder("")
+        return
+    }
+
+    EventRouter.addHandler(SubmitEvent.self, on: field) { _, event in
+        event.handled = true
+        picker.nameFolder(event.args.text)
+    }
+
+    EventRouter.addHandler(Anbu.Input.KeyEvent.self, on: field) { _, event in
+        guard event.args.phase == .Down else { return }
+        match event.args.key {
+            case .Escape => {
+                event.handled = true
+                picker.nameFolder("")
+            }
+            // The list's, which is not where the keyboard is.
+            case .Up, .Down => event.handled = true
+            case _          => { }
+        }
+    }
+
+    // Before the focus has moved, so that it is taken with the next frame.
+    EventRouter.addHandler(FocusEvent.self, on: field) { _, event in
+        if !event.args.gained && picker.naming.peek() != none { picker.left = field.value }
+    }
+
+    picker.typed = [weak field] { field?.value ?? "" }
+    document.focus(field)
+    field.selectAll()
+}
+
+fn nameField(in element: Element) -> TextBox? {
+    if element.hasClass("parked") { return none }
+    if let field = element as? TextBox, field.hasClass("new-name") { return field }
+    for child in element.children {
+        if let found = nameField(in: child) { return found }
+    }
+
+    return none
 }

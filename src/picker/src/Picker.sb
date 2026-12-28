@@ -28,7 +28,15 @@ public final class Picker {
     /// That who asked no longer waits; from any thread.
     public let isWithdrawn: Atomic<Bool> = Atomic(false)
 
+    /// The new folder whose name is being typed in the list.
+    let naming: Signal<String?> = Signal(none)
+
+    // What had been typed when the keyboard went elsewhere, until it is taken.
+    var left: String? = none
+
     // What the window does for it.
+    var begins: () -> () = { }
+    var typed: () -> String = { "" }
     var asks: (String) -> () = { _ in }
     var runs: (String) -> () = { _ in }
     var ended: () -> () = { }
@@ -63,6 +71,7 @@ public final class Picker {
     }
 
     public fn turn() {
+        endNaming()
         if isWithdrawn.load() { ended() }
     }
 
@@ -207,6 +216,7 @@ public final class Picker {
     }
 
     fn select(_ indices: Int[]) {
+        if indices.count == 1, let name = naming.peek(), picking.items.indices.contains(indices[0]), picking.items[indices[0]].name == name { return }
         picking.select(indices.filter { self.picking.items.indices.contains($0) }.map { self.picking.items[$0].name })
         name.value = picking.name
         version.value = version.peek() + 1
@@ -222,6 +232,8 @@ public final class Picker {
     }
 
     fn accept(replaces: Bool = false) {
+        // Into the folder that is being named, which is the one meant.
+        if naming.peek() != none { nameFolder(left ?? typed()) }
         take(picking.accept(replaces: replaces))
     }
 
@@ -297,6 +309,7 @@ public final class Picker {
     /// Shift all from the one that was.
     fn press(_ index: Int, of column: Int, _ modifiers: Anbu.Input.KeyModifiers) {
         guard let item = item(index, of: column) else { return }
+        endNaming()
         let isLast = column == picking.columns.count - 1
         if allowsMultiple && isLast && modifiers.contains(.Shift), let from = chosenIndex(of: column) {
             let (low, high) = from < index ? (from, index) : (index, from)
@@ -366,14 +379,51 @@ public final class Picker {
         }
     }
 
-    /// Why it was not made, where it was not.
-    fn makeFolder(_ name: String) -> String? {
-        let problem = picking.makeFolder(name)
-        if problem == none {
-            go { }
+    /// The line of a column that is to be seen: the one that is being named, or
+    /// is selected.
+    fn seenIndex(of column: Int) -> Int? => items(of: column).indices.first { self.isNaming($0, of: column) } ?? chosenIndex(of: column)
+
+    /// Makes a folder, whose name is then typed in its line.
+    fn newFolder() {
+        endNaming()
+        guard let made = picking.makeFolder() else {
+            tell("A folder could not be made here.")
+            return
         }
 
-        return problem
+        naming.value = made
+        problem.value = ""
+        search.value = picking.search
+        change(isOther: true)
+        begins()
+    }
+
+    /// Whether a line is the one that is being named.
+    fn isNaming(_ index: Int, of column: Int) -> Bool {
+        guard let name = naming.value, column == seen.columns.count - 1 else { return false }
+        return item(index, of: column)?.name == name
+    }
+
+    /// Gives the new folder its name and goes into it. One that it cannot have
+    /// is told, and it keeps its own.
+    fn nameFolder(_ wanted: String) {
+        guard let made = naming.peek() else { return }
+        naming.value = none
+        left = none
+        let why = picking.rename(made, to: wanted)
+        let name = why == none && !wanted.trimmed().isEmpty ? wanted.trimmed() : made
+        go { self.picking.open(self.picking.folder.appending(name)) }
+        if let why { tell(why) }
+    }
+
+    /// The same where the keyboard went elsewhere, which is where the user is.
+    fn endNaming() {
+        guard let wanted = left, let made = naming.peek() else { return }
+        naming.value = none
+        left = none
+        let why = picking.rename(made, to: wanted)
+        change(isOther: true)
+        if let why { tell(why) }
     }
 
     fn tell(_ text: String) {

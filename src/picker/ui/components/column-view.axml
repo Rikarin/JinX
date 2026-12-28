@@ -30,7 +30,7 @@
         document.update()
         view.scrollTo(top: 0, left: view.maximumLeft)
         for (place, column) in (columns?.children ?? []).filter({ $0.tag == "file-column" }).enumerated() {
-            if let line = picker.chosenIndex(of: place), let list = column.children.first(where: { $0 is VirtualizingPanel }) as? VirtualizingPanel {
+            if let line = picker.seenIndex(of: place), let list = column.children.first(where: { $0 is VirtualizingPanel }) as? VirtualizingPanel {
                 list.scrollIntoView(line)
             }
         }

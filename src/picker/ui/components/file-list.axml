@@ -12,7 +12,11 @@
 <DataGrid ref="@grid" class="files grow min-h-0" allowsMultiple="@picker.allowsMultiple" on:selectionchanged="@select" on:rowactivated="@activate">
     <DataGridColumn id="name" header="Name" width="240">
         <template slot="item" let:index>
-            <file-name class="@(lookOf(index))"><Icon class="text-accent" name="@(icon(index))"/>@(name(index))</file-name>
+            <file-name class="@(lookOf(index))"><Icon class="text-accent" name="@(icon(index))"/>@if (isNaming(index)) {
+                <TextBox class="new-name" value="@(name(index))"/>
+            } else {
+                <file-text>@(name(index))</file-text>
+            }</file-name>
         </template>
     </DataGridColumn>
     <DataGridColumn id="date" header="Date Modified" width="150"/>
@@ -30,6 +34,7 @@
     // A template's index comes with no type.
     fn lookOf(_ index: any Any) -> String => picker.lookOf(index as! Int)
     fn icon(_ index: any Any) -> String => picker.icon(index as! Int)
+    fn isNaming(_ index: any Any) -> Bool => picker.isNaming(index as! Int, of: picker.columnCount - 1)
     fn name(_ index: any Any) -> String => picker.item(index as! Int).name
 
     fn appeared(_ link: MarkupCodeLink) {
@@ -59,6 +64,12 @@
         }
 
         grid.refresh()
+        if let line = picker.seenIndex(of: picker.columnCount - 1) {
+            EffectScheduler.shared.flush()
+            grid.document?.update()
+            grid.panel.scrollIntoView(line)
+        }
+
         isFilling = false
     }
 

@@ -214,3 +214,61 @@ fn whatTheKeysSelectIsSeen() {
         expect(list.scroller.scrollTop > 0)
     }
 }
+
+/// The field in the line of the new folder, which is where the keyboard is.
+fn naming(_ trial: AppTrial) -> TextBox? {
+    guard let field = trial.running.document.focused as? TextBox, field.hasClass("new-name") else { return none }
+    return field
+}
+
+@test
+fn aNewFolderIsNamedInItsLine() {
+    for isList in [false, true] {
+        trial(.Save, name: "x") { trial, picker, folder in
+            if isList { _ = list(trial) }
+            trial.click("New Folder")
+            expect(Directory.exists(folder.appending("Unnamed")) && !trial.app.dialogs.isOpen)
+            let field = naming(trial)!
+            expect(field.value == "Unnamed" && picker.folder == folder)
+            // All of it is selected, so that typing is enough.
+            trial.type("Letters", into: field)
+            trial.press(.Enter, .None)
+            expect(picker.folder == folder.appending("Letters") && Directory.exists(picker.folder) && !Directory.exists(folder.appending("Unnamed")))
+            expect(naming(trial) == none && trial.running.isRunning)
+        }
+    }
+
+    // Escape leaves it as it is, and the window open.
+    trial(.Save, name: "x") { trial, picker, folder in
+        trial.click("New Folder")
+        trial.type("Letters", into: naming(trial)!)
+        trial.press(.Escape, .None)
+        expect(picker.folder == folder.appending("Unnamed") && trial.running.isRunning)
+    }
+
+    // What is there is not written over.
+    trial(.Save, name: "x") { trial, picker, folder in
+        trial.click("New Folder")
+        trial.type("d", into: naming(trial)!)
+        trial.press(.Enter, .None)
+        expect(picker.folder == folder.appending("Unnamed") && text(of: trial.first("note")) == "There is already something called \"d\" here.")
+        expect(File.exists(folder.appending("d/e.png")))
+    }
+
+    // The keyboard goes elsewhere: it is named, and nothing is opened.
+    trial(.Save, name: "x") { trial, picker, folder in
+        trial.click("New Folder")
+        trial.type("Letters", into: naming(trial)!)
+        trial.running.document.focus(trial.first("search-box"))
+        trial.turn()
+        expect(picker.folder == folder && Directory.exists(folder.appending("Letters")) && naming(trial) == none)
+    }
+
+    // Save while it is named goes into it.
+    trial(.Save, name: "x") { trial, picker, folder in
+        trial.click("New Folder")
+        trial.type("Letters", into: naming(trial)!)
+        trial.click("Save")
+        expect(picker.answer == urls(folder.appending("Letters/x")))
+    }
+}

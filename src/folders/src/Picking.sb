@@ -287,20 +287,42 @@ public final class Picking {
         return accept()
     }
 
-    /// Makes a folder here and goes into it; why not, where it was not made.
-    public fn makeFolder(_ name: String) -> String? {
-        let name = name.trimmed()
-        guard Picking.isName(name) else { return "A folder cannot be called \"\(name)\"." }
-        let path = folder.appending(name)
+    /// Makes a folder here, "Unnamed" or with the first number after it that is
+    /// free. Its name, by which `rename` gives it another; none where it could
+    /// not be made.
+    public fn makeFolder() -> String? {
+        var name = "Unnamed"
+        var number = 1
+        while true {
+            do {
+                try Directory.create(folder.appending(name))
+                // What is looked for may not be in its name.
+                search = ""
+                read()
+                return name
+            } catch {
+                guard case .AlreadyExists(_) = error else { return none }
+                number += 1
+                name = "Unnamed \(number)"
+            }
+        }
+    }
+
+    /// Gives what is in this folder another name; why not, where it kept its
+    /// own. Nothing that is there is written over.
+    public fn rename(_ name: String, to wanted: String) -> String? {
+        let wanted = wanted.trimmed()
+        if wanted == name || wanted.isEmpty { return none }
+        guard Picking.isName(wanted) else { return "Nothing can be called \"\(wanted)\"." }
+        let target = folder.appending(wanted)
+        if File.exists(target) || Directory.exists(target) { return "There is already something called \"\(wanted)\" here." }
         do {
-            try Directory.create(path)
+            try File.move(from: folder.appending(name), to: target)
         } catch {
-            if case .AlreadyExists(_) = error { return "There is already something called \"\(name)\" here." }
-            return "The folder could not be made here."
+            return "\"\(name)\" could not be renamed."
         }
 
         read()
-        open(path)
         return none
     }
 }

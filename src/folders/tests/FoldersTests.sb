@@ -163,12 +163,19 @@ fn aNewFileGetsItsEndingAndAsksBeforeItReplaces() {
 }
 
 @test
-fn aNewFolderIsMadeAndGoneInto() {
-    trial(["a/"]) { folder in
+fn aNewFolderIsUnnamedUntilItIsNamed() {
+    trial(["a/", "b.txt"]) { folder in
         let picking = asking(.Save, in: folder)
-        expect(picking.makeFolder("a") == "There is already something called \"a\" here.")
-        expect(picking.makeFolder("x/y") != none && picking.folder == folder)
-        expect(picking.makeFolder(" new ") == none && picking.folder == folder.appending("new") && Directory.exists(folder.appending("new")))
+        picking.setSearch("b")
+        expect(picking.makeFolder() == "Unnamed" && picking.items.map { $0.name }.contains("Unnamed"))
+        expect(picking.makeFolder() == "Unnamed 2" && picking.folder == folder)
+        for (wanted, why) in [("a", "There is already something called \"a\" here."), ("b.txt", "There is already something called \"b.txt\" here."), ("x/y", "Nothing can be called \"x/y\".")] {
+            expect(picking.rename("Unnamed", to: wanted) == why)
+        }
+
+        expect(picking.rename("Unnamed", to: " ") == none && picking.rename("Unnamed", to: "Unnamed") == none && Directory.exists(folder.appending("Unnamed")))
+        expect(picking.rename("Unnamed", to: " Letters ") == none && Directory.exists(folder.appending("Letters")) && !Directory.exists(folder.appending("Unnamed")))
+        expect(picking.items.map { $0.name }.contains("Letters") && File.exists(folder.appending("b.txt")))
     }
 }
 
