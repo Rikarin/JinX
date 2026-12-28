@@ -195,13 +195,21 @@ public final class TopBar {
         self.application = application
         own.show(TopBar.name(of: application))
         let before = self.entries
-        self.entries = entries
+        let (left, placed) = MenuEntry.placed(entries)
+        let its = own.place(placed, choose: [weak self] { id in self?.choose(id) })
+        self.entries = left
         if !isSame {
             // Where it has no menus of its own there are still these.
             build(0, [])
         }
 
         fill(0, before)
+        self.entries.append(contentsOf: placed)
+        for (at, entry) in placed.enumerated() {
+            items[entry.id] = its[at]
+            entry.show(in: its[at])
+        }
+
         search.show(self.entries)
     }
 
@@ -223,8 +231,8 @@ public final class TopBar {
     /// Makes a menu what it is now: anew where it has other items than it had,
     /// and otherwise only what changed of them.
     fn fill(_ parent: U32, _ before: MenuEntry[]) {
-        let wanted = entries.filter { $0.parent == parent && !$0.isHidden }
-        let had = before.filter { $0.parent == parent && !$0.isHidden }
+        let wanted = entries.filter { $0.parent == parent && !$0.isHidden && $0.place == .Menu }
+        let had = before.filter { $0.parent == parent && !$0.isHidden && $0.place == .Menu }
         let isAsBefore = wanted.count == had.count && !(0..<wanted.count).contains(where: { wanted[$0].id != had[$0].id || wanted[$0].kind != had[$0].kind })
         if !isAsBefore {
             build(parent, wanted)
@@ -236,10 +244,7 @@ public final class TopBar {
                 menu.isDisabled = !entry.isEnabled
                 fill(entry.id, isAsBefore ? before : [])
             } else if let item = items[entry.id] {
-                item.label = entry.label
-                item.isDisabled = !entry.isEnabled
-                item.isChecked = entry.isChecked
-                item.chord = entry.chord
+                entry.show(in: item)
             }
         }
     }
@@ -266,11 +271,7 @@ public final class TopBar {
                 }
 
                 let item = menu.addItem(entry.label)
-                item.toggle = match entry.kind {
-                    case .CheckBox => .CheckBox
-                    case .Radio    => .Radio
-                    case _         => .None
-                }
+                item.toggle = entry.toggle
 
                 let id = entry.id
                 EventRouter.addHandler(ClickEvent.self, on: item, [weak self] { _, _ in self?.choose(id) })

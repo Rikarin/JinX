@@ -16,6 +16,19 @@ public struct MenuEntry: Sendable {
         Radio
     }
 
+    /// Whose menu it is shown in.
+    @derive(Equatable)
+    public enum Place: Sendable {
+        /// The one it is in.
+        Menu
+
+        /// The one under the application's name, after About.
+        Settings
+
+        /// There as well, after the settings.
+        Application
+    }
+
     public var id: U32
 
     /// The menu it is in; 0 is the bar.
@@ -26,8 +39,9 @@ public struct MenuEntry: Sendable {
     public var isChecked: Bool
     public var isHidden: Bool
     public var chord: KeyChord
+    public var place: Place
 
-    public init(id: U32, in parent: U32 = 0, _ kind: Kind = .Item, _ label: String = "", isEnabled: Bool = true, isChecked: Bool = false, isHidden: Bool = false, chord: KeyChord = .unbound) {
+    public init(id: U32, in parent: U32 = 0, _ kind: Kind = .Item, _ label: String = "", isEnabled: Bool = true, isChecked: Bool = false, isHidden: Bool = false, chord: KeyChord = .unbound, place: Place = .Menu) {
         self.id = id
         self.parent = parent
         self.kind = kind
@@ -36,6 +50,7 @@ public struct MenuEntry: Sendable {
         self.isChecked = isChecked
         self.isHidden = isHidden
         self.chord = chord
+        self.place = place
     }
 
     /// One from the protocol's numbers; a kind it does not know is an item.
@@ -43,8 +58,61 @@ public struct MenuEntry: Sendable {
         self.init(
             id: id, in: parent, MenuEntry.kind(kind), label,
             isEnabled: (state & 1) != 0, isChecked: (state & 2) != 0, isHidden: (state & 4) != 0,
-            chord: MenuEntry.chord(keysym, modifiers)
+            chord: MenuEntry.chord(keysym, modifiers),
+            place: MenuEntry.place(state)
         )
+    }
+
+    var toggle: MenuItemToggle => match kind {
+        case .CheckBox => .CheckBox
+        case .Radio    => .Radio
+        case _         => .None
+    }
+
+    /// Makes an item what this is.
+    fn show(in item: MenuItem) {
+        item.label = label
+        item.isDisabled = !isEnabled
+        item.isChecked = isChecked
+        item.chord = chord
+    }
+
+    /// The entries that stay in their menus, and those that go to the
+    /// application's. A menu that is left with nothing goes too, and so does a
+    /// line with nothing on one side of it.
+    static fn placed(_ entries: MenuEntry[]) -> (MenuEntry[], MenuEntry[]) {
+        var own = entries.filter { $0.place == .Settings }
+        own.append(contentsOf: entries.filter { $0.place == .Application })
+        if own.isEmpty { return (entries, []) }
+        var left = entries.filter { $0.place == .Menu }
+        // Each by the last of what it had, from the innermost out.
+        var emptied = own.map { $0.parent }
+        while let menu = emptied.popLast() {
+            if menu == 0 || left.contains(where: { $0.parent == menu && $0.kind != .Separator }) { continue }
+            if let gone = left.first(where: { $0.id == menu }) {
+                emptied.append(gone.parent)
+            }
+
+            left.removeAll { $0.id == menu || $0.parent == menu }
+        }
+
+        var kept: MenuEntry[] = []
+        for (at, entry) in left.enumerated() {
+            if entry.kind == .Separator {
+                let before = kept.last(where: { $0.parent == entry.parent })
+                let isLast = !left.dropFirst(at + 1).contains { $0.parent == entry.parent && $0.kind != .Separator }
+                if isLast || before == none || before?.kind == .Separator { continue }
+            }
+
+            kept.append(entry)
+        }
+
+        return (kept, own)
+    }
+
+    static fn place(_ state: U32) -> Place {
+        if (state & 8) != 0 { return .Settings }
+        return (state & 16) != 0 ? .Application : .Menu
     }
 
     static fn kind(_ number: U32) -> Kind => match number {

@@ -2,7 +2,10 @@ module App
 
 import Anbu
 import Anbu.Controls
+import Anbu.HotReload
 import Anbu.Input
+import Anbu.Markup
+import Anbu.Markup.Core
 import Anbu.Styling
 import Platform
 import Platform.Ui
@@ -19,15 +22,11 @@ import Sable.Math.Geometry
 /// its shortcut alike, follows the desktop between light and dark, opens a
 /// window for the settings, and asks before work is lost.
 ///
-/// ```sable
-/// fn main() -> Int => App.run("io.jinx.Counter", size: Int2(300, 200)) { app in
-///     let count = Element("count")
-///     var clicks = 0
-///     app.root.append(count)
-///     app.add(EditorCommand("count.add", title: "Add One", run: {
-///         clicks += 1
-///         count.text = "\(clicks)"
-///     }), KeyChord(.Equal, .Control), to: "Count")
+/// ```sable ignore
+/// fn main() -> Int => App.run("io.jinx.Counter", size: Int2(300, 200), views: views) { app in
+///     let counter = Counter()
+///     app.show("ui/counter.axml", "counter", counter)
+///     app.add(EditorCommand("count.add", title: "Add One", run: { counter.add() }), KeyChord(.Equal, .Control), to: "Count")
 /// }
 /// ```
 public final class App {
@@ -63,7 +62,13 @@ public final class App {
 
     public private(set) var application: UiApplication? = none
 
+    /// What is wrong with the markup and the style sheets; nothing, in one that
+    /// ships. A test expects that.
+    public private(set) var viewProblems: String[] = []
+
     let menus: AppMenus = AppMenus()
+    let views: AppViews?
+    var files: HotReloadHost? = none
     let bar: MenuBar = MenuBar()
     var made: Document? = none
     var questions: DialogService? = none
@@ -76,9 +81,10 @@ public final class App {
     // The document that is open, and what is to come of choosing a file.
     var filing: Filing? = none
 
-    // An application on a platform; `sheet` is how its interface looks.
-    package init(_ id: String, size: Int2, sheet: String = "", on platform: any Platform) {
+    // An application on a platform.
+    package init(_ id: String, size: Int2, views: AppViews? = none, on platform: any Platform) {
         self.id = id
+        self.views = views
         self.platform = platform
         preferences = Preferences(in: platform.fileSystem.dataDirectory.appending("preferences.json"))
         options.title = name
@@ -86,7 +92,6 @@ public final class App {
         options.organization = "JinX"
         options.size = size
         options.renderer = .Software
-        options.styles = [#embed("App.css"), sheet]
     }
 
     // The hooks hold it, so they are given out and not kept.
@@ -100,9 +105,9 @@ public final class App {
     }
 
     /// Runs an application until it is quit, and gives the exit code. `build`
-    /// puts its interface in `root` and adds its commands, and `sheet` is how
-    /// that looks.
-    public static fn run(_ id: String, size: Int2, sheet: String = "", build: @escaping (App) -> ()) -> Int {
+    /// puts its interface in `root` and adds its commands, from `views`
+    /// where it is in markup.
+    public static fn run(_ id: String, size: Int2, views: AppViews? = none, build: @escaping (App) -> ()) -> Int {
         var wayland = WaylandPlatformOptions()
         wayland.organization = "JinX"
         wayland.application = App.name(of: id)
@@ -115,7 +120,7 @@ public final class App {
             return 1
         }
 
-        let app = App(id, size: size, sheet: sheet, on: platform)
+        let app = App(id, size: size, views: views, on: platform)
         let given = Environment.arguments()
         app.options.read(given)
         app.arguments = given.filter { !$0.hasPrefix("-") }
@@ -143,6 +148,41 @@ public final class App {
     /// Asks the user something, in the window.
     public var dialogs: DialogService => questions!
 
+    /// Shows a document of its views in its window, or in an element. The
+    /// markup knows `model` by a name: the `@param` it declares for it.
+    public fn show(_ view: String, _ name: String, _ model: any Any, in parent: Element? = none) {
+        guard let files, let views, views.files.contains(view) else {
+            tell("there is no view \(view)")
+            return
+        }
+
+        let scope = MarkupScope()
+        scope.set(name, model)
+        for problem in files.mount(views.files[view], in: parent ?? root, scope: scope).diagnostics {
+            tell("\(view): \(problem)")
+        }
+    }
+
+    fn tell(_ problem: String) {
+        viewProblems.append(problem)
+        Console.writeErrorLine("\(id): \(problem)")
+    }
+
+    // The theme first, which the application's own sheets go over.
+    fn load(_ document: Document) {
+        let host = HotReloadHost(document: document, types: views?.types ?? ControlTypes.registry(), utilities: true)
+        files = host
+        host.loadStyleSheet(FilePath("app/theme.acss"), #embed("../ui/theme.acss"))
+        guard let views else { return }
+        for sheet in views.files.styleSheets {
+            host.loadStyleSheet(sheet)
+        }
+
+        for problem in host.register(components: views.components) {
+            tell("a component: \(problem)")
+        }
+    }
+
     /// Adds a command to a menu, which is made where there is none of that name,
     /// after File and Edit; and runs it by its shortcut. Control in one is
     /// Command on the desktop.
@@ -164,6 +204,11 @@ public final class App {
     /// and Settings in the menu under its name.
     public fn setSettings(_ page: @escaping (Element) -> ()) {
         settingsPage = page
+    }
+
+    /// The same, with a document of its views.
+    public fn setSettings(_ view: String, _ name: String, _ model: any Any) {
+        setSettings([weak self] { page in self?.show(view, name, model, in: page) })
     }
 
     /// Opens the settings, or brings them forward.
@@ -202,6 +247,7 @@ public final class App {
     fn make(_ document: Document, _ build: (App) -> ()) {
         made = document
         questions = DialogService(document)
+        load(document)
         root.append(bar)
         build(self)
         filing?.addCommands()

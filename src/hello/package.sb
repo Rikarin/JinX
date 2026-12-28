@@ -1,17 +1,17 @@
 import Sable.Build
 
-// Anbu in a window, by Platform's Wayland backend. Both are taken at the
-// commits base/sources.json pins, where a recipe has them without a network.
+// The smallest application, by what all of them share (src/app).
 
 let manifest = Package {
     name: "hello",
     version: "0.1.0",
     publish: false,
     targets: [.executable("jinx-hello", path: "src/main.sb")],
+    generatorInputs: ["ui/"],
     dependencies: [
-        .git("platform", "https://github.com/SableLang/Platform", rev: "f88841471c0cbb63b0864509d7a42a0b5c01aefd"),
-        .git("platform-ui", "https://github.com/SableLang/Platform", rev: "f88841471c0cbb63b0864509d7a42a0b5c01aefd"),
-        .git("platform-wayland", "https://github.com/SableLang/Platform", rev: "f88841471c0cbb63b0864509d7a42a0b5c01aefd"),
-        .git("anbu", "https://github.com/SableLang/Anbu", rev: "a9df9975c03321f90c631e15e0180b6cfbd06acc"),
+        .path("app", "../app"),
+        .git("platform", "https://github.com/SableLang/Platform", rev: "61ac1beb1dbeb41e472a59bdf71c81fefa0c939e"),
+        .git("platform-ui", "https://github.com/SableLang/Platform", rev: "61ac1beb1dbeb41e472a59bdf71c81fefa0c939e"),
+        .git("anbu", "https://github.com/SableLang/Anbu", rev: "f1fdd3ab3cb85402bfbfe5109b06c66c1d39bfcf"),
     ],
 }

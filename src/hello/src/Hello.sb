@@ -1,0 +1,46 @@
+module Main
+
+import Anbu.Reactive
+import App
+
+/// What Hello shows, which its views read, bind and call.
+final class Hello {
+    let preferences: Preferences
+    let typed: Signal<String> = Signal("")
+    let isLarge: Signal<Bool>
+    let headingClass: Signal<String> = Signal("")
+    var clicks: Int = 0
+
+    init(_ preferences: Preferences) {
+        self.preferences = preferences
+        isLarge = Signal(preferences.bool("large-heading", true))
+        headingClass.value = Hello.size(isLarge.value)
+    }
+
+    static fn size(_ isLarge: Bool) -> String => isLarge ? "text-[28px]" : "text-lg"
+
+    fn click() {
+        clicks += 1
+        say("clicked \(clicks)")
+    }
+
+    fn wasTyped(_ text: String) {
+        if !text.isEmpty {
+            say("typed \(text)")
+        }
+    }
+
+    fn clear() {
+        typed.value = ""
+        say("cleared")
+    }
+
+    /// Chosen in the menu or in the settings, and kept.
+    fn setLarge(_ isOn: Bool) {
+        if isOn == preferences.bool("large-heading", true) { return }
+        preferences.set("large-heading", isOn)
+        isLarge.value = isOn
+        headingClass.value = Hello.size(isOn)
+        say("heading \(isOn ? "large" : "small")")
+    }
+}
