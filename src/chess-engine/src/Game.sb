@@ -1,0 +1,95 @@
+module ChessEngine
+
+/// A game: where it began and what was played. It is a value, so a task can
+/// think about one while another is played on.
+@derive(Equatable)
+public struct Game {
+    public let start: Position
+    public private(set) var turns: Turn[] = []
+
+    /// What its text says before the first move.
+    public internal(set) var notes: Note[] = []
+
+    /// Why it is over; none while it goes on.
+    public private(set) var ending: Ending? = none
+
+    public init(from start: Position = .initial) {
+        self.start = start
+        ending = found()
+    }
+
+    /// What is on the board now.
+    public var position: Position => turns.last?.position ?? start
+
+    /// What was on the board after so many moves of either side.
+    public fn position(after count: Int) -> Position => count == 0 ? start : turns[count - 1].position
+
+    /// Plays a move, if the rules allow it. The end of a game does not keep one
+    /// from being played: nobody has to claim a draw.
+    @discardable
+    public mutating fn play(_ ply: Move) -> Bool {
+        let before = position
+        guard before.allows(ply) else { return false }
+        let taken = before.isCapture(ply) ? before.piece(at: ply.to)?.kind ?? .Pawn : none
+        turns.append(Turn(ply: ply, text: before.text(of: ply), position: before.made(ply), taken: taken))
+        ending = found()
+        return true
+    }
+
+    /// Takes the last move back, and with it the end of the game.
+    @discardable
+    public mutating fn takeBack() -> Move? {
+        guard let last = turns.popLast() else { return none }
+        ending = found()
+        return last.ply
+    }
+
+    /// Ends the game by the will of the players. One that is over by the rules
+    /// stays as it is.
+    public mutating fn declare(_ result: Result) {
+        if ending == none {
+            ending = .Declared(result)
+        }
+    }
+
+    /// How often the position on the board has stood, now included.
+    public var repetitions: Int {
+        get {
+            let now = position
+            // Nothing from before a pawn moved or something was taken comes back.
+            let since = (turns.count - now.quietPlies).max(0)
+            return (since...turns.count).count { position(after: $0).isSame(as: now) }
+        }
+    }
+
+    // Reading one whose players went on where they could have claimed a draw.
+    mutating fn conclude(_ result: Result) {
+        if ending?.result != result && !isMate {
+            ending = .Declared(result)
+        }
+    }
+
+    mutating fn note(_ note: Note) {
+        if turns.isEmpty {
+            notes.append(note)
+        } else {
+            turns[turns.count - 1].notes.append(note)
+        }
+    }
+
+    var isMate: Bool => match ending {
+        case .Checkmate(_)?, .Stalemate? => true
+        default => false
+    }
+
+    fn found() -> Ending? {
+        let now = position
+        if now.moves().isEmpty {
+            return now.isCheck ? .Checkmate(winner: now.turn.opponent) : .Stalemate
+        }
+
+        if now.isDead { return .DeadPosition }
+        if repetitions >= 3 { return .Repetition }
+        return now.quietPlies >= 100 ? .FiftyMoves : none
+    }
+}

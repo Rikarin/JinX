@@ -1,0 +1,116 @@
+module PgnTests
+
+import ChessEngine
+import Sable.Testing
+
+// Morphy against the Duke of Brunswick and Count Isouard, Paris 1858.
+let opera = """
+[Event "Paris"]
+[Site "Paris FRA"]
+[Date "1858.??.??"]
+[Round "?"]
+[White "Paul Morphy"]
+[Black "Duke Karl / Count Isouard"]
+[Result "1-0"]
+[ECO "C41"]
+
+1. e4 e5 2. Nf3 d6 3. d4 Bg4 4. dxe5 Bxf3 5. Qxf3 dxe5 6. Bc4 Nf6 7. Qb3 Qe7 8.
+Nc3 c6 9. Bg5 b5 10. Nxb5 cxb5 11. Bxb5+ Nbd7 12. O-O-O Rd8 13. Rxd7 Rxd7 14.
+Rd1 Qe6 15. Bxd7+ Nxd7 16. Qb8+ Nxb8 17. Rd8# 1-0
+
+"""
+
+@test
+fn aGameIsReadAndWrittenAsItWas() throws {
+    let games = try PgnGame.read(opera)
+    expect(games.count == 1 && games[0].game.turns.count == 33)
+    expect(games[0].game.ending == .Checkmate(winner: .White))
+    expect(games[0]["White"] == "Paul Morphy" && games[0]["ECO"] == "C41" && games[0]["Result"] == none)
+    expect(games[0].text == opera, games[0].text)
+}
+
+@test
+fn whatIsWrittenBesideTheMovesIsKept() throws {
+    let text = """
+    % not the game's
+    [White "A \\"B\\" \\\\"]
+    {Before
+     it began} 1.e4! ; to the end } of the line
+    e5 $14 (1... c5 {a (b) c} 2. Nf3 (2. c3 d5)) 2.Nf3 $1 {good} {twice} Nc6 *
+    """
+    let game = try PgnGame.read(text)[0]
+    expect(game["White"] == "A \"B\" \\")
+    expect(game.game.notes == [.Comment("Before it began")])
+    expect(game.game.turns.map { $0.text } == ["e4", "e5", "Nf3", "Nc6"])
+    expect(game.game.turns[0].notes == [.Glyph(1), .Comment("to the end ) of the line")])
+    expect(game.game.turns[1].notes == [.Glyph(14), .Variation("1... c5 {a (b) c} 2. Nf3 (2. c3 d5)")])
+    expect(game.game.turns[2].notes == [.Glyph(1), .Comment("good"), .Comment("twice")])
+    expect(game.game.ending == none)
+    let written = game.text
+    expect(written.contains("{Before it began} 1. e4 $1 {to the end ) of the line} 1... e5 $14"), written)
+    expect(try PgnGame.read(written) == [game], written)
+}
+
+@test
+fn severalGamesAreReadInTheirOrder() throws {
+    // The second has no result, and the third no tags.
+    let games = try PgnGame.read("[White \"A\"]\n1. e4 1/2-1/2\n[White \"B\"]\n1. d4\n[White \"C\"]\n1. c4 0-1 1. f3 *")
+    expect(games.map { $0["White"] ?? "-" } == ["A", "B", "C", "-"])
+    expect(games.map { $0.game.ending?.result } == [.Draw, none, .BlackWins, none])
+    expect(try PgnGame.read(" \n").isEmpty)
+}
+
+@test
+fn aGameFromAPositionSaysIt() throws {
+    var game = Game(from: try Position(fen: "4k3/8/8/8/8/8/4P3/4K3 b - - 0 7"))
+    game.play(game.position.move("Kd7")!)
+    game.play(game.position.move("e4")!)
+    let text = PgnGame(game).text
+    expect(text.contains("[SetUp \"1\"]\n[FEN \"4k3/8/8/8/8/8/4P3/4K3 b - - 0 7\"]\n\n7... Kd7 8. e4 *\n"), text)
+    expect(try PgnGame.read(text)[0].game == game)
+}
+
+@test
+fn playersMayGoOnPastADraw() throws {
+    let moves = "1. Nf3 Nf6 2. Ng1 Ng8 3. Nf3 Nf6 4. Ng1 Ng8"
+    expect(try PgnGame.read("\(moves) *")[0].game.ending == .Repetition)
+    expect(try PgnGame.read("\(moves) 5. e4 1-0")[0].game.ending == .Declared(.WhiteWins))
+    expect(try PgnGame.read("\(moves) 0-1")[0].game.ending == .Declared(.BlackWins))
+}
+
+@test(arguments: [
+    ("[White \"A]\n1. e4", .Tag(line: 1)),
+    ("[White]\n", .Tag(line: 1)),
+    ("\n[FEN \"x\"]\n", .Start(.Parts, line: 2)),
+    ("1. e4 e5\n2. Ke3 *", .Move("Ke3", line: 2)),
+    ("1. e4 ~", .Move("~", line: 1)),
+    ("1. e4 {on\nand on", .Bracket(line: 1)),
+    ("1. e4 (1. d4 {)}", .Bracket(line: 1)),
+    ("1. e4 )", .Bracket(line: 1)),
+])
+fn whatIsWrongIsSaidWithItsLine(_ text: String, _ expected: PgnError) {
+    expectThrows(expected) { _ = try PgnGame.read(text) }
+}
+
+// Any game comes back as it was, and no bytes at all break the reader.
+@test
+fn anyGameIsReadBack() throws {
+    var random = SeededRandomNumberGenerator(seed: 3)
+    for _ in 0..<20 {
+        var game = Game()
+        while game.ending == none && game.turns.count < 150 {
+            game.play(game.position.moves().randomElement(using: &random)!)
+        }
+
+        let text = PgnGame(game).text
+        expect(try PgnGame.read(text) == [PgnGame(game)], text)
+        expect(text.split(separator: '\n').allSatisfy { $0.count <= 80 })
+        let characters = text.toArray()
+        var broken = ""
+        for character in characters where Int.random(in: 0..<30, using: &random) != 0 {
+            broken += "\(Int.random(in: 0..<60, using: &random) == 0 ? characters.randomElement(using: &random)! : character)"
+        }
+
+        _ = try? PgnGame.read(broken)
+    }
+}

@@ -1,0 +1,78 @@
+module ChessEngine
+
+extension Position {
+    /// An allowed move in standard algebraic notation, "exd8=Q+".
+    public fn text(of ply: Move) -> String {
+        let kind = kind(at: ply.from.index)!
+        let after = made(ply)
+        let check = !after.isCheck ? "" : after.moves().isEmpty ? "#" : "+"
+        let isCapture = isCapture(ply)
+        if kind == .King && (ply.to.file - ply.from.file).abs() == 2 {
+            return (ply.to.file == 6 ? "O-O" : "O-O-O") + check
+        }
+
+        var text = ""
+        if kind == .Pawn {
+            if isCapture { text = "\(ply.from.fileLetter)" }
+        } else {
+            text = "\(kind.letter)\(origin(of: ply, kind))"
+        }
+
+        if isCapture { text += "x" }
+        text += ply.to.name
+        if let promotion = ply.promotion { text += "=\(promotion.letter)" }
+        return text + check
+    }
+
+    // What tells a piece from the others of its kind that could go there: its
+    // file if that does, or its rank, or both.
+    fn origin(of ply: Move, _ kind: Kind) -> String {
+        let others = moves().filter { $0.to == ply.to && $0.from != ply.from && self.kind(at: $0.from.index) == kind }
+        if others.isEmpty { return "" }
+        if !others.contains(where: { $0.from.file == ply.from.file }) { return "\(ply.from.fileLetter)" }
+        if !others.contains(where: { $0.from.rank == ply.from.rank }) { return "\(ply.from.rank + 1)" }
+        return ply.from.name
+    }
+
+    /// The move of a text: standard algebraic notation, as strictly or as loosely
+    /// as people write it, or both squares ("e2e4", "Ng1-f3"). None where no
+    /// allowed move is meant, or more than one.
+    public fn move(_ text: String) -> Move? {
+        let marks: Char[] = ['+', '#', '!', '?', '=', '-', 'x', ':']
+        var letters = text.filter { !marks.contains($0) }.toArray()
+        if letters == ['O', 'O'] || letters == ['0', '0'] { return castling(by: 2) }
+        if letters == ['O', 'O', 'O'] || letters == ['0', '0', '0'] { return castling(by: -2) }
+        var kind = Kind.Pawn
+        if let first = letters.first, let named = Kind.named(first) {
+            kind = named
+            letters.remove(at: 0)
+        }
+
+        var promotion: Kind? = none
+        if letters.count > 2, let last = letters.last, let named = Kind.named(last.asciiUppercased()), !last.isDigit {
+            promotion = named
+            letters.removeLast()
+        }
+
+        guard letters.count >= 2 && letters.count <= 4, let to = Square.named("\(letters[letters.count - 2])\(letters[letters.count - 1])") else { return none }
+        let hints = letters[..<(letters.count - 2)].toArray()
+        let isBothSquares = hints.count == 2
+        let found = moves().filter { ply in
+            guard ply.to == to && ply.promotion == promotion else { return false }
+            guard self.kind(at: ply.from.index) == kind || isBothSquares && kind == .Pawn else { return false }
+            return hints.allSatisfy { $0 == ply.from.fileLetter || $0.codePoint as Int == 49 + ply.from.rank }
+        }
+
+        return found.count == 1 ? found[0] : none
+    }
+
+    fn castling(by files: Int) -> Move? {
+        let king = king(of: turn)
+        return moves().first { $0.from == king && $0.to.index - king.index == files }
+    }
+
+    // Whether nothing that can be played differs.
+    fn isSame(as other: Position) -> Bool =>
+        key == other.key && sides == other.sides && kinds == other.kinds && turn == other.turn
+            && castling == other.castling && enPassant == other.enPassant
+}

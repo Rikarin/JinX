@@ -1,0 +1,26 @@
+module ChessEngine
+
+/// Why a game is over.
+@derive(Equatable)
+public union Ending {
+    Checkmate(winner: Side)
+    Stalemate
+
+    /// The same position stood three times.
+    Repetition
+
+    /// Fifty moves of each side without a pawn moved or anything taken.
+    FiftyMoves
+
+    /// Neither side has what it takes to mate.
+    DeadPosition
+
+    /// The players ended it: one resigned, or they agreed on a draw.
+    Declared(Result)
+
+    public var result: Result => match self {
+        case .Checkmate(let winner) => .win(of: winner)
+        case .Declared(let result) => result
+        case .Stalemate | .Repetition | .FiftyMoves | .DeadPosition => .Draw
+    }
+}

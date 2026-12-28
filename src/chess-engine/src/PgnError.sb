@@ -1,0 +1,17 @@
+module ChessEngine
+
+/// What is wrong with a text in Portable Game Notation, and in which line.
+@derive(Equatable)
+public union PgnError: Error {
+    /// A tag that is not a name and a quoted text in brackets.
+    Tag(line: Int)
+
+    /// The position a game says it began with is none.
+    Start(FenError, line: Int)
+
+    /// A word that is no move the rules allow there.
+    Move(String, line: Int)
+
+    /// A comment or a variation that does not end, or an end without one.
+    Bracket(line: Int)
+}
