@@ -1,32 +1,44 @@
 module ChessTests
 
-import Anbu
-import Chess
+import ChessEngine
 import Platform
-import Platform.Headless
 import Sable.Drawing
 import Sable.IO
-import Sable.Testing
+import Sable.Math.Geometry
 
 /// Writes what the window shows to /tmp/chess, to be looked at.
 @test(explicit)
 fn picturesToLookAt() {
     let directory = FilePath("/tmp/chess")
     try! Directory.create(directory, recursive: true)
-    for (name, scheme) in [("dark", SystemColorScheme.Dark), ("light", SystemColorScheme.Light)] {
-        let trial = Trial(hasFont: true)
-        fn keep(_ what: String) {
-            try! File.writeBytes(directory.appending("\(name)-\(what).png"), Png.encode(trial.running.lastFrame!))
-        }
-
-        trial.platform.colorScheme = scheme
-        trial.turn()
-        trial.click("e2", "e4", "d7", "d5", "f1", "b5", "c7", "c6", "b5")
-        keep("board")
-        trial.click("b5")
-        _ = trial.open("[SetUp \"1\"]\n[FEN \"r7/1P2k3/8/8/8/8/8/K7 w - - 0 1\"]\n\n*\n")
-        trial.click("b7", "b8")
-        keep("promotion")
+    fn keep(_ trial: Trial, _ name: String) {
+        try! File.writeBytes(directory.appending("\(name).png"), Png.encode(trial.running.lastFrame!))
         trial.end()
     }
+
+    for (name, scheme) in [("dark", SystemColorScheme.Dark), ("light", SystemColorScheme.Light)] {
+        let board = Trial(hasFont: true)
+        board.platform.colorScheme = scheme
+        board.click("e2", "e4", "d7", "d5", "f1", "b5", "c7", "c6", "b5")
+        keep(board, "\(name)-board")
+
+        let promotion = Trial(hasFont: true)
+        promotion.platform.colorScheme = scheme
+        _ = promotion.open("[SetUp \"1\"]\n[FEN \"8/1P2k3/8/8/8/8/8/K7 w - - 0 1\"]\n\n*\n")
+        promotion.turn(until: { !promotion.table.game.start.allows(Move(Square.named("e2")!, Square.named("e4")!)) })
+        promotion.click("b7", "b8")
+        keep(promotion, "\(name)-promotion")
+    }
+
+    // The settings are in a window of their own; here they are under the game.
+    let settings = Trial(hasFont: true)
+    settings.platform.colorScheme = .Dark
+    settings.app.show("ui/settings.axml", "table", settings.table)
+    settings.turn()
+    keep(settings, "dark-settings")
+
+    let small = Trial(hasFont: true, size: Int2(520, 340))
+    small.platform.colorScheme = .Dark
+    small.click("e2", "e4")
+    keep(small, "dark-small")
 }

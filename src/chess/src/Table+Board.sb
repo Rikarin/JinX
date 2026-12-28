@@ -7,12 +7,12 @@ extension Table {
     static fn name(_ side: Side) -> String => side == .White ? "White" : "Black"
 
     static fn name(_ kind: Kind) -> String => match kind {
-        case .Pawn => "pawn"
+        case .Pawn   => "pawn"
         case .Knight => "knight"
         case .Bishop => "bishop"
-        case .Rook => "rook"
-        case .Queen => "queen"
-        case .King => "king"
+        case .Rook   => "rook"
+        case .Queen  => "queen"
+        case .King   => "king"
     }
 
     /// The picture a piece is drawn from, by its name among the document's.
@@ -101,9 +101,9 @@ extension Table {
 
             return match ending {
                 case .Checkmate(let winner) => "\(Table.name(winner)) wins"
-                case .Declared(.WhiteWins) => "White wins"
-                case .Declared(.BlackWins) => "Black wins"
-                default => "Draw"
+                case .Declared(.WhiteWins)  => "White wins"
+                case .Declared(.BlackWins)  => "Black wins"
+                default                     => "Draw"
             }
         }
     }
@@ -113,14 +113,14 @@ extension Table {
         get {
             if let ending = game.ending {
                 return match ending {
-                    case .Checkmate(_) => "by checkmate"
-                    case .Stalemate => "by stalemate"
-                    case .Repetition => "the same position three times"
-                    case .FiftyMoves => "fifty moves without a pawn or a capture"
-                    case .DeadPosition => "neither side can mate"
+                    case .Checkmate(_)    => "by checkmate"
+                    case .Stalemate       => "by stalemate"
+                    case .Repetition      => "the same position three times"
+                    case .FiftyMoves      => "fifty moves without a pawn or a capture"
+                    case .DeadPosition    => "neither side can mate"
                     case .Declared(.Draw) => "agreed"
-                    case .Declared(_) => "the other side gave up"
-                    default => ""
+                    case .Declared(_)     => "the other side gave up"
+                    default               => ""
                 }
             }
 

@@ -191,6 +191,8 @@ public final class Table: FileDocument {
         isAsking.value = false
         pending.value = none
         record.value = next
+        // Who plays may have changed since that state.
+        write(seats.peek())
         touch()
         think()
     }
@@ -294,8 +296,9 @@ public final class Table: FileDocument {
         let found: Seats = match (first["WhiteType"], first["BlackType"]) {
             case (_, "program"?) => .White
             case ("program"?, _) => .Black
-            default => .Both
+            default              => .Both
         }
+
         seats.value = found
         near.value = found.near
         record.value = first
@@ -309,10 +312,10 @@ public final class Table: FileDocument {
     }
 
     static fn describe(_ error: PgnError) -> String => match error {
-        case .Tag(let line) => "Line \(line) is no tag."
-        case .Start(_, let line) => "The position in line \(line) is not one of chess."
+        case .Tag(let line)            => "Line \(line) is no tag."
+        case .Start(_, let line)       => "The position in line \(line) is not one of chess."
         case .Move(let text, let line) => "“\(text)” in line \(line) is no move that can be played there."
-        case .Bracket(let line) => "The comment or variation in line \(line) does not end, or did not begin."
-        default => "It is not written as chess games are."
+        case .Bracket(let line)        => "The comment or variation in line \(line) does not end, or did not begin."
+        default                        => "It is not written as chess games are."
     }
 }

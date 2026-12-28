@@ -23,20 +23,20 @@ final class Trial {
     let table: Table
 
     /// Two people play, or a person and the weakest computer.
-    init(_ seats: Seats = .Both, files: HeadlessFileSystemHost? = none, hasFont: Bool = false) {
+    init(_ seats: Seats = .Both, files: HeadlessFileSystemHost? = none, hasFont: Bool = false, size: Int2 = Int2(860, 620)) {
         self.files = files ?? (try! HeadlessFileSystemHost())
         var options = HeadlessPlatformOptions(fileSystem: self.files)
         options.capabilities = [.MultiWindow, .WindowPositioning, .NativeDialogs]
         platform = try! HeadlessPlatform(options)
         platform.hasMenuBar = true
-        let size = Int2(860, 620)
         app = App("io.jinx.Chess", size: size, views: ChessApp.views, on: platform)
         var made: ChessApp? = none
         var given = app.hooked { app in
-            made = ChessApp.build(in: app)
+            made = .build(in: app)
             made!.table.setLevel(0)
             made!.table.setSeats(seats)
         }
+
         given.editingKeymap = .MacOs
         given.frameInterval = .zero
         given.installSystemFont = hasFont
@@ -50,7 +50,9 @@ final class Trial {
     var moves: String => table.game.turns.map { $0.text }.joined(separator: " ")
 
     fn turn() {
-        for _ in 0..<3 { _ = running.turnFrame() }
+        for _ in 0..<3 {
+            running.turnFrame()
+        }
     }
 
     /// Turns until something is so, which another thread sees to.
@@ -68,8 +70,11 @@ final class Trial {
     }
 
     static fn all(in element: Element, _ isSo: (Element) -> Bool) -> Element[] {
-        var found: Element[] = isSo(element) ? [element] : []
-        for child in element.children { found.append(contentsOf: all(in: child, isSo)) }
+        var found = isSo(element) ? [element] : []
+        for child in element.children {
+            found.append(contentsOf: all(in: child, isSo))
+        }
+
         return found
     }
 
@@ -128,7 +133,7 @@ final class Trial {
     }
 
     fn choose(_ menu: String, _ title: String) {
-        _ = platform.choose(menuItem: item(menu, title).id)
+        platform.choose(menuItem: item(menu, title).id)
         turn()
     }
 
@@ -147,6 +152,14 @@ fn theViewsHaveNoProblems() {
     let trial = Trial()
     expect(trial.app.viewProblems.isEmpty, "\(trial.app.viewProblems)")
     expect(Trial.all(in: trial.running.document.root) { $0.hasClass("cell") }.count == 64)
+    // The name of a square is read out and not drawn, and the piece is in its
+    // middle.
+    let cell = trial.cell("e2")
+    for part in cell.children {
+        if part.tag == "label" { expect(part.bounds.width == 0, "\(part.bounds)") }
+        if part.tag == "image" { expect((part.bounds.center.x - cell.bounds.center.x).abs() < 1, "\(part.bounds)") }
+    }
+
     // The board is a square, and all of it is in the window.
     let first = trial.cell("a8").bounds
     let last = trial.cell("h1").bounds
@@ -268,7 +281,7 @@ fn takingBackStopsTheComputer() {
     trial.table.setLevel(5)
     trial.table.play(Move(Square.named("e2")!, Square.named("e4")!))
     expect(trial.table.isThinking.value)
-    _ = trial.app.document.undoManager!.undo()
+    trial.app.document.undoManager!.undo()
     expect(!trial.table.isThinking.value)
     trial.table.play(Move(Square.named("d2")!, Square.named("d4")!))
     trial.table.setLevel(0)
@@ -282,7 +295,13 @@ fn theComputerBeginsAsWhite() {
     let trial = Trial()
     trial.choose("Game", "Play Black")
     trial.turn(until: { trial.table.game.turns.count == 1 })
+    trial.drag("e7", "e5")
+    trial.turn(until: { trial.table.game.turns.count == 3 })
     expect(trial.table.near.value == .Black && trial.table.isOurTurn)
+    // Taken back to before that, the file still says who plays.
+    trial.press(.Z, with: .Meta)
+    trial.turn(until: { trial.table.game.turns.count == 1 })
+    expect(trial.table.record.value["WhiteType"] == "program", trial.table.record.value.text)
     expect(trial.item("Game", "Play Black").mark == .Checked && trial.item("Game", "Two Players").mark == .None)
     trial.end()
 }

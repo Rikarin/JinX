@@ -10,7 +10,6 @@
         @apply relative flex grow self-stretch items-center justify-center p-0 min-w-0 rounded-none;
         border-width: 0px; background-image: none; box-shadow: none;
     }
-    button.cell > label { display: none; }
     button.cell.light, button.cell.light:hover:not(:disabled) { background-color: var(--board-light); }
     button.cell.dark, button.cell.dark:hover:not(:disabled) { background-color: var(--board-dark); }
     button.cell.light.last, button.cell.light.last:hover:not(:disabled) { background-color: var(--board-light-last); }
@@ -28,6 +27,9 @@
     cell-file { right: 3px; bottom: 1px; }
     .light > cell-rank, .light > cell-file { color: var(--board-dark-text); }
     .dark > cell-rank, .dark > cell-file { color: var(--board-light); }
+    /* A board too small for them does without. */
+    @container (max-height: 360px) { cell-rank, cell-file { display: none; } }
+    @container (max-width: 360px) { cell-rank, cell-file { display: none; } }
 </style>
 <Button class="cell @(item.classes)" label="@(item.spoken)" tabIndex="@stop" use:autofocus="@(item.isCursor)"
     on:click="@press" on:dragstart="@lift" on:dragover="@over" on:drop="@drop">
