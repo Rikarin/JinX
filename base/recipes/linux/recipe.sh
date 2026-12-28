@@ -36,7 +36,7 @@ jinx_build() {
     # than individual CC/LD assignments, and it is officially supported.
     local kmake=(make -C "$SRCDIR" O="$BUILDDIR" ARCH="$KERNEL_ARCH" LLVM=1)
 
-    # The logo, white on black in 16 grays, from src/top-bar/src/Logo.svg. The
+    # The logo, white on black in 16 grays, from src/TopBar/src/Logo.svg. The
     # kernel wants its pictures as text.
     { echo 'P3'; echo '224 224'; echo 255
       tail -c $((224 * 224)) "$RECIPE_DIR/logo.pgm" | od -An -v -tu1 -w1 | awk '{ print $1, $1, $1 }'

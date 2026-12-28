@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds src/compositor and tests it, on the host's architecture. What
+# Builds src/Compositor and tests it, on the host's architecture. What
 # follows is passed to docker.
 set -euo pipefail
 cd "$(dirname "$0")/.."

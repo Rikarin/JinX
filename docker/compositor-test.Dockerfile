@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.10
 #
-# Builds src/compositor, src/settings and src/shell against Debian's libraries and tests
+# Builds src/Compositor, src/Settings and src/Shell against Debian's libraries and tests
 # them, without
 # the toolchain or the image. That it builds is that the test passed.
 #
@@ -48,7 +48,7 @@ RUN archive=$(jinx-fetch inter) && dir=/usr/share/fonts/truetype/inter && mkdir 
 COPY base/recipes/jinx-protocols/protocol /protocol
 COPY base/recipes/jinx-wl-demo/src/demo.c /demo.c
 COPY src /work
-RUN /work/compositor/tests/run.sh /protocol /demo.c
+RUN /work/Compositor/tests/run.sh /protocol /demo.c
 
 # Platform and Anbu where Sable keeps what it fetched from git, as
 # jinx_sable_packages in base/scripts/build-base.sh puts them.
@@ -58,23 +58,23 @@ RUN for name in Platform Anbu; do \
       archive=$(jinx-fetch $pin); \
       mkdir -p "$dir"; tar xf "$archive" -C "$dir" --strip-components=1; rm "$archive"; \
     done
-RUN cd /work/splash && sable fmt --check && sable test --offline
-RUN cd /work/wallpaper && sable fmt --check && sable test --doc
-RUN cd /work/wire && sable fmt --check && cd ../glass && sable fmt --check && cd ../top-bar && sable fmt --check && sable test --locked --offline
-RUN cd /work/dock && sable fmt --check && sable test --locked --offline
-RUN cd /work/app && sable fmt --check && sable test --locked --offline
-RUN cd /work/hello && sable fmt --check && sable test --locked --offline
-RUN cd /work/calculator-engine && sable fmt --check && sable test --locked --offline
-RUN cd /work/calculator && sable fmt --check && sable test --locked --offline
-RUN cd /work/chess-engine && sable fmt --check && sable test --locked --offline
-RUN cd /work/chess && sable fmt --check && sable test --locked --offline
-RUN cd /work/readings && sable fmt --check && sable test --locked --offline
-RUN cd /work/meters && sable fmt --check && sable test --locked --offline
-RUN cd /work/bundle && sable fmt --check && sable test --locked --offline && sable build --release --locked --offline && tests/open.sh target/release
-RUN cd /work/folders && sable fmt --check && sable test --locked --offline
-RUN cd /work/picker && sable fmt --check && sable test --locked --offline
-RUN cd /work/settings && sable fmt --check && sable build --release --locked --offline && tests/settings.sh target/release/jinx-settings && tests/pick.sh target/release/jinx-settings
-RUN cd /work/shell && ./generate.sh /protocol && sable fmt --check package.sb src/*.sb && sable build --release --locked --offline \
+RUN cd /work/Splash && sable fmt --check && sable test --offline
+RUN cd /work/Wallpaper && sable fmt --check && sable test --doc
+RUN cd /work/Wire && sable fmt --check && cd ../GlassStyle && sable fmt --check && cd ../TopBar && sable fmt --check && sable test --locked --offline
+RUN cd /work/Dock && sable fmt --check && sable test --locked --offline
+RUN cd /work/JinX && sable fmt --check && sable test --locked --offline
+RUN cd /work/Hello && sable fmt --check && sable test --locked --offline
+RUN cd /work/CalculatorEngine && sable fmt --check && sable test --locked --offline
+RUN cd /work/Calculator && sable fmt --check && sable test --locked --offline
+RUN cd /work/ChessEngine && sable fmt --check && sable test --locked --offline
+RUN cd /work/Chess && sable fmt --check && sable test --locked --offline
+RUN cd /work/Readings && sable fmt --check && sable test --locked --offline
+RUN cd /work/Meters && sable fmt --check && sable test --locked --offline
+RUN cd /work/Bundle && sable fmt --check && sable test --locked --offline && sable build --release --locked --offline && tests/open.sh target/release
+RUN cd /work/Folders && sable fmt --check && sable test --locked --offline
+RUN cd /work/Picker && sable fmt --check && sable test --locked --offline
+RUN cd /work/Settings && sable fmt --check && sable build --release --locked --offline && tests/settings.sh target/release/jinx-settings && tests/pick.sh target/release/jinx-settings
+RUN cd /work/Shell && ./generate.sh /protocol && sable fmt --check package.sb src/*.sb && sable build --release --locked --offline \
  && for _ in 1 2 3; do for test in shell menus dock application system status; do \
-      tests/$test.sh /work/compositor/target/release/jinx-compositor target/release/jinx-shell /work/wallpaper/pictures /work/compositor/target/release/compositor-test-client || exit 1; done; done \
- && tests/dark.sh /work/compositor/target/release/jinx-compositor target/release/jinx-shell /work/wallpaper/pictures /work/settings/target/release/jinx-settings
+      tests/$test.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Compositor/target/release/compositor-test-client || exit 1; done; done \
+ && tests/dark.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Settings/target/release/jinx-settings

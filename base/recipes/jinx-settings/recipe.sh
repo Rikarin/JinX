@@ -1,14 +1,14 @@
 # shellcheck shell=bash
-# jinx-settings — the user's settings, from src/settings, and the session's
+# jinx-settings — the user's settings, from src/Settings, and the session's
 # D-Bus that they are asked for on. Files are asked for there too, and shown by
 # jinx-picker.
 
 RECIPE_SOURCE=""
-RECIPE_SABLE="settings folders"
+RECIPE_SABLE="Settings Folders"
 RECIPE_DEPENDS="glibc-runtime llvm-runtime dbus"
 
 jinx_build() {
-    jinx_sable_build settings jinx-settings
+    jinx_sable_build Settings jinx-settings
     # Both are enabled by the jinx-system recipe.
     install -d "$DESTDIR/usr/lib/systemd/system"
     install -m 644 "$RECIPE_DIR"/jinx-{bus,settings}.service \

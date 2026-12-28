@@ -1,14 +1,14 @@
 # shellcheck shell=bash
-# jinx-open — applications as folders, from src/bundle: `open`, which starts
+# jinx-open — applications as folders, from src/Bundle: `open`, which starts
 # them, and `jinx-bundle`, which makes them.
 
 RECIPE_SOURCE=""
-RECIPE_SABLE="bundle"
+RECIPE_SABLE="Bundle"
 RECIPE_DEPENDS="glibc-runtime llvm-runtime"
 
 jinx_build() {
-    jinx_sable_build bundle open
-    jinx_sable_build bundle jinx-bundle
+    jinx_sable_build Bundle open
+    jinx_sable_build Bundle jinx-bundle
     # Enabled by the jinx-system recipe.
     install -d "$DESTDIR/usr/lib/systemd/system"
     install -m 644 "$RECIPE_DIR"/jinx-open{.socket,@.service} \

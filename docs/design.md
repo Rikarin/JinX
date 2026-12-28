@@ -31,9 +31,9 @@ goal. The C that came along from the proof of concept (`jinx-wl-demo`,
 wlroots' own headers by `sable bindgen` as the compositor is built, so struct
 layouts follow the pinned version. The proof of concept had 2,000 lines of C in
 between, because C# could not reach wlroots' structs and listeners. Sable can,
-and `src/compositor` has no C. It serves JinX's own protocols, `jinx-shell-v1`,
+and `src/Compositor` has no C. It serves JinX's own protocols, `jinx-shell-v1`,
 `jinx-menu-v1` and `jinx-desktop-v1`, in Sable too: as it is built,
-`src/protocol-scanner` turns their XML into Sable for the server and for a
+`src/ProtocolScanner` turns their XML into Sable for the server and for a
 client, as wayland-scanner does into C.
 
 **The compositor draws the shadow, the application its title bar.** An
@@ -81,9 +81,9 @@ own. The compositor lays them out and keeps the windows clear of a bar.
 **The shell is one process of small parts.** `jinx-shell` starts with the
 session, and systemd starts it again when it dies, with no harm to windows. What
 it shows is in packages that know of no screen and are tested without one, as
-`src/wallpaper`, `src/top-bar` and `src/dock` are. It has one connection to the compositor for
+`src/Wallpaper`, `src/TopBar` and `src/Dock` are. It has one connection to the compositor for
 its windows, which is Platform's, and one for the menus, which speaks our own
-protocol (`src/wire`).
+protocol (`src/Wire`).
 
 **The bar shows the active application's menus, and only passes on what is done
 with them.** It says which menu is about to be shown, so that the application
@@ -141,15 +141,15 @@ compositor hangs the panel under the item, without a title bar, and asks it to
 close with a press beside it; it is in no list of windows. Status items are the
 only place in the bar an application can draw in.
 
-**The meters are an application, not a part of the bar.** `src/meters` shows the
+**The meters are an application, not a part of the bar.** `src/Meters` shows the
 processor, the memory, the network, disks, sensors and the battery as status
 items it draws, each with a panel, and has nothing the desktop would not give
-another application. What it reads is `src/readings`, which Activity Monitor is
+another application. What it reads is `src/Readings`, which Activity Monitor is
 to use too: it parses the kernel's text files and depends on no user interface,
 and its tests give it recorded ones. Only what an item or an open panel shows is
 read, beside the frame loop; what the machine does not have has no item.
 
-**What applications share is a package,** `src/app`: a File and an Edit menu
+**What applications share is a package,** `src/JinX`: a File and an Edit menu
 that are the same everywhere, commands that run by menu and by shortcut alike,
 light and dark with the desktop, a window for the settings and what was chosen
 there, and one document in a window, which is saved whole and asked about before
@@ -164,18 +164,18 @@ passes it to a socket, `/run/jinx/pick`, of which systemd starts one
 the user's folders where the application that asks may not, and none of it runs
 in `jinx-settings`. The answer goes to who asked and no one else, only they can
 take the question back, and it is taken back as they leave the bus. What is known
-of folders without a window is `src/folders`, for a file manager to use as well.
+of folders without a window is `src/Folders`, for a file manager to use as well.
 It shows folders beside each other, or one as a list.
 [The rest](https://github.com/Rikarin/JinX/issues/46), giving a confined
 application the one file, waits for confined applications.
 
 **The logo is a black cat, one eye open and the other an X:** the unlucky one,
-winking. It is one path in one color (`src/top-bar/src/Logo.svg`), that of the
+winking. It is one path in one color (`src/TopBar/src/Logo.svg`), that of the
 text it stands with, and is where the system's menu opens.
 
 **The start shows the logo and a bar, not messages.** The logo is the kernel's
 own boot logo, so it is there before any program runs. The bar under it is
-`jinx-splash` (`src/splash`), which draws on the framebuffer what systemd says of
+`jinx-splash` (`src/Splash`), which draws on the framebuffer what systemd says of
 its progress until the compositor has the screen. The messages go to the serial
 console, and the rescue entry has them on the screen.
 
@@ -221,7 +221,7 @@ window that sees to its own edges: an application says which cursor it wants
 **An application is a folder,** `<Name>.app`, installed by copying it and removed
 by deleting it: `Contents/Info.json` says what it is, `Contents/Bin` has its
 program, `Contents/Resources` what it reads, and `Contents/_Signature` is kept for
-the list of its files and the signature. `src/bundle` reads and checks one, and
+the list of its files and the signature. `src/Bundle` reads and checks one, and
 `jinx-bundle pack` makes one. The system's own are in
 `/usr/lib/jinx/applications`, which nothing can change; `/Applications`, on
 `/data`, has what was installed for everybody, and `~/Applications` the user's.

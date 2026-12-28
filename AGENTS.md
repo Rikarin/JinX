@@ -6,7 +6,7 @@ and applications, written in [Sable](https://github.com/Rikarin/Sable).
 [docs/design.md](docs/design.md) the settled decisions, and
 [base/recipes/README.md](base/recipes/README.md) how a package is built; this
 file is what to hold to while changing things. Before writing an application,
-read [src/app/AGENTS.md](src/app/AGENTS.md) too.
+read [src/JinX/AGENTS.md](src/JinX/AGENTS.md) too.
 
 ## Ground rules
 
@@ -28,6 +28,10 @@ read [src/app/AGENTS.md](src/app/AGENTS.md) too.
 - **Sable code targets the standard Linux triples,**
   `aarch64-unknown-linux-gnu` and `x86_64-unknown-linux-gnu`, with the released
   compiler. The `*-jinx-linux-gnu` triples are for the base system's C and C++.
+- **A folder is called what its module is,** as in Sable's library: `src/TopBar`,
+  `src/ChessEngine`, `src/Compositor/src/Wlroots`. An application's has the
+  application's name (`src/Calculator`, whose module is `CalculatorApp`), and a
+  program's that is no module its own. Packages stay in lower case with hyphens.
 - **The compiler's version is in `sable-toolchain`,** which `sable` goes by here,
   and in the two `sable-*` pins of `base/sources.json`; `check.sh` holds them
   together.

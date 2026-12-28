@@ -25,22 +25,22 @@ PowerShell. JinX keeps its build system and its base, and does the rest again.
 | `toolchain/` | The cross compiler (a pinned LLVM release) and the glibc sysroot, for arm64 and x86_64 |
 | `base/recipes/` | One recipe for each package of the base system; [how to write one](base/recipes/README.md) |
 | `base/sources.json` | Every upstream archive, pinned by version and sha256 |
-| `src/protocol-scanner/` | Writes the Sable that serves a Wayland protocol from the protocol's XML |
-| `src/shell/` | The desktop shell: so far the wallpaper and the bar at the top, on every screen |
-| `src/splash/` | The bar under the logo while the system starts |
-| `src/top-bar/` | That bar: the system's menu, the active application's, one under its name, Help with its search, and the clock |
-| `src/wire/` | A small Wayland client, for the protocols that are JinX's own |
-| `src/wallpaper/` | The wallpapers, which change their colors with the time of day; `wallpaper-image` draws one into a file |
-| `src/app/` | What every application shares: its menus and shortcuts, light and dark, a window of settings, a document and its file |
-| `src/bundle/` | An application as a folder, `<Name>.app`: reading, packing (`jinx-bundle`) and opening it (`open`) |
-| `src/hello/` | The smallest application on that, which the graphics check clicks and types into |
-| `src/calculator/`, `src/calculator-engine/` | The calculator, and what it works out |
-| `src/chess/`, `src/chess-engine/` | Chess, and its rules and the player |
-| `src/meters/`, `src/readings/` | The machine's state in the menu bar, and what is read of it from `/proc` and `/sys` |
-| `src/folders/` | What is in a folder and what can be chosen there, without a window |
-| `src/picker/` | The window in which files and folders are chosen, for every application |
-| `src/settings/` | The desktop portal, over D-Bus: the user's settings, so far whether the desktop is dark, and the questions for files, which it passes to the picker |
-| `src/compositor/` | The window server, on wlroots; tested, with the shell, without the image by `scripts/test-compositor.sh` |
+| `src/ProtocolScanner/` | Writes the Sable that serves a Wayland protocol from the protocol's XML |
+| `src/Shell/` | The desktop shell: so far the wallpaper and the bar at the top, on every screen |
+| `src/Splash/` | The bar under the logo while the system starts |
+| `src/TopBar/` | That bar: the system's menu, the active application's, one under its name, Help with its search, and the clock |
+| `src/Wire/` | A small Wayland client, for the protocols that are JinX's own |
+| `src/Wallpaper/` | The wallpapers, which change their colors with the time of day; `wallpaper-image` draws one into a file |
+| `src/JinX/` | What every application shares: its menus and shortcuts, light and dark, a window of settings, a document and its file |
+| `src/Bundle/` | An application as a folder, `<Name>.app`: reading, packing (`jinx-bundle`) and opening it (`open`) |
+| `src/Hello/` | The smallest application on that, which the graphics check clicks and types into |
+| `src/Calculator/`, `src/CalculatorEngine/` | The calculator, and what it works out |
+| `src/Chess/`, `src/ChessEngine/` | Chess, and its rules and the player |
+| `src/Meters/`, `src/Readings/` | The machine's state in the menu bar, and what is read of it from `/proc` and `/sys` |
+| `src/Folders/` | What is in a folder and what can be chosen there, without a window |
+| `src/Picker/` | The window in which files and folders are chosen, for every application |
+| `src/Settings/` | The desktop portal, over D-Bus: the user's settings, so far whether the desktop is dark, and the questions for files, which it passes to the picker |
+| `src/Compositor/` | The window server, on wlroots; tested, with the shell, without the image by `scripts/test-compositor.sh` |
 | `image/` | The disk image: partitions, boot entries, boot checks; [its design](image/README.md) |
 | `signing/` | What gets signed, and the rules about keys |
 | `docker/` | The containers all of it is built in |

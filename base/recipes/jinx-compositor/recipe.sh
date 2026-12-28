@@ -1,19 +1,19 @@
 # shellcheck shell=bash
-# jinx-compositor — JinX's window server, from src/compositor.
+# jinx-compositor — JinX's window server, from src/Compositor.
 #
 # Its binding of wlroots is generated here, from the headers the wlroots recipe
 # installed, so that every struct is laid out as the library it runs on has it.
 
 RECIPE_SOURCE=""
-RECIPE_SABLE="compositor protocol-scanner wire"
+RECIPE_SABLE="Compositor ProtocolScanner Wire"
 RECIPE_DEPENDS="glibc-runtime llvm-runtime wlroots wayland wayland-protocols \
                 wayland-scanner jinx-protocols libxkbcommon pixman \
                 xkeyboard-config seatd"
 
 jinx_build() {
-    compositor/generate.sh "$(pkg-config --variable=pkgdatadir jinx-protocols)" \
+    Compositor/generate.sh "$(pkg-config --variable=pkgdatadir jinx-protocols)" \
         --target="$SABLE_TRIPLE" --sysroot="$SYSROOT"
-    jinx_sable_build compositor jinx-compositor
+    jinx_sable_build Compositor jinx-compositor
 
     # Enabled by the jinx-system recipe.
     install -D -m 644 "$RECIPE_DIR/jinx-compositor.service" \
@@ -38,5 +38,5 @@ jinx_check() {
 
     # The offsets it works out are the ones C has in this wlroots. Running it
     # also shows that it loads.
-    CC="$TARGET_TRIPLE-clang" compositor/tests/layout.sh "$QEMU" -L "$SYSROOT" "$binary"
+    CC="$TARGET_TRIPLE-clang" Compositor/tests/layout.sh "$QEMU" -L "$SYSROOT" "$binary"
 }

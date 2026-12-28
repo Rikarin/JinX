@@ -1,10 +1,10 @@
 # shellcheck shell=bash
-# jinx-hello — the smallest Anbu application, from src/hello: a window with a
+# jinx-hello — the smallest Anbu application, from src/Hello: a window with a
 # button and a text box, which the graphics check types and clicks into.
 
 RECIPE_SOURCE=""
 RECIPE_EXTRA_SOURCES="anbu platform"
-RECIPE_SABLE="hello app"
+RECIPE_SABLE="Hello JinX"
 # Platform opens the libraries it needs as it runs. The font is the one it
 # looks for.
 RECIPE_DEPENDS="glibc-runtime llvm-runtime wayland libxkbcommon dbus jinx-open inter jetbrains-mono dejavu-fonts"
@@ -12,7 +12,7 @@ RECIPE_DEPENDS="glibc-runtime llvm-runtime wayland libxkbcommon dbus jinx-open i
 jinx_build() {
     jinx_sable_packages anbu=https://github.com/SableLang/Anbu \
                         platform=https://github.com/SableLang/Platform
-    jinx_sable_application hello jinx-hello hello/io.jinx.Hello.svg
+    jinx_sable_application Hello jinx-hello Hello/io.jinx.Hello.svg
 }
 
 jinx_check() {

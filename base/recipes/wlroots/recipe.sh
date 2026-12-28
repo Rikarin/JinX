@@ -26,7 +26,7 @@
 #
 # Mesa arrives when there is a render node worth having: real hardware, or a VM
 # tier that can supply virgl. The compositor makes the pixman renderer itself
-# and rounds the corners of windows on top of it (src/compositor, Rounding.sb),
+# and rounds the corners of windows on top of it (src/Compositor, Rounding.sb),
 # so that day is this recipe and a second way of doing that.
 #
 # An image built with --with-lavapipe has a Mesa in it, and none of the above

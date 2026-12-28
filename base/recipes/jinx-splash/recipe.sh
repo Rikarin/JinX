@@ -1,13 +1,13 @@
 # shellcheck shell=bash
 # jinx-splash — the bar under the logo while the system starts, from
-# src/splash. The logo is the kernel's (see the linux recipe).
+# src/Splash. The logo is the kernel's (see the linux recipe).
 
 RECIPE_SOURCE=""
-RECIPE_SABLE="splash"
+RECIPE_SABLE="Splash"
 RECIPE_DEPENDS="glibc-runtime llvm-runtime"
 
 jinx_build() {
-    jinx_sable_build splash jinx-splash
+    jinx_sable_build Splash jinx-splash
     # Enabled by the jinx-system recipe.
     install -D -m 644 "$RECIPE_DIR/jinx-splash.service" \
                       "$DESTDIR/usr/lib/systemd/system/jinx-splash.service"

@@ -1,9 +1,9 @@
 # shellcheck shell=bash
-# jinx-shell — the desktop shell, from src/shell, and its wallpapers.
+# jinx-shell — the desktop shell, from src/Shell, and its wallpapers.
 
 RECIPE_SOURCE=""
 RECIPE_EXTRA_SOURCES="anbu platform"
-RECIPE_SABLE="shell bundle wallpaper glass top-bar dock wire protocol-scanner"
+RECIPE_SABLE="Shell Bundle Wallpaper GlassStyle TopBar Dock Wire ProtocolScanner"
 # Platform opens the libraries it needs as it runs. The fonts are the ones
 # it looks for; DejaVu has the signs the others lack.
 RECIPE_DEPENDS="glibc-runtime llvm-runtime wayland libxkbcommon \
@@ -12,8 +12,8 @@ RECIPE_DEPENDS="glibc-runtime llvm-runtime wayland libxkbcommon \
 jinx_build() {
     jinx_sable_packages anbu=https://github.com/SableLang/Anbu \
                         platform=https://github.com/SableLang/Platform
-    shell/generate.sh "$(pkg-config --variable=pkgdatadir jinx-protocols)"
-    jinx_sable_build shell jinx-shell
+    Shell/generate.sh "$(pkg-config --variable=pkgdatadir jinx-protocols)"
+    jinx_sable_build Shell jinx-shell
 
     # Of the icons, which the program has in it.
     local symbols
@@ -22,7 +22,7 @@ jinx_build() {
         "$symbols"/{MaterialDesignIcons,Apache-2.0}.LICENSE
 
     install -d "$DESTDIR/usr/share/jinx/wallpapers"
-    install -m 644 wallpaper/pictures/*.svg "$DESTDIR/usr/share/jinx/wallpapers/"
+    install -m 644 Wallpaper/pictures/*.svg "$DESTDIR/usr/share/jinx/wallpapers/"
     # Enabled by the jinx-system recipe.
     install -D -m 644 "$RECIPE_DIR/jinx-shell.service" \
                       "$DESTDIR/usr/lib/systemd/system/jinx-shell.service"

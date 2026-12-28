@@ -1,0 +1,21 @@
+import Sable.Build
+
+// The smallest application, by what all of them share (src/JinX).
+
+let manifest = Package {
+    name: "hello",
+    version: "0.1.0",
+    publish: false,
+    targets: [
+        // Apart from the program, so that the tests can build it.
+        .library(path: "src/HelloApp.sb"),
+        .executable("jinx-hello", path: "src/bin/jinx-hello.sb"),
+    ],
+    generatorInputs: ["ui/"],
+    dependencies: [
+        .path("app", "../JinX"),
+        .git("platform", "https://github.com/SableLang/Platform", rev: "7fe779fa6e3c5b044095d7723f778e095b6fc536"),
+        .git("platform-ui", "https://github.com/SableLang/Platform", rev: "7fe779fa6e3c5b044095d7723f778e095b6fc536"),
+        .git("anbu", "https://github.com/SableLang/Anbu", rev: "dc7b8460770aa5473db6a286765db5747a318d66"),
+    ],
+}

@@ -1,17 +1,17 @@
 # shellcheck shell=bash
 # jinx-picker — the window in which files and folders are chosen, from
-# src/picker, for whatever asks the desktop portal.
+# src/Picker, for whatever asks the desktop portal.
 
 RECIPE_SOURCE=""
 RECIPE_EXTRA_SOURCES="anbu platform"
-RECIPE_SABLE="picker app folders"
+RECIPE_SABLE="Picker JinX Folders"
 # Platform opens the libraries it needs as it runs.
 RECIPE_DEPENDS="glibc-runtime llvm-runtime wayland libxkbcommon dbus inter jetbrains-mono dejavu-fonts"
 
 jinx_build() {
     jinx_sable_packages anbu=https://github.com/SableLang/Anbu \
                         platform=https://github.com/SableLang/Platform
-    jinx_sable_build picker jinx-picker
+    jinx_sable_build Picker jinx-picker
     # Of the icons, which the program has in it.
     local symbols
     symbols="$(echo "$SABLE_HOME"/cache/git/checkouts/Anbu-*/*/src/Symbols)"

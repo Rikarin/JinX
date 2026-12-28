@@ -1,9 +1,9 @@
 # shellcheck shell=bash
-# jinx-calculator — the calculator, from src/calculator, over src/calculator-engine.
+# jinx-calculator — the calculator, from src/Calculator, over src/CalculatorEngine.
 
 RECIPE_SOURCE=""
 RECIPE_EXTRA_SOURCES="anbu platform"
-RECIPE_SABLE="calculator calculator-engine app"
+RECIPE_SABLE="Calculator CalculatorEngine JinX"
 # Platform opens the libraries it needs as it runs. The font is the one it
 # looks for.
 RECIPE_DEPENDS="glibc-runtime llvm-runtime wayland libxkbcommon dbus jinx-open inter jetbrains-mono dejavu-fonts"
@@ -11,7 +11,7 @@ RECIPE_DEPENDS="glibc-runtime llvm-runtime wayland libxkbcommon dbus jinx-open i
 jinx_build() {
     jinx_sable_packages anbu=https://github.com/SableLang/Anbu \
                         platform=https://github.com/SableLang/Platform
-    jinx_sable_application calculator jinx-calculator calculator/io.jinx.Calculator.svg
+    jinx_sable_application Calculator jinx-calculator Calculator/io.jinx.Calculator.svg
 }
 
 jinx_check() {
