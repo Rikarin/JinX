@@ -1,4 +1,4 @@
-module App
+module JinX
 
 import Anbu
 import Anbu.Controls
@@ -26,7 +26,7 @@ public final class AppTrial {
     public let running: UiApplication
     public var others: String[] = []
 
-    public init(_ files: HeadlessFileSystemHost? = none, hasPickers: Bool = true, size: Int2 = Int2(400, 300), arguments: String[] = [], views: AppViews? = none, isPanel: Bool = false, hasInsetButtons: Bool = false, isInBar: Bool = false, build: @escaping (App) -> ()) {
+    public init(_ kind: AppKind = .Window(Int2(400, 300)), files: HeadlessFileSystemHost? = none, hasPickers: Bool = true, arguments: String[] = [], views: AppViews? = none, build: @escaping (App) -> ()) {
         self.files = files ?? (try! HeadlessFileSystemHost())
         var options = HeadlessPlatformOptions(fileSystem: self.files)
         if hasPickers {
@@ -35,15 +35,15 @@ public final class AppTrial {
 
         platform = try! HeadlessPlatform(options)
         platform.hasMenuBar = true
-        platform.hasStatusItems = isInBar
-        if isInBar { platform.statusLook = SystemStatusStyle(height: 24, color: Rgba8(r: 255, g: 255, b: 255, a: 255), scale: 2) }
-        app = App("io.jinx.Trial", size: size, views: views, isPanel: isPanel, hasInsetButtons: hasInsetButtons, isInBar: isInBar, on: platform)
+        platform.hasStatusItems = kind.isInBar
+        if kind.isInBar { platform.statusLook = SystemStatusStyle(height: 24, color: Rgba8(r: 255, g: 255, b: 255, a: 255), scale: 2) }
+        app = App("io.jinx.Trial", kind, views: views, on: platform)
         app.arguments = arguments
         var given = app.hooked(build)
         given.editingKeymap = .MacOs
         given.frameInterval = .zero
         given.installSystemFont = false
-        running = UiApplication(given, platform: platform, window: platform.createWindow(WindowOptions(size: size)))
+        running = UiApplication(given, platform: platform, window: platform.createWindow(WindowOptions(size: kind.size)))
         app.another = [weak self] { self?.others.append($0.map { "\($0)" } ?? "new") }
         running.begin()
         turn()
@@ -105,6 +105,9 @@ public final class AppTrial {
 
         return none
     }
+
+    /// Whether a press there, in the window's units, moves the window.
+    public fn isDragged(at place: Vector2) -> Bool => app.isDragged(at: place)
 
     /// Presses an item in the bar, by what it is.
     public fn press(statusItem description: String) {

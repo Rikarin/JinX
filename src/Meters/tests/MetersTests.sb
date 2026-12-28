@@ -1,11 +1,8 @@
 module MetersTests
 
-import Anbu
 import Anbu.Charts
-import Anbu.Controls
-import App
+import JinX
 import MetersApp
-import Platform
 import Readings
 import Sable.Testing
 
@@ -16,7 +13,7 @@ final class Trial {
 
     init() {
         var made: Meters? = none
-        base = AppTrial(views: views(), isInBar: true) { app in made = build(app, reads: false) }
+        base = AppTrial(.MenuBar, views: views()) { app in made = build(app, reads: false) }
         meters = made!
         base.turn()
     }

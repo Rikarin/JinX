@@ -1,14 +1,9 @@
 module PickerTests
 
-import Anbu
-import Anbu.Controls
 import Anbu.Controls.Advanced
-import Anbu.Input
-import App
 import Folders
+import JinX
 import PickerApp
-import Sable.IO
-import Sable.Math.Geometry
 import Sable.Testing
 
 /// A folder of files, a question about it, and the window that asks it.
@@ -26,7 +21,7 @@ fn trial(_ kind: PickKind, filters: NameFilter[] = [], name: String = "", _ body
     request.filters = filters
     request.name = name
     let picker = Picker(request, places: [Place("Home", folder, isFavorite: true), Place("Computer", FilePath("/"))])
-    let trial = AppTrial(size: Int2(880, 448), views: views(), isPanel: true) { app in build(app, picker) }
+    let trial = AppTrial(.Panel(Int2(880, 448)), views: views()) { app in build(app, picker) }
     expect(trial.app.viewProblems.isEmpty, "\(trial.app.viewProblems)")
     body(trial, picker, folder)
     expect(trial.app.viewProblems.isEmpty, "\(trial.app.viewProblems)")
@@ -187,9 +182,9 @@ fn theWindowIsDraggedByItsToolbarAndNotByWhatIsInIt() {
             return Vector2(its.x + its.width / 2, its.y + its.height / 2)
         }
 
-        expect(trial.app.isDragged(at: middle("gap")) && trial.app.isDragged(at: Vector2(20, 4)))
+        expect(trial.isDragged(at: middle("gap")) && trial.isDragged(at: Vector2(20, 4)))
         for tag in ["search-box", "select", "icon-button", "file-column", "place-row"] {
-            expect(!trial.app.isDragged(at: middle(tag)), tag)
+            expect(!trial.isDragged(at: middle(tag)), tag)
         }
     }
 }

@@ -1,0 +1,91 @@
+# The public API of the jinx package. Written by api.sh --approve.
+import Anbu
+import Anbu.Controls
+import Anbu.Input
+import Anbu.Markup
+import Anbu.Markup.Core
+import Anbu.Reactive
+import Platform
+import Platform.Ui
+import Sable.IO
+import Sable.Math.Geometry
+import Anbu.{ Clipboard, Surface, Window }
+import Anbu.Input.{ KeyEvent, KeyModifiers }
+import Platform.{ Key }
+JinX/App	public final class App
+JinX/App/add	public fn add(_ command: EditorCommand, _ chord: KeyChord = .unbound, to menu: String)
+JinX/App/application	public private(set) var application: UiApplication?
+JinX/App/commands	public let commands: CommandRegistry
+JinX/App/dialogs	public var dialogs: DialogService { get }
+JinX/App/document	public var document: Document { get }
+JinX/App/event	public var event: (PlatformEvent) -> Void
+JinX/App/frame	public var frame: (UiApplication) -> Void
+JinX/App/hold	public fn hold(_ document: FileDocument, types: FileFilter[] = [])
+JinX/App/id	public let id: String
+JinX/App/isDark	public var isDark: Bool { get }
+JinX/App/kind	public let kind: AppKind
+JinX/App/name	public static fn name(of id: String) -> String
+JinX/App/name-2	public var name: String { get }
+JinX/App/open	public fn open(_ item: StatusItem)
+JinX/App/platform	public let platform: any Platform
+JinX/App/preferences	public let preferences: Preferences
+JinX/App/root	public var root: Element { get }
+JinX/App/run	public static fn run(_ id: String, _ kind: AppKind, views: AppViews? = none, build: @escaping (App) -> Void) -> Int
+JinX/App/separate	public fn separate(in menu: String)
+JinX/App/setSettings	public fn setSettings(_ page: @escaping (Element) -> Void)
+JinX/App/setSettings-2	public fn setSettings(_ view: String, _ name: String, _ model: any Any)
+JinX/App/show	public fn show(_ view: String, _ name: String, _ model: any Any, in parent: Element? = none)
+JinX/App/showSettings	public fn showSettings()
+JinX/App/showStatusItems	public fn showStatusItems(_ next: StatusItem[])
+JinX/App/started	public var started: (UiApplication) -> Void
+JinX/App/viewProblems	public var viewProblems: String[] { get }
+JinX/AppKind	public union AppKind
+JinX/AppKind/InsetWindow	case InsetWindow(Int2)
+JinX/AppKind/MenuBar	case MenuBar
+JinX/AppKind/Panel	case Panel(Int2)
+JinX/AppKind/Window	case Window(Int2)
+JinX/AppTrial	public final class AppTrial
+JinX/AppTrial/app	public let app: App
+JinX/AppTrial/button	public static fn button(_ label: String, in element: Element) -> Button?
+JinX/AppTrial/choose	public fn choose(_ menu: String, _ title: String)
+JinX/AppTrial/click	public fn click(_ label: String)
+JinX/AppTrial/end	public fn end()
+JinX/AppTrial/files	public let files: HeadlessFileSystemHost
+JinX/AppTrial/first	public fn first(_ tag: String) -> Element
+JinX/AppTrial/init	public init(_ kind: AppKind = .Window(Int2(400, 300)), files: HeadlessFileSystemHost? = none, hasPickers: Bool = true, arguments: String[] = [], views: AppViews? = none, build: @escaping (App) -> Void)
+JinX/AppTrial/isDragged	public fn isDragged(at place: Vector2) -> Bool
+JinX/AppTrial/item	public fn item(_ menu: String, _ title: String) -> SystemMenuItem
+JinX/AppTrial/menu	public fn menu(_ title: String) -> String[]
+JinX/AppTrial/others	public var others: String[]
+JinX/AppTrial/platform	public let platform: HeadlessPlatform
+JinX/AppTrial/press	public fn press(_ key: KeyCode, _ modifiers: KeyModifiers)
+JinX/AppTrial/press-2	public fn press(statusItem description: String)
+JinX/AppTrial/running	public let running: UiApplication
+JinX/AppTrial/turn	public fn turn()
+JinX/AppTrial/turn-2	public fn turn(until isSo: () -> Bool)
+JinX/AppTrial/type	public fn type(_ text: String, into field: Element)
+JinX/AppViews	public struct AppViews
+JinX/AppViews/init	public init(_ files: MarkupCompiledFiles, code: MarkupCompiledCode[], components: MarkupCompiledComponent[], types: ElementTypes = ControlTypes.registry())
+JinX/FileDocument	public open class FileDocument: EditableDocument
+JinX/FileDocument/hasUnsavedChanges	public override var hasUnsavedChanges: Bool { get }
+JinX/FileDocument/init	public init()
+JinX/FileDocument/name	public override var name: String { get }
+JinX/FileDocument/path	public private(set) var path: FilePath?
+JinX/FileDocument/read	public open fn read(_ bytes: U8[]) throws
+JinX/FileDocument/save	public override fn save() -> Bool
+JinX/FileDocument/touch	public fn touch()
+JinX/FileDocument/written	public open fn written() throws -> U8[]
+JinX/Preferences	public final class Preferences
+JinX/Preferences/bool	public fn bool(_ name: String, _ otherwise: Bool) -> Bool
+JinX/Preferences/init	public init(in path: FilePath)
+JinX/Preferences/number	public fn number(_ name: String, _ otherwise: F64) -> F64
+JinX/Preferences/set	public fn set(_ name: String, _ value: Bool)
+JinX/Preferences/set-2	public fn set(_ name: String, _ value: F64)
+JinX/Preferences/set-3	public fn set(_ name: String, _ value: String)
+JinX/Preferences/text	public fn text(_ name: String, _ otherwise: String) -> String
+JinX/StatusItem	public final class StatusItem
+JinX/StatusItem/description	public let description: String
+JinX/StatusItem/init	public init(_ description: String, view: String, panel: String, size: Int2, _ name: String, _ model: any Any)
+JinX/StatusItem/isOpen	public var isOpen: (Bool) -> Void
+JinX/StatusItem/shownPage	public var shownPage: Element? { get }
+JinX/StatusItem/size	public var size: Int2

@@ -1,12 +1,9 @@
 module Main
 
-import App
 import Folders
+import JinX
 import PickerApp
-import Platform
 import Sable.Concurrency
-import Sable.IO
-import Sable.Math.Geometry
 import Sable.Process
 import Sable.Text
 
@@ -20,7 +17,7 @@ fn main() -> Int {
     }
 
     let picker = Picker(request, places: Folders.places())
-    let status = App.run("io.jinx.Picker", size: Int2(880, 448), views: views(), isPanel: true) { app in
+    let status = App.run("io.jinx.Picker", .Panel(Int2(880, 448)), views: views()) { app in
         build(app, picker)
         let (waker, isWithdrawn) = (app.platform.waker, picker.isWithdrawn)
         _ = Thread.spawn {

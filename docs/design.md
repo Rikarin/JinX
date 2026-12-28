@@ -149,7 +149,16 @@ to use too: it parses the kernel's text files and depends on no user interface,
 and its tests give it recorded ones. Only what an item or an open panel shows is
 read, beside the frame loop; what the machine does not have has no item.
 
-**What applications share is a package,** `src/JinX`: a File and an Edit menu
+**The SDK is one package and one import,** `jinx`, in `src/JinX`. An application
+writes `import JinX`, and Anbu and Platform come with it, at the commits the
+system has. It still names Anbu in its manifest, for the attribute that compiles
+its views, and imports it where that is (#140). Our own applications have nothing another developer's
+would not. It stays in this repository, since it changes together with the bar
+and the shell, and Sable takes one package out of a repository by its address.
+Its version is `0.x` until the first release: what it hands out may change, but
+not unseen.
+
+**What applications share is in it:** a File and an Edit menu
 that are the same everywhere, commands that run by menu and by shortcut alike,
 light and dark with the desktop, a window for the settings and what was chosen
 there, and one document in a window, which is saved whole and asked about before

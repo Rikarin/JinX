@@ -1,4 +1,4 @@
-module App
+module JinX
 
 import Anbu
 import Anbu.Controls
@@ -15,7 +15,8 @@ import Sable.Drawing
 import Sable.IO
 import Sable.Math.Geometry
 
-/// An application: one window with what is its own in it, and around that what
+/// An application: one window with what is its own in it, or its items in the
+/// desktop's bar, and around that what
 /// every application has.
 ///
 /// The desktop itself gives each one a menu under its name, with About, Hide
@@ -24,7 +25,7 @@ import Sable.Math.Geometry
 /// window for the settings, and asks before work is lost.
 ///
 /// ```sable ignore
-/// fn main() -> Int => App.run("io.jinx.Counter", size: Int2(300, 200), views: views) { app in
+/// fn main() -> Int => App.run("io.jinx.Counter", .Window(Int2(300, 200)), views: views()) { app in
 ///     let counter = Counter()
 ///     app.show("ui/counter.axml", "counter", counter)
 ///     app.add(EditorCommand("count.add", title: "Add One", run: { counter.add() }), KeyChord(.Equal, .Control), to: "Count")
@@ -37,14 +38,14 @@ public final class App {
 
     /// What can be done in it, by menu and by shortcut.
     public let commands: CommandRegistry = CommandRegistry()
-    public let keys: KeyMap = KeyMap()
+    let keys: KeyMap = KeyMap()
 
     /// What the user has chosen, from one start to the next.
     public let preferences: Preferences
 
     /// How it is run. What it makes of the document and its hooks are `App`'s;
     /// an application's own are `frame` and `event`.
-    public private(set) var options: UiApplicationOptions = UiApplicationOptions()
+    private(set) var options: UiApplicationOptions = UiApplicationOptions()
 
     /// Run at the start of each frame.
     public var frame: (UiApplication) -> () = { _ in }
@@ -56,31 +57,20 @@ public final class App {
     public var started: (UiApplication) -> () = { _ in }
 
     /// Opens another of this application, with a file or without one.
-    public var another: (FilePath?) -> () = { App.start($0) }
+    var another: (FilePath?) -> () = { App.start($0) }
 
     /// What it was started with that is no option: files to open.
-    public var arguments: String[] = []
+    var arguments: String[] = []
 
     public private(set) var application: UiApplication? = none
 
-    /// Whether its window is a panel: one that is answered and goes, with no
-    /// title bar and no buttons of the desktop's, as that which asks for a
-    /// file. In its markup the class `window-drag` is on what moves it, but
-    /// for the controls in it, and `window-glass` on the one part that lets
-    /// what is behind it through, blurred, where its background does.
-    public let isPanel: Bool
+    /// What it is on the desktop.
+    public let kind: AppKind
+
+    // The part of a panel that is glass, the strip of a window with inset
+    // buttons, and what is in the bar.
     var glass: Element? = none
-
-    /// Whether its content reaches the window's top edge, with the window's
-    /// three buttons over it. In its markup the class `window-bar` is on the
-    /// strip that has room for them, and `window-drag` on what else moves the
-    /// window, but for the controls in it.
-    public let hasInsetButtons: Bool
     var strip: Element? = none
-
-    /// Whether it lives in the desktop's bar: it has no window but those it
-    /// opens, only what `showStatusItems` shows, and runs until it is quit.
-    public let isInBar: Bool
     var items: StatusItem[] = []
 
     // What was scrolled since the last frame, and before it.
@@ -120,22 +110,20 @@ public final class App {
     var filing: Filing? = none
 
     // An application on a platform.
-    package init(_ id: String, size: Int2, views: AppViews? = none, isPanel: Bool = false, hasInsetButtons: Bool = false, isInBar: Bool = false, on platform: any Platform) {
+    package init(_ id: String, _ kind: AppKind, views: AppViews? = none, on platform: any Platform) {
         self.id = id
         self.views = views
         self.platform = platform
-        self.isPanel = isPanel
-        self.hasInsetButtons = hasInsetButtons
-        self.isInBar = isInBar
+        self.kind = kind
         preferences = Preferences(in: platform.fileSystem.dataDirectory.appending("preferences.json"))
         options.title = name
         options.application = name
         options.organization = "JinX"
-        options.size = size
+        options.size = kind.size
         options.renderer = .Software
-        options.startsHidden = isInBar
-        if hasInsetButtons { options.titleBar = .Drawn }
-        if isPanel {
+        options.startsHidden = kind.isInBar
+        if kind.isInset { options.titleBar = .Drawn }
+        if kind.isPanel {
             options.titleBar = .DrawnBare
             options.isTransparent = true
             options.ground = .transparent
@@ -156,13 +144,13 @@ public final class App {
     /// Runs an application until it is quit, and gives the exit code. `build`
     /// puts its interface in `root` and adds its commands, from `views`
     /// where it is in markup.
-    public static fn run(_ id: String, size: Int2, views: AppViews? = none, isPanel: Bool = false, hasInsetButtons: Bool = false, isInBar: Bool = false, build: @escaping (App) -> ()) -> Int {
+    public static fn run(_ id: String, _ kind: AppKind, views: AppViews? = none, build: @escaping (App) -> ()) -> Int {
         var wayland = WaylandPlatformOptions()
         wayland.organization = "JinX"
         wayland.application = App.name(of: id)
         wayland.identifier = id
         // Its settings close without it.
-        wayland.quitsWithLastWindow = !isInBar
+        wayland.quitsWithLastWindow = !kind.isInBar
         let platform: WaylandPlatform
         do {
             platform = try WaylandPlatform(wayland)
@@ -171,7 +159,7 @@ public final class App {
             return 1
         }
 
-        let app = App(id, size: size, views: views, isPanel: isPanel, hasInsetButtons: hasInsetButtons, isInBar: isInBar, on: platform)
+        let app = App(id, kind, views: views, on: platform)
         let given = Environment.arguments()
         app.options.read(given)
         app.arguments = given.filter { !$0.hasPrefix("-") }
@@ -300,7 +288,7 @@ public final class App {
     }
 
     fn placeItems(_ application: UiApplication) {
-        guard isInBar || !items.isEmpty else { return }
+        guard kind.isInBar || !items.isEmpty else { return }
         // The bar's first is the one beside the clock.
         var shown: PlatformStatusItem[] = []
         for item in items.reversed() {
@@ -357,7 +345,7 @@ public final class App {
     }
 
     /// Closes the window that is in front: the settings, or the application's.
-    public fn closeWindow() {
+    fn closeWindow() {
         if let front = document.keySurface, !front.isPrimary, let window = front.window {
             window.askToClose()
         } else {
@@ -402,7 +390,7 @@ public final class App {
         let waker = platform.waker
         EffectScheduler.shared.onWake { waker.wake() }
         _ = application.showMenuBar(bar)
-        if isPanel { dragByContent(application) }
+        if kind.isPanel { dragByContent(application) }
         inset(application)
         placeItems(application)
 
@@ -418,7 +406,7 @@ public final class App {
     // Puts the window's buttons in the strip, and in another once the markup
     // was loaded again.
     fn inset(_ application: UiApplication) {
-        guard hasInsetButtons && strip?.document == none else { return }
+        guard kind.isInset && strip?.document == none else { return }
         strip = App.first("window-bar", in: root)
         application.showTitleBar(strip)
         // More than the strip moves it.
@@ -469,7 +457,7 @@ public final class App {
         // the views.
         EffectScheduler.shared.flush()
         menus.update(commands, in: document)
-        if isPanel {
+        if kind.isPanel {
             // Laid out first, for the picture to have its blur with it.
             document.update()
             if glass?.document == none { glass = App.first("window-glass", in: root) }
@@ -488,7 +476,7 @@ public final class App {
     static fn unit(of window: any Platform.Window) -> F32 => window.contentScale > 0 ? window.contentScale : 1
 
     /// Whether a press there, in the window's units, moves the window.
-    public fn isDragged(at place: Vector2) -> Bool {
+    fn isDragged(at place: Vector2) -> Bool {
         guard let window = application?.window, document.openOverlays.isEmpty else { return false }
         let unit = App.unit(of: window)
         let shown = PointF(x: place.x / unit, y: place.y / unit)

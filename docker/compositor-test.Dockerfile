@@ -62,7 +62,7 @@ RUN cd /work/Splash && sable fmt --check && sable test --offline
 RUN cd /work/Wallpaper && sable fmt --check && sable test --doc
 RUN cd /work/Wire && sable fmt --check && cd ../GlassStyle && sable fmt --check && cd ../TopBar && sable fmt --check && sable test --locked --offline
 RUN cd /work/Dock && sable fmt --check && sable test --locked --offline
-RUN cd /work/JinX && sable fmt --check && sable test --locked --offline
+RUN cd /work/JinX && sable fmt --check && sable test --locked --offline && ./api.sh
 RUN cd /work/Hello && sable fmt --check && sable test --locked --offline
 RUN cd /work/CalculatorEngine && sable fmt --check && sable test --locked --offline
 RUN cd /work/Calculator && sable fmt --check && sable test --locked --offline

@@ -11,7 +11,7 @@ copy how it is laid out. For a large one, read
 
 | Path | What it is |
 |---|---|
-| `package.sb` | Depends on `../JinX`; `generatorInputs: ["ui/"]` has the views compiled |
+| `package.sb` | Depends on `../JinX`, and names `anbu` for `@markupCode` alone (#140); `generatorInputs: ["ui/"]` has the views compiled |
 | `src/<Name>App.sb` | The package's library: the `@markupCode` enum, and `build`, which shows the views and adds the commands |
 | `src/bin/<program>.sb` | `main`, which only runs that: a test can build the application without it |
 | `src/<Model>.sb` | What the application knows and does, a type a file |
@@ -66,17 +66,17 @@ made again:
 
 An application never talks Wayland or D-Bus, and does not draw its title bar,
 its corners or its shadow: those are the compositor's. Only what is answered and
-goes, as the file picker, is a panel without a title bar (`App.run(…, isPanel:
-true)`): the class `window-drag` is on what moves it, and `window-glass` on the
+goes, as the file picker, is a panel without a title bar (`App.run(id,
+.Panel(size), …)`): the class `window-drag` is on what moves it, and `window-glass` on the
 one part that lets the desktop through.
 
 A window whose content is its whole face, as the Calculator's, has the window's
-buttons in it and no bar above (`App.run(…, hasInsetButtons: true)`): the class
+buttons in it and no bar above (`App.run(id, .InsetWindow(size), …)`): the class
 `window-bar` is on the strip at the top that has room for them, `window-drag` on
 what else moves the window, and `no-drag` on what in it does not.
 
 An application that lives in the bar, as the [Meters](../Meters) do, has no window
-(`App.run(…, isInBar: true)`). `app.showStatusItems` puts its items there, each
+(`App.run(id, .MenuBar, …)`). `app.showStatusItems` puts its items there, each
 with a view that is drawn into the bar and one for the panel a press opens. In
 the bar the ink is `var(--status-text)`, never the theme's; the panel lets the
 desktop through, and the class `card` is on what groups things in it. Its menu,

@@ -1,11 +1,11 @@
-module AppTests
+module JinXTests
 
 import Anbu
 import Anbu.Controls
 import Anbu.Input
 import Anbu.Markup
 import Anbu.Markup.Core
-import App
+import JinX
 import Platform
 import Platform.Headless
 import Platform.Ui
@@ -199,7 +199,7 @@ fn aFileIsOpenedWhereThereIsRoom() {
     let path = files.dataDirectory.appending("one.txt")
     try! File.write(path, "words")
     let note = Note()
-    let trial = AppTrial(files) { app in app.hold(note) }
+    let trial = AppTrial(files: files) { app in app.hold(note) }
     trial.platform.simulatedDialogs.answerNext(files: [path])
     trial.press(.O, command)
     trial.turn(until: { note.path != none })
