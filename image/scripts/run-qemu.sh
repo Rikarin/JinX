@@ -620,14 +620,13 @@ if [ "$check" -eq 1 ]; then
                 bar="$(pixel "$images/screen-$arch.ppm" 4 4)"
                 [[ "$bar" != "$desktop" && "$bar" != '1e2128' ]] || verdict="$verdict bar-on-screen"
 
-                # Its menus are the window's: from the system's to File, and
-                # its first item.
+                # Its menus are the window's: from the system's to File, whose
+                # first item is then the one that Return chooses.
                 size="$(grep -ao 'output [^ ]* [0-9]*x[0-9]*' "$serial_log" | tail -n 1 | sed 's/.* //')"
                 screen_width="${size%x*}" screen_height="${size#*x}"
                 click_at 25 14
                 echo 'sendkey right' >&5; sleep 2
                 echo "screendump $images/menu-$arch.ppm" >&5; sleep 2
-                echo 'sendkey down' >&5; sleep 1
                 echo 'sendkey ret' >&5
                 # shellcheck disable=SC2016
                 type_line 'm=MENU; until [[ $(journalctl -u held -o cat --no-pager) == *"menu item 2 activated"* ]]; do sleep 1; done; echo "$m-CHOSEN"'
