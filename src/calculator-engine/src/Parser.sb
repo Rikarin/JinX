@@ -94,7 +94,12 @@ struct Parser {
         depth += 1
         if depth > deepestNesting { throw .TooLarge }
         var base = try postfix()
-        if take(.Power) { base = .Binary(.Power, base, try signed()) }
+        if take(.Power) {
+            base = .Binary(.Power, base, try signed())
+        } else if take(.RootOf) {
+            base = .Binary(.Root, base, try signed())
+        }
+
         depth -= 1
         return base
     }
