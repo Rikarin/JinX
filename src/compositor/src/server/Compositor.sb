@@ -43,6 +43,13 @@ final class Compositor {
     /// Whether clients may type, point and look at the screen.
     let testing: Bool
 
+    let layers: Layers
+
+    /// The shell's surfaces, and the screens there are.
+    var parts: DesktopPart[] = []
+    var screens: Screen[] = []
+    weak var clickedPart: DesktopPart? = none
+
     /// In the order they were last active, the active one last.
     var windows: Window[] = []
     var watches: [Int: Watch] = [:]
@@ -123,6 +130,7 @@ final class Compositor {
             // nothing would be to see past its corners.
             Environment.set("WLR_SCENE_DISABLE_VISIBILITY", "1")
             scene = wlr_scene_create()
+            layers = Layers(in: scene.cast(to: wlr_scene_tree.self))
             sceneLayout = wlr_scene_attach_output_layout(scene, layout)
             seat = "seat0".withCString {
                 unsafe {
@@ -136,22 +144,23 @@ final class Compositor {
         }
     }
 
-    // A scene starts with its tree, and a tree with its node.
-    var root: RawPtr<wlr_scene_tree> => scene.cast(to: wlr_scene_tree.self)
-
     /// Shows the screen and takes in clients: the name they find it by.
     fn start(_ name: String?) throws(StartError) -> String {
         unsafe {
             let color: CFloat[] = [0.12, 0.13, 0.16, 1.0]
             _ = color.withPointer {
                 unsafe {
-                    return wlr_scene_rect_create(root, 16384, 16384, $0)
+                    return wlr_scene_rect_create(layers.parts[0], 16384, 16384, $0)
                 }
             }
 
             let loop = wl_display_get_event_loop(display)
             for signal in [2 as CInt, 15] { // SIGINT, SIGTERM
                 _ = wl_event_loop_add_signal(loop, signal, cFunction(stopOnSignal), display.cast(to: Opaque.self))
+            }
+
+            if testing {
+                plugOnSignals(loop)
             }
 
             listen(field(backend, Offsets.backendNewOutput, as: wl_signal.self), [weak self] { self?.add(output: $0.cast(to: wlr_output.self)) })
@@ -206,6 +215,7 @@ final class Compositor {
         unsafe {
             wl_display_destroy_clients(display)
             say("after the clients: \(windows.count) windows, \(clientMenus.count) menus, \(WaylandWire.count.load()) objects")
+            parts = []
             listeners = []
             globals = []
             wlr_scene_node_destroy(scene.cast(to: wlr_scene_node.self))

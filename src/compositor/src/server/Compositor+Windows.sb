@@ -38,7 +38,7 @@ extension Compositor {
         unsafe {
             let base = toplevel.load().base
             let surface = base.load().surface
-            let window = Window(toplevel: toplevel, tree: tree(of: base, under: root))
+            let window = Window(toplevel: toplevel, tree: tree(of: base, under: layers.windows))
             // Its shadow is not to be seen without it.
             wlr_scene_node_set_enabled(window.node, false)
             windows.append(window)
@@ -122,29 +122,14 @@ extension Compositor {
                 _ = wlr_xdg_toplevel_set_size(window.toplevel, before.width, before.height)
                 window.move(x: before.x, y: before.y)
             } else {
-                let its = window.box
-                let middle = (F64(its.x) + F64(its.width) / 2, F64(its.y) + F64(its.height) / 2)
-                var on = wlr_output_layout_output_at(layout, middle.0, middle.1)
-                if on.isNull {
-                    on = wlr_output_layout_get_center_output(layout)
-                }
-
-                guard !on.isNull else {
+                guard screen(of: window) != none else {
                     decline(window.toplevel.load().base)
                     return
                 }
 
-                var screen = wlr_box()
-                Memory.withPointer(to: &screen) { screen in
-                    unsafe {
-                        wlr_output_layout_get_box(layout, on, screen)
-                    }
-                }
-
-                window.unzoomed = its
+                window.unzoomed = window.box
                 _ = wlr_xdg_toplevel_set_maximized(window.toplevel, true)
-                _ = wlr_xdg_toplevel_set_size(window.toplevel, screen.width, screen.height)
-                window.move(x: screen.x, y: screen.y)
+                keepOnScreen(window)
             }
         }
 
@@ -173,6 +158,10 @@ extension Compositor {
         let at = CInt(48 + opened % 6 * 36)
         opened += 1
         window.move(x: at, y: at)
+        if let free = screen(of: window)?.free {
+            window.move(x: free.x + at, y: free.y + at)
+        }
+
         window.isShown = true
         unsafe {
             wlr_scene_node_set_enabled(window.node, true)
@@ -213,14 +202,27 @@ extension Compositor {
 
             wlr_scene_node_raise_to_top(window.node)
             _ = wlr_xdg_toplevel_set_activated(window.toplevel, true)
+        }
+
+        giveKeyboard()
+        showMenuBar()
+    }
+
+    /// What is typed goes to the part of the desktop that has the keyboard, else
+    /// to the active window.
+    fn giveKeyboard() {
+        unsafe {
+            guard let surface = keyboardPart?.surface.load().surface ?? focused?.surface else {
+                wlr_seat_keyboard_notify_clear_focus(seat)
+                return
+            }
+
             let keyboard = wlr_seat_get_keyboard(seat)
             if !keyboard.isNull {
-                wlr_seat_keyboard_notify_enter(seat, window.surface, field(keyboard, Offsets.keyboardKeycodes, as: U32.self),
+                wlr_seat_keyboard_notify_enter(seat, surface, field(keyboard, Offsets.keyboardKeycodes, as: U32.self),
                     keyboard.load().num_keycodes, field(keyboard, Offsets.keyboardModifiers, as: wlr_keyboard_modifiers.self))
             }
         }
-
-        showMenuBar()
     }
 
     fn closed(_ toplevel: RawPtr<wlr_xdg_toplevel>) {
@@ -240,10 +242,7 @@ extension Compositor {
             focus(last)
         } else {
             focused = none
-            unsafe {
-                wlr_seat_keyboard_notify_clear_focus(seat)
-            }
-
+            giveKeyboard()
             showMenuBar()
         }
     }
@@ -264,7 +263,14 @@ extension Compositor {
             guard !its.parent.isNull else { return }
             let parent = wlr_xdg_surface_try_from_wlr_surface(its.parent)
             guard !parent.isNull, !parent.load().data.isNull else { return }
-            _ = tree(of: its.base, under: parent.load().data.cast(to: wlr_scene_tree.self))
+            add(popup: popup, under: parent.load().data.cast(to: wlr_scene_tree.self))
+        }
+    }
+
+    fn add(popup: RawPtr<wlr_xdg_popup>, under parent: RawPtr<wlr_scene_tree>) {
+        unsafe {
+            let its = popup.load()
+            _ = tree(of: its.base, under: parent)
             let watch = Watch()
             watches[popup.address] = watch
             watch.listeners = [

@@ -14,7 +14,7 @@ tests/build-demo.sh "$2" "$1" "$demo"
 for profile in dev release; do
     echo "== $profile"
     program=target/$profile/jinx-compositor client=target/$profile/compositor-test-client
-    tests/layout.sh "$program"
+    PROTOCOLS=$1 tests/layout.sh "$program"
     # More than once: a client may ask for the keyboard late.
     for _ in 1 2 3 4 5; do
         # Each has a compositor of its own.
@@ -23,8 +23,9 @@ for profile in dev release; do
         tests/pointer.sh "$program" "$client" & pointer=$!
         tests/touch.sh "$program" "$client" & touch=$!
         tests/desktop.sh "$program" "$client" & desktop=$!
+        tests/layers.sh "$program" "$client" & layers=$!
         failed=0
-        for test in $windows $extensions $pointer $touch $desktop; do wait "$test" || failed=1; done
+        for test in $windows $extensions $pointer $touch $desktop $layers; do wait "$test" || failed=1; done
         [ "$failed" = 0 ]
     done
 done

@@ -1,0 +1,74 @@
+module Main
+
+import Sable.IO
+
+/// A part of the desktop of one color, on the output of that number, or on
+/// whichever the compositor takes (-1). It says each size it is given, when it
+/// has the keyboard and what is pressed in it, and ends as it is closed.
+/// Arguments: layer, anchor, width, height, exclusive zone, keyboard, output,
+/// color as RRGGBB.
+async fn part(_ arguments: String[]) throws {
+    let client = try await Connection.open()
+    let shell = ZwlrLayerShellV1 { connection: client, object: try await client.bind(ZwlrLayerShellV1.name) }
+    let numbers = try arguments.dropLast(1).map { try Int.parse($0) }
+    let color = try U32.parse(arguments.last ?? "", radix: 16)
+    var output: U32? = none
+    if numbers[6] >= 0 {
+        let all = client.events.filter { $0.object == 2 && $0.opcode == 0 && $0.text(1) == "wl_output" }
+        let id = client.newId()
+        client.send(2, 0, Arguments().number(all[numbers[6]].number(0)).text("wl_output").number(1).number(id))
+        output = id
+    }
+
+    let compositor = try await client.bind("wl_compositor")
+    let viewports = try await client.bind("wp_viewporter")
+    let pixels = try await client.bind("wp_single_pixel_buffer_manager_v1")
+    let seat = try await client.bind("wl_seat")
+    let surface = client.newId()
+    client.send(compositor, 0, Arguments().number(surface))
+    let viewport = client.newId()
+    client.send(viewports, 1, Arguments().number(viewport).number(surface))
+    let buffer = client.newId()
+    var filled = Arguments().number(buffer)
+    for shift in [16 as U32, 8, 0] {
+        filled = filled.number((color >> shift & 0xff) * 0x0101_0101)
+    }
+
+    client.send(pixels, 1, filled.number(0xffff_ffff))
+    let keyboard = client.newId()
+    client.send(seat, 1, Arguments().number(keyboard))
+    let pointer = client.newId()
+    client.send(seat, 0, Arguments().number(pointer))
+
+    let part = shell.getLayerSurface(surface: surface, output: output, layer: U32(numbers[0]), namespace: "test")
+    part.setAnchor(anchor: U32(numbers[1]))
+    part.setSize(width: U32(numbers[2]), height: U32(numbers[3]))
+    part.setExclusiveZone(zone: I32(numbers[4]))
+    part.setKeyboardInteractivity(keyboardInteractivity: U32(numbers[5]))
+    client.send(surface, 6)
+    while true {
+        let event = try await client.next()
+        match part.heard(event) {
+            case .Configure(let serial, let width, let height) => {
+                part.ackConfigure(serial: serial)
+                client.send(viewport, 2, Arguments().signed(I32(width)).signed(I32(height)))
+                client.send(surface, 1, Arguments().number(buffer).signed(0).signed(0))
+                client.send(surface, 6)
+                try await client.sync()
+                tell("size \(width)x\(height)")
+            }
+            case .Closed => {
+                tell("closed")
+                return
+            }
+            case .Nothing => ()
+        }
+
+        match (event.object, event.opcode) {
+            case (keyboard, 1) => tell("keyboard")
+            case (keyboard, 2) => tell("no keyboard")
+            case (pointer, 3)  => tell(event.number(3) == 1 ? "pressed" : "released")
+            case _             => ()
+        }
+    }
+}

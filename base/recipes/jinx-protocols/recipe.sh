@@ -17,6 +17,10 @@
 # protocol is only available to its own build tree is a system with a private
 # protocol nobody can implement.
 #
+# wlr-layer-shell-unstable-v1.xml is wlroots', unchanged (protocol/ in the
+# source of the version we build). wlroots does not install it, and its own
+# wlr_layer_shell_v1.h cannot be included without what is generated from it.
+#
 # The contract these express, and the reasoning behind each choice, is in
 # trinix2 docs/vixen-platform-contract.md.
 
@@ -47,7 +51,7 @@ EOF
 
 jinx_check() {
     local missing=''
-    for required in jinx-shell-v1.xml jinx-menu-v1.xml jinx-desktop-v1.xml; do
+    for required in jinx-shell-v1.xml jinx-menu-v1.xml jinx-desktop-v1.xml wlr-layer-shell-unstable-v1.xml; do
         [ -e "$DESTDIR$JINX_PROTOCOL_DIR/$required" ] || missing="$missing $required"
     done
     [ -z "$missing" ] || { echo "jinx-protocols: missing$missing" >&2; return 1; }

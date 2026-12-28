@@ -21,6 +21,18 @@ fn milliseconds() -> U32 {
     }
 }
 
+struct SignalAct {
+    let act: (CInt) -> ()
+}
+
+fn actOnSignal(_ signal: CInt, _ data: RawPtr<Opaque>) -> CInt {
+    unsafe {
+        data.cast(to: SignalAct.self).load().act(signal)
+    }
+
+    return 0
+}
+
 extension Compositor {
     fn add(output: RawPtr<wlr_output>) {
         unsafe {
@@ -46,6 +58,7 @@ extension Compositor {
                 return
             }
 
+            screens.append(Screen { output: output })
             let at = wlr_output_layout_add_auto(layout, output)
             let shown = wlr_scene_output_create(scene, output)
             wlr_scene_output_layout_add_output(sceneLayout, at, shown)
@@ -73,12 +86,50 @@ extension Compositor {
                     }
                 },
                 Listener(field(output, Offsets.outputDestroy, as: wl_signal.self), [weak self] { _ in
+                    self?.lose(output)
                     self?.watches[output.address] = none
                 }),
             ]
 
             let its = output.load()
             say("output \(CStr.viewing(its.name).string) \(its.width)x\(its.height)")
+            arrange()
         }
+    }
+
+    /// For the tests: a screen is plugged in at SIGUSR1, and the last pulled out
+    /// at SIGUSR2.
+    fn plugOnSignals(_ loop: RawPtr<wl_event_loop>) {
+        unsafe {
+            let act = RawPtr<SignalAct>.allocate(count: 1)
+            act.initialize(to: SignalAct { act: [weak self] { signal in
+                guard let self, let last = self.screens.last?.output else { return }
+                unsafe {
+                    if signal == 10 {
+                        _ = wlr_headless_add_output(last.load().backend, 640, 480)
+                    } else {
+                        wlr_output_destroy(last)
+                    }
+                }
+            } })
+
+            for signal in [10 as CInt, 12] { // SIGUSR1, SIGUSR2
+                _ = wl_event_loop_add_signal(loop, signal, cFunction(actOnSignal), act.cast(to: Opaque.self))
+            }
+        }
+    }
+
+    /// Its parts are told that they are closed. What windows it had are brought
+    /// back as the layout changes.
+    fn lose(_ output: RawPtr<wlr_output>) {
+        say("output \(name(of: output)) gone")
+        screens.removeAll { $0.output == output }
+        unsafe {
+            for part in parts.filter({ $0.output == output }) {
+                wlr_layer_surface_v1_destroy(part.surface)
+            }
+        }
+
+        arrange()
     }
 }

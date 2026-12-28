@@ -2,8 +2,10 @@
 # Writes Wlroots.sb beside this, the binding of wlroots 0.19 and of what its
 # headers need of libwayland-server, xkbcommon and pixman, with `sable bindgen`.
 # headers.txt names the headers. Not committed: tests/run.sh writes it.
-# usage: generate.sh [clang arguments for the target...]
+# usage: generate.sh <JinX's protocol directory> [clang arguments for the target...]
 set -euo pipefail
+protocols=$(cd "$1" && pwd)
+shift
 cd "$(dirname "$0")"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -22,11 +24,12 @@ wayland=$(directory wayland-server includedir)
 pixman=$(directory pixman-1 includedir)/pixman-1
 xkb=$(directory xkbcommon includedir)/xkbcommon
 
-# wlroots includes this one and leaves making it to whoever uses it.
+# wlroots includes these and leaves making them to whoever uses it.
 mkdir "$work/shared"
 wayland-scanner server-header \
     "$(directory wayland-protocols pkgdatadir)/stable/xdg-shell/xdg-shell.xml" \
     "$work/shared/xdg-shell-protocol.h"
+wayland-scanner server-header "$protocols/wlr-layer-shell-unstable-v1.xml" "$work/shared/wlr-layer-shell-unstable-v1-protocol.h"
 
 # Rikarin/Sable#6505: a header cannot be bound from a directory it shares with
 # others, so these are bound from a copy.

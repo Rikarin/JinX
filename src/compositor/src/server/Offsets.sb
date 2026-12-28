@@ -59,6 +59,11 @@ enum Offsets {
     static let toplevelRequestFullscreen: Int = offset(in: wlr_xdg_toplevel()) { (v: inout wlr_xdg_toplevel, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.request_fullscreen, at) }
     static let newVirtualPointer: Int = offset(in: wlr_virtual_pointer_manager_v1()) { (v: inout wlr_virtual_pointer_manager_v1, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.new_virtual_pointer, at) }
     static let scenePointAccepts: Int = offset(in: wlr_scene_buffer()) { (v: inout wlr_scene_buffer, at: (RawPtr<wlr_scene_buffer_point_accepts_input_func_t>) -> Int) in Memory.withPointer(to: &v.point_accepts_input, at) }
+    static let layoutChange: Int = offset(in: wlr_output_layout()) { (v: inout wlr_output_layout, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.change, at) }
+    static let layerNewSurface: Int = offset(in: wlr_layer_shell_v1()) { (v: inout wlr_layer_shell_v1, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.new_surface, at) }
+    static let layerDestroy: Int = offset(in: wlr_layer_surface_v1()) { (v: inout wlr_layer_surface_v1, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.destroy, at) }
+    static let layerNewPopup: Int = offset(in: wlr_layer_surface_v1()) { (v: inout wlr_layer_surface_v1, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.new_popup, at) }
+    static let layerOutput: Int = offset(in: wlr_layer_surface_v1()) { (v: inout wlr_layer_surface_v1, at: (RawPtr<RawPtr<wlr_output>>) -> Int) in Memory.withPointer(to: &v.output, at) }
 
     /// Each with the name C has for it, for tests/layout.sh to check.
     static let all: (String, Int)[] = [
@@ -100,6 +105,11 @@ enum Offsets {
         ("wlr_xdg_toplevel.events.request_fullscreen", toplevelRequestFullscreen),
         ("wlr_virtual_pointer_manager_v1.events.new_virtual_pointer", newVirtualPointer),
         ("wlr_scene_buffer.point_accepts_input", scenePointAccepts),
+        ("wlr_output_layout.events.change", layoutChange),
+        ("wlr_layer_shell_v1.events.new_surface", layerNewSurface),
+        ("wlr_layer_surface_v1.events.destroy", layerDestroy),
+        ("wlr_layer_surface_v1.events.new_popup", layerNewPopup),
+        ("wlr_layer_surface_v1.output", layerOutput),
         ("sizeof wlr_output", MemoryLayout<wlr_output>.size),
         ("sizeof wlr_surface", MemoryLayout<wlr_surface>.size),
         ("sizeof wlr_xdg_surface", MemoryLayout<wlr_xdg_surface>.size),
@@ -111,6 +121,8 @@ enum Offsets {
         ("sizeof wlr_cursor", MemoryLayout<wlr_cursor>.size),
         ("sizeof wlr_scene_node", MemoryLayout<wlr_scene_node>.size),
         ("sizeof wlr_scene", MemoryLayout<wlr_scene>.size),
+        ("sizeof wlr_layer_surface_v1", MemoryLayout<wlr_layer_surface_v1>.size),
+        ("sizeof wlr_scene_layer_surface_v1", MemoryLayout<wlr_scene_layer_surface_v1>.size),
         ("sizeof wlr_keyboard", MemoryLayout<wlr_keyboard>.size),
     ]
 }

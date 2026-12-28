@@ -39,7 +39,7 @@ wait_for 'grep -q "^window closed, 0 left" "$log"'
 # To an application that knows nothing of touch it is the pointer.
 "$client" window > "$said" 2>&1 &
 window=$!
-wait_for 'grep -q "^drawn 300x200" "$said"'
+wait_for '[ "$(grep -c "^window ? 300x200 at" "$log")" = 2 ] && grep -q "^drawn 300x200" "$said"'
 at=$(sed -n 's/^window ? 300x200 at //p' "$log" | tail -n 1)
 point $((at + 100)),$((at + 100)) touch lift
 wait_for '[ "$(count "button 272 0")" = 1 ]'
