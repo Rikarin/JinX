@@ -43,8 +43,9 @@ wait "$window"
 wait_for 'shot empty; [ "$(pixel empty 260 148)" = "$(pixel empty 580 148)" ] && [ "$(pixel empty 356 148)" = "$(pixel empty 580 148)" ]'
 
 # Another zone, none, and no object any more.
-"$client" window > "$work/said-window" 2>&1 4>&- &
-wait_for 'grep -q "^drawn 300x200" "$work/said-window"'
+"$client" window > "$work/said-second" 2>&1 4>&- &
+wait_for 'grep -q "^drawn 300x200" "$work/said-second"'
+wait_for '[ "$(grep -c "^window ? 300x200 at" "$log")" = 2 ]'
 place=$(sed -n 's/^window ? 300x200 at \([0-9]*\)$/\1/p' "$log" | tail -n 1)
 wait_for 'shot second; [ "$(pixel second $((place + 10)) $((place + 150)))" != "$desktop" ]'
 for order in 0,0,1280,720 none; do

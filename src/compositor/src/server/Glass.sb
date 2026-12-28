@@ -101,6 +101,7 @@ extension Compositor: ExtBackgroundEffectManagerV1Requests {
                     self?.glasses[its.address] = none
                 }),
             ]
+
             made.serve(glass, gone: [weak self, weak glass] {
                 if let self, let glass, !glass.isGone {
                     glass.listeners = []
@@ -360,7 +361,10 @@ struct SmallPicture {
             // Between two rows first, as far across as the zone goes: blue and
             // red in one number, with room between, and green in another.
             let row = RawPtr<U32>.allocate(count: width * 2)
-            defer { row.deallocate() }
+            defer {
+                row.deallocate()
+            }
+
             for x in 0..<width * 2 {
                 row.initialize(to: 0, at: x)
             }

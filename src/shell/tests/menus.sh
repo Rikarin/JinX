@@ -14,12 +14,15 @@ says() { wait_for "grep -q '$2' '$work/said-$1'"; }
 times() { wait_for "[ \"\$(grep -c '$2' '$work/said-$1')\" = $3 ]"; }
 # The system's menu is below its name while it is open.
 opened() { wait_for "shot menu; [ \"\$(pixel menu 60 100)\" != $bare ]"; }
+# So is the application's; only then does the bar reach over the screen, and
+# get what is pressed there.
+its_opened() { wait_for "shot menu; [ \"\$(pixel menu 140 50)\" != $its_bare ]"; }
 
 "$2" --pictures "$3" --wallpaper harbor --time 12:00 > "$work/said-shell" 2>&1 &
 says shell '^bar on HEADLESS-1'
 says shell '^wallpaper harbor'
 wait_for 'shot bare; [ "$(pixel bare 640 4)" != "$(pixel bare 640 40)" ] && [ "$(pixel bare 640 4)" != "$desktop" ]'
-bare=$(pixel bare 60 100)
+bare=$(pixel bare 60 100) its_bare=$(pixel bare 140 50)
 
 "$client" lazy > "$work/said-lazy" 2>&1 & lazy=$!
 says shell '^menus of test.lazy: 1$'
@@ -32,6 +35,7 @@ opened
 "$client" pointer 128,14
 says lazy '^about to show 1'
 says shell '^menus of test.lazy: 3$'
+its_opened
 "$client" pointer 140,44 down up
 says lazy '^chosen 2'
 times lazy '^closed' 1
@@ -40,6 +44,7 @@ times lazy '^closed' 1
 for time in 2 3; do
     "$client" pointer 128,14 down up
     times lazy '^about to show 1' "$time"
+    its_opened
     if [ "$time" = 2 ]; then
         wtype -k Escape
     else
