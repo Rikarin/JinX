@@ -3,6 +3,8 @@ module AppTests
 import Anbu
 import Anbu.Controls
 import Anbu.Input
+import Anbu.Markup
+import Anbu.Markup.Core
 import App
 import Platform
 import Platform.Headless
@@ -41,7 +43,7 @@ final class Trial {
     let running: UiApplication
     var others: String[] = []
 
-    init(_ files: HeadlessFileSystemHost? = none, hasPickers: Bool = true, arguments: String[] = [], build: @escaping (App) -> ()) {
+    init(_ files: HeadlessFileSystemHost? = none, hasPickers: Bool = true, arguments: String[] = [], views: AppViews? = none, build: @escaping (App) -> ()) {
         self.files = files ?? (try! HeadlessFileSystemHost())
         var options = HeadlessPlatformOptions(fileSystem: self.files)
         if hasPickers {
@@ -50,7 +52,7 @@ final class Trial {
 
         platform = try! HeadlessPlatform(options)
         platform.hasMenuBar = true
-        app = App("io.jinx.Trial", size: Int2(400, 300), on: platform)
+        app = App("io.jinx.Trial", size: Int2(400, 300), views: views, on: platform)
         app.arguments = arguments
         var given = app.hooked(build)
         given.editingKeymap = .MacOs
@@ -326,5 +328,21 @@ fn nothingIsLostByClosing() {
 fn withoutADesktopsDialogsNoFileIsAskedFor() {
     let trial = Trial(hasPickers: false) { app in app.hold(Note()) }
     expect(trial.menu("File") == ["New", "(Open…)", "", "(Save)", "(Save As…)", "", "Close Window"])
+    trial.end()
+}
+
+@test
+fn itsInterfaceIsMarkupWithTheUtilitiesOfTheTheme() {
+    let page = MarkupCompiledFile(path: "ui/page.axml", text: "<page class=\"p-4 bg-raised\"><Button label=\"Go\"/></page>")
+    let sheet = MarkupCompiledFile(path: "ui/page.acss", text: "page { @apply gap-2; }")
+    let views = AppViews(MarkupCompiledFiles(documents: [page], styleSheets: [sheet]), code: [], components: [])
+    let trial = Trial(views: views) { app in app.show("ui/page.axml", "trial", 1) }
+    expect(trial.app.viewProblems.isEmpty, "\(trial.app.viewProblems)")
+    let shown = Trial.button("Go", in: trial.running.document.root)!.parent!
+    let styles = trial.running.document
+    expect(styles.styleText(of: shown, "padding-left") == "16px")
+    expect(styles.styleText(of: shown, "background-color") != none)
+    trial.app.show("ui/other.axml", "trial", 1)
+    expect(trial.app.viewProblems == ["there is no view ui/other.axml"])
     trial.end()
 }

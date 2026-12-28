@@ -3,19 +3,18 @@ module Main
 import Anbu
 import Anbu.Controls
 import Anbu.Input
+import Anbu.Markup
+import Anbu.Markup.Core
+import Anbu.Reactive
+import App
 import Platform
 import Platform.Ui
-import Platform.Wayland
 import Sable.IO
 import Sable.Math.Geometry
 
-let sheet: String = """
-root { background-color: #f4f1ea; color: #222222; }
-@media (prefers-color-scheme: dark) { root { background-color: #1d2027; color: #e8e6e3; } }
-page { flex-direction: column; padding: 24px; row-gap: 16px; }
-heading { font-size: 28px; }
-textbox { width: 300px; }
-"""
+/// The documents in `ui`, compiled with the program.
+@markupCode
+enum Views { }
 
 /// A line at once, for the journal and for who tests with it.
 fn say(_ line: String) {
@@ -23,112 +22,57 @@ fn say(_ line: String) {
     try? Console.flush()
 }
 
+/// Where the middle of the first of something is, for a test to press it.
+fn middle(_ tag: String, in element: Element) -> String? {
+    if element.tag == tag {
+        let its = element.bounds
+        return "\(Int(its.x + its.width / 2)),\(Int(its.y + its.height / 2))"
+    }
+
+    for child in element.children {
+        if let found = middle(tag, in: child) { return found }
+    }
+
+    return none
+}
+
 /// A window with a button and a text box, which says what is done to it: the
-/// smallest Anbu application there is on JinX, and what the graphics check runs.
+/// smallest application there is on JinX, and what the graphics check runs.
 fn main() -> Int {
-    var options = UiApplicationOptions()
-    options.title = "Hello"
-    options.application = "Hello"
-    options.organization = "JinX"
-    options.size = Int2(480, 260)
-    options.styles = [sheet]
+    let views = AppViews(Views.markupFiles(), code: Views.markupCode(), components: Views.markupComponents())
+    let status = App.run("io.jinx.Hello", size: Int2(480, 260), views: views) { app in
+        let hello = Hello(app.preferences)
+        app.show("ui/hello.axml", "hello", hello)
+        app.setSettings("ui/settings.axml", "hello", hello)
+        app.add(EditorCommand("field.clear", title: "Clear", run: { hello.clear() }), KeyChord(.K, .Control), to: "Edit")
+        let large = EditorCommand("heading.large", title: "Large Heading", run: { hello.setLarge(!hello.isLarge.value) })
+        large.checked = { hello.isLarge.value }
+        app.add(large, to: "View")
 
-    // Where a test finds them, once they have been laid out.
-    var middles: () -> String = { "" }
-    var typed: () -> String = { "" }
-    var last = ""
-    // The controls' own colors, which no style sheet switches.
-    var isDark = false
-    options.frame = { application, _ in
-        let wantsDark = application.document.media.colorScheme == .Dark
-        if wantsDark != isDark {
-            isDark = wantsDark
-            application.document.theme = isDark ? ControlTheme.dark : ControlTheme.light
-            say("colors \(isDark ? "dark" : "light")")
+        app.started = { running in
+            say("menus in the \(running.menuBar == none ? "window" : "desktop")")
+            say("window \(running.window.size.x)x\(running.window.size.y) on \(running.platform.name), drawn by \(running.renderer == .Gpu ? "the GPU" : "software")")
         }
 
-        if application.frameCount == 2 {
-            say(middles())
+        var isDark = false
+        app.frame = { running in
+            if running.frameCount == 2, let button = middle("button", in: app.root), let field = middle("textbox", in: app.root) {
+                say("button at \(button) field at \(field)")
+            }
+
+            if app.isDark != isDark {
+                isDark = app.isDark
+                say("colors \(isDark ? "dark" : "light")")
+            }
         }
 
-        if typed() != last {
-            last = typed()
-            say("typed \(last)")
-        }
-    }
-
-    let bar = MenuBar()
-    options.renderer = .Software
-    options.content = { document in
-        // In the desktop's bar where it has one, else at the top of the window.
-        document.root.append(bar)
-        let page = Element("page")
-        document.root.append(page)
-        let heading = Element("heading")
-        heading.text = "Hello from JinX"
-        page.append(heading)
-
-        let button = Button(label: "Click me")
-        var clicks = 0
-        EventRouter.addHandler(ClickEvent.self, on: button) { _, _ in
-            clicks += 1
-            say("clicked \(clicks)")
-        }
-
-        page.append(button)
-        let field = TextBox(placeholder: "Type here")
-        typed = { field.value }
-        page.append(field)
-        let menu = bar.addMenu("Edit")
-        let clear = menu.addItem("Clear")
-        clear.chord = KeyChord(.K, .Control)
-        EventRouter.addHandler(ClickEvent.self, on: clear) { _, _ in
-            field.value = ""
-            say("cleared")
-        }
-
-        menu.addSeparator()
-        let large = menu.addItem("Large Heading")
-        large.toggle = .CheckBox
-        large.isChecked = true
-        EventRouter.addHandler(ClickEvent.self, on: large) { _, _ in
-            heading.setStyle("font-size", large.isChecked ? "28px" : "18px")
-            say("heading \(large.isChecked ? "large" : "small")")
-        }
-
-        menu.addItem("Paste Special").isDisabled = true
-        middles = {
-            let first = button.bounds
-            let second = field.bounds
-            return "button at \(Int(first.x + first.width / 2)),\(Int(first.y + first.height / 2)) field at \(Int(second.x + second.width / 2)),\(Int(second.y + second.height / 2))"
-        }
-    }
-
-    options.started = { application in
-        say("menus in the \(application.showMenuBar(bar) ? "desktop" : "window")")
-        say("window \(application.window.size.x)x\(application.window.size.y) on \(application.platform.name), drawn by \(application.renderer == .Gpu ? "the GPU" : "software")")
-    }
-
-    options.event = { application, event in
-        match event.kind {
-            case .WindowResized => say("resized to \(event.size.x)x\(event.size.y)")
-            case .TouchDown     => say("touched")
-            case .WindowExposed => say("shown")
-            case _              => { }
-        }
-    }
-
-    options.read(Environment.arguments())
-    let status = UiApplication.run(options) { given in
-        var wayland = WaylandPlatformOptions()
-        wayland.organization = given.organization
-        wayland.application = given.application
-        wayland.identifier = "io.jinx.Hello"
-        do {
-            return try WaylandPlatform(wayland)
-        } catch {
-            say("no window: \(error.description())")
-            return none
+        app.event = { event in
+            match event.kind {
+                case .WindowResized => say("resized to \(event.size.x)x\(event.size.y)")
+                case .TouchDown     => say("touched")
+                case .WindowExposed => say("shown")
+                case _              => { }
+            }
         }
     }
 

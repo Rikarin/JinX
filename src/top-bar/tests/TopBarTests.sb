@@ -201,6 +201,38 @@ fn everyApplicationHasAMenuUnderItsName() {
 }
 
 @test
+fn whatIsTheApplicationsIsUnderItsName() {
+    let (ui, top, said) = shown()
+    let bar = ui.query("menu-bar").single() as! MenuBar
+    fn entries(isOn: Bool) -> MenuEntry[] => [
+        MenuEntry(id: 1, .Submenu, "File"),
+        MenuEntry(id: 2, in: 1, .Item, "Updates…", place: .Application),
+        MenuEntry(id: 3, in: 1, .Separator),
+        MenuEntry(id: 4, .Submenu, "Edit"),
+        MenuEntry(id: 5, in: 4, .Item, "Copy"),
+        MenuEntry(id: 6, in: 4, .Separator),
+        MenuEntry(id: 7, in: 4, .Item, "Settings…", isEnabled: isOn, chord: KeyChord(.Comma, .Control), place: .Settings),
+    ]
+    top.show("io.jinx.Hello", entries(isOn: false), isSame: false)
+    let menu = bar.items[1].menu
+    // File is empty now, and Edit ends with no line.
+    expect(bar.items.map { $0.label } == ["JinX", "Hello", "Edit", "Help"], "\(bar.items.map { $0.label })")
+    expect(bar.items[2].menu.children.count == 1)
+    expect(menu.items.map { $0.label } == ["About Hello", "Settings…", "Updates…", "Hide Hello", "Hide Others", "Show All", "Quit Hello"])
+    expect(menu.items[1].isDisabled)
+    let item = menu.items[1]
+    top.show("io.jinx.Hello", entries(isOn: true), isSame: true)
+    expect(menu.items[1] === item && !item.isDisabled)
+    ui.run(.Layout)
+    click(ui, bar.items[1])
+    click(ui, item)
+    top.settle()
+    expect(said.lines.contains("chosen 7"), "\(said.lines)")
+    top.show("io.jinx.Other", file(wrap: true), isSame: false)
+    expect(menu.items.count == 5)
+}
+
+@test
 fn whatAnApplicationIsIsShownUntilSomethingElseIsPressed() {
     let (ui, top, _) = shown()
     let bar = ui.query("menu-bar").single() as! MenuBar
