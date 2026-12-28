@@ -36,6 +36,7 @@ fn main() -> Int {
         let backdrops = try Backdrops(on: platform, pictures: folder, always: picture)
         backdrops.follow()
         Systemd.notify("READY=1")
+        var minute = -1
         while true {
             for event in platform.pumpEvents() {
                 match event.kind {
@@ -50,7 +51,14 @@ fn main() -> Int {
                 }
             }
 
-            let now = ZonedDateTime.now()
+            var now = ZonedDateTime.now()
+            if now.minute != minute {
+                minute = now.minute
+                // The time zone is kept once read, and may be another by now.
+                TimeZone.clearCache()
+                now = ZonedDateTime.now()
+            }
+
             backdrops.draw(on: now.date, at: time ?? now.time)
             platform.waitForEvents(timeout: .seconds(1))
         }

@@ -1,0 +1,74 @@
+timedated: let $SYSTEMD_ETC_LOCALTIME say where the time zone's link is
+
+/etc cannot be written on JinX. This is the part of upstream's 0dc39dffbd that
+is about the time zone, with a link that is always absolute, since it is not in
+/etc. In a release since 258: remove it with the update.
+
+diff -ru a/src/basic/time-util.c b/src/basic/time-util.c
+--- a/src/basic/time-util.c	2026-12-28 07:59:32
++++ b/src/basic/time-util.c	2026-12-28 07:59:32
+@@ -1609,13 +1609,22 @@
+         }
+ }
+ 
++const char* etc_localtime(void) {
++        static const char *cached = NULL;
++
++        if (!cached)
++                cached = secure_getenv("SYSTEMD_ETC_LOCALTIME") ?: "/etc/localtime";
++
++        return cached;
++}
++
+ int get_timezone(char **ret) {
+         _cleanup_free_ char *t = NULL;
+         int r;
+ 
+         assert(ret);
+ 
+-        r = readlink_malloc("/etc/localtime", &t);
++        r = readlink_malloc(etc_localtime(), &t);
+         if (r == -ENOENT)
+                 /* If the symlink does not exist, assume "UTC", like glibc does */
+                 return strdup_to(ret, "UTC");
+diff -ru a/src/basic/time-util.h b/src/basic/time-util.h
+--- a/src/basic/time-util.h	2026-12-28 07:59:32
++++ b/src/basic/time-util.h	2026-12-28 07:59:32
+@@ -175,6 +175,7 @@
+ 
+ usec_t usec_shift_clock(usec_t, clockid_t from, clockid_t to);
+ 
++const char* etc_localtime(void);
+ int get_timezone(char **ret);
+ 
+ int mktime_or_timegm_usec(struct tm *tm, bool utc, usec_t *ret);
+diff -ru a/src/timedate/timedated.c b/src/timedate/timedated.c
+--- a/src/timedate/timedated.c	2026-12-28 07:59:32
++++ b/src/timedate/timedated.c	2026-12-28 07:59:32
+@@ -306,22 +306,22 @@
+ 
+                 if (access("/usr/share/zoneinfo/UTC", F_OK) < 0) {
+ 
+-                        if (unlink("/etc/localtime") < 0 && errno != ENOENT)
++                        if (unlink(etc_localtime()) < 0 && errno != ENOENT)
+                                 return -errno;
+ 
+                         return 0;
+                 }
+ 
+-                source = "../usr/share/zoneinfo/UTC";
++                source = "/usr/share/zoneinfo/UTC";
+         } else {
+-                p = path_join("../usr/share/zoneinfo", c->zone);
++                p = path_join("/usr/share/zoneinfo", c->zone);
+                 if (!p)
+                         return -ENOMEM;
+ 
+                 source = p;
+         }
+ 
+-        return symlink_atomic(source, "/etc/localtime");
++        return symlink_atomic(source, etc_localtime());
+ }
+ 
+ static int context_write_data_local_rtc(Context *c) {

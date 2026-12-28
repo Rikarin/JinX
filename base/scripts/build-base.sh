@@ -340,10 +340,18 @@ build_recipe() {
         srcdir="$(jinx-extract "$source_name" "$srcroot")"
 
         # Patches are applied to the shared source tree, so they must happen
-        # exactly once even though both architectures use that tree.
+        # exactly once even though both architectures use that tree. The mark
+        # says by which recipe: one patched by another starts afresh, or a new
+        # patch would never reach a tree that a cache kept.
+        local patched="${key%% *}"
+        if [ -e "$srcdir/.jinx-patched" ] && [ "$(cat "$srcdir/.jinx-patched")" != "$patched" ]; then
+            step "unpacking ${srcdir##*/} again for another recipe"
+            rm -rf "$srcdir"
+            srcdir="$(jinx-extract "$source_name" "$srcroot")"
+        fi
         if [ ! -e "$srcdir/.jinx-patched" ]; then
             patch_recipe "$name" "$srcdir"
-            touch "$srcdir/.jinx-patched"
+            printf '%s\n' "$patched" > "$srcdir/.jinx-patched"
         fi
     fi
 

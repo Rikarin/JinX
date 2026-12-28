@@ -35,6 +35,8 @@ RECIPE_DEPENDS="glibc-runtime llvm-runtime util-linux libcap kmod libxcrypt zlib
 jinx_patch() {
     rm -f "$SRCDIR/src/basic/linux/input.h" \
           "$SRCDIR/src/basic/linux/input-event-codes.h"
+    # This function replaces the driver's own applying of patches/.
+    patch -d "$SRCDIR" -p1 < "$RECIPE_DIR/patches/0001-timedated-localtime-elsewhere.patch"
 }
 
 jinx_build() {

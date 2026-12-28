@@ -134,6 +134,12 @@ is [still to be written](https://github.com/Rikarin/JinX/issues/27).
 it, and an update replaces the other slot whole. Everything that changes is on
 `/data`, which is Btrfs so that it can be snapshotted.
 
+**The time zone is set as anywhere,** by `timedatectl set-timezone`, and the
+wallpaper's hours follow within a minute. `/etc/localtime` is a link to a link in
+`/var/lib/jinx`, which systemd is told to write instead; without one it is UTC.
+The zones are compiled from the pinned releases of IANA. Locales are
+[still open](https://github.com/Rikarin/JinX/issues/7).
+
 **Applications are bundles.** A signed `.app` directory that is installed by
 copying it and removed by deleting it. An application is confined by default and
 asks for what it needs.

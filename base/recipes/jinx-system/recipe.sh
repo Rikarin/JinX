@@ -20,7 +20,7 @@
 #     until Phase 7 gives the image an installer that can seed one.
 
 RECIPE_SOURCE=""          # synthetic: this is JinX's own content
-RECIPE_DEPENDS="glibc-runtime systemd shadow bash dash coreutils util-linux zsh"
+RECIPE_DEPENDS="glibc-runtime systemd shadow bash dash coreutils util-linux zsh tzdata"
 
 # Nothing links against configuration, and the layout below actively disagrees
 # with the sysroot's: /var here is a symlink onto the writable partition, while
@@ -282,6 +282,16 @@ EOF
     # absence is worth more than the one line it costs. It cannot be created at
     # boot here, because /etc is read-only.
     ln -sfn ../proc/self/mounts "$DESTDIR/etc/mtab"
+
+    # The time zone is the user's, so the link that says which is on /data.
+    # Until one is set there is none, which everything takes for UTC.
+    ln -sfn ../var/lib/jinx/localtime "$DESTDIR/etc/localtime"
+    install -d "$DESTDIR/usr/lib/systemd/system/systemd-timedated.service.d"
+    cat > "$DESTDIR/usr/lib/systemd/system/systemd-timedated.service.d/jinx.conf" <<'EOF'
+[Service]
+Environment=SYSTEMD_ETC_LOCALTIME=/var/lib/jinx/localtime
+StateDirectory=jinx
+EOF
 }
 
 # --- Console and shell environment -----------------------------------------

@@ -519,6 +519,12 @@ if [ "$check" -eq 1 ]; then
                     verdict="$verdict system-running"
                 fi
 
+                # The time zone can be set, though /etc cannot be written, and
+                # programs follow. Nepal's clocks never change.
+                # shellcheck disable=SC2016
+                type_line 'm=ZONE; timedatectl set-timezone Asia/Kathmandu; echo "$m-IS-$(date +%z)-$(timedatectl show -P Timezone)"; timedatectl set-timezone UTC; echo "$m-THEN-$(date +%z)"'
+                await 'ZONE-IS-+0545-Asia/Kathmandu' 60 && await 'ZONE-THEN-+0000' 60 || verdict="$verdict time-zone"
+
                 type_line 'exit'
             else
                 verdict="$verdict root-shell"
