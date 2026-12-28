@@ -1,0 +1,59 @@
+@component BitPane
+@tag bit-pane
+@param calculator: Calculator
+<!-- A programmer's number: its bits, each of which a press turns over, its
+     base and its width. -->
+<style>
+    :host { @apply flex flex-col shrink-0 gap-2; }
+    bit-rows { @apply flex flex-col gap-1 p-2 rounded-lg; background-color: var(--well); }
+    bit-row { @apply flex justify-between; }
+    pane-choices { @apply flex items-center justify-between gap-2; }
+</style>
+<bit-rows>
+    @for (var cells in calculator.bits.value) {
+        <bit-row>
+            @for (var cell in cells) {
+                <BitDigit cell="@cell" on:turned="@calculator.turnBit"/>
+            }
+        </bit-row>
+    }
+</bit-rows>
+<pane-choices>
+    <SegmentedControl value="@base" use:name="Base" change:value="@chooseBase">
+        <Segment label="2" value="2"/>
+        <Segment label="8" value="8"/>
+        <Segment label="10" value="10"/>
+        <Segment label="16" value="16"/>
+    </SegmentedControl>
+    <Select class="w-24" value="@width" use:name="Width" change:value="@chooseWidth">
+        <Option value="8" label="8-bit"/>
+        <Option value="16" label="16-bit"/>
+        <Option value="32" label="32-bit"/>
+        <Option value="64" label="64-bit"/>
+    </Select>
+    <Switch class="self-center" label="Signed" isChecked="@isSigned" change:isChecked="@setSigned"/>
+</pane-choices>
+
+@code {
+    var base: String => "\(calculator.radix.value)"
+    var width: String => "\(calculator.format.value.bits)"
+    var isSigned: Bool => calculator.format.value.isSigned
+
+    fn chooseBase(_ value: String) {
+        if let base = value.toInt(), base != calculator.radix.value {
+            calculator.setRadix(base)
+        }
+    }
+
+    fn chooseWidth(_ value: String) {
+        if let bits = value.toInt(), bits != calculator.format.value.bits {
+            calculator.setFormat(WordFormat(bits: bits, isSigned: isSigned))
+        }
+    }
+
+    fn setSigned(_ isOn: Bool) {
+        if isOn != isSigned {
+            calculator.setFormat(WordFormat(bits: calculator.format.value.bits, isSigned: isOn))
+        }
+    }
+}

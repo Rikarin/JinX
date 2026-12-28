@@ -1,0 +1,41 @@
+module CalculatorApp
+
+/// What a key does. Where it has two texts, the first is shown and the second
+/// is what the engine reads.
+@derive(Equatable)
+public union Action {
+    /// One digit or two, up to F.
+    Digits(String)
+    Point
+
+    /// The e before a power of ten.
+    Exponent
+    Operate(String, String)
+
+    /// A function of the last operand, or of what is typed next.
+    Wrap(String, String)
+
+    /// A sign after the last operand.
+    Follow(String, String)
+    Constant(String, String)
+    Open
+    Close
+    Negate
+    Equals
+
+    /// Takes the last digit back; after a result, begins anew.
+    Erase
+    Clear
+    Random
+    Second
+    Radians
+    MemoryClear
+    MemoryAdd
+    MemorySubtract
+    MemoryRecall
+
+    // On a programmer's integer.
+    Invert
+    SwapBytes
+    SwapHalves
+}

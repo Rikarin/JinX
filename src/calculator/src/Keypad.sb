@@ -1,0 +1,89 @@
+module CalculatorApp
+
+/// The keys of each mode, a row an array.
+struct Keypad {
+    static let erase: Key = Key("erase", "⌫", "Delete", .Function, .Erase)
+    static let clear: Key = Key("erase", "AC", "All Clear", .Function, .Clear)
+    static let negate: Key = Key("negate", "±", "Negate", .Function, .Negate)
+    static let divide: Key = Key("divide", "÷", "Divide", .Operator, .Operate("÷", "÷"))
+    static let multiply: Key = Key("multiply", "×", "Multiply", .Operator, .Operate("×", "×"))
+    static let subtract: Key = Key("subtract", "−", "Subtract", .Operator, .Operate("−", "-"))
+    static let add: Key = Key("add", "+", "Add", .Operator, .Operate("+", "+"))
+    static let equals: Key = Key("equals", "=", "Equals", .Equals, .Equals)
+
+    static let basic: Key[][] = [
+        [clear, negate, Key("percent", "%", "Percent", .Function, .Follow("%", "%")), divide],
+        [.digit("7"), .digit("8"), .digit("9"), multiply],
+        [.digit("4"), .digit("5"), .digit("6"), subtract],
+        [.digit("1"), .digit("2"), .digit("3"), add],
+        [Key("digit-0", "0", "0", .Digit, .Digits("0"), isWide: true), Key("point", ".", "Point", .Digit, .Point), equals],
+    ]
+
+    static fn wrap(_ id: String, _ label: String, _ name: String, _ shown: String? = none, _ source: String? = none) -> Key {
+        return Key(id, label, name, .Function, .Wrap(shown ?? label, source ?? id))
+    }
+
+    /// What is left of the basic keys, the second functions of some of them in
+    /// their place.
+    static fn scientific(isSecond: Bool) -> Key[][] => [
+        [
+            Key("open", "(", "Open Parenthesis", .Function, .Open),
+            Key("close", ")", "Close Parenthesis", .Function, .Close),
+            Key("memory-clear", "mc", "Clear Memory", .Function, .MemoryClear),
+            Key("memory-add", "m+", "Add to Memory", .Function, .MemoryAdd),
+            Key("memory-subtract", "m−", "Subtract from Memory", .Function, .MemorySubtract),
+            Key("memory-recall", "mr", "Recall Memory", .Function, .MemoryRecall),
+        ],
+        [
+            Key("second", "2ⁿᵈ", "Second Functions", .Function, .Second),
+            Key("square", "x²", "Square", .Function, .Follow("²", "²")),
+            Key("cube", "x³", "Cube", .Function, .Follow("³", "³")),
+            Key("power", "xʸ", "Power", .Function, .Operate("^", "^")),
+            wrap("exp", "eˣ", "Power of e", "exp"),
+            isSecond ? wrap("power-10", "2ˣ", "Power of Two", "2^", "2^") : wrap("power-10", "10ˣ", "Power of Ten", "10^", "10^"),
+        ],
+        [
+            Key("reciprocal", "1/x", "Reciprocal", .Function, .Follow("⁻¹", "^(-1)")),
+            wrap("sqrt", "√x", "Square Root", "√", "sqrt"),
+            wrap("cbrt", "∛x", "Cube Root", "∛", "cbrt"),
+            Key("root", "ʸ√x", "Root", .Function, .Operate("ʸ√", "yroot")),
+            wrap("ln", "ln", "Natural Logarithm"),
+            isSecond ? wrap("log", "log₂", "Binary Logarithm", "log₂", "log2") : wrap("log", "log₁₀", "Common Logarithm", "log"),
+        ],
+        [
+            Key("factorial", "x!", "Factorial", .Function, .Follow("!", "!")),
+            angle("sin", "Sine", isSecond),
+            angle("cos", "Cosine", isSecond),
+            angle("tan", "Tangent", isSecond),
+            Key("e", "e", "Euler's Number", .Function, .Constant("e", "e")),
+            Key("exponent", "EE", "Exponent", .Function, .Exponent),
+        ],
+        [
+            Key("random", "Rand", "Random Number", .Function, .Random),
+            angle("sinh", "Hyperbolic Sine", isSecond),
+            angle("cosh", "Hyperbolic Cosine", isSecond),
+            angle("tanh", "Hyperbolic Tangent", isSecond),
+            Key("pi", "π", "Pi", .Function, .Constant("π", "pi")),
+            Key("radians", "Rad", "Radians", .Function, .Radians),
+        ],
+    ]
+
+    static fn angle(_ id: String, _ name: String, _ isSecond: Bool) -> Key {
+        return isSecond ? wrap(id, "\(id)⁻¹", "Inverse \(name)", "\(id)⁻¹", "a\(id)") : wrap(id, id, name)
+    }
+
+    static fn word(_ id: String, _ label: String, _ name: String) -> Key => Key(id, label, name, .Function, .Operate(label, label))
+
+    static let programmer: Key[][] = [
+        [word("and", "AND", "And"), word("or", "OR", "Or"), .digit("D"), .digit("E"), .digit("F"), clear],
+        [word("xor", "XOR", "Exclusive Or"), word("nor", "NOR", "Nor"), .digit("A"), .digit("B"), .digit("C"), divide],
+        [Key("not", "NOT", "Not", .Function, .Invert), word("mod", "MOD", "Remainder"), .digit("7"), .digit("8"), .digit("9"), multiply],
+        [
+            Key("shift-left", "<<", "Shift Left", .Function, .Operate("<<", "<<")),
+            Key("shift-right", ">>", "Shift Right", .Function, .Operate(">>", ">>")),
+            .digit("4"), .digit("5"), .digit("6"), subtract,
+        ],
+        [word("rotate-left", "ROL", "Rotate Left"), word("rotate-right", "ROR", "Rotate Right"), .digit("1"), .digit("2"), .digit("3"), add],
+        [Key("swap-bytes", "flip₈", "Swap Bytes", .Function, .SwapBytes), Key("swap-halves", "flip½", "Swap Halves", .Function, .SwapHalves), negate, .digit("0"), .digit("00"), equals],
+    ]
+}

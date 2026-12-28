@@ -1,0 +1,25 @@
+@component HistoryPane
+@tag history-pane
+@param calculator: Calculator
+<!-- What was worked out, the last first. A press puts the result in. -->
+<style>
+    :host { @apply flex flex-col shrink-0 w-[220px] min-h-0 border-l border-line bg-raised; }
+    history-head { @apply flex items-center shrink-0 px-3 py-2 gap-2; }
+    history-title { @apply grow text-[13px] text-muted; }
+    history-none { @apply flex grow items-center justify-center text-[13px] text-muted; }
+</style>
+<history-head>
+    <history-title>History</history-title>
+    @if (!calculator.history.value.isEmpty) {
+        <Button label="Clear" size="small" on:click="@calculator.clearHistory"/>
+    }
+</history-head>
+@if (calculator.history.value.isEmpty) {
+    <history-none>Nothing yet</history-none>
+} else {
+    <ScrollView class="grow">
+        @for (var entry in calculator.history.value) {
+            <HistoryRow entry="@entry" on:chosen="@calculator.recall"/>
+        }
+    </ScrollView>
+}

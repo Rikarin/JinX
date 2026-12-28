@@ -1,0 +1,52 @@
+module CalculatorApp
+
+/// A key: what is on it, what it is called and what it does.
+@derive(Equatable)
+public struct Key {
+    @derive(Equatable)
+    enum Look {
+        Digit
+        Function
+        Operator
+        Equals
+    }
+
+    /// Its own among all keys, and the same for both things a key does.
+    let id: String
+    let label: String
+
+    /// What a screen reader says of it.
+    let name: String
+    let look: Look
+    let action: Action
+    var isWide: Bool = false
+
+    /// Whether it is on, as the second functions are.
+    var isOn: Bool = false
+    var isDisabled: Bool = false
+
+    init(_ id: String, _ label: String, _ name: String, _ look: Look, _ action: Action, isWide: Bool = false) {
+        self.id = id
+        self.label = label
+        self.name = name
+        self.look = look
+        self.action = action
+        self.isWide = isWide
+    }
+
+    /// The classes its color goes by.
+    var style: String {
+        get {
+            let look = match look {
+                case .Digit    => "digit"
+                case .Function => "function"
+                case .Operator => "operator"
+                case .Equals   => "equals"
+            }
+
+            return isOn ? look + " on" : look
+        }
+    }
+
+    static fn digit(_ digit: String) -> Key => Key("digit-\(digit)", digit, digit, .Digit, .Digits(digit))
+}

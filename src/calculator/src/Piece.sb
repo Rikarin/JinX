@@ -1,0 +1,57 @@
+module CalculatorApp
+
+import CalculatorEngine
+
+/// One thing that was put into a calculation: a number, a sign, a function.
+struct Piece {
+    enum Kind {
+        /// Digits, which are still being typed.
+        Number
+
+        /// Something worked out before, which is `value`.
+        Value
+        Constant
+        Operator
+
+        /// After its operand, as a factorial is.
+        Postfix
+
+        /// A parenthesis, with the function's name before it where it has one.
+        Open
+        Close
+    }
+
+    let kind: Kind
+
+    /// How it is shown, but for a value.
+    var text: String
+
+    /// How the engine reads it.
+    var source: String
+    var value: Number = .zero
+
+    init(_ kind: Kind, _ text: String, _ source: String) {
+        self.kind = kind
+        self.text = text
+        self.source = source
+    }
+
+    init(_ value: Number) {
+        kind = .Value
+        text = ""
+        source = ""
+        self.value = value
+    }
+
+    /// Whether an operand ends with it, which an operator may follow.
+    var endsOperand: Bool => match kind {
+        case .Number, .Value, .Constant, .Postfix, .Close => true
+        case .Operator, .Open                             => false
+    }
+
+    /// Whether an operand begins with it.
+    var beginsOperand: Bool => match kind {
+        case .Number, .Value, .Constant, .Open => true
+        case .Operator, .Postfix, .Close       => false
+    }
+}

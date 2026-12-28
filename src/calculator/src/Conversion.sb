@@ -1,0 +1,79 @@
+module CalculatorApp
+
+import Anbu.Reactive
+import CalculatorEngine
+
+/// The number that is shown in another unit. Money is not among them: there is
+/// nowhere yet that its rates would come from.
+public final class Conversion {
+    public let isOn: Signal<Bool> = Signal(false)
+
+    /// The kind and the two units, by their names.
+    let kind: Signal<String> = Signal(UnitKind.Length.name)
+    let units: Signal<Unit[]> = Signal([])
+    let from: Signal<String> = Signal("")
+    let to: Signal<String> = Signal("")
+
+    /// What it is, with the unit's symbol.
+    public let shown: Signal<String> = Signal("")
+    var value: Number = .zero
+    var groups: Bool = true
+
+    init() {
+        fill()
+    }
+
+    static let kinds: String[] = UnitKind.cases().map { $0.name }
+
+    static fn kind(_ name: String) -> UnitKind => UnitKind.cases().first { $0.name == name } ?? .Length
+
+    // The first two units that differ, until others are chosen.
+    fn fill() {
+        let all = Unit.all(Conversion.kind(kind.value))
+        units.value = all
+        from.value = all[0].name
+        to.value = all[1].name
+    }
+
+    public fn setKind(_ name: String) {
+        if name.isEmpty || name == kind.value && units.value.contains(where: { $0.name == from.value }) { return }
+        kind.value = name
+        fill()
+        work()
+    }
+
+    public fn setFrom(_ name: String) {
+        if name.isEmpty { return }
+        from.value = name
+        work()
+    }
+
+    public fn setTo(_ name: String) {
+        if name.isEmpty { return }
+        to.value = name
+        work()
+    }
+
+    public fn swap() {
+        let first = from.value
+        from.value = to.value
+        to.value = first
+        work()
+    }
+
+    fn follow(_ value: Number, groups: Bool) {
+        self.value = value
+        self.groups = groups
+        work()
+    }
+
+    fn work() {
+        guard let from = units.value.first(where: { $0.name == from.value }), let to = units.value.first(where: { $0.name == to.value }) else { return }
+        guard let result = try? from.convert(value, to: to) else {
+            shown.value = "–"
+            return
+        }
+
+        shown.value = "\(NumberStyle(digits: 10, group: groups ? "," : "").text(result)) \(to.symbol)".replacing("-", with: "−")
+    }
+}
