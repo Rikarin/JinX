@@ -1,0 +1,57 @@
+module Dock
+
+import Anbu
+import Anbu.Controls
+
+/// An application, or a window that is minimized, in the dock.
+final class Tile: Control {
+    let application: String
+
+    /// The minimized window that it is, if it is one.
+    let window: U32?
+
+    init(_ application: String, window: U32? = none, icon: String?) {
+        self.application = application
+        self.window = window
+        let art: Element
+        if let icon {
+            art = Picture(source: icon)
+        } else {
+            // For one that has no icon, its letter.
+            art = Element("dock-letter")
+            art.text = String(Dock.name(of: application).prefix(1))
+        }
+
+        super.init("dock-tile")
+        append(art)
+        append(Element("dock-label"))
+        if window == none {
+            append(Element("dock-light"))
+        } else {
+            addClass("window")
+        }
+    }
+
+    override var accessibleRole: AccessibleRole => .Button
+    override var nativeAccessibleName: String? => title
+
+    /// What it is called.
+    var title: String {
+        get => children[1].text
+        set {
+            if children[1].text != newValue {
+                children[1].text = newValue
+            }
+        }
+    }
+
+    fn mark(_ name: String, _ isSo: Bool) {
+        if isSo != hasClass(name) {
+            if isSo {
+                addClass(name)
+            } else {
+                removeClass(name)
+            }
+        }
+    }
+}

@@ -3,7 +3,7 @@
 
 RECIPE_SOURCE=""
 RECIPE_EXTRA_SOURCES="anbu platform"
-RECIPE_SABLE="shell wallpaper top-bar wire protocol-scanner"
+RECIPE_SABLE="shell wallpaper glass top-bar dock wire protocol-scanner"
 # Platform opens the libraries it needs as it runs. The fonts are the ones
 # it looks for; DejaVu has the signs the others lack.
 RECIPE_DEPENDS="glibc-runtime llvm-runtime wayland libxkbcommon \

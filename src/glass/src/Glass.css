@@ -1,0 +1,45 @@
+/* The look of Den's menus (ui/controls.acss and ui/theme.acss there): glass with
+   a hairline edge, a highlight along its top and a deep shadow. Where what is
+   behind is not blurred it lets less through, for the text to be read. */
+:root {
+    --glass: rgba(255, 255, 255, 0.92);
+    --glass-edge: rgba(0, 0, 0, 0.12);
+    --glass-highlight: rgba(255, 255, 255, 0.8);
+    --glass-text: #262628;
+    --glass-muted: #77777c;
+    --glass-selection: #0071e3;
+}
+:root.frosted { --glass: rgba(255, 255, 255, 0.7); }
+@media (prefers-color-scheme: dark) {
+    :root {
+        --glass: rgba(46, 46, 49, 0.92);
+        --glass-edge: rgba(255, 255, 255, 0.12);
+        --glass-highlight: rgba(255, 255, 255, 0.1);
+        --glass-text: #e6e6e8;
+        --glass-muted: #98989d;
+        --glass-selection: #0a84ff;
+    }
+    :root.frosted { --glass: rgba(46, 46, 49, 0.7); }
+}
+
+root { font-size: 13px; }
+
+menu {
+    padding: 5px;
+    border-color: var(--glass-edge);
+    border-radius: 8px;
+    background-color: var(--glass);
+    box-shadow: inset 0px 1px 0px var(--glass-highlight), 0px 10px 30px rgba(0, 0, 0, 0.45);
+}
+menu-item { padding: 3px 10px; border-radius: 4px; color: var(--glass-text); }
+/* Room for the ticks, where there are any. */
+menu.toggles > menu-item { padding-left: 24px; }
+menu-item > kbd { color: var(--glass-muted); }
+menu-item:hover:not(:disabled), menu-item:focus, menu-item:open {
+    background-color: var(--glass-selection);
+    color: #ffffff;
+}
+menu-item:hover:not(:disabled) > kbd, menu-item:focus > kbd, menu-item:open > kbd { color: #ffffff; }
+menu-item:focus-visible { outline-width: 0px; }
+menu-item:disabled { opacity: 1; color: var(--glass-muted); }
+menu separator { margin: 4px 10px; background-color: var(--glass-edge); }

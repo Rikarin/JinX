@@ -1,0 +1,69 @@
+module Main
+
+import Sable.Concurrency
+import Sable.IO
+import Sable.Net
+
+/// The applications there are, until there are bundles and a registry of them:
+/// '<id>.svg' in a folder is the icon of one.
+///
+/// The shell starts none itself: what it starts would be in its control group,
+/// and pass for the shell. Each has a socket in another folder, by its id, and
+/// systemd starts it in a unit of its own when that is connected to.
+final class Applications {
+    var icons: [String: U8[]] = [:]
+
+    /// Those that are in the dock whether they run or not.
+    var kept: String[] = []
+
+    // What the user changed is in the state directory of the unit.
+    let list: String?
+
+    let sockets: String
+
+    init(in folder: String, sockets: String) {
+        self.sockets = sockets
+        list = Environment.variables()["STATE_DIRECTORY"].map { "\($0)/dock" }
+        do {
+            for name in try Directory.list(folder) where name.hasSuffix(".svg") {
+                icons[String(name.dropLast(4))] = try File.readBytes("\(folder)/\(name)")
+            }
+        } catch {
+            say("no applications: \(error)")
+        }
+
+        kept = icons.keys.toArray().sorted()
+        if let list, let text = try? File.read(list) {
+            kept = text.split(separator: '\n').map { String($0) }.filter { icons[$0] != none }
+        }
+    }
+
+    fn keep(_ applications: String[]) {
+        kept = applications
+        if let list {
+            do {
+                try File.write(list, applications.map { "\($0)\n" }.joined())
+            } catch {
+                say("the dock is not kept: \(error)")
+            }
+        }
+    }
+
+    /// Whether it could be opened.
+    fn open(_ application: String) -> Bool {
+        // Only what is installed, so that this is never another path.
+        guard icons[application] != none else { return false }
+        do {
+            let socket = "\(sockets)/\(application)"
+            try Thread.blockOn {
+                (try await UnixStream.connect(socket)).close()
+            }
+
+            say("opened \(application)")
+            return true
+        } catch {
+            say("cannot open \(application): \(error)")
+            return false
+        }
+    }
+}

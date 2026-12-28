@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+# The dock: it opens what is not running, goes to what is, brings back what is
+# minimized, and lets everything beside it through to the windows.
+# usage: dock.sh <compositor> <shell> <folder of pictures> <compositor's test client>
+set -euo pipefail
+here=$(sed -n 's/^0:://p' /proc/self/cgroup)
+flags=(--shell-cgroup "$here")
+# shellcheck source=src/compositor/tests/common.sh
+. "$(dirname "$0")/../../compositor/tests/common.sh"
+client=$4
+says() { wait_for "grep -q '$2' '$work/said-$1'"; }
+logs() { wait_for "grep -q '$1' '$log'"; }
+# <x> <y> <color>: the screen is that there.
+is() { wait_for "shot now; [ \"\$(pixel now $1 $2)\" = $3 ]"; }
+
+mkdir "$work/applications" "$work/sockets" "$work/state"
+for one in 'Blue 0000ff' 'Lime 00ff00'; do
+    printf '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><rect width="8" height="8" fill="#%s"/></svg>' \
+        "${one#* }" > "$work/applications/io.jinx.${one% *}.svg"
+done
+# In place of systemd: says when the one application is opened.
+python3 -c '
+import socket, sys
+server = socket.socket(socket.AF_UNIX)
+server.bind(sys.argv[1])
+server.listen()
+print("listening", flush=True)
+while True:
+    server.accept()
+    print("opened", flush=True)
+' "$work/sockets/io.jinx.Lime" > "$work/said-lime" 2>&1 &
+says lime '^listening'
+run() {
+    STATE_DIRECTORY=$work/state "$shell_program" --pictures "$pictures" --wallpaper harbor --time 12:00 \
+        --applications "$work/applications" --sockets "$work/sockets" >> "$work/said-shell" 2>&1 &
+    shell=$!
+}
+shell_program=$2 pictures=$3
+run
+says shell '^dock on HEADLESS-1'
+# Two of 56 in the middle of the bottom, in the order of the alphabet.
+is 612 682 0000ff
+is 668 682 00ff00
+
+# Opened by its socket. One that has none is only said not to be there.
+"$client" pointer 668,682 down up 640,300
+says lime '^opened'
+says shell '^opened io.jinx.Lime'
+"$client" pointer 612,682 down up 640,300
+says shell '^cannot open io.jinx.Blue'
+
+# Two windows of it: a click brings the last one forward, and no other opens.
+for name in one two; do
+    foot --app-id=io.jinx.Lime --title="$name" --window-size-pixels=500x300 sh -c "read line; echo \"\$line\" > $work/$name" 2> "$work/said-$name" &
+    says shell '^menus of io.jinx.Lime'
+    wait_for '[ "$(grep -c "^window io.jinx.Lime [0-9]" "$log")" = '"$([ "$name" = one ] && echo 1 || echo 2)"' ]'
+done
+is 668 682 00ff00
+wtype -M logo m -m logo
+logs '^window io.jinx.Lime minimized'
+# Its tile is the third, behind the line, and is smaller.
+is 702 682 00ff00
+is 577 682 0000ff
+"$client" pointer 702,682 down up 640,300
+logs '^window io.jinx.Lime restored'
+is 612 682 0000ff
+wtype 'back again' -k Return
+wait_for '[ -e "$work/two" ]'
+[ "$(cat "$work/two")" = 'back again' ] || fail 'the window that was brought back does not get what is typed'
+[ "$(grep -c '^opened' "$work/said-lime")" = 1 ] || fail 'another was opened'
+
+# Its window has room above the dock, where a click is not the dock's.
+"$client" window > "$work/said-window" 2>&1 & window=$!
+says window '^drawn 300x200'
+wait_for 'grep -q "^window ? 300x200 at" "$log"'
+at=$(sed -n 's/^window ? 300x200 at \([0-9]*\)$/\1/p' "$log")
+"$client" pointer "$((at + 100)),$((at + 28 + 10))" down 200,450 up 200,600 down up
+logs '^window ? moved to'
+says window '^button 272 0'
+says window '^at 100,160'
+# Nor is one on the dock the window's, whose tile makes three of them.
+is 584 682 0000ff
+clicks=$(grep -c '^button' "$work/said-window")
+"$client" pointer 200,460 down 612,600 up 584,682 down up
+wait_for '[ "$(grep -c "^cannot open io.jinx.Blue" "$work/said-shell")" = 2 ]'
+[ "$(grep -c '^button' "$work/said-window")" -le "$((clicks + 2))" ] || fail 'the window behind the dock was clicked'
+
+kill -KILL "$window"
+"$client" pointer 640,300
+is 612 682 0000ff
+
+# The first of two dragged behind the second. It stays so in the next shell.
+"$client" pointer 612,682 down 625,682 650,682 668,682 690,682 up 640,100
+is 612 682 00ff00
+is 668 682 0000ff
+kill "$shell"
+wait "$shell" 2> /dev/null || true
+wait_for 'shot now; [ "$(pixel now 612 682)" != 00ff00 ]'
+run
+is 612 682 00ff00
+is 668 682 0000ff
+
+# A menu goes when something else is pressed: the dock no longer has the
+# keyboard then, so there has to be one.
+wtype -s 60000 &
+wait_for 'shot bare; [ "$(pixel bare 612 682)" = 00ff00 ]'
+"$client" pointer 612,682 down2 up2
+wait_for 'shot menu; [ "$(pixel menu 612 600)" != "$(pixel bare 612 600)" ]'
+"$client" pointer 1000,200 down up
+wait_for 'shot now; [ "$(pixel now 612 600)" = "$(pixel bare 612 600)" ]'
+stop
+echo 'dock: opened, switched, brought back, moved, kept, and out of the way'

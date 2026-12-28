@@ -1,0 +1,16 @@
+import Sable.Build
+
+// The dock at the bottom of a screen: the applications that are kept in it,
+// those that run, and the windows that are minimized. Nothing here knows of a
+// screen or a compositor.
+
+let manifest = Package {
+    name: "dock",
+    version: "0.1.0",
+    publish: false,
+    targets: [.library(path: "src/Dock.sb")],
+    dependencies: [
+        .path("glass", "../glass"),
+        .git("anbu", "https://github.com/SableLang/Anbu", rev: "a9df9975c03321f90c631e15e0180b6cfbd06acc"),
+    ],
+}

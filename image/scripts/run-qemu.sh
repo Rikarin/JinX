@@ -700,6 +700,23 @@ if [ "$check" -eq 1 ]; then
                 await 'SHELL-AGAIN-1-0-active' 180 || verdict="$verdict shell-restarted"
                 click_at $((at + ${button%,*})) $((top + ${button#*,}))
                 await 'JINX-HELLO: clicked 3' 60 || verdict="$verdict app-without-shell"
+
+                # The dock, with Hello alone in it, opens another in a unit of
+                # its own.
+                type_line 'systemctl stop jinx-hello; m=HELLO; echo "$m-STOPPED"'
+                await 'HELLO-STOPPED' 60 || true
+                click_at $((screen_width / 2)) $((screen_height - 38))
+                # shellcheck disable=SC2016
+                type_line 'm=DOCK; until [[ $(systemctl list-units --plain --no-legend --state=running "jinx-hello@*") == jinx-hello@* && $(journalctl -u jinx-compositor -o cat --no-pager) == *"window closed"*"window io.jinx.Hello "* ]]; do sleep 1; done; echo "$m-OPENED"'
+                if await 'DOCK-OPENED' 90; then
+                    echo "screendump $images/dock-$arch.ppm" >&5
+                    sleep 2
+                else
+                    verdict="$verdict dock"
+                    printf '\003' >&3
+                    type_line 'journalctl -u jinx-shell -u "jinx-hello*" -o cat --no-pager; systemctl status jinx-hello.socket --no-pager'
+                    sleep 5
+                fi
             else
                 verdict="$verdict app"
             fi

@@ -1,0 +1,19 @@
+# One that the dock opened (jinx-hello.socket).
+
+[Unit]
+Description=Hello
+Documentation=https://github.com/Rikarin/JinX
+After=jinx-compositor.service
+Requires=jinx-compositor.service
+CollectMode=inactive-or-failed
+
+[Service]
+User=jinx
+Group=jinx
+# What a session would give it.
+Environment=XDG_RUNTIME_DIR=/run/user/1000
+Environment=WAYLAND_DISPLAY=wayland-0
+ExecStart=/usr/bin/jinx-hello
+StandardInput=null
+StandardOutput=journal
+StandardError=journal

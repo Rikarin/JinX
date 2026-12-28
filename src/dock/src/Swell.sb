@@ -1,0 +1,54 @@
+module Dock
+
+/// How large the tiles are, and where, while the pointer is over them: the
+/// nearer one is, the larger.
+///
+/// What is under the pointer is what was there before anything grew, to the
+/// same part of a tile. So a tile never moves away from the pointer that goes
+/// to it, and nothing jumps as it comes and goes.
+public struct Swell {
+    /// The sizes, from the left.
+    public let sizes: F64[]
+
+    /// Where the first begins, from where it does at rest.
+    public let shift: F64
+
+    /// For tiles of these widths at rest, with the pointer this far from where
+    /// the first begins then. The strength is from 0, at rest, to 1.
+    public init(_ rest: F64[], at pointer: F64, to largest: F64, reach: F64, strength: F64) {
+        var made: F64[] = []
+        var before = 0.0
+        var grown = 0.0
+        var under: F64? = none
+        for size in rest {
+            let wanted = Swell.swollen(size, away: before + size / 2 - pointer, to: largest, reach: reach, strength: strength)
+            if under == none && pointer < before + size {
+                if pointer < before {
+                    under = grown - before + pointer
+                } else {
+                    let part: F64 = (pointer - before) / size
+                    under = grown + part * wanted
+                }
+            }
+
+            made.append(wanted)
+            before += size
+            grown += wanted
+        }
+
+        sizes = made
+        shift = pointer - (under ?? (grown + pointer - before))
+    }
+
+    static fn swollen(_ size: F64, away: F64, to largest: F64, reach: F64, strength: F64) -> F64 {
+        // What is narrow, as the line before the windows, stays so.
+        if size < 16 || away.abs() >= reach {
+            return size
+        }
+
+        // Smooth where it begins and where it is largest.
+        let far: F64 = away / reach
+        let near: F64 = 1 - far * far
+        return size + (largest - size) * near * near * strength
+    }
+}

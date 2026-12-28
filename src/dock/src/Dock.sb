@@ -1,0 +1,595 @@
+module Dock
+
+import Anbu
+import Anbu.Controls
+import Anbu.Input
+import GlassStyle
+import Sable.Drawing
+import Sable.Time
+
+/// A window, as the compositor tells of it.
+@derive(Equatable)
+public struct DockWindow: Sendable {
+    public var id: U32
+    public var application: String
+    public var title: String
+    public var isActive: Bool
+    public var isMinimized: Bool
+
+    public init(id: U32, _ application: String, _ title: String = "", isActive: Bool = false, isMinimized: Bool = false) {
+        self.id = id
+        self.application = application
+        self.title = title
+        self.isActive = isActive
+        self.isMinimized = isMinimized
+    }
+}
+
+/// The dock at the bottom of a screen: the applications that are kept in it,
+/// those that run, and the windows that are minimized.
+///
+/// It is in a document as wide as the screen, with room above it for what it
+/// opens. It says what is to be done, and is told what there is.
+public final class Dock {
+    /// How much of the screen windows keep clear of.
+    public static let reserved: Int = 74
+
+    /// How high its document is, for the tiles that swell and for menus.
+    public static let height: Int = 340
+
+    /// Its look, for a document that has that of 'Glass'.
+    public static let sheet: String = #embed("Dock.css")
+
+    /// An application is to be started.
+    public var launch: (String) -> Bool = { _ in false }
+
+    /// A window is to come to the front.
+    public var activate: (U32) -> () = { _ in }
+
+    /// A window is to be asked to close.
+    public var close: (U32) -> () = { _ in }
+
+    /// Other applications are kept in it now, or in another order.
+    public var kept: (String[]) -> () = { _ in }
+
+    // Of a tile at rest and right under the pointer, with the room beside its
+    // picture; and how far around the pointer they swell.
+    static let size: F64 = 56
+    static let largest: F64 = 92
+    static let reach: F64 = 170
+    static let line: F64 = 13
+    static let padding: F64 = 6
+    static let corner: Int = 18
+
+    // How far above the dock a tile is taken out of it.
+    static let away: F32 = 90
+
+    let document: Document
+    let strip: Strip
+    let menu: Menu
+    var installed: String[] = []
+    var icons: [String: String] = [:]
+    var pinned: String[] = []
+    var windows: DockWindow[] = []
+    var tiles: Tile[] = []
+    let separator: Element
+
+    // Where the pointer is, and how much the tiles have swollen for it.
+    var pointer: F64 = 0
+    var isPointed = false
+    var strength: F64 = 0
+    var before: Duration? = none
+    var pointed: Tile? = none
+    var dragged: Tile? = none
+    var isOut = false
+
+    /// One in a document, at its bottom.
+    public init(in document: Document) {
+        self.document = document
+        strip = Strip()
+        menu = Menu()
+        separator = Element("dock-line")
+        document.root.append(strip)
+        strip.frame = [weak self] { now in self?.swell(now) ?? false }
+        EventRouter.addHandler(PointerEvent.self, on: strip, handledToo: true, [weak self] { _, event in
+            if event.args.phase == .Move || event.args.phase == .Down {
+                self?.point(at: event.args.x)
+            }
+        })
+
+        EventRouter.addHandler(PointerEvent.self, on: strip, strategy: .Direct, [weak self] { _, event in
+            if event.args.phase == .Leave {
+                self?.leave()
+            }
+        })
+    }
+
+    /// What an application is called: the last part of its id, until its bundle
+    /// says it.
+    public static fn name(of application: String) -> String {
+        guard let last = application.split(separator: '.').last, !last.isEmpty else { return "?" }
+        return last.prefix(1).uppercased() + last.dropFirst(1)
+    }
+
+    /// The applications that can be started, with their icons as SVG.
+    public fn install(_ applications: [String: U8[]]) {
+        installed = applications.keys.toArray().sorted()
+        for (application, icon) in applications {
+            // One that is no picture has its letter, as one without.
+            if (try? document.images.add(encoded: icon, named: "dock:\(application)")) != none {
+                icons[application] = "dock:\(application)"
+            }
+        }
+    }
+
+    /// Shows those that are kept, in their order; what is not installed is left
+    /// out.
+    public fn keep(_ applications: String[]) {
+        pinned = applications.filter { installed.contains($0) }
+        rebuild()
+    }
+
+    /// Shows the windows there are, in the order they were active in.
+    public fn show(_ windows: DockWindow[]) {
+        if windows != self.windows {
+            self.windows = windows
+            rebuild()
+        }
+    }
+
+    /// Whether its menu is open, so that a press beside it is to be the dock's.
+    public var isOpen: Bool => menu.isOpen
+
+    /// Closes its menu, as something else was pressed.
+    public fn closeMenu() {
+        menu.close()
+    }
+
+    /// Whether what is behind the glass is blurred.
+    public var isFrosted: Bool {
+        get => document.root.hasClass("frosted")
+        set {
+            if newValue {
+                document.root.addClass("frosted")
+            } else {
+                document.root.removeClass("frosted")
+            }
+        }
+    }
+
+    /// Where there is glass.
+    public fn glass() -> Rect[] {
+        var parts: Rect[] = []
+        if !tiles.isEmpty {
+            Glass.round(Glass.cells(of: strip.bounds), corner: Dock.corner, into: &parts)
+        }
+
+        if menu.isOpen {
+            Glass.round(Glass.cells(of: menu.bounds), corner: Glass.menuCorner, into: &parts)
+        }
+
+        return parts
+    }
+
+    /// Where the tiles of minimized windows are, by the window.
+    public fn places() -> (U32, Rect)[] {
+        var all: (U32, Rect)[] = []
+        for tile in tiles {
+            if let window = tile.window {
+                all.append((window, Glass.cells(of: tile.children[0].bounds)))
+            }
+        }
+
+        return all
+    }
+
+    /// Where a press is for it: on the dock, down to the edge of the screen,
+    /// and on the tiles as large as they are. All of it for as long as a menu
+    /// is open or a tile is dragged.
+    public fn touched() -> Rect[]? {
+        if isOpen || dragged != none {
+            return none
+        }
+
+        guard !tiles.isEmpty else { return [] }
+        var whole = Glass.cells(of: strip.bounds)
+        whole.height = Dock.height - whole.y
+        var parts = [whole]
+        for tile in tiles {
+            let its = Glass.cells(of: tile.bounds)
+            if its.y < whole.y {
+                parts.append(its)
+            }
+        }
+
+        return parts
+    }
+
+    // The applications it shows, those that are kept first.
+    fn applications() -> String[] {
+        var all = pinned
+        // By the age of their windows, which does not change.
+        for window in windows.sorted(by: { $0.id < $1.id }) where !all.contains(window.application) {
+            all.append(window.application)
+        }
+
+        return all
+    }
+
+    fn rebuild() {
+        var wanted: (String, U32?)[] = applications().map { ($0, none) }
+        for window in windows.filter({ $0.isMinimized }).sorted(by: { $0.id < $1.id }) {
+            wanted.append((window.application, window.id))
+        }
+
+        let isAsBefore = wanted.count == tiles.count && !(0..<wanted.count).contains { wanted[$0].0 != tiles[$0].application || wanted[$0].1 != tiles[$0].window }
+        if !isAsBefore {
+            var old = tiles
+            tiles = []
+            for (application, window) in wanted {
+                if let at = old.firstIndex(where: { $0.application == application && $0.window == window }) {
+                    tiles.append(old.remove(at: at))
+                } else {
+                    tiles.append(make(application, window))
+                }
+            }
+
+            for gone in old {
+                if gone === pointed {
+                    pointed = none
+                }
+
+                if gone === dragged {
+                    dragged = none
+                }
+            }
+
+            var children: Element[] = []
+            for tile in tiles {
+                if tile.window != none && !children.isEmpty && !children.contains(where: { $0 === separator }) {
+                    children.append(separator)
+                }
+
+                children.append(tile)
+            }
+
+            for child in strip.children where !children.contains(where: { $0 === child }) {
+                child.removeFromParent()
+            }
+
+            // Moved, not taken out and put back: that would end a drag.
+            for (index, child) in children.enumerated() {
+                if child.parent == none {
+                    strip.insert(child, at: index)
+                } else {
+                    strip.move(child, to: index)
+                }
+            }
+        }
+
+        for tile in tiles {
+            let its = windows.filter { tile.window == none ? $0.application == tile.application : $0.id == tile.window }
+            let title = tile.window == none ? "" : its.first?.title ?? ""
+            tile.title = title.isEmpty ? Dock.name(of: tile.application) : title
+            tile.mark("running", !its.isEmpty)
+            if !its.isEmpty {
+                tile.mark("launching", false)
+            }
+        }
+
+        strip.mark("empty", tiles.isEmpty)
+        arrange()
+    }
+
+    fn make(_ application: String, _ window: U32?) -> Tile {
+        let tile = Tile(application, window: window, icon: icons[application])
+        EventRouter.addHandler(TapEvent.self, on: tile, [weak self, weak tile] { _, _ in
+            if let self, let tile {
+                self.choose(tile)
+            }
+        })
+
+        EventRouter.addHandler(PointerEvent.self, on: tile, [weak self, weak tile] { _, event in
+            if let self, let tile, event.args.phase == .Down, event.args.button == .Secondary {
+                self.openMenu(of: tile)
+                event.handled = true
+            }
+        })
+
+        EventRouter.addHandler(LongPressEvent.self, on: tile, [weak self, weak tile] { _, _ in
+            if let self, let tile {
+                self.openMenu(of: tile)
+            }
+        })
+
+        if window == none {
+            EventRouter.addHandler(DragEvent.self, on: tile, [weak self, weak tile] { _, event in
+                if let self, let tile {
+                    self.drag(tile, event.args)
+                }
+            })
+        }
+
+        return tile
+    }
+
+    /// To its window that was active last, one that is minimized only where all
+    /// are; or starts it.
+    fn choose(_ tile: Tile) {
+        if let window = tile.window {
+            activate(window)
+            return
+        }
+
+        let its = windows.filter { $0.application == tile.application }
+        if let last = its.last(where: { !$0.isMinimized }) ?? its.last {
+            activate(last.id)
+        } else if installed.contains(tile.application) {
+            tile.mark("launching", launch(tile.application))
+        }
+    }
+
+    // Tiles, and what lies between them.
+
+    var rest: F64[] => strip.children.map { $0 === separator ? Dock.line : Dock.size }
+
+    fn width(of sizes: F64[]) -> F64 {
+        var all = 0.0
+        for size in sizes {
+            all += size
+        }
+
+        return all
+    }
+
+    // Where the first tile begins at rest, from the middle and from the left.
+    // The strip is placed by the former, which no width of the window changes.
+    var offset: F64 => -(width(of: rest) / 2).rounded(.Up)
+    var start: F64 => F64(document.width) / 2 + offset
+
+    fn point(at x: F32) {
+        if menu.isOpen {
+            return
+        }
+
+        isPointed = true
+        // From where the tiles are now to where that was at rest.
+        var before = 0.0
+        var now = F64(strip.bounds.x) + Dock.padding
+        let at = F64(x)
+        var place = start + at - now
+        let sizes = rest
+        for (index, child) in strip.children.enumerated() {
+            let size = sizes[index]
+            let its = F64(child.bounds.width)
+            let into: F64 = at - now
+            if into >= its {
+                place = start + before + size + into - its
+            } else if into >= 0 {
+                place = start + before + into / its * size
+            }
+
+            before += size
+            now += its
+        }
+
+        pointer = place
+        var edge = start
+        var found: Tile? = none
+        for (index, child) in strip.children.enumerated() {
+            let size = sizes[index]
+            if place >= edge && place < edge + size {
+                found = child as? Tile
+            }
+
+            edge += size
+        }
+
+        name(found)
+        arrange()
+        if strength < 1 {
+            document.requestFrames(for: strip)
+        }
+    }
+
+    fn leave() {
+        if dragged == none && !menu.isOpen {
+            isPointed = false
+            name(none)
+            document.requestFrames(for: strip)
+        }
+    }
+
+    // Shows the name of one tile.
+    fn name(_ tile: Tile?) {
+        if tile !== pointed {
+            pointed?.mark("pointed", false)
+            pointed = tile
+            tile?.mark("pointed", true)
+        }
+    }
+
+    // One step on the way to where the pointer has them.
+    fn swell(_ now: Duration) -> Bool {
+        let wanted: F64 = isPointed ? 1 : 0
+        var step: F64 = 0
+        if let before {
+            step = (now - before).inSeconds / 0.12
+        }
+
+        if (wanted - strength).abs() <= step {
+            strength = wanted
+        } else if wanted > strength {
+            strength += step
+        } else {
+            strength -= step
+        }
+
+        arrange()
+        before = strength == wanted ? none : now
+        return strength != wanted
+    }
+
+    fn arrange() {
+        let made = Swell(rest, at: pointer - start, to: Dock.largest, reach: Dock.reach, strength: strength)
+        for (index, child) in strip.children.enumerated() where child !== separator {
+            let size = made.sizes[index]
+            child.setStyle("width", "\(size)px")
+            child.setStyle("height", "\(size)px")
+        }
+
+        strip.setStyle("margin-left", "\(offset + made.shift - Dock.padding)px")
+    }
+
+    // Moving a tile.
+
+    fn drag(_ tile: Tile, _ event: DragEvent) {
+        match event.phase {
+            case .Started, .Updated => {
+                dragged = tile
+                menu.close()
+                point(at: event.x)
+                name(none)
+                isOut = F64(event.y) < F64(Dock.height) - F64(Dock.reserved) - F64(Dock.away)
+                tile.mark("out", isOut)
+                if !isOut {
+                    move(tile, to: event.x)
+                }
+            }
+            case .Completed => {
+                let wasOut = isOut
+                put(down: tile)
+                if wasOut {
+                    unpin(tile.application)
+                }
+            }
+            case _ => put(down: tile)
+        }
+    }
+
+    fn put(down tile: Tile) {
+        tile.mark("out", false)
+        dragged = none
+        isOut = false
+        leave()
+    }
+
+    /// Gives a tile the place that is under the pointer. An application that is
+    /// put somewhere is one to keep.
+    fn move(_ tile: Tile, to x: F32) {
+        let own = tiles.filter { $0.window == none }
+        guard let from = own.firstIndex(where: { $0 === tile }) else { return }
+        let to = Int(((pointer - start) / Dock.size).rounded(.Down))
+        let at = to < 0 ? 0 : to >= own.count ? own.count - 1 : to
+        guard at != from, installed.contains(tile.application) else { return }
+        var order = own.map { $0.application }
+        order.remove(at: from)
+        order.insert(tile.application, at: at)
+        // What only runs is behind what is kept.
+        let last = order.lastIndex(where: { pinned.contains($0) || $0 == tile.application }) ?? 0
+        pin(order.prefix(last + 1).filter { installed.contains($0) }.toArray())
+    }
+
+    fn pin(_ applications: String[]) {
+        if applications != pinned {
+            pinned = applications
+            rebuild()
+            kept(pinned)
+        }
+    }
+
+    fn unpin(_ application: String) {
+        pin(pinned.filter { $0 != application })
+    }
+
+    // Its menu.
+
+    fn openMenu(of tile: Tile) {
+        menu.close()
+        menu.clearItems()
+        let its = windows.filter { tile.window == none ? $0.application == tile.application : $0.id == tile.window }
+        for window in its.sorted(by: { $0.id < $1.id }) {
+            add(window.title.isEmpty ? Dock.name(of: window.application) : window.title, [weak self] {
+                if let self {
+                    self.activate(window.id)
+                }
+            })
+        }
+
+        if !its.isEmpty {
+            menu.addSeparator()
+        }
+
+        if tile.window == none && installed.contains(tile.application) {
+            let application = tile.application
+            let item = add("Keep in Dock", [weak self] {
+                guard let self else { return }
+                if self.pinned.contains(application) {
+                    self.unpin(application)
+                } else {
+                    var more = self.pinned
+                    more.append(application)
+                    self.pin(more)
+                }
+            })
+
+            item.toggle = .CheckBox
+            item.isChecked = pinned.contains(application)
+            if its.isEmpty {
+                add("Open", [weak self, weak tile] {
+                    if let self, let tile {
+                        self.choose(tile)
+                    }
+                })
+            }
+        }
+
+        if !its.isEmpty {
+            add(tile.window == none ? "Quit" : "Close", [weak self] {
+                if let self {
+                    for window in its {
+                        self.close(window.id)
+                    }
+                }
+            })
+        }
+
+        name(none)
+        menu.placement = .Top
+        menu.gap = 10
+        menu.open(at: tile)
+    }
+
+    @discardable
+    fn add(_ label: String, _ act: @escaping () -> ()) -> MenuItem {
+        let item = menu.addItem(label)
+        EventRouter.addHandler(ClickEvent.self, on: item) { _, _ in act() }
+        return item
+    }
+
+    /// Goes back to rest once its menu has closed: once for each turn.
+    public fn settle() {
+        if isPointed && !menu.isOpen && !strip.state.contains(.Hover) {
+            leave()
+        }
+    }
+}
+
+/// What the tiles are in, which is told of each frame that it asks for.
+final class Strip: Element {
+    var frame: (Duration) -> Bool = { _ in false }
+
+    init() {
+        super.init("dock-strip")
+    }
+
+    override fn onFrame(_ now: Duration) -> Bool => frame(now)
+
+    fn mark(_ name: String, _ isSo: Bool) {
+        if isSo {
+            addClass(name)
+        } else {
+            removeClass(name)
+        }
+    }
+}

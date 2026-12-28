@@ -13,9 +13,13 @@ jinx_build() {
     jinx_sable_packages anbu=https://github.com/SableLang/Anbu \
                         platform=https://github.com/SableLang/Platform
     jinx_sable_build hello jinx-hello
-    # Not enabled: the graphics check starts it.
-    install -D -m 644 "$RECIPE_DIR/jinx-hello.service" \
-                      "$DESTDIR/usr/lib/systemd/system/jinx-hello.service"
+    # The service is what the graphics check starts. The socket is for the dock,
+    # and is enabled by the jinx-system recipe.
+    install -d "$DESTDIR/usr/lib/systemd/system"
+    install -m 644 "$RECIPE_DIR"/jinx-hello{.service,.socket,@.service} \
+                   "$DESTDIR/usr/lib/systemd/system/"
+    install -D -m 644 hello/io.jinx.Hello.svg \
+                      "$DESTDIR/usr/share/jinx/applications/io.jinx.Hello.svg"
 }
 
 jinx_check() {

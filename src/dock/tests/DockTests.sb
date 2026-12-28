@@ -1,0 +1,187 @@
+module DockTests
+
+import Anbu
+import Anbu.Controls
+import Anbu.Input
+import Anbu.Testing
+import Dock
+import GlassStyle
+import Sable.Testing
+
+final class Said {
+    var lines: String[] = []
+
+    // Kept for as long as the test: its handlers do not keep it.
+    var dock: Dock? = none
+}
+
+let icon: String = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'><rect width='8' height='8' fill='#ff0000'/></svg>"
+
+/// One of Files, Notes and Paint, all kept, on a screen 800 wide.
+fn shown() -> (TestDocument, Dock, Said) {
+    let ui = TestDocument(width: 800, height: F32(Dock.height))
+    ControlTheme.install(in: ui.document)
+    ui.load(Glass.sheet)
+    ui.load(Dock.sheet)
+    let dock = Dock(in: ui.document)
+    let said = Said()
+    said.dock = dock
+    dock.launch = {
+        said.lines.append("launch \($0)")
+        return $0 != "io.jinx.Paint"
+    }
+
+    dock.activate = { said.lines.append("activate \($0)") }
+    dock.close = { said.lines.append("close \($0)") }
+    dock.kept = { said.lines.append("kept " + $0.map { Dock.name(of: $0) }.joined(separator: " ")) }
+    dock.install(["io.jinx.Files": icon.utf8.toArray(), "io.jinx.Notes": icon.utf8.toArray(), "io.jinx.Paint": icon.utf8.toArray()])
+    dock.keep(["io.jinx.Files", "io.jinx.Notes", "io.jinx.Gone", "io.jinx.Paint"])
+    ui.run(.Layout)
+    return (ui, dock, said)
+}
+
+fn names(_ ui: TestDocument) -> String[] => ui.query("dock-label").elements.map { $0.text }
+
+fn middle(_ ui: TestDocument, _ at: Int) -> (F32, F32) {
+    let its = ui.query("dock-tile").elements[at].bounds
+    return (its.x + its.width / 2, its.y + its.height / 2)
+}
+
+@test
+fn whatIsKeptAndWhatRunsIsInIt() {
+    let (ui, dock, _) = shown()
+    expect(names(ui) == ["Files", "Notes", "Paint"])
+    expect(ui.query("dock-tile.running").elements.isEmpty)
+    dock.show([DockWindow(id: 2, "org.Other"), DockWindow(id: 1, "io.jinx.Notes", "Shopping", isMinimized: true)])
+    ui.run(.Layout)
+    expect(names(ui) == ["Files", "Notes", "Paint", "Other", "Shopping"])
+    expect(ui.query("dock-tile.running").elements.count == 3 && ui.query("dock-line").elements.count == 1)
+    // What has no icon has its letter.
+    expect(ui.query("dock-letter").single().text == "O")
+    dock.show([])
+    ui.run(.Layout)
+    expect(names(ui) == ["Files", "Notes", "Paint"] && ui.query("dock-line").elements.isEmpty)
+}
+
+@test
+fn aClickStartsOrSwitches() {
+    let (ui, dock, said) = shown()
+    let (x, y) = middle(ui, 1)
+    ui.click(x: x, y: y)
+    expect(said.lines == ["launch io.jinx.Notes"])
+    expect(ui.query("dock-tile.launching").elements.count == 1)
+    // The one that was active last, and not one that is minimized.
+    dock.show([DockWindow(id: 4, "io.jinx.Notes"), DockWindow(id: 3, "io.jinx.Notes"), DockWindow(id: 5, "io.jinx.Notes", isMinimized: true)])
+    ui.run(.Layout)
+    expect(ui.query("dock-tile.launching").elements.isEmpty)
+    said.lines = []
+    for at in [1, 3] {
+        let (x, y) = middle(ui, at)
+        ui.click(x: x, y: y)
+    }
+
+    expect(said.lines == ["activate 3", "activate 5"])
+}
+
+@test
+fn tilesSwellUnderThePointerAndStayUnderIt() {
+    let (ui, dock, _) = shown()
+    let tile = ui.query("dock-tile").elements[1]
+    let (x, y) = middle(ui, 1)
+    let rest = tile.bounds.width
+    expect(dock.touched()!.count == 1)
+    ui.movePointer(x: x + 10, y: y)
+    ui.advance(frames: 30, every: 0.016)
+    expect(tile.bounds.width > rest * 1.5 && tile.bounds.x < x + 10 && tile.bounds.x + tile.bounds.width > x + 10)
+    expect(tile.hasClass("pointed") && ui.query("dock-tile").elements[0].bounds.width > rest)
+    // What is higher than the dock is to be pressed as well.
+    expect(dock.touched()!.count == 4)
+    ui.pointerLeaves()
+    ui.advance(frames: 30, every: 0.016)
+    expect(tile.bounds.width == rest && !tile.hasClass("pointed"))
+}
+
+@test
+fn aSwellKeepsWhatIsUnderThePointer() {
+    let rest: F64[] = [56, 56, 56, 13, 56]
+    for step in 0...237 {
+        let pointer = F64(step)
+        let made = Swell(rest, at: pointer, to: 92, reach: 170, strength: 0.7)
+        var before = 0.0
+        var grown = made.shift
+        for (index, size) in rest.enumerated() {
+            let now = made.sizes[index]
+            if pointer >= before && pointer < before + size {
+                expect((grown + (pointer - before) / size * now - pointer).abs() < 0.001)
+            }
+
+            before += size
+            grown += now
+        }
+    }
+
+    let still = Swell(rest, at: 100, to: 92, reach: 170, strength: 0)
+    expect(still.sizes == rest && still.shift.abs() < 0.001)
+}
+
+@test
+fn whatCannotBeStartedDoesNotHop() {
+    let (ui, _, said) = shown()
+    let (x, y) = middle(ui, 2)
+    ui.click(x: x, y: y)
+    expect(said.lines == ["launch io.jinx.Paint"] && ui.query("dock-tile.launching").elements.isEmpty)
+}
+
+@test
+fn itIsInTheMiddleOfAnyWidth() {
+    let (ui, _, _) = shown()
+    expect(middle(ui, 1).0 == 400)
+    ui.document.resize(width: 1280, height: F32(Dock.height))
+    ui.run(.Layout)
+    expect(middle(ui, 1).0 == 640)
+}
+
+@test
+fn aTileIsMovedAndTakenOut() {
+    let (ui, _, said) = shown()
+    let (fromX, y) = middle(ui, 0)
+    let (toX, _) = middle(ui, 2)
+    ui.drag(fromX: fromX, fromY: y, toX: toX, toY: y)
+    ui.run(.Layout)
+    expect(names(ui) == ["Notes", "Paint", "Files"])
+    expect(said.lines.last == "kept Notes Paint Files" && !said.lines.contains { $0.hasPrefix("launch") })
+    ui.pointerLeaves()
+    ui.advance(frames: 30, every: 0.016)
+    let (x, _) = middle(ui, 1)
+    ui.drag(fromX: x, fromY: y, toX: x, toY: 60)
+    ui.run(.Layout)
+    expect(names(ui) == ["Notes", "Files"] && said.lines.last == "kept Notes Files")
+}
+
+@test
+fn itsMenuKeepsAndQuits() {
+    let (ui, dock, said) = shown()
+    dock.show([DockWindow(id: 7, "io.jinx.Files", "Home"), DockWindow(id: 8, "io.jinx.Files", "Trash")])
+    ui.run(.Layout)
+
+    fn choose(_ label: String) {
+        let (x, y) = middle(ui, 0)
+        ui.click(x: x, y: y, button: .Secondary)
+        ui.run(.Layout)
+        expect(dock.isOpen && dock.touched() == none)
+        let menu = ui.query("menu").single() as! Menu
+        let its = menu.bounds
+        expect(its.y >= 0 && its.y + its.height <= F32(Dock.height - 60))
+        let item = menu.items.first { $0.label == label }!.bounds
+        ui.click(x: item.x + item.width / 2, y: item.y + item.height / 2)
+        ui.run(.Layout)
+        expect(!dock.isOpen)
+    }
+
+    choose("Trash")
+    choose("Quit")
+    expect(said.lines == ["activate 8", "close 7", "close 8"])
+    said.lines = []
+    choose("Keep in Dock")
+    expect(said.lines == ["kept Notes Paint"] && names(ui) == ["Notes", "Paint", "Files"])
+}

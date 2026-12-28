@@ -2,6 +2,8 @@ module Main
 
 import Anbu
 import Anbu.Input
+import Dock
+import GlassStyle
 import Platform
 import Platform.Ui
 import Platform.Wayland
@@ -10,15 +12,20 @@ import Sable.Math.Geometry
 import Sable.Time
 import TopBar
 
-/// The bar at the top of every display, and the menus in it.
+/// The bar at the top of every display with the menus in it, and the dock at
+/// the bottom.
 final class Bars {
     let platform: WaylandPlatform
     var link: DesktopLink? = none
     var active = ActiveMenus()
     var all: [U32: Bar] = [:]
+    let applications: Applications
+    var windows: DockWindow[] = []
+    var docks: [U32: DockPart] = [:]
 
-    init(on platform: WaylandPlatform) {
+    init(on platform: WaylandPlatform, _ applications: Applications) {
         self.platform = platform
+        self.applications = applications
         do {
             link = try DesktopLink(waker: platform.waker)
         } catch {
@@ -32,6 +39,30 @@ final class Bars {
         for (id, bar) in all where !displays.contains(where: { $0.id == id }) {
             bar.end()
             all[id] = none
+        }
+
+        for (id, dock) in docks where !displays.contains(where: { $0.id == id }) {
+            dock.end()
+            docks[id] = none
+        }
+
+        for display in displays where docks[display.id] == none {
+            do {
+                let dock = try DockPart(on: platform, display.index, link, applications)
+                dock.dock.show(windows)
+                dock.changed = [weak self] {
+                    if let self {
+                        for other in self.docks.values {
+                            other.dock.keep(self.applications.kept)
+                        }
+                    }
+                }
+
+                docks[display.id] = dock
+                say("dock on \(display.name)")
+            } catch {
+                say("no dock on \(display.name): \(error)")
+            }
         }
 
         for display in displays where all[display.id] == none {
@@ -56,11 +87,28 @@ final class Bars {
                 bar.platform.waiting.append(event)
             }
         }
+
+        for (id, dock) in docks {
+            if event.kind == .WindowCloseRequested && event.windowId == dock.window.id {
+                dock.end()
+                docks[id] = none
+            } else if event.windowId == dock.window.id || event.windowId == 0 {
+                dock.platform.waiting.append(event)
+            }
+        }
     }
 
     /// Shows what is active now, and draws; whether any wants another frame.
     fn turn(_ now: ZonedDateTime) -> Bool {
-        while let next = link?.heard.tryReceive() {
+        while let heard = link?.heard.tryReceive() {
+            if case .Windows(let now) = heard {
+                windows = now
+                for dock in docks.values {
+                    dock.dock.show(now)
+                }
+            }
+
+            guard case .Menus(let next) = heard else { continue }
             let isSame = next.serial == active.serial
             active = next
             for bar in all.values {
@@ -75,6 +123,10 @@ final class Bars {
         for bar in all.values {
             bar.top.show(time: time)
             wantsFrames = bar.turn() || wantsFrames
+        }
+
+        for dock in docks.values {
+            wantsFrames = dock.turn() || wantsFrames
         }
 
         return wantsFrames
@@ -107,7 +159,7 @@ final class Bar {
         options.renderer = .Software
         // The rest of the screen shows through while a menu is open.
         options.ground = Color(r: 0, g: 0, b: 0, a: 0)
-        options.styles = [TopBar.sheet]
+        options.styles = [Glass.sheet, TopBar.sheet]
         // Command is written as on a mac.
         options.editingKeymap = .MacOs
         application = UiApplication(options, platform: platform, window: window)

@@ -4,6 +4,7 @@ import Anbu
 import Anbu.Controls
 import Anbu.Input
 import Anbu.Testing
+import GlassStyle
 import Sable.Drawing
 import Sable.Testing
 import TopBar
@@ -16,6 +17,7 @@ final class Said {
 fn shown() -> (TestDocument, TopBar, Said) {
     let ui = TestDocument(width: 800, height: 400)
     ControlTheme.install(in: ui.document)
+    ui.load(Glass.sheet)
     ui.load(TopBar.sheet)
     let bar = TopBar(in: ui.document)
     let said = Said()
@@ -145,11 +147,32 @@ fn theGlassIsTheBarAndTheMenusThatAreOpen() {
     expect(glass.count == 18 && glass[17].width == Int(menu.width.rounded()) && glass[1].width < glass[15].width)
     for (width, height) in [(140, 12), (3, 40), (0, 0), (1, 1)] {
         var parts: Rect[] = []
-        TopBar.round(Rect(x: 0, y: 0, width: width, height: height), into: &parts)
+        Glass.round(Rect(x: 0, y: 0, width: width, height: height), corner: Glass.menuCorner, into: &parts)
         expect(parts.allSatisfy { $0.width > 0 && $0.height > 0 && $0.y + $0.height <= height })
     }
 
     top.isFrosted = true
     ui.run(.Style)
     expect(top.isFrosted)
+}
+
+@test
+fn aMenuIsNotSeenBeforeItHasRoom() {
+    let (ui, top, _) = shown()
+    let bar = ui.query("menu-bar").single() as! MenuBar
+    // The window of a bar is no higher until a menu is open.
+    ui.document.resize(width: 800, height: F32(TopBar.height))
+    top.settle()
+    ui.run(.Layout)
+    click(ui, bar.items[1])
+    expect(top.isOpen && top.glass().count == 1)
+    ui.document.resize(width: 800, height: 400)
+    ui.run(.Layout)
+    expect(top.glass().count == 1)
+    top.settle()
+    ui.run(.Layout)
+    // Where it stays, from the first time that it is seen.
+    let seen = bar.items[1].menu.bounds
+    ui.run(.Layout)
+    expect(top.glass().count == 18 && bar.items[1].menu.bounds == seen && seen.y >= bar.items[1].bounds.y + bar.items[1].bounds.height, "\(seen) under \(bar.items[1].bounds)")
 }

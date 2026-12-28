@@ -1,0 +1,71 @@
+/* With the colors of Glass.css. The sizes of tiles are set as they swell. */
+dock-strip {
+    position: absolute;
+    left: 50%;
+    bottom: 6px;
+    height: 64px;
+    padding: 0px 6px 4px 6px;
+    flex-direction: row;
+    align-items: flex-end;
+    border-radius: 18px;
+    background-color: var(--glass);
+    box-shadow: inset 0px 0px 0px 0.5px var(--glass-edge), inset 0px 1px 0px var(--glass-highlight), 0px 4px 16px rgba(0, 0, 0, 0.25);
+}
+:root.frosted dock-strip { background-color: var(--dock); }
+:root { --dock: rgba(255, 255, 255, 0.4); }
+@media (prefers-color-scheme: dark) { :root { --dock: rgba(46, 46, 49, 0.45); } }
+dock-strip.empty { display: none; }
+dock-tile { position: relative; flex-shrink: 0; padding: 4px; }
+dock-tile > image, dock-letter { width: 100%; height: 100%; }
+dock-tile.window { padding: 9px; }
+dock-tile.out { opacity: 0.4; }
+dock-tile:active > image, dock-tile:active > dock-letter { filter: brightness(0.7); }
+dock-letter {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 22%;
+    background-image: linear-gradient(#8d99a8, #5a6675);
+    color: #ffffff;
+    font-size: 24px;
+    font-weight: 500;
+}
+dock-light {
+    display: none;
+    position: absolute;
+    left: 50%;
+    bottom: -2px;
+    margin-left: -2px;
+    width: 4px;
+    height: 4px;
+    border-radius: 2px;
+    background-color: var(--glass-text);
+}
+dock-tile.running > dock-light { display: block; }
+dock-line { width: 1px; height: 44px; margin: 0px 6px 6px 6px; background-color: var(--glass-edge); }
+dock-label {
+    display: none;
+    position: absolute;
+    left: 50%;
+    bottom: 100%;
+    margin-bottom: 8px;
+    translate: -50% 0px;
+    padding: 4px 11px;
+    border-radius: 6px;
+    background-color: var(--name);
+    box-shadow: 0px 2px 8px rgba(0, 0, 0, 0.3);
+    color: var(--glass-text);
+    white-space: nowrap;
+}
+:root { --name: rgba(255, 255, 255, 0.94); }
+@media (prefers-color-scheme: dark) { :root { --name: rgba(46, 46, 49, 0.94); } }
+dock-tile.pointed > dock-label { display: block; }
+
+/* While an application starts. One that shows no window stops all the same. */
+dock-tile.launching > image, dock-tile.launching > dock-letter { animation: hop 0.35s ease-out 24 alternate; }
+@keyframes hop { from { translate: 0px 0px; } to { translate: 0px -22px; } }
+@media (prefers-reduced-motion: reduce) { dock-tile.launching > image, dock-tile.launching > dock-letter { animation: none; opacity: 0.6; } }
+
+/* A window is seen to fly there first (jinx_desktop_v1.set_tile). */
+dock-tile.window > image, dock-tile.window > dock-letter { animation: arrive 0.4s; }
+@keyframes arrive { from { opacity: 0; } 75% { opacity: 0; } to { opacity: 1; } }

@@ -9,16 +9,20 @@ fn main() -> Int {
     var folder = "/usr/share/jinx/wallpapers"
     var picture: String? = none
     var time: TimeOfDay? = none
+    var applications = "/usr/share/jinx/applications"
+    var sockets = "/run/jinx/open"
     var arguments = Environment.arguments()
     while !arguments.isEmpty {
         let argument = arguments.remove(at: 0)
         match argument {
-            case "--pictures" where !arguments.isEmpty  => folder = arguments.remove(at: 0)
-            case "--wallpaper" where !arguments.isEmpty => picture = arguments.remove(at: 0)
+            case "--pictures" where !arguments.isEmpty     => folder = arguments.remove(at: 0)
+            case "--applications" where !arguments.isEmpty => applications = arguments.remove(at: 0)
+            case "--sockets" where !arguments.isEmpty      => sockets = arguments.remove(at: 0)
+            case "--wallpaper" where !arguments.isEmpty    => picture = arguments.remove(at: 0)
             // For the tests: it stays that time.
             case "--time" where !arguments.isEmpty => time = try? TimeOfDay.parse(arguments.remove(at: 0), pattern: "H:mm")
             case _ => {
-                say("usage: jinx-shell [--pictures <folder>] [--wallpaper <name>] [--time <hour>:<minute>]")
+                say("usage: jinx-shell [--pictures <folder>] [--applications <folder>] [--sockets <folder>] [--wallpaper <name>] [--time <hour>:<minute>]")
                 return 2
             }
         }
@@ -34,7 +38,7 @@ fn main() -> Int {
     do {
         let platform = try WaylandPlatform(options)
         let backdrops = try Backdrops(on: platform, pictures: folder, always: picture)
-        let bars = Bars(on: platform)
+        let bars = Bars(on: platform, Applications(in: applications, sockets: sockets))
         backdrops.follow()
         bars.follow()
         Systemd.notify("READY=1")

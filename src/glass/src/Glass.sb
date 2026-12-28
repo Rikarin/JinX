@@ -1,0 +1,40 @@
+module GlassStyle
+
+import Sable.Drawing
+
+/// Glass: what lets through what is behind it, blurred by the compositor.
+public enum Glass {
+    /// Its colors, for the document it is in, and the look of menus. A document
+    /// whose root has the class 'frosted' lets more through: there it is
+    /// blurred.
+    public static let sheet: String = #embed("Glass.css")
+
+    /// How round a menu's corners are (`border-radius`).
+    public static let menuCorner: Int = 8
+
+    /// The pixels that a box covers.
+    public static fn cells(of bounds: RectF) -> Rect {
+        let (left, top) = (Int(bounds.x.rounded()), Int(bounds.y.rounded()))
+        return Rect(x: left, y: top, width: Int((bounds.x + bounds.width).rounded()) - left, height: Int((bounds.y + bounds.height).rounded()) - top)
+    }
+
+    /// The rows of a box with round corners, none of them empty: a menu that is
+    /// still to be filled can be too low for its corners.
+    public static fn round(_ whole: Rect, corner wanted: Int, into parts: inout Rect[]) {
+        let least = (whole.width < whole.height ? whole.width : whole.height) / 2
+        let corner = least < wanted ? least : wanted
+        for row in 0..<corner {
+            let down = F64(corner - row) - 0.5
+            let inside = Int((F64(corner) - (F64(corner * corner) - down * down).squareRoot()).rounded(.Up))
+            for y in [whole.y + row, whole.y + whole.height - 1 - row] {
+                if whole.width > 2 * inside {
+                    parts.append(Rect(x: whole.x + inside, y: y, width: whole.width - 2 * inside, height: 1))
+                }
+            }
+        }
+
+        if whole.width > 0 && whole.height > 2 * corner {
+            parts.append(Rect(x: whole.x, y: whole.y + corner, width: whole.width, height: whole.height - 2 * corner))
+        }
+    }
+}

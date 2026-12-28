@@ -44,7 +44,7 @@ capabilities name only what is drawn: a shadow. Blur is not drawn yet.
 
 **The compositor rounds the corners of every window,** by the same 10 pixels,
 whether its application knows JinX or not, and none can ask for others: left to
-applications, no two would be alike. A window that fills the screen is square.
+applications, no two would be alike. One that fills the screen has them too.
 wlroots draws nothing but rectangles, so the compositor has a renderer around
 wlroots' own: it keeps the pixels behind a window's corners, lets the window be
 drawn, and puts them back outside of the curve. wlroots must then draw what is
@@ -81,7 +81,7 @@ own. The compositor lays them out and keeps the windows clear of a bar.
 **The shell is one process of small parts.** `jinx-shell` starts with the
 session, and systemd starts it again when it dies, with no harm to windows. What
 it shows is in packages that know of no screen and are tested without one, as
-`src/wallpaper` and `src/top-bar` are. It has one connection to the compositor for
+`src/wallpaper`, `src/top-bar` and `src/dock` are. It has one connection to the compositor for
 its windows, which is Platform's, and one for the menus, which speaks our own
 protocol (`src/wire`).
 
@@ -93,6 +93,37 @@ The bar is 28 pixels high and grows down over the screen while a menu is open,
 so that a press beside the menu closes it and reaches no window. What the
 system's menu cannot do yet is disabled in it. Its menus have the look of Den's:
 glass, light or dark with the system.
+
+**The dock has what is kept in it, what runs, and what is minimized.** The
+compositor tells the shell of every window over `jinx_desktop_v1`, and the shell
+says which is to come to the front or to close. A click goes to the window of an
+application that was active last, or opens the application. What is under the
+pointer when the tiles swell is what was there before, so nothing moves away from
+it. The dock's window is higher than the dock, for tiles that swell and for its
+menu, and takes the pointer only where there is something. A minimized window
+has a tile of its own behind a line.
+
+**A minimized window is seen to go into its tile,** and to come out of it. The
+compositor draws that, from a picture of the window it takes as it starts, so it
+is the same for every application and none has a part in it. The shell says
+where the tiles are (`set_tile`); until it has, windows go to the middle of the
+lower edge.
+
+**A zoomed window is a window like any other:** it keeps its round corners and
+its shadow, and can be dragged and resized. Either ends the zoom, and leaves the
+window the size it had.
+
+**A window is resized from a little outside of its edges too,** 5 pixels, since
+nobody hits the few inside. The compositor draws the arrows for that.
+
+**An application is opened by connecting to its socket,** `/run/jinx/open/<id>`,
+of which systemd then starts another instance of its unit. So each has a control
+group of its own, none can pass for the shell, and the shell needs no right to
+start anything. An icon in `/usr/share/jinx/applications` makes it known, until
+there are bundles and a registry
+([#35](https://github.com/Rikarin/JinX/issues/35),
+[#38](https://github.com/Rikarin/JinX/issues/38)). What the user keeps in the dock
+is in the shell's state directory until there are settings.
 
 **The compositor blurs what is behind glass,** where a surface asks for it by
 `ext-background-effect-v1`, which any application may. It is done on the CPU, on

@@ -1,0 +1,124 @@
+module Main
+
+import Anbu
+import Dock
+import GlassStyle
+import Platform
+import Platform.Ui
+import Platform.Wayland
+import Sable.Drawing
+import Sable.Math.Geometry
+
+/// One display's dock.
+final class DockPart {
+    let platform: ScreenPlatform
+    let window: WaylandWindow
+    let application: UiApplication
+    let dock: Dock
+
+    let whole: WaylandPlatform
+    let display: Int
+    let link: DesktopLink?
+
+    // Whether it had the keyboard, which a press on it brings.
+    var hadKeyboard = false
+
+    // Where the compositor was told that windows are.
+    var places: [U32: Rect] = [:]
+
+    /// Other applications are kept in it.
+    var changed: () -> () = { }
+
+    init(on whole: WaylandPlatform, _ display: Int, _ link: DesktopLink?, _ applications: Applications) throws {
+        self.whole = whole
+        self.display = display
+        self.link = link
+        platform = ScreenPlatform(whole)
+        var place = WindowOptions(title: "dock")
+        place.displayIndex = display
+        place.size = Int2(0, Dock.height as I32)
+        window = try whole.create(place, layer: WaylandLayer(level: .Top, edges: WaylandLayer.Edges.Bottom | .Left | .Right, reserved: Dock.reserved, keyboard: .Asked, isTransparent: true))
+
+        var options = UiApplicationOptions()
+        options.title = "dock"
+        options.renderer = .Software
+        options.ground = Color(r: 0, g: 0, b: 0, a: 0)
+        options.styles = [Glass.sheet, Dock.sheet]
+        application = UiApplication(options, platform: platform, window: window)
+        dock = Dock(in: application.document)
+        dock.install(applications.icons)
+        dock.keep(applications.kept)
+        application.begin()
+        // Nothing of it is there to be pressed yet.
+        window.pointerArea = []
+        window.show()
+
+        dock.launch = { applications.open($0) }
+        dock.kept = [weak self] { kept in
+            applications.keep(kept)
+            if let self {
+                self.changed()
+            }
+        }
+
+        dock.activate = { id in
+            link?.desktop.activateWindow(id: id)
+            link?.flush()
+        }
+
+        dock.close = { id in
+            link?.desktop.closeWindow(id: id)
+            link?.flush()
+        }
+    }
+
+    fn turn() -> Bool {
+        // A press above its window is another's, and is only known by the
+        // keyboard that goes with it.
+        if hadKeyboard && !window.isFocused {
+            dock.closeMenu()
+        }
+
+        hadKeyboard = window.isFocused
+        // Laid out first, for what is drawn next to have its blur already.
+        application.document.update()
+        blur()
+        application.turnFrame()
+        dock.settle()
+        blur()
+        tellPlaces()
+        return application.document.wantsFrames
+    }
+
+    // A window that is minimized goes to its tile, and comes from there.
+    fn tellPlaces() {
+        guard let link, display < whole.displays.displays.count else { return }
+        let area = whole.displays.displays[display].bounds
+        var now: [U32: Rect] = [:]
+        for (window, place) in dock.places() where place.width > 0 && place.height > 0 {
+            now[window] = place
+            if places[window] != place {
+                link.desktop.setTile(id: window, x: I32(area.x) + I32(place.x), y: I32(area.y + area.height) - I32(Dock.height - place.y), width: I32(place.width), height: I32(place.height))
+            }
+        }
+
+        if now != places {
+            places = now
+            link.flush()
+        }
+    }
+
+    fn blur() {
+        let isFrosted = window.blur(behind: dock.glass())
+        if isFrosted != dock.isFrosted {
+            dock.isFrosted = isFrosted
+        }
+
+        window.pointerArea = dock.touched()
+    }
+
+    fn end() {
+        _ = application.end()
+        window.dispose()
+    }
+}

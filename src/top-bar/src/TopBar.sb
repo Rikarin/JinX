@@ -3,6 +3,7 @@ module TopBar
 import Anbu
 import Anbu.Controls
 import Anbu.Input
+import GlassStyle
 import Sable.Drawing
 import Sable.Math.Geometry
 
@@ -15,7 +16,7 @@ public final class TopBar {
     /// How high it is, in logical pixels.
     public static let height: Int = 28
 
-    /// Its look, for the document it is in.
+    /// Its look, for a document that has that of 'Glass'.
     public static let sheet: String = #embed("TopBar.css")
 
     /// A menu of the application is about to be shown.
@@ -61,7 +62,12 @@ public final class TopBar {
         strip.append(clock)
         document.root.append(strip)
         bar.append(name)
+        settle()
     }
+
+    /// Whether there is room below the bar. A menu that opens is not seen
+    /// before: it would be drawn over the bar, and then where it belongs.
+    var hasRoom: Bool => strip.parent?.hasClass("roomy") ?? false
 
     /// Whether a menu is open, so that it needs the room for one.
     public var isOpen: Bool => bar.current != none
@@ -82,42 +88,14 @@ public final class TopBar {
     /// Where there is glass: the bar and the menus that are open, whose round
     /// corners are left out row by row.
     public fn glass() -> Rect[] {
-        var parts = [TopBar.cells(of: strip.bounds)]
+        var parts = [Glass.cells(of: strip.bounds)]
         var open = menus.values.toArray()
         open.append(system)
-        for menu in open where menu.isOpen {
-            TopBar.round(TopBar.cells(of: menu.bounds), into: &parts)
+        for menu in open where hasRoom && menu.isOpen {
+            Glass.round(Glass.cells(of: menu.bounds), corner: Glass.menuCorner, into: &parts)
         }
 
         return parts
-    }
-
-    /// The rows of a box with round corners, none of them empty: a menu that is
-    /// still to be filled can be too low for its corners.
-    public static fn round(_ whole: Rect, into parts: inout Rect[]) {
-        let least = (whole.width < whole.height ? whole.width : whole.height) / 2
-        let corner = least < TopBar.corner ? least : TopBar.corner
-        for row in 0..<corner {
-            let down = F64(corner - row) - 0.5
-            let inside = Int((F64(corner) - (F64(corner * corner) - down * down).squareRoot()).rounded(.Up))
-            for y in [whole.y + row, whole.y + whole.height - 1 - row] {
-                if whole.width > 2 * inside {
-                    parts.append(Rect(x: whole.x + inside, y: y, width: whole.width - 2 * inside, height: 1))
-                }
-            }
-        }
-
-        if whole.width > 0 && whole.height > 2 * corner {
-            parts.append(Rect(x: whole.x, y: whole.y + corner, width: whole.width, height: whole.height - 2 * corner))
-        }
-    }
-
-    // How round a menu's corners are (`border-radius`).
-    static let corner: Int = 8
-
-    static fn cells(of bounds: RectF) -> Rect {
-        let (left, top) = (Int(bounds.x.rounded()), Int(bounds.y.rounded()))
-        return Rect(x: left, y: top, width: Int((bounds.x + bounds.width).rounded()) - left, height: Int((bounds.y + bounds.height).rounded()) - top)
     }
 
     /// Shows the time.
@@ -227,6 +205,16 @@ public final class TopBar {
     /// Says what was opened and dismissed since the last time: once for each
     /// turn, after its events. Going from one menu to the next closes nothing.
     public fn settle() {
+        if ((strip.document?.height ?? 0) > F32(TopBar.height)) != hasRoom {
+            if hasRoom {
+                strip.parent?.removeClass("roomy")
+            } else {
+                // It was fitted into the bar.
+                bar.current?.reposition()
+                strip.parent?.addClass("roomy")
+            }
+        }
+
         let now = menus.filter { $1.isOpen }.map { $0.0 }.sorted()
         for id in now where !open.contains(id) {
             opened(id)

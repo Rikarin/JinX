@@ -1,5 +1,6 @@
 module Main
 
+import Dock
 import Platform
 import Sable.Concurrency
 import TopBar
@@ -12,14 +13,22 @@ struct ActiveMenus: Sendable {
     var entries: MenuEntry[] = []
 }
 
+/// What the compositor tells the shell.
+union Heard: Sendable {
+    Menus(ActiveMenus)
+
+    /// The windows there are, the one that is active last.
+    Windows(DockWindow[])
+}
+
 /// The shell's side of `jinx_desktop_v1`, on a connection of its own: Platform's
 /// is for windows. A thread listens, and wakes the loop of the windows.
 final class DesktopLink {
-    let heard: Channel<ActiveMenus>
+    let heard: Channel<Heard>
     let desktop: JinxDesktopV1
 
     init(waker: PlatformWaker) throws {
-        let heard = Channel<ActiveMenus>()
+        let heard = Channel<Heard>()
         self.heard = heard
         let (stream, object) = try Thread.blockOn {
             let connection = try await Connection.open()
@@ -36,6 +45,7 @@ final class DesktopLink {
                     let connection = Connection(stream)
                     let desktop = JinxDesktopV1 { connection: connection, object: object }
                     var next = ActiveMenus()
+                    var windows: DockWindow[] = []
                     while true {
                         match desktop.heard(try await connection.next()) {
                             case .MenuBar(let serial, let application) => next = ActiveMenus(serial: serial, application: application)
@@ -43,7 +53,27 @@ final class DesktopLink {
                                 next.entries.append(MenuEntry(id: id, parent: parent, kind: kind, state: state, keysym: keysym, modifiers: modifiers, label: label))
                             }
                             case .MenuBarDone => {
-                                heard.trySend(next)
+                                heard.trySend(.Menus(next))
+                                waker.wake()
+                            }
+                            case .Window(let id, let application, let title, let state) => {
+                                let window = DockWindow(id: id, application, title,
+                                    isActive: (state & JinxDesktopV1.WindowState.active) != 0,
+                                    isMinimized: (state & JinxDesktopV1.WindowState.minimized) != 0)
+                                let at = windows.firstIndex { $0.id == id }
+                                if let at, !window.isActive {
+                                    windows[at] = window
+                                } else {
+                                    windows.removeAll { $0.id == id }
+                                    windows.append(window)
+                                }
+
+                                heard.trySend(.Windows(windows))
+                                waker.wake()
+                            }
+                            case .WindowClosed(let id) => {
+                                windows.removeAll { $0.id == id }
+                                heard.trySend(.Windows(windows))
                                 waker.wake()
                             }
                             case .Nothing => ()

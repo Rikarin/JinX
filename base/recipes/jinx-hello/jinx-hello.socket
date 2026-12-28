@@ -1,0 +1,17 @@
+# How the shell opens Hello: by connecting to a socket that has its id. Each
+# connection is another one, in a unit and a control group of its own, so that
+# none can pass for the shell.
+
+[Unit]
+Description=Opens Hello
+Documentation=https://github.com/Rikarin/JinX
+
+[Socket]
+ListenStream=/run/jinx/open/io.jinx.Hello
+Accept=yes
+SocketUser=jinx
+SocketGroup=jinx
+SocketMode=0600
+
+[Install]
+WantedBy=graphical.target

@@ -57,7 +57,9 @@ RUN for name in Platform Anbu; do \
       mkdir -p "$dir"; tar xf "$archive" -C "$dir" --strip-components=1; rm "$archive"; \
     done
 RUN cd /work/wallpaper && sable fmt --check && sable test --doc
-RUN cd /work/wire && sable fmt --check && cd ../top-bar && sable fmt --check && sable test --locked --offline
+RUN cd /work/wire && sable fmt --check && cd ../glass && sable fmt --check && cd ../top-bar && sable fmt --check && sable test --locked --offline
+RUN cd /work/dock && sable fmt --check && sable test --locked --offline
 RUN cd /work/shell && ./generate.sh /protocol && sable fmt --check package.sb src/*.sb && sable build --release --locked --offline \
  && for _ in 1 2 3; do tests/shell.sh /work/compositor/target/release/jinx-compositor target/release/jinx-shell /work/wallpaper/pictures; \
-      tests/menus.sh /work/compositor/target/release/jinx-compositor target/release/jinx-shell /work/wallpaper/pictures /work/compositor/target/release/compositor-test-client; done
+      tests/menus.sh /work/compositor/target/release/jinx-compositor target/release/jinx-shell /work/wallpaper/pictures /work/compositor/target/release/compositor-test-client; \
+      tests/dock.sh /work/compositor/target/release/jinx-compositor target/release/jinx-shell /work/wallpaper/pictures /work/compositor/target/release/compositor-test-client; done
