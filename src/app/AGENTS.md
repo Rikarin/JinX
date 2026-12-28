@@ -65,14 +65,31 @@ made again:
 - **Questions.** `app.dialogs`, never a window of your own.
 
 An application never talks Wayland or D-Bus, and does not draw its title bar,
-its corners or its shadow: those are the compositor's.
+its corners or its shadow: those are the compositor's. Only what is answered and
+goes, as the file picker, is a panel without a title bar (`App.run(…, isPanel:
+true)`): the class `window-drag` is on what moves it, and `window-glass` on the
+one part that lets the desktop through.
+
+**Icons are Material Design Icons,** from Anbu's symbols
+(`SymbolLibrary.material`, as in `src/picker/src/PickerApp.sb`), and one is drawn
+only where there is none. The recipe ships their license.
+
+**Buttons have Den's look** from the theme (`src/app/ui/theme.acss`), and so has
+a `Select` with its list. The default one is `variant="primary"`, one that loses something
+`danger`, and a flat one, as in a list, a grid or a toolbar, `subtle`. The class
+`bezel` is on what holds several controls and looks like one button.
+
+A question (`app.dialogs`) is a small panel by the theme: ask in the title, and
+say in one line of the message what follows from the answer.
+Scroll bars are the theme's too: slim, and gone a second after the last move.
 
 ## How it behaves
 
 - As a Mac user expects: the same shortcuts, the same place in the menus, the
   same words. Look up what the counterpart does before deciding. Never its
   artwork, icons, fonts, sounds or name.
-- The keyboard is enough for everything. The focus is always visible.
+- The keyboard is enough for everything. The focus is always visible. Return
+  presses the button with `isDefault="true"`, and Escape the one with `isCancel`.
 - A control has a name for the screen reader, also when it shows only an icon.
 - It fits its smallest window, and a larger one is used.
 - The frame loop never waits: what takes long runs in a task that can be

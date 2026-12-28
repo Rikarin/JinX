@@ -63,9 +63,34 @@ public final class App {
 
     public private(set) var application: UiApplication? = none
 
-    /// What is wrong with the markup and the style sheets; nothing, in one that
-    /// ships. A test expects that.
-    public private(set) var viewProblems: String[] = []
+    /// Whether its window is a panel: one that is answered and goes, with no
+    /// title bar and no buttons of the desktop's, as that which asks for a
+    /// file. In its markup the class `window-drag` is on what moves it, but
+    /// for the controls in it, and `window-glass` on the one part that lets
+    /// what is behind it through, blurred, where its background does.
+    public let isPanel: Bool
+    var glass: Element? = none
+
+    // What was scrolled since the last frame, and before it.
+    var scrolled: Element[] = []
+    var showing: Element[] = []
+
+    /// What is wrong with the markup, that of the components there are now
+    /// too; nothing, in an application that ships. A test expects that, once
+    /// for each of its pages.
+    public var viewProblems: String[] {
+        get {
+            var all = told
+            for problem in App.problems(in: made!.root) {
+                all.append(problem)
+            }
+
+            return all
+        }
+    }
+
+    // Of the documents it showed.
+    var told: String[] = []
 
     let menus: AppMenus = AppMenus()
     let views: AppViews?
@@ -83,16 +108,21 @@ public final class App {
     var filing: Filing? = none
 
     // An application on a platform.
-    package init(_ id: String, size: Int2, views: AppViews? = none, on platform: any Platform) {
+    package init(_ id: String, size: Int2, views: AppViews? = none, isPanel: Bool = false, on platform: any Platform) {
         self.id = id
         self.views = views
         self.platform = platform
+        self.isPanel = isPanel
         preferences = Preferences(in: platform.fileSystem.dataDirectory.appending("preferences.json"))
         options.title = name
         options.application = name
         options.organization = "JinX"
         options.size = size
         options.renderer = .Software
+        if isPanel {
+            options.ground = .transparent
+            options.rootClasses = ["panel"]
+        }
     }
 
     // The hooks hold it, so they are given out and not kept.
@@ -108,7 +138,7 @@ public final class App {
     /// Runs an application until it is quit, and gives the exit code. `build`
     /// puts its interface in `root` and adds its commands, from `views`
     /// where it is in markup.
-    public static fn run(_ id: String, size: Int2, views: AppViews? = none, build: @escaping (App) -> ()) -> Int {
+    public static fn run(_ id: String, size: Int2, views: AppViews? = none, isPanel: Bool = false, build: @escaping (App) -> ()) -> Int {
         var wayland = WaylandPlatformOptions()
         wayland.organization = "JinX"
         wayland.application = App.name(of: id)
@@ -121,7 +151,7 @@ public final class App {
             return 1
         }
 
-        let app = App(id, size: size, views: views, on: platform)
+        let app = App(id, size: size, views: views, isPanel: isPanel, on: platform)
         let given = Environment.arguments()
         app.options.read(given)
         app.arguments = given.filter { !$0.hasPrefix("-") }
@@ -165,7 +195,7 @@ public final class App {
     }
 
     fn tell(_ problem: String) {
-        viewProblems.append(problem)
+        told.append(problem)
         Console.writeErrorLine("\(id): \(problem)")
     }
 
@@ -224,6 +254,7 @@ public final class App {
         guard let window = document.openWindow(request) else { return }
         let page = Element("settings-page")
         window.surface.root.append(page)
+        listen(in: window.surface.root)
         settingsPage(page)
         settings = window
     }
@@ -250,6 +281,7 @@ public final class App {
         questions = DialogService(document)
         load(document)
         root.append(bar)
+        listen(in: root)
         build(self)
         // What its bindings show is there before the first frame.
         EffectScheduler.shared.flush()
@@ -268,6 +300,9 @@ public final class App {
         })
 
         CommandDispatcher(commands, keys).attach(to: document)
+        // Return presses the button that is the default one, and Escape the one
+        // that cancels.
+        AccessKeys.attach(to: document)
     }
 
     fn begin(_ application: UiApplication) {
@@ -278,18 +313,123 @@ public final class App {
         let waker = platform.waker
         EffectScheduler.shared.onWake { waker.wake() }
         _ = application.showMenuBar(bar)
+        if isPanel {
+            var window = application.window
+            window.dragArea = [weak self] { place in self?.isDragged(at: place) ?? false }
+        }
+
         filing?.begin()
         started(application)
     }
 
+    // What the theme draws by: a view has a class for the one frame after it
+    // moved, and how long its bars are seen from there is the theme's; a dialog
+    // has one from the first Tab in it, before which nothing has a focus ring.
+    fn listen(in part: Element) {
+        EventRouter.addHandler(Anbu.Input.KeyEvent.self, on: part, strategy: .Tunnel) { _, event in
+            guard event.args.phase == .Down && event.args.key == .Tab else { return }
+            var at: Element? = event.source
+            while let each = at {
+                if each is Dialog { each.addClass("tabbed") }
+                at = each.parent
+            }
+        }
+
+        EventRouter.addHandler(ScrollChangedEvent.self, on: part, [weak self] (_, event) => {
+            guard let self, let view = event.source as? ScrollView, !self.scrolled.contains(where: { $0 === view }) else { return }
+            view.addClass("scrolling")
+            self.scrolled.append(view)
+            self.document.requestFrames(for: view)
+        })
+    }
+
     fn turn(_ application: UiApplication) {
         follow(application)
+        for view in showing where !scrolled.contains(where: { $0 === view }) {
+            view.removeClass("scrolling")
+        }
+
+        showing = scrolled
+        scrolled = []
+        for view in showing {
+            document.requestFrames(for: view)
+        }
+
         filing?.turn()
         frame(application)
         // What was typed is in the model from here, and what the model says in
         // the views.
         EffectScheduler.shared.flush()
         menus.update(commands, in: document)
+        if isPanel {
+            // Laid out first, for the picture to have its blur with it.
+            document.update()
+            frost(application.window)
+        }
+    }
+
+    // How many of the window's units one of the document's is.
+    static fn unit(of window: any Platform.Window) -> F32 => window.contentScale > 0 ? window.contentScale : 1
+
+    /// Whether a press there, in the window's units, moves the window.
+    public fn isDragged(at place: Vector2) -> Bool {
+        guard let window = application?.window, document.openOverlays.isEmpty else { return false }
+        let unit = App.unit(of: window)
+        let shown = PointF(x: place.x / unit, y: place.y / unit)
+        var at = document.hitTest(at: document.fromWindow(shown))
+        while let hit = at {
+            if hit.hasClass("window-drag") { return true }
+            if hit.focusable || hit.state.contains(.Disabled) || hit.hasClass("no-drag") { return false }
+            at = hit.parent
+        }
+
+        return false
+    }
+
+    // Has what is behind the glass blurred.
+    fn frost(_ window: any Platform.Window) {
+        guard let window = window as? WaylandWindow else { return }
+        if glass?.document == none {
+            glass = App.first("window-glass", in: root)
+        }
+
+        guard let glass else { return }
+        let unit = App.unit(of: window)
+        let its = glass.bounds
+        let (left, top) = (Int((its.x * unit).rounded()), Int((its.y * unit).rounded()))
+        let (right, bottom) = (Int(((its.x + its.width) * unit).rounded()), Int(((its.y + its.height) * unit).rounded()))
+        if window.blur(behind: [Rect(x: left, y: top, width: right - left, height: bottom - top)]) {
+            root.addClass("frosted")
+        } else {
+            root.removeClass("frosted")
+        }
+    }
+
+    // A component has a build of its own, whose problems its page has not.
+    static fn problems(in element: Element) -> String[] {
+        var found: String[] = []
+        if let component = element as? MarkupComponent {
+            for problem in component.content.diagnostics {
+                found.append("\(element.tag): \(problem)")
+            }
+        }
+
+        for child in element.children {
+            for problem in problems(in: child) {
+                found.append(problem)
+            }
+        }
+
+        return found
+    }
+
+    static fn first(_ look: String, in element: Element) -> Element? {
+        if element.hasClass(look) { return element }
+        for child in element.children {
+            if let found = first(look, in: child) { return found }
+        }
+
+        return none
     }
 
     // The controls have their own colors, which no style sheet switches.

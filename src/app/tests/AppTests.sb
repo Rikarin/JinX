@@ -83,6 +83,25 @@ fn editIsWhatHasTheFocus() {
 }
 
 @test
+fn returnAndEscapePressTheirButtons() {
+    var pressed: String[] = []
+    let trial = AppTrial { app in
+        for name in ["Other", "Cancel", "Save"] {
+            let button = Button(label: name)
+            button.isCancel = name == "Cancel"
+            button.isDefault = name == "Save"
+            EventRouter.addHandler(ClickEvent.self, on: button) { _, _ in pressed.append(name) }
+            app.root.append(button)
+        }
+    }
+
+    trial.press(.Enter, .None)
+    trial.press(.Escape, .None)
+    expect(pressed == ["Save", "Cancel"], "\(pressed)")
+    trial.end()
+}
+
+@test
 fn itIsDarkWithTheDesktop() {
     let trial = AppTrial { _ in }
     trial.platform.colorScheme = .Dark
@@ -253,5 +272,58 @@ fn itsInterfaceIsMarkupWithTheUtilitiesOfTheTheme() {
     expect(styles.styleText(of: shown, "background-color") != none)
     trial.app.show("ui/other.axml", "trial", 1)
     expect(trial.app.viewProblems == ["there is no view ui/other.axml"])
+    trial.end()
+}
+
+/// It has a build of its own, and may come long after the page.
+@test
+fn whatIsWrongInAComponentIsAProblem() {
+    let broken = MarkupCompiledComponent(path: "ui/broken.axml", text: "@component Broken\n@tag broken-part\n<Dialog><Button slot=\"nowhere\"/></Dialog>")
+    let first = MarkupCompiledFile(path: "ui/first.axml", text: "<page/>")
+    let later = MarkupCompiledFile(path: "ui/later.axml", text: "<page><Broken/></page>")
+    let views = AppViews(MarkupCompiledFiles(documents: [first, later], styleSheets: []), code: [], components: [broken])
+    let trial = AppTrial(views: views) { app in app.show("ui/first.axml", "trial", 1) }
+    expect(trial.app.viewProblems.isEmpty, "\(trial.app.viewProblems)")
+    trial.app.show("ui/later.axml", "trial", 1)
+    trial.turn()
+    let found = trial.app.viewProblems
+    expect(found.count == 1 && found[0].hasPrefix("broken-part: ") && found[0].contains("nowhere"), "\(found)")
+    trial.end()
+}
+
+@test
+fn aViewShowsItsBarsAsItMoves() {
+    let view = ScrollView()
+    let trial = AppTrial { app in
+        let tall = Element("tall")
+        view.setStyle("height", "100px")
+        tall.setStyle("height", "900px")
+        view.append(tall)
+        app.root.append(view)
+    }
+
+    expect(!view.hasClass("scrolling"))
+    view.scrollTop = 50
+    expect(view.scrollTop == 50 && view.hasClass("scrolling"))
+    trial.turn()
+    expect(!view.hasClass("scrolling"), "it fades from here")
+    trial.end()
+}
+
+@test
+fn aQuestionHasAFocusRingOnlyAfterTab() {
+    var answered: Bool? = none
+    let trial = AppTrial { _ in }
+    trial.press(.Down, .None)
+    trial.app.dialogs.confirm("Replace it?", confirm: "Replace", danger: true) { answered = $0 }
+    trial.turn()
+    let document = trial.running.document
+    let cancel = AppTrial.button("Cancel", in: document.root)!
+    expect(document.focused === cancel && document.styleText(of: cancel, "outline-style") == "none")
+    trial.press(.Tab, .None)
+    let replace = AppTrial.button("Replace", in: document.root)!
+    expect(document.focused === replace && document.styleText(of: replace, "outline-style") == "solid")
+    trial.press(.Escape, .None)
+    expect(answered == false)
     trial.end()
 }
