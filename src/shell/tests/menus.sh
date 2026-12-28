@@ -31,6 +31,8 @@ says shell '^menus of test.lazy: 1$'
 # not under a menu stays as it was. (The names' places are those of the font.)
 "$client" pointer 25,14 down up
 opened
+# Its name is marked under the pointer too, not only once that has left.
+wait_for 'shot menu; [ "$(pixel menu 14 14)" != "$(pixel bare 14 14)" ]'
 cp "$work/menu.ppm" "$work/alone.ppm"
 [ "$(pixel menu 900 600)" = "$(pixel bare 900 600)" ] || fail 'the bar hides the screen while a menu is open'
 "$client" pointer 128,14
