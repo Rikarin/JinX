@@ -620,12 +620,6 @@ if [ "$check" -eq 1 ]; then
             await 'AFTER-CRASH-0-active' 180    || verdict="$verdict compositor-survives"
             await_count 'JINX-WL-DEMO-OK' 2 60  || verdict="$verdict client-after-crash"
 
-            # The shell is started again when it dies, and draws again; the
-            # compositor and the window that is open do not notice.
-            # shellcheck disable=SC2016
-            type_line 'm=SHELL; systemctl kill -s KILL jinx-shell; n=0; while [ $n -lt 2 ]; do sleep 1; n=0; while read -r l; do [[ $l != wallpaper*" on "* ]] || n=$((n+1)); done < <(journalctl -u jinx-shell -o cat --no-pager); done; echo "$m-AGAIN-$(systemctl show -P NRestarts jinx-shell)-$(systemctl show -P NRestarts jinx-compositor)-$(systemctl is-active held)"'
-            await 'SHELL-AGAIN-1-0-' 180 || verdict="$verdict shell-restarted"
-
             # The same program in another unit is not the shell.
             type_line 'systemd-run --unit=impostor --uid=jinx -p StandardOutput=journal+console -E XDG_RUNTIME_DIR=/run/user/1000 -E WAYLAND_DISPLAY=wayland-0 jinx-shell'
             await 'no wallpaper on .*no layers for this program' 120 || verdict="$verdict only-the-shell"
@@ -660,6 +654,14 @@ if [ "$check" -eq 1 ]; then
                 # The page, below what is in it.
                 page="$(pixel "$images/app-$arch.ppm" $((at + 500)) $((at + 200)))"
                 [ "$page" = 'f4f1ea' ] || verdict="$verdict app-on-screen($page)"
+
+                # The shell is started again when it dies, and draws again; the
+                # compositor and the window do not notice.
+                # shellcheck disable=SC2016
+                type_line 'm=SHELL; systemctl kill -s KILL jinx-shell; n=0; while [ $n -lt 2 ]; do sleep 1; n=0; while read -r l; do [[ $l != wallpaper*" on "* ]] || n=$((n+1)); done < <(journalctl -u jinx-shell -o cat --no-pager); done; echo "$m-AGAIN-$(systemctl show -P NRestarts jinx-shell)-$(systemctl show -P NRestarts jinx-compositor)-$(systemctl is-active jinx-hello)"'
+                await 'SHELL-AGAIN-1-0-active' 180 || verdict="$verdict shell-restarted"
+                click_at $((at + ${button%,*})) $((top + ${button#*,}))
+                await 'JINX-HELLO: clicked 3' 60 || verdict="$verdict app-without-shell"
             else
                 verdict="$verdict app"
             fi
