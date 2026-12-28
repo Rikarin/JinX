@@ -1,0 +1,120 @@
+module CalculatorEngine
+
+/// Reads a calculation of integers, by how tightly each operator binds.
+struct WordParser {
+    let text: Char[]
+    let radix: Int
+    let format: WordFormat
+    var at: Int = 0
+    var depth: Int = 0
+    var operations: Int = 0
+
+    init(_ text: String, _ radix: Int, _ format: WordFormat) {
+        self.text = text.toArray()
+        self.radix = radix
+        self.format = format
+    }
+
+    mutating fn peek() -> Char? {
+        while at < text.count && text[at].isWhitespace {
+            at += 1
+        }
+
+        return at < text.count ? text[at] : none
+    }
+
+    mutating fn all() throws(CalculationError) -> WordExpression {
+        if text.count > longestText { throw .TooLarge }
+        let expression = try binary(0)
+        if peek() != none { throw .Syntax(at: at) }
+        return expression
+    }
+
+    static fn isWordCharacter(_ character: Char) -> Bool => character.isAsciiAlphanumeric || character == '_'
+
+    // The sign or the word that is next, which is not taken.
+    mutating fn next() -> String {
+        guard let first = peek() else { return "" }
+        if !WordParser.isWordCharacter(first) {
+            let isDouble = (first == '<' || first == '>') && at + 1 < text.count && text[at + 1] == first
+            return isDouble ? "\(first)\(first)" : "\(first)"
+        }
+
+        var word = ""
+        for character in text[at...] {
+            if !WordParser.isWordCharacter(character) { break }
+            word += "\(character)"
+        }
+
+        return word
+    }
+
+    mutating fn binary(_ level: Int) throws(CalculationError) -> WordExpression {
+        var left = try unary()
+        while true {
+            let name = next()
+            guard let operation = WordOperation.named(name.asciiUppercased()), operation.level >= level else { return left }
+            operations += 1
+            if operations > mostTokens { throw .TooLarge }
+            at += name.count
+            left = .Binary(operation, left, try binary(operation.level + 1))
+        }
+    }
+
+    mutating fn unary() throws(CalculationError) -> WordExpression {
+        depth += 1
+        if depth > deepestNesting { throw .TooLarge }
+        defer {
+            depth -= 1
+        }
+
+        let start = at
+        let word = next()
+        at += word.count
+        match word.asciiUppercased() {
+            case "-", "−"   => return .Negated(try unary())
+            case "+"        => return try unary()
+            case "~", "NOT" => return .Inverted(try unary())
+            case "(" => {
+                let inner = try binary(0)
+                // Those at the end may be left out.
+                guard let close = peek() else { return inner }
+                if close != ')' { throw .Syntax(at: at) }
+                at += 1
+                return inner
+            }
+            case "" => throw .Syntax(at: at)
+            case _ => {
+                if let number = try number(word) { return .Value(number) }
+                guard let first = word.first, first.isAsciiLetter && WordOperation.named(word.asciiUppercased()) == none else { throw .Syntax(at: start) }
+                return .Variable(word.asciiLowercased())
+            }
+        }
+    }
+
+    // None where it is no number in its base.
+    fn number(_ word: String) throws(CalculationError) -> Word? {
+        var base = radix
+        var digits = word
+        for (prefix, other) in [("0x", 16), ("0o", 8), ("0b", 2)] where word.asciiLowercased().hasPrefix(prefix) && !(radix == 16 && other == 2) {
+            base = other
+            digits = String(word.dropFirst(2))
+        }
+
+        // A decimal below zero is one more than the greatest above it, negated.
+        let limit = base == 10 && format.isSigned ? U128(format.signBit) : U128(format.mask)
+        var value: U128 = 0
+        var count = 0
+        var isTooLarge = false
+        for character in digits where character != '_' {
+            guard let digit = character.digitValue(radix: base) else { return none }
+            count += 1
+            if !isTooLarge { value = value * U128(base) + U128(digit) }
+            if value > limit { isTooLarge = true }
+        }
+
+        if count == 0 { return none }
+        if isTooLarge { throw .TooLarge }
+        return Word(pattern: U64(value), format)
+    }
+}

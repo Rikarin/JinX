@@ -1,0 +1,25 @@
+module CalculatorEngine
+
+/// How wide a programmer's integers are, and whether half of them are below
+/// zero.
+@derive(Equatable, Hashable)
+public struct WordFormat {
+    /// 8, 16, 32 or 64.
+    public let bits: Int
+    public let isSigned: Bool
+
+    /// Another width traps.
+    public init(bits: Int = 64, isSigned: Bool = true) {
+        precondition(WordFormat.widths.contains(bits), "an integer of \(bits) bits")
+        self.bits = bits
+        self.isSigned = isSigned
+    }
+
+    public static let widths: Int[] = [8, 16, 32, 64]
+
+    /// Every bit that an integer has.
+    var mask: U64 => U64.max >> U64(64 - bits)
+
+    /// The bit that says that one is below zero.
+    var signBit: U64 => 1 << U64(bits - 1)
+}

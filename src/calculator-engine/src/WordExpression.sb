@@ -1,0 +1,57 @@
+module CalculatorEngine
+
+/// A calculation of a programmer's integers, read from text.
+///
+/// ```sable
+/// let byte = WordFormat(bits: 8, isSigned: false)
+/// let masked = try! WordExpression.parse("F0 OR 0o3", radix: 16, byte)
+/// assert((try! masked.value(byte)).text(radix: 2) == "11110011")
+/// ```
+///
+/// Operators bind as in C. A number is in the base that is given, or in the one
+/// its `0x`, `0o` or `0b` says; the last is a number of its own in base 16.
+public union WordExpression {
+    Value(Word)
+
+    /// An integer by a name, which is given when it is worked out.
+    Variable(String)
+    Negated(WordExpression)
+    Inverted(WordExpression)
+    Binary(WordOperation, WordExpression, WordExpression)
+
+    /// Reads one. A number that the format does not have is too large.
+    public static fn parse(_ text: String, radix: Int = 10, _ format: WordFormat) throws(CalculationError) -> WordExpression {
+        var parser = WordParser(text, radix, format)
+        return try parser.all()
+    }
+
+    /// Its value, with each step cut to the format.
+    public fn value(_ format: WordFormat, variables: [String: Word] = [:]) throws(CalculationError) -> Word {
+        return match self {
+            case .Value(let word)       => word.converted(to: format)
+            case .Variable(let name)    => try WordExpression.given(name, variables).converted(to: format)
+            case .Negated(let operand)  => (try operand.value(format, variables: variables)).negated
+            case .Inverted(let operand) => (try operand.value(format, variables: variables)).inverted
+            case .Binary(let operation, let left, let right) =>
+                try (try left.value(format, variables: variables)).applying(operation, try right.value(format, variables: variables))
+        }
+    }
+
+    static fn given(_ name: String, _ variables: [String: Word]) throws(CalculationError) -> Word {
+        guard let word = variables[name] else { throw .UnknownName(name: name) }
+        return word
+    }
+
+    /// The last thing it does, done to another integer.
+    public fn repeated(on value: Word) -> WordExpression? {
+        guard case .Binary(let operation, _, let right) = self else { return none }
+        return .Binary(operation, .Value(value), right)
+    }
+
+    /// Whether it is no more than an integer or a name.
+    public var isPlain: Bool => match self {
+        case .Value(_), .Variable(_) => true
+        case .Negated(let operand)   => operand.isPlain
+        case _                       => false
+    }
+}

@@ -1,0 +1,25 @@
+module CalculatorEngine
+
+/// Why there is no result.
+@derive(Equatable)
+public union CalculationError: Error {
+    /// It cannot be read, from this character on.
+    Syntax(at: Int)
+
+    /// It has a name nothing has.
+    UnknownName(name: String)
+    DivisionByZero
+
+    /// It has no real number as its result, as the root of -1.
+    NotDefined
+    TooLarge
+
+    /// What is said of it where the result would be.
+    public var message: String => match self {
+        case .Syntax(_)             => "Cannot be read"
+        case .UnknownName(let name) => "“\(name)” is not known"
+        case .DivisionByZero        => "Cannot divide by zero"
+        case .NotDefined            => "Not defined"
+        case .TooLarge              => "Too large"
+    }
+}

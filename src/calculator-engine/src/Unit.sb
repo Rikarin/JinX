@@ -1,0 +1,50 @@
+module CalculatorEngine
+
+/// A unit, and what one of it is in the unit its kind is counted in.
+public struct Unit {
+    public let kind: UnitKind
+
+    /// Its plural, which is what a list of units shows.
+    public let name: String
+    public let symbol: String
+
+    /// What else it is called, in lowercase letters.
+    let others: String[]
+
+    /// How much of the kind's first unit one is.
+    let scale: Number
+
+    /// What is added before that: 273.15 for degrees Celsius.
+    let offset: Rational
+
+    init(_ kind: UnitKind, _ name: String, _ symbol: String, _ others: String[], _ scale: Rational, offset: Rational = .zero) {
+        self = Unit(kind, name, symbol, others, scale: .Exact(scale), offset: offset)
+    }
+
+    init(_ kind: UnitKind, _ name: String, _ symbol: String, _ others: String[], scale: Number, offset: Rational = .zero) {
+        self.kind = kind
+        self.name = name
+        self.symbol = symbol
+        self.others = others
+        self.scale = scale
+        self.offset = offset
+    }
+
+    /// So many of this one in another; none where that measures something else.
+    public fn convert(_ value: Number, to other: Unit) throws(CalculationError) -> Number? {
+        if kind != other.kind { return none }
+        let base = try (try value.plus(.Exact(offset))).times(scale)
+        return try (try base.over(other.scale)).minus(.Exact(other.offset))
+    }
+
+    /// The units of a kind, in the order a list shows them.
+    public static fn all(_ kind: UnitKind) -> Unit[] => UnitTable.all.filter { $0.kind == kind }
+
+    /// The unit of a name or a symbol, in capitals or not. Where only capitals
+    /// tell two apart (MB and Mb), they do.
+    public static fn named(_ name: String) -> Unit? {
+        if let exact = UnitTable.all.first(where: { $0.symbol == name }) { return exact }
+        let lower = name.lowercased()
+        return UnitTable.all.first { $0.name.lowercased() == lower || $0.others.contains(lower) } ?? UnitTable.all.first { $0.symbol.lowercased() == lower }
+    }
+}

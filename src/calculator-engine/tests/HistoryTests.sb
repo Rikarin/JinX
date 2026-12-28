@@ -1,0 +1,31 @@
+module HistoryTests
+
+import CalculatorEngine
+import Sable.Testing
+
+@test
+fn theLastIsFirstAndTheOldestGoes() {
+    var history = History(limit: 3)
+    for number in 1...5 {
+        history.add(HistoryEntry("\(number) + 0", .of(number)))
+    }
+
+    expect(history.entries.map { $0.expression } == ["5 + 0", "4 + 0", "3 + 0"])
+    history.remove(at: 1)
+    expect(history.entries.map { $0.value } == [.of(5), .of(3)])
+    history.clear()
+    expect(history.entries.isEmpty && history.text == "")
+}
+
+@test
+fn itIsKeptExactly() {
+    var history = History()
+    history.add(HistoryEntry("1 ÷ 3", .Exact(Rational(1, 3))))
+    history.add(HistoryEntry("√2", .Approximate(1.4142135623730951)))
+    history.add(HistoryEntry("0 − 5", .of(-5)))
+    history.add(HistoryEntry("FF", .of(255), radix: 16))
+    expect(History(text: history.text).entries == history.entries)
+    expect(History(text: history.text, limit: 2).entries == history.entries.prefix(2).toArray())
+    // What someone else wrote into it is passed over.
+    expect(History(text: "\n10\t1/0\tx\n10\t~nan\tx\nx\n99\t1/1\tx\n10\t1/2\t0.5\n").entries == [HistoryEntry("0.5", .Exact(Rational(1, 2)))])
+}

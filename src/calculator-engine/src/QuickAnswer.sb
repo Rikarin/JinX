@@ -1,0 +1,52 @@
+module CalculatorEngine
+
+/// What a line typed into search comes to, where it is a calculation or a
+/// conversion: 12 * 4, or 5 km in miles.
+public struct QuickAnswer {
+    /// The value, in `unit` where it is a conversion.
+    public let value: Number
+    public let unit: Unit?
+
+    /// None where there is nothing to work out, as in a word or a number by
+    /// itself, and where it has no result.
+    public static fn of(_ text: String, angles: AngleUnit = .Degrees) -> QuickAnswer? {
+        let line = String(text.trimmed().trimmingSuffix("=").trimmedEnd())
+        if let converted = conversion(line, angles) { return converted }
+        guard let expression = try? Expression.parse(line), !expression.isPlain, let value = try? expression.value(angles: angles) else { return none }
+        return QuickAnswer { value: value, unit: none }
+    }
+
+    /// The result as it is shown, with the unit's symbol.
+    public fn text(_ style: NumberStyle = NumberStyle()) -> String {
+        guard let unit else { return style.text(value) }
+        return "\(style.text(value))\(unit.symbol == "°" ? "" : " ")\(unit.symbol)"
+    }
+
+    static fn conversion(_ line: String, _ angles: AngleUnit) -> QuickAnswer? {
+        for word in [" in ", " to ", " as ", "→", "->", "="] {
+            guard let (left, right) = line.splitLastOnce(word), let target = Unit.named(String(right.trimmed())) else { continue }
+            guard let (amount, source) = quantity(String(left.trimmed()), angles), source.kind == target.kind else { continue }
+            guard let value = try? source.convert(amount, to: target) else { continue }
+            return QuickAnswer { value: value, unit: target }
+        }
+
+        return none
+    }
+
+    // A calculation with a unit after it, the longest that there is: in
+    // "5 square feet" it is not feet. Without a calculation it is one of it.
+    static fn quantity(_ text: String, _ angles: AngleUnit) -> (Number, Unit)? {
+        let start = text.startIndex
+        for (at, character) in text.indexed() where at == start || !character.isAsciiDigit && !character.isWhitespace {
+            // Not in the middle of a word.
+            if at != start && character.isLetter && text[text.index(before: at)].isLetter { continue }
+            guard let unit = Unit.named(String(text[at...])) else { continue }
+            let amount = String(text[..<at]).trimmed()
+            if amount.isEmpty { return (.one, unit) }
+            guard let value = try? (try? Expression.parse(String(amount)))?.value(angles: angles) else { continue }
+            return (value, unit)
+        }
+
+        return none
+    }
+}

@@ -1,0 +1,48 @@
+module CalculatorEngine
+
+/// What is done with two of a programmer's integers.
+public enum WordOperation {
+    Add
+    Subtract
+    Multiply
+    Divide
+    Remainder
+    And
+    Or
+    ExclusiveOr
+    NotAnd
+    NotOr
+    ShiftLeft
+    ShiftRight
+    RotateLeft
+    RotateRight
+
+    /// How tightly it binds, as in C and most languages after it.
+    var level: Int => match self {
+        case .Or, .NotOr                                        => 0
+        case .ExclusiveOr                                       => 1
+        case .And, .NotAnd                                      => 2
+        case .ShiftLeft, .ShiftRight, .RotateLeft, .RotateRight => 3
+        case .Add, .Subtract                                    => 4
+        case .Multiply, .Divide, .Remainder                     => 5
+    }
+
+    /// The one of a sign or of a word in capitals.
+    static fn named(_ name: String) -> WordOperation? => match name {
+        case "+"                => .Add
+        case "-", "−"           => .Subtract
+        case "*", "×"           => .Multiply
+        case "/", "÷"           => .Divide
+        case "%", "MOD"         => .Remainder
+        case "&", "AND"         => .And
+        case "|", "OR"          => .Or
+        case "^", "XOR"         => .ExclusiveOr
+        case "NAND"             => .NotAnd
+        case "NOR"              => .NotOr
+        case "<<", "LSH", "SHL" => .ShiftLeft
+        case ">>", "RSH", "SHR" => .ShiftRight
+        case "ROL"              => .RotateLeft
+        case "ROR"              => .RotateRight
+        case _                  => none
+    }
+}

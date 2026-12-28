@@ -1,0 +1,58 @@
+module CalculatorEngine
+
+import Sable.Math
+
+/// What was worked out, the last of it first.
+public struct History {
+    public private(set) var entries: HistoryEntry[] = []
+
+    /// How many are kept, the oldest going first.
+    public let limit: Int
+
+    public init(limit: Int = 100) {
+        self.limit = limit
+    }
+
+    public mutating fn add(_ entry: HistoryEntry) {
+        entries.insert(entry, at: 0)
+        if entries.count > limit { entries.removeLast(entries.count - limit) }
+    }
+
+    public mutating fn remove(at index: Int) {
+        entries.remove(at: index)
+    }
+
+    public mutating fn clear() {
+        entries = []
+    }
+
+    /// As text, from which `init(text:)` has it back: a line for each entry,
+    /// with its base, its value and its expression.
+    public var text: String => entries.map { "\($0.radix)\t\(History.written($0.value))\t\($0.expression)" }.joined(separator: "\n")
+
+    /// The history that was written so; what cannot be read of it is left out.
+    public init(text: String, limit: Int = 100) {
+        self.limit = limit
+        for line in text.lines() {
+            guard let (radix, rest) = line.splitOnce("\t"), let (value, expression) = rest.splitOnce("\t") else { continue }
+            guard let base = radix.toString().toInt(), (2...36).contains(base), let number = History.read(value.toString()) else { continue }
+            if entries.count < limit { entries.append(HistoryEntry(expression.toString(), number, radix: base)) }
+        }
+    }
+
+    static fn written(_ value: Number) -> String => match value {
+        case .Exact(let exact)       => "\(exact.numerator)/\(exact.denominator)"
+        case .Approximate(let float) => "~" + float.toHexString()
+    }
+
+    static fn read(_ text: String) -> Number? {
+        if text.hasPrefix("~") {
+            guard let float = F64.fromHexString(String(text.dropFirst(1))), float.isFinite else { return none }
+            return .Approximate(float)
+        }
+
+        guard let (top, bottom) = text.splitOnce("/") else { return none }
+        guard let numerator = try? BigInt.parse(top), let denominator = try? BigInt.parse(bottom), denominator.sign > 0 else { return none }
+        return .Exact(Rational(numerator, denominator))
+    }
+}

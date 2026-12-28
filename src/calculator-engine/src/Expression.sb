@@ -1,0 +1,99 @@
+module CalculatorEngine
+
+/// A calculation of real numbers, read from text.
+///
+/// ```sable
+/// let sum = try! Expression.parse("0.1 + 0.2")
+/// assert(NumberStyle().text(try! sum.value()) == "0.3")
+/// ```
+///
+/// It has what a calculator's keys have, and what is typed for them: `×` or
+/// `*`, `÷` or `/`, `^`, `√`, `!`, `%`, `mod`, parentheses, functions by their
+/// names, `pi` and `e`. Between a number and what follows it a multiplication
+/// may be left out (2π, 3(4+5)), and so may the last parentheses. Percent of a
+/// sum is of what it is added to: 100 + 10% is 110.
+public union Expression {
+    Value(Number)
+
+    /// A number by a name, which is given when it is worked out.
+    Variable(String)
+    Negated(Expression)
+    Binary(BinaryOperation, Expression, Expression)
+    Percent(Expression)
+    Factorial(Expression)
+    Degrees(Expression)
+    Call(Function, Expression[])
+
+    public static fn parse(_ text: String) throws(CalculationError) -> Expression {
+        var parser = Parser(try Lexer.tokens(text), end: text.count)
+        return try parser.all()
+    }
+
+    /// Its value. A name in `variables` is in lowercase letters, and digits
+    /// after them.
+    public fn value(angles unit: AngleUnit = .Degrees, variables: [String: Number] = [:]) throws(CalculationError) -> Number {
+        match self {
+            case .Value(let number)      => return number
+            case .Negated(let operand)   => return (try operand.value(angles: unit, variables: variables)).negated
+            case .Percent(let operand)   => return try (try operand.value(angles: unit, variables: variables)).over(.of(100))
+            case .Factorial(let operand) => return try (try operand.value(angles: unit, variables: variables)).factorial()
+            case .Degrees(let operand) => {
+                let degrees = try operand.value(angles: unit, variables: variables)
+                return unit == .Degrees ? degrees : try degrees.times(try Expression.pi.over(.of(180)))
+            }
+            case .Variable(let name) => {
+                if let given = variables[name] { return given }
+                guard let constant = Expression.constant(name) else { throw .UnknownName(name: name) }
+                return constant
+            }
+            case .Binary(let operation, let left, let right) => {
+                let a = try left.value(angles: unit, variables: variables)
+                if case .Percent(let part) = right, operation == .Add || operation == .Subtract {
+                    let share = try (try a.times(try part.value(angles: unit, variables: variables))).over(.of(100))
+                    return operation == .Add ? try a.plus(share) : try a.minus(share)
+                }
+
+                let b = try right.value(angles: unit, variables: variables)
+                return match operation {
+                    case .Add       => try a.plus(b)
+                    case .Subtract  => try a.minus(b)
+                    case .Multiply  => try a.times(b)
+                    case .Divide    => try a.over(b)
+                    case .Remainder => try a.remainder(by: b)
+                    case .Power     => try a.power(b)
+                }
+            }
+            case .Call(let function, let arguments) => {
+                var values: Number[] = []
+                for argument in arguments {
+                    values.append(try argument.value(angles: unit, variables: variables))
+                }
+
+                return try function.value(values, unit)
+            }
+        }
+    }
+
+    static let pi: Number = .Approximate(.pi)
+
+    static fn constant(_ name: String) -> Number? => match name {
+        case "pi"  => pi
+        case "tau" => .Approximate(2 * F64.pi)
+        case "e"   => .Approximate(.e)
+        case _     => none
+    }
+
+    /// The last thing it does, done to another number: of 2 + 3 × 4, plus 12.
+    /// It is what the equals key does when it is pressed again.
+    public fn repeated(on value: Number) -> Expression? {
+        guard case .Binary(let operation, _, let right) = self else { return none }
+        return .Binary(operation, .Value(value), right)
+    }
+
+    /// Whether it is no more than a number or a name, with nothing to work out.
+    public var isPlain: Bool => match self {
+        case .Value(_), .Variable(_) => true
+        case .Negated(let operand)   => operand.isPlain
+        case _                       => false
+    }
+}

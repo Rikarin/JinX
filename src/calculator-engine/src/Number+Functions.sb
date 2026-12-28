@@ -1,0 +1,271 @@
+module CalculatorEngine
+
+import Sable.Math
+
+// The functions, each of which gives a fraction where its result is one that
+// is known: the root of 4/9, the sine of 30 degrees, the logarithm of 1,000.
+
+extension Number {
+    /// To the power. 0 to the 0 is 1, and a negative number has a power that is
+    /// a fraction only where the fraction's denominator is odd.
+    public fn power(_ exponent: Number) throws(CalculationError) -> Number {
+        guard case .Exact(let power) = exponent else {
+            if sign < 0 { throw .NotDefined }
+            if isZero { return try zeroPower(exponent) }
+            if self == .one { return .one }
+            return try .approximate(.exp(exponent.float * naturalLogarithm))
+        }
+
+        if power.isZero { return .one }
+        if isZero { return try zeroPower(exponent) }
+        if sign < 0 && power.denominator.isEven { throw .NotDefined }
+        if case .Exact(let base) = self {
+            if base == .one { return .one }
+            if base == Rational(-1) { return power.numerator.isEven ? .one : self }
+            if let degree = Rational(power.denominator).int, let times = Rational(power.numerator).int, degree <= mostBits, let root = base.root(degree) {
+                // Its length is at least one bit less for each time.
+                if times.magnitude <= UInt(mostBits) && (root.bitLength - 1) * Int(times.magnitude) <= mostBits {
+                    return try .of(root.pow(times))
+                }
+            }
+        }
+
+        let isNegative = sign < 0 && power.numerator.isOdd
+        let base = magnitude.float
+        // By logarithms only where the base itself is out of range.
+        let size = base.isFinite && base > 0 ? .pow(base, power.float) : F64.exp(power.float * magnitude.naturalLogarithm)
+        return try .approximate(isNegative ? -size : size)
+    }
+
+    fn zeroPower(_ exponent: Number) throws(CalculationError) -> Number {
+        if exponent.sign < 0 { throw .DivisionByZero }
+        return .zero
+    }
+
+    public fn squareRoot() throws(CalculationError) -> Number => try power(.Exact(Rational(1, 2)))
+
+    public fn root(_ degree: Number) throws(CalculationError) -> Number => try power(try Number.one.over(degree))
+
+    /// The product of the integers up to it, and between them what the gamma
+    /// function gives.
+    public fn factorial() throws(CalculationError) -> Number {
+        if case .Exact(let value) = self, value.isInteger {
+            if value.sign < 0 { throw .NotDefined }
+            guard let count = value.int else { throw .TooLarge }
+            var product = BigInt.one
+            var factor = 2
+            while factor <= count {
+                product = product * BigInt(factor)
+                if product.bitLength > mostBits { throw .TooLarge }
+                factor += 1
+            }
+
+            return .Exact(Rational(product))
+        }
+
+        return try .approximate(.gamma(float + 1))
+    }
+
+    /// e to the power of it.
+    public fn exponential() throws(CalculationError) -> Number {
+        return isExact && isZero ? .one : try .approximate(.exp(float))
+    }
+
+    /// The natural logarithm of one above zero, however long it is.
+    var naturalLogarithm: F64 {
+        get {
+            guard case .Exact(let value) = self else { return .log(float) }
+            // Near 1 the two halves' would be all but the same.
+            if value > Rational(1, 2) && value < Rational(2) { return .log1p((value - .one).float) }
+            return value.numerator.log() - value.denominator.log()
+        }
+    }
+
+    public fn logarithm() throws(CalculationError) -> Number {
+        if sign <= 0 { throw .NotDefined }
+        return self == .one ? .zero : try .approximate(naturalLogarithm)
+    }
+
+    /// The logarithm to a base: of 8 to the base 4, 3/2.
+    public fn logarithm(base: Number) throws(CalculationError) -> Number {
+        if sign <= 0 || base.sign <= 0 || base == .one { throw .NotDefined }
+        if self == .one { return .zero }
+        let quotient = naturalLogarithm / base.naturalLogarithm
+        if isExact && base.isExact && quotient.abs() <= F64(mostBits) {
+            for degree in 1...6 {
+                let times = Rational(exactly: (quotient * F64(degree)).rounded(.ToNearestOrEven))
+                let guess = Number.Exact(times / Rational(degree))
+                if (quotient - guess.float).abs() <= 1e-9 * quotient.abs() && (try base.power(guess)) == self { return guess }
+            }
+        }
+
+        return try .approximate(quotient)
+    }
+
+    public fn floor() -> Number => .Exact(Rational(fraction.floor()))
+
+    public fn ceiling() -> Number => .Exact(Rational(fraction.ceiling()))
+
+    public fn rounded() -> Number => .Exact(Rational(fraction.rounded()))
+
+    // Two integers, neither of them approximate.
+    fn integers(with other: Number) throws(CalculationError) -> (BigInt, BigInt) {
+        guard let a = rational, let b = other.rational, a.isInteger && b.isInteger else { throw .NotDefined }
+        return (a.numerator, b.numerator)
+    }
+
+    public fn greatestCommonDivisor(_ other: Number) throws(CalculationError) -> Number {
+        let (a, b) = try integers(with: other)
+        return .Exact(Rational(a.gcd(b)))
+    }
+
+    public fn leastCommonMultiple(_ other: Number) throws(CalculationError) -> Number {
+        let (a, b) = try integers(with: other)
+        if a.isZero || b.isZero { return .zero }
+        return try .of(Rational((a / a.gcd(b) * b).magnitude))
+    }
+
+    // ---- Trigonometry ---------------------------------------------------------
+
+    /// The angle in degrees, within one turn.
+    fn degrees(_ unit: AngleUnit) -> Number {
+        if unit == .Degrees {
+            let turn = Rational(360)
+            let turned = fraction - turn * Rational((fraction / turn).floor())
+            return isExact ? .Exact(turned) : .Approximate(turned.float)
+        }
+
+        if isExact && isZero { return .zero }
+        // A radian is no fraction of a turn, but what came of pi may be one:
+        // pi/6 is meant to be 30 degrees.
+        let degrees = float * 180 / F64.pi
+        let whole = degrees.rounded(.ToNearestOrEven)
+        if !isExact && whole.abs() <= 1e9 && (degrees - whole).abs() <= whole.abs() * rounding {
+            return Number.Exact(Rational(exactly: whole)).degrees(.Degrees)
+        }
+
+        return .Approximate(degrees)
+    }
+
+    public fn sine(_ unit: AngleUnit) throws(CalculationError) -> Number {
+        guard case .Exact(var angle) = degrees(unit) else {
+            return try .approximate(.sin(unit == .Degrees ? degrees(unit).float * F64.pi / 180 : float))
+        }
+
+        // To the first quarter of a turn.
+        var isNegative = false
+        if angle >= Rational(180) {
+            angle = angle - Rational(180)
+            isNegative = true
+        }
+
+        if angle > Rational(90) { angle = Rational(180) - angle }
+        let size: Number
+        if angle.isZero {
+            size = .zero
+        } else if angle == Rational(30) {
+            size = .Exact(Rational(1, 2))
+        } else if angle == Rational(90) {
+            size = .one
+        } else if angle > Rational(45) {
+            size = .Approximate(.cos((Rational(90) - angle).float * F64.pi / 180))
+        } else {
+            size = .Approximate(.sin(angle.float * F64.pi / 180))
+        }
+
+        return isNegative ? size.negated : size
+    }
+
+    public fn cosine(_ unit: AngleUnit) throws(CalculationError) -> Number {
+        guard case .Exact(let angle) = degrees(unit) else {
+            return try .approximate(.cos(unit == .Degrees ? degrees(unit).float * F64.pi / 180 : float))
+        }
+
+        return try Number.Exact(angle + Rational(90)).sine(.Degrees)
+    }
+
+    public fn tangent(_ unit: AngleUnit) throws(CalculationError) -> Number {
+        guard case .Exact(var angle) = degrees(unit) else {
+            return try .approximate(.tan(unit == .Degrees ? degrees(unit).float * F64.pi / 180 : float))
+        }
+
+        if angle >= Rational(180) { angle = angle - Rational(180) }
+        if angle == Rational(90) { throw .NotDefined }
+        if angle.isZero { return .zero }
+        if angle == Rational(45) { return .one }
+        if angle == Rational(135) { return .of(-1) }
+        let near = angle > Rational(90) ? angle - Rational(180) : angle
+        return try .approximate(.tan(near.float * F64.pi / 180))
+    }
+
+    // So many degrees, in the unit.
+    static fn angle(_ degrees: Int, _ unit: AngleUnit) -> Number {
+        if unit == .Degrees || degrees == 0 { return .of(degrees) }
+        return .Approximate(F64(degrees) * F64.pi / 180)
+    }
+
+    static fn angle(radians: F64, _ unit: AngleUnit) throws(CalculationError) -> Number {
+        return try .approximate(unit == .Degrees ? radians * 180 / F64.pi : radians)
+    }
+
+    // Itself as a sine or cosine, or 1 where only rounding took it past that.
+    fn ratio() throws(CalculationError) -> F64 {
+        let value = float
+        if value.abs() <= 1 { return value }
+        if !isExact && value.abs() <= 1 + rounding { return value > 0 ? 1 : -1 }
+        throw .NotDefined
+    }
+
+    public fn arcSine(_ unit: AngleUnit) throws(CalculationError) -> Number {
+        if case .Exact(let value) = self {
+            if value.isZero { return .zero }
+            if value.magnitude == .one { return .angle(90 * value.sign, unit) }
+            if value.magnitude == Rational(1, 2) { return .angle(30 * value.sign, unit) }
+        }
+
+        return try .angle(radians: .asin(try ratio()), unit)
+    }
+
+    public fn arcCosine(_ unit: AngleUnit) throws(CalculationError) -> Number {
+        if case .Exact(let value) = self {
+            if value.isZero { return .angle(90, unit) }
+            if value == .one { return .zero }
+            if value == Rational(-1) { return .angle(180, unit) }
+            if value.magnitude == Rational(1, 2) { return .angle(value.sign > 0 ? 60 : 120, unit) }
+        }
+
+        return try .angle(radians: .acos(try ratio()), unit)
+    }
+
+    public fn arcTangent(_ unit: AngleUnit) throws(CalculationError) -> Number {
+        if case .Exact(let value) = self {
+            if value.isZero { return .zero }
+            if value.magnitude == .one { return .angle(45 * value.sign, unit) }
+        }
+
+        return try .angle(radians: .atan(float), unit)
+    }
+
+    // A function that is so much at 0, and else what the library gives.
+    fn hyperbolic(atZero value: Number, _ function: (F64) -> F64) throws(CalculationError) -> Number {
+        return isExact && isZero ? value : try .approximate(function(float))
+    }
+
+    public fn hyperbolicSine() throws(CalculationError) -> Number => try hyperbolic(atZero: .zero) { F64.sinh($0) }
+
+    public fn hyperbolicCosine() throws(CalculationError) -> Number => try hyperbolic(atZero: .one) { F64.cosh($0) }
+
+    public fn hyperbolicTangent() throws(CalculationError) -> Number => try hyperbolic(atZero: .zero) { F64.tanh($0) }
+
+    public fn hyperbolicArcSine() throws(CalculationError) -> Number => try hyperbolic(atZero: .zero) { F64.asinh($0) }
+
+    public fn hyperbolicArcCosine() throws(CalculationError) -> Number {
+        if self == .one { return .zero }
+        return try .approximate(.acosh(float))
+    }
+
+    public fn hyperbolicArcTangent() throws(CalculationError) -> Number {
+        if float.abs() >= 1 { throw .NotDefined }
+        return try hyperbolic(atZero: .zero) { F64.atanh($0) }
+    }
+}

@@ -1,0 +1,155 @@
+module WordTests
+
+import CalculatorEngine
+import Helpers
+import Sable.Testing
+
+let byte: WordFormat = WordFormat(bits: 8, isSigned: false)
+let signedByte: WordFormat = WordFormat(bits: 8)
+let long: WordFormat = WordFormat()
+
+@test(arguments: [
+    ("200 + 100", "44"),
+    ("5 - 6", "255"),
+    ("16 * 17", "16"),
+    ("255 / 2", "127"),
+    ("17 % 5", "2"),
+    ("17 mod 5", "2"),
+    ("~0", "255"),
+    ("NOT 15", "240"),
+    ("-1", "255"),
+    ("12 AND 10", "8"),
+    ("12 & 10", "8"),
+    ("12 or 3", "15"),
+    ("12 | 3", "15"),
+    ("12 XOR 10", "6"),
+    ("12 ^ 10", "6"),
+    ("12 NAND 10", "247"),
+    ("12 NOR 10", "241"),
+    ("1 << 7", "128"),
+    ("1 << 8", "0"),
+    ("255 >> 4", "15"),
+    ("255 >> 200", "0"),
+    ("129 ROL 1", "3"),
+    ("3 ROR 1", "129"),
+    ("3 ROR 9", "129"),
+    // As in C.
+    ("1 + 2 * 3", "7"),
+    ("1 | 2 ^ 3 & 4", "3"),
+    ("1 << 2 + 1", "8"),
+    ("20 - 5 - 3", "12"),
+    ("2 * (3 + 4", "14"),
+    ("0xFF", "255"),
+    ("0b101 + 0o17", "20"),
+    ("1_0", "10"),
+    ("5 / 0", "DivisionByZero"),
+    ("5 % 0", "DivisionByZero"),
+    ("256", "TooLarge"),
+    ("99999999999999999999999999999999999999999999999", "TooLarge"),
+    ("1.5", "Syntax(at: 1)"),
+    ("", "Syntax(at: 0)"),
+    ("5 +", "Syntax(at: 3)"),
+    ("5 5", "Syntax(at: 2)"),
+    ("AND 5", "Syntax(at: 0)"),
+    ("foo", "UnknownName(name: \"foo\")"),
+] as (String, String)[])
+fn aByteIsCalculated(_ text: String, _ value: String) {
+    expect(word(text, byte) == value)
+}
+
+@test(arguments: [
+    ("127 + 1", "-128"),
+    ("-128", "-128"),
+    ("-128 / -1", "-128"),
+    ("128", "-128"),
+    ("129", "TooLarge"),
+    ("0xFF", "-1"),
+    ("-7 / 2", "-3"),
+    ("-7 % 2", "-1"),
+    ("-8 >> 1", "-4"),
+    ("-8 >> 100", "-1"),
+    ("1 << -1", "NotDefined"),
+    ("~5", "-6"),
+] as (String, String)[])
+fn aSignedByteIsCalculated(_ text: String, _ value: String) {
+    expect(word(text, signedByte) == value)
+}
+
+@test
+fn itIsReadAndWrittenInEachBase() {
+    expect(word("FF + 1", long, radix: 16, shownIn: 16) == "100")
+    expect(word("ff", long, radix: 16) == "255")
+    expect(word("DEAD AND BEEF", long, radix: 16, shownIn: 16) == "9EAD")
+    // In base 16 the b is a digit.
+    expect(word("0b1", long, radix: 16, shownIn: 16) == "B1")
+    expect(word("777", long, radix: 8) == "511")
+    expect(word("8", long, radix: 8) == "Syntax(at: 0)")
+    expect(word("1010", long, radix: 2) == "10")
+    expect(word("-1", long, shownIn: 16) == "FFFFFFFFFFFFFFFF")
+    expect(word("-1", long, shownIn: 8) == "1777777777777777777777")
+    expect(word("-9223372036854775808", long) == "-9223372036854775808")
+    expect(word("9223372036854775807 + 1", long) == "-9223372036854775808")
+    expect(word("18446744073709551615", WordFormat(isSigned: false)) == "18446744073709551615")
+}
+
+@test
+fn itsBitsAreMoved() {
+    let word = Word(0x1234, WordFormat(bits: 16))
+    expect(word.byteSwapped.pattern == 0x3412 && word.halfSwapped.pattern == 0x3412)
+    expect(Word(0x12345678, WordFormat(bits: 32)).byteSwapped.pattern == 0x78563412)
+    expect(Word(0x12345678, WordFormat(bits: 32)).halfSwapped.pattern == 0x56781234)
+    expect(word.toggling(0).pattern == 0x1235 && word.toggling(15).isNegative)
+    expect(word.bit(2) && !word.bit(3))
+    expect(Word(-1, signedByte).converted(to: long).value == -1)
+    expect(Word(-1, byte).converted(to: long).value == 255)
+    expect(Word(0x1FF, long).converted(to: signedByte).value == -1)
+    expect(Word(.Exact(Rational(-7, 2)), long).value == -3)
+    expect(Word(.of(300), byte).value == 44)
+    expect(Word(-5, signedByte).number == .of(-5))
+}
+
+@test
+fn itAgreesWithTheProcessor() {
+    let format = WordFormat(bits: 32)
+    forAll(cases: 1_000) { (a: I32, b: I32) in
+        let x = Word(Int(a), format)
+        let y = Word(Int(b), format)
+        expect((try! x.applying(.Add, y)).value == I128(a &+ b))
+        expect((try! x.applying(.Subtract, y)).value == I128(a &- b))
+        expect((try! x.applying(.Multiply, y)).value == I128(a &* b))
+        expect((try! x.applying(.And, y)).value == I128(a & b))
+        expect((try! x.applying(.Or, y)).value == I128(a | b))
+        expect((try! x.applying(.ExclusiveOr, y)).value == I128(a ^ b))
+        expect(x.inverted.value == I128(~a) && x.negated.value == I128(0 &- a))
+        let count = Int(b & 31)
+        expect((try! x.applying(.ShiftRight, Word(count, format))).value == I128(a >> I32(count)))
+        expect(x.rotatedLeft(by: count).rotatedRight(by: count) == x)
+        expect(x.byteSwapped.byteSwapped == x && x.halfSwapped.halfSwapped == x)
+        if b != 0 {
+            expect((try! x.applying(.Divide, y)).value == I128(a.wrappingDiv(b)))
+            expect((try! x.applying(.Remainder, y)).value == I128(a.wrappingRem(b)))
+        }
+
+        for radix in [2, 8, 10, 16] {
+            expect((try! (try! WordExpression.parse(x.text(radix: radix), radix: radix, format)).value(format)) == x)
+        }
+    }
+}
+
+@test
+fn noTextMakesItFail() {
+    let characters = Gen.element(of: "0123456789ABCDEFx+-*/^%~&|<>() NOTRSH".toArray())
+    forAll(Gen.string(of: characters, count: 0...24), cases: 3_000) { text in
+        _ = try? (try? WordExpression.parse(text, radix: 16, signedByte))?.value(signedByte)
+    }
+
+    expect(word("(".repeated(5_000) + "1", byte) == "TooLarge")
+    expect(word("1" + "+1".repeated(4_000), byte) == "TooLarge")
+}
+
+@test
+fn theLastOperationIsRepeated() {
+    let expression = try! WordExpression.parse("1 << 2", byte)
+    let once = try! expression.value(byte)
+    expect((try! expression.repeated(on: once)!.value(byte)).value == 16)
+}

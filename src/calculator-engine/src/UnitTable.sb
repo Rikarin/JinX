@@ -1,0 +1,161 @@
+module CalculatorEngine
+
+import Sable.Math
+
+// By definition, and so without rounding, but for the radian: the yard and the
+// pound of 1959, the calorie of the thermochemists, the mechanical horsepower,
+// the US gallon of 231 cubic inches and the imperial one of 4.54609 liters. A
+// year is the Julian one of 365.25 days, and a month its twelfth.
+
+struct UnitTable {
+    static let all: Unit[] = [lengths, areas, volumes, masses, temperatures, times, speeds, angles, data, energies, powers, pressures, forces].flatMap { $0 }
+
+    static let lengths: Unit[] = [
+        Unit(.Length, "millimeters", "mm", ["millimeter", "millimetre", "millimetres"], Rational(1, 1_000)),
+        Unit(.Length, "centimeters", "cm", ["centimeter", "centimetre", "centimetres"], Rational(1, 100)),
+        Unit(.Length, "meters", "m", ["meter", "metre", "metres"], .one),
+        Unit(.Length, "kilometers", "km", ["kilometer", "kilometre", "kilometres"], Rational(1_000)),
+        Unit(.Length, "inches", "in", ["inch", "\""], Rational(254, 10_000)),
+        Unit(.Length, "feet", "ft", ["foot", "'"], Rational(3_048, 10_000)),
+        Unit(.Length, "yards", "yd", ["yard"], Rational(9_144, 10_000)),
+        Unit(.Length, "miles", "mi", ["mile"], Rational(1_609_344, 1_000)),
+        Unit(.Length, "nautical miles", "nmi", ["nautical mile"], Rational(1_852)),
+        Unit(.Length, "micrometers", "µm", ["micrometer", "micrometre", "micrometres", "um"], Rational(1, 1_000_000)),
+        Unit(.Length, "nanometers", "nm", ["nanometer", "nanometre", "nanometres"], Rational(1, 1_000_000_000)),
+        Unit(.Length, "light-years", "ly", ["light-year", "light year", "light years"], Rational(9_460_730_472_580_800)),
+        Unit(.Length, "astronomical units", "au", ["astronomical unit"], Rational(149_597_870_700)),
+    ]
+
+    static let areas: Unit[] = [
+        Unit(.Area, "square centimeters", "cm²", ["square centimeter", "square centimetre", "square centimetres", "cm2"], Rational(1, 10_000)),
+        Unit(.Area, "square meters", "m²", ["square meter", "square metre", "square metres", "m2", "sqm"], .one),
+        Unit(.Area, "hectares", "ha", ["hectare"], Rational(10_000)),
+        Unit(.Area, "square kilometers", "km²", ["square kilometer", "square kilometre", "square kilometres", "km2"], Rational(1_000_000)),
+        Unit(.Area, "square inches", "in²", ["square inch", "in2", "sq in"], Rational(64_516, 100_000_000)),
+        Unit(.Area, "square feet", "ft²", ["square foot", "ft2", "sq ft"], Rational(9_290_304, 100_000_000)),
+        Unit(.Area, "square yards", "yd²", ["square yard", "yd2"], Rational(83_612_736, 100_000_000)),
+        Unit(.Area, "acres", "ac", ["acre"], Rational(40_468_564_224, 10_000_000)),
+        Unit(.Area, "square miles", "mi²", ["square mile", "mi2"], Rational(2_589_988_110_336, 1_000_000)),
+    ]
+
+    static let volumes: Unit[] = [
+        Unit(.Volume, "milliliters", "mL", ["milliliter", "millilitre", "millilitres"], Rational(1, 1_000)),
+        Unit(.Volume, "centiliters", "cL", ["centiliter", "centilitre", "centilitres"], Rational(1, 100)),
+        Unit(.Volume, "liters", "L", ["liter", "litre", "litres"], .one),
+        Unit(.Volume, "cubic centimeters", "cm³", ["cubic centimeter", "cubic centimetre", "cubic centimetres", "cm3", "cc"], Rational(1, 1_000)),
+        Unit(.Volume, "cubic meters", "m³", ["cubic meter", "cubic metre", "cubic metres", "m3"], Rational(1_000)),
+        Unit(.Volume, "teaspoons", "tsp", ["teaspoon"], Rational(492_892_159_375, 100_000_000_000_000)),
+        Unit(.Volume, "tablespoons", "tbsp", ["tablespoon"], Rational(1_478_676_478_125, 100_000_000_000_000)),
+        Unit(.Volume, "fluid ounces", "fl oz", ["fluid ounce", "floz"], Rational(295_735_295_625, 10_000_000_000_000)),
+        Unit(.Volume, "cups", "cup", [], Rational(2_365_882_365, 10_000_000_000)),
+        Unit(.Volume, "pints", "pt", ["pint"], Rational(473_176_473, 1_000_000_000)),
+        Unit(.Volume, "quarts", "qt", ["quart"], Rational(946_352_946, 1_000_000_000)),
+        Unit(.Volume, "gallons", "gal", ["gallon"], Rational(3_785_411_784, 1_000_000_000)),
+        Unit(.Volume, "imperial pints", "imp pt", ["imperial pint"], Rational(56_826_125, 100_000_000)),
+        Unit(.Volume, "imperial gallons", "imp gal", ["imperial gallon"], Rational(454_609, 100_000)),
+        Unit(.Volume, "cubic inches", "in³", ["cubic inch", "in3"], Rational(16_387_064, 1_000_000_000)),
+        Unit(.Volume, "cubic feet", "ft³", ["cubic foot", "ft3"], Rational(28_316_846_592, 1_000_000_000)),
+    ]
+
+    static let masses: Unit[] = [
+        Unit(.Mass, "milligrams", "mg", ["milligram"], Rational(1, 1_000_000)),
+        Unit(.Mass, "grams", "g", ["gram"], Rational(1, 1_000)),
+        Unit(.Mass, "kilograms", "kg", ["kilogram", "kilo", "kilos"], .one),
+        Unit(.Mass, "metric tons", "t", ["metric ton", "tonne", "tonnes"], Rational(1_000)),
+        Unit(.Mass, "ounces", "oz", ["ounce"], Rational(28_349_523_125, 1_000_000_000_000)),
+        Unit(.Mass, "pounds", "lb", ["pound", "lbs"], Rational(45_359_237, 100_000_000)),
+        Unit(.Mass, "stones", "st", ["stone"], Rational(635_029_318, 100_000_000)),
+        Unit(.Mass, "short tons", "ton", ["short ton", "tons"], Rational(90_718_474, 100_000)),
+        Unit(.Mass, "long tons", "long ton", [], Rational(10_160_469_088, 10_000_000)),
+        Unit(.Mass, "carats", "ct", ["carat"], Rational(2, 10_000)),
+    ]
+
+    static let temperatures: Unit[] = [
+        Unit(.Temperature, "degrees Celsius", "°C", ["celsius", "degree celsius", "c"], .one, offset: Rational(27_315, 100)),
+        Unit(.Temperature, "degrees Fahrenheit", "°F", ["fahrenheit", "degree fahrenheit", "f"], Rational(5, 9), offset: Rational(45_967, 100)),
+        Unit(.Temperature, "kelvins", "K", ["kelvin"], .one),
+    ]
+
+    static let times: Unit[] = [
+        Unit(.Time, "nanoseconds", "ns", ["nanosecond"], Rational(1, 1_000_000_000)),
+        Unit(.Time, "microseconds", "µs", ["microsecond", "us"], Rational(1, 1_000_000)),
+        Unit(.Time, "milliseconds", "ms", ["millisecond"], Rational(1, 1_000)),
+        Unit(.Time, "seconds", "s", ["second", "sec", "secs"], .one),
+        Unit(.Time, "minutes", "min", ["minute", "mins"], Rational(60)),
+        Unit(.Time, "hours", "h", ["hour", "hr", "hrs"], Rational(3_600)),
+        Unit(.Time, "days", "d", ["day"], Rational(86_400)),
+        Unit(.Time, "weeks", "wk", ["week"], Rational(604_800)),
+        Unit(.Time, "months", "mo", ["month"], Rational(2_629_800)),
+        Unit(.Time, "years", "yr", ["year"], Rational(31_557_600)),
+    ]
+
+    static let speeds: Unit[] = [
+        Unit(.Speed, "meters per second", "m/s", ["meter per second", "metres per second", "mps"], .one),
+        Unit(.Speed, "kilometers per hour", "km/h", ["kilometer per hour", "kilometres per hour", "kph", "kmh"], Rational(10, 36)),
+        Unit(.Speed, "miles per hour", "mph", ["mile per hour"], Rational(44_704, 100_000)),
+        Unit(.Speed, "feet per second", "ft/s", ["foot per second", "fps"], Rational(3_048, 10_000)),
+        Unit(.Speed, "knots", "kn", ["knot"], Rational(1_852, 3_600)),
+    ]
+
+    static let angles: Unit[] = [
+        Unit(.Angle, "degrees", "°", ["degree", "deg"], .one),
+        Unit(.Angle, "radians", "rad", ["radian"], scale: .Approximate(180 / F64.pi)),
+        Unit(.Angle, "gradians", "gon", ["gradian", "grad"], Rational(9, 10)),
+        Unit(.Angle, "arcminutes", "′", ["arcminute", "arcmin"], Rational(1, 60)),
+        Unit(.Angle, "arcseconds", "″", ["arcsecond", "arcsec"], Rational(1, 3_600)),
+        Unit(.Angle, "turns", "turn", ["revolution", "revolutions"], Rational(360)),
+    ]
+
+    static let data: Unit[] = [
+        Unit(.Data, "bits", "bit", [], Rational(1, 8)),
+        Unit(.Data, "bytes", "B", ["byte"], .one),
+        Unit(.Data, "kilobits", "kb", ["kilobit", "kbit"], Rational(125)),
+        Unit(.Data, "kilobytes", "kB", ["kilobyte"], Rational(1_000)),
+        Unit(.Data, "kibibytes", "KiB", ["kibibyte"], Rational(1 << 10)),
+        Unit(.Data, "megabits", "Mb", ["megabit", "mbit"], Rational(125_000)),
+        Unit(.Data, "megabytes", "MB", ["megabyte"], Rational(1_000_000)),
+        Unit(.Data, "mebibytes", "MiB", ["mebibyte"], Rational(1 << 20)),
+        Unit(.Data, "gigabits", "Gb", ["gigabit", "gbit"], Rational(125_000_000)),
+        Unit(.Data, "gigabytes", "GB", ["gigabyte"], Rational(1_000_000_000)),
+        Unit(.Data, "gibibytes", "GiB", ["gibibyte"], Rational(1 << 30)),
+        Unit(.Data, "terabytes", "TB", ["terabyte"], Rational(1_000_000_000_000)),
+        Unit(.Data, "tebibytes", "TiB", ["tebibyte"], Rational(1 << 40)),
+        Unit(.Data, "petabytes", "PB", ["petabyte"], Rational(1_000_000_000_000_000)),
+    ]
+
+    static let energies: Unit[] = [
+        Unit(.Energy, "joules", "J", ["joule"], .one),
+        Unit(.Energy, "kilojoules", "kJ", ["kilojoule"], Rational(1_000)),
+        Unit(.Energy, "calories", "cal", ["calorie"], Rational(4_184, 1_000)),
+        Unit(.Energy, "kilocalories", "kcal", ["kilocalorie"], Rational(4_184)),
+        Unit(.Energy, "watt-hours", "Wh", ["watt-hour", "watt hour", "watt hours"], Rational(3_600)),
+        Unit(.Energy, "kilowatt-hours", "kWh", ["kilowatt-hour", "kilowatt hour", "kilowatt hours"], Rational(3_600_000)),
+        Unit(.Energy, "electronvolts", "eV", ["electronvolt"], Rational(BigInt(1_602_176_634), BigInt(10).pow(28))),
+        Unit(.Energy, "foot-pounds", "ft⋅lbf", ["foot-pound", "foot pound", "foot pounds"], Rational(BigInt(13_558_179_483_314_004), BigInt(10).pow(16))),
+    ]
+
+    static let powers: Unit[] = [
+        Unit(.Power, "watts", "W", ["watt"], .one),
+        Unit(.Power, "kilowatts", "kW", ["kilowatt"], Rational(1_000)),
+        Unit(.Power, "megawatts", "MW", ["megawatt"], Rational(1_000_000)),
+        Unit(.Power, "horsepower", "hp", [], Rational(BigInt(74_569_987_158_227_022), BigInt(10).pow(14))),
+        Unit(.Power, "metric horsepower", "PS", [], Rational(73_549_875, 100_000)),
+    ]
+
+    static let pressures: Unit[] = [
+        Unit(.Pressure, "pascals", "Pa", ["pascal"], .one),
+        Unit(.Pressure, "hectopascals", "hPa", ["hectopascal", "millibar", "millibars", "mbar"], Rational(100)),
+        Unit(.Pressure, "kilopascals", "kPa", ["kilopascal"], Rational(1_000)),
+        Unit(.Pressure, "bars", "bar", [], Rational(100_000)),
+        Unit(.Pressure, "atmospheres", "atm", ["atmosphere"], Rational(101_325)),
+        Unit(.Pressure, "torrs", "Torr", ["mmhg"], Rational(101_325, 760)),
+        Unit(.Pressure, "pounds per square inch", "psi", ["pound per square inch"], Rational(BigInt(44_482_216_152_605), BigInt(6_451_600_000))),
+    ]
+
+    static let forces: Unit[] = [
+        Unit(.Force, "newtons", "N", ["newton"], .one),
+        Unit(.Force, "kilonewtons", "kN", ["kilonewton"], Rational(1_000)),
+        Unit(.Force, "pounds-force", "lbf", ["pound-force"], Rational(BigInt(44_482_216_152_605), BigInt(10).pow(13))),
+        Unit(.Force, "kilograms-force", "kgf", ["kilogram-force", "kilopond"], Rational(980_665, 100_000)),
+    ]
+}
