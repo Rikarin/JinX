@@ -7,6 +7,10 @@ struct Lexer {
     let text: Char[]
     var at: Int = 0
 
+    /// For each parenthesis that is open, whether commas in it are between a
+    /// function's arguments and so never between thousands: max(1,200).
+    var separates: Bool[] = []
+
     init(_ text: String) {
         self.text = text.toArray()
     }
@@ -24,8 +28,20 @@ struct Lexer {
             let start = lexer.at
             guard let character = lexer.peek() else { return tokens }
             if tokens.count == mostTokens { throw .TooLarge }
-            tokens.append((try lexer.token(character), start))
+            let token = try lexer.token(character)
+            if token == .Open {
+                lexer.separates.append(Lexer.takesSeveral(tokens.last?.0))
+            } else if token == .Close && !lexer.separates.isEmpty {
+                lexer.separates.removeLast()
+            }
+
+            tokens.append((token, start))
         }
+    }
+
+    static fn takesSeveral(_ token: Token?) -> Bool {
+        guard let token, case .Name(let name) = token, let function = Function.named(name) else { return false }
+        return function.arity.upperBound > 1
     }
 
     fn peek(_ ahead: Int = 0) -> Char? => at + ahead < text.count ? text[at + ahead] : none
@@ -90,6 +106,7 @@ struct Lexer {
 
     // Whether three digits and no more come after a comma here.
     fn groupFollows() -> Bool {
+        if separates.last ?? false { return false }
         for ahead in 1...3 {
             guard let digit = peek(ahead), digit.isAsciiDigit else { return false }
         }
