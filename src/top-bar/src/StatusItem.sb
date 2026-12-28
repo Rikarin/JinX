@@ -17,15 +17,20 @@ public struct StatusItem: Sendable {
     /// nothing, and the icon and the text are shown.
     public var width: Int
 
+    /// Whether a press is its application's to answer though it has a menu, which
+    /// then opens with the second button.
+    public var isPressTold: Bool
+
     /// Its menu; those with 0 for a parent are in the menu itself.
     public var entries: MenuEntry[]
 
-    public init(id: U32, icon: String = "", text: String = "", description: String = "", width: Int = 0, entries: MenuEntry[] = []) {
+    public init(id: U32, icon: String = "", text: String = "", description: String = "", width: Int = 0, isPressTold: Bool = false, entries: MenuEntry[] = []) {
         self.id = id
         self.icon = icon
         self.text = text
         self.description = description
         self.width = width
+        self.isPressTold = isPressTold
         self.entries = entries
     }
 }

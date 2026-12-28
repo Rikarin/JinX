@@ -2,6 +2,7 @@ module TopBarTests
 
 import Anbu
 import Anbu.Controls
+import Anbu.Input
 import Anbu.Testing
 import Sable.Testing
 import TopBar
@@ -101,4 +102,39 @@ fn whatAnApplicationDrawsHasItsRoom() {
     ui.run(.Layout)
     top.settle()
     expect(said.lines.last == "placed 7 \(Int(title.x) - 26)", "\(said.lines)")
+}
+
+@test
+fn theSecondButtonOpensTheMenu() {
+    let (ui, top, said) = shown()
+    top.openedStatus = { said.lines.append("opened \($0) \($1)") }
+    top.dismissedStatus = { said.lines.append("dismissed \($0)") }
+    top.pressedStatus = { item, _ in said.lines.append("pressed \(item)") }
+    var load = battery()
+    load.isPressTold = true
+    top.show(status: [load, StatusItem(id: 2, text: "None", description: "None")])
+    ui.run(.Layout)
+    fn press(_ index: Int, _ button: PointerButton) {
+        let its = ui.query(".status").elements[index].bounds
+        ui.click(x: its.x + its.width / 2, y: its.y + its.height / 2, button: button)
+        ui.run(.Layout)
+        top.settle()
+    }
+
+    press(1, .Primary)
+    expect(!top.isOpen && said.lines == ["pressed 1"], "\(said.lines)")
+    press(1, .Secondary)
+    expect(top.isOpen && said.lines.last == "opened 1 0", "\(said.lines)")
+    press(1, .Secondary)
+    expect(!top.isOpen && said.lines.last == "dismissed 1", "\(said.lines)")
+    // One that has none has nothing to open.
+    press(0, .Secondary)
+    expect(!top.isOpen && said.lines.count == 3, "\(said.lines)")
+
+    // Either button, where the menu is all there is.
+    load.isPressTold = false
+    top.show(status: [load])
+    ui.run(.Layout)
+    press(0, .Secondary)
+    expect(top.isOpen && said.lines.last == "opened 1 0", "\(said.lines)")
 }

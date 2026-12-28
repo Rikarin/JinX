@@ -131,12 +131,15 @@ call for a Mac's status items.
 or a battery of its own is a surface in place of the icon and the text, as wide
 as it is, no higher than the bar and 400 units at most. The bar leaves room for
 it and the compositor puts it there, on every display, so no picture passes
-through the shell. The bar says how high it is and what color its text has, again
-whenever that changes. Presses stay the bar's: it opens the item's menu, or,
-where there is none, tells the application, which may show one of its windows as
-the item's panel. The compositor hangs that under the item, without a title bar,
-and asks it to close with a press beside it; it is in no list of windows. Status
-items are the only place in the bar an application can draw in.
+through the shell. The bar says how high it is and what color its text has,
+again whenever that changes. Presses stay the bar's: it opens the item's menu,
+or, where there is none, tells the application, which may show one of its
+windows as the item's panel. An item may have both, as one that is all there is
+to an application should, for its settings and Quit: a press shows the panel,
+and one with the second button, or with Control held, opens the menu. The
+compositor hangs the panel under the item, without a title bar, and asks it to
+close with a press beside it; it is in no list of windows. Status items are the
+only place in the bar an application can draw in.
 
 **What applications share is a package,** `src/app`: a File and an Edit menu
 that are the same everywhere, commands that run by menu and by shortcut alike,

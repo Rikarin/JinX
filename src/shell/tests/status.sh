@@ -20,7 +20,8 @@ says shell '^status items: 1'
 
 # In the middle of it, however wide the day's name beside it is.
 at=1132
-"$client" pointer "$at,14" down up
+# Either button opens a menu that is all an item has.
+"$client" pointer "$at,14" down2 up2
 says status '^about to show 0'
 wait_for 'differs 1150 60'
 wtype -s 60000 &
@@ -59,7 +60,9 @@ place=$(sed -n 's/^panel ? 300x200 at \([0-9]*\)$/\1/p' "$log" | tail -n 1)
 says drawn '^asked to close'
 "$client" pointer "$at,14" down up
 wait_for '[ "$(grep -c "^panel$" "$work/said-drawn")" = 2 ]'
-"$client" pointer 640,650 down up
+# With Control held it is the second button's, which opens the menu.
+wtype -M ctrl -s 60000 &
+wait_for '"$client" pointer "$at,14" down up; grep -q "^about to show 0" "$work/said-drawn"'
 wait "$item" || fail 'the application that draws failed'
 [ "$(grep -c '^pressed' "$work/said-drawn")" = 2 ] || fail 'a press that closed the panel was told of'
 says shell '^status items: 0'

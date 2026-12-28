@@ -344,6 +344,21 @@
       <arg name="toplevel" type="object" interface="xdg_toplevel"/>
     </request>
 
+    <enum name="press">
+      <entry name="menu" value="0" summary="it opens the menu, if there is one"/>
+      <entry name="told" value="1" summary="the application is told"/>
+    </enum>
+
+    <request name="set_press">
+      <description summary="what a press does where there is a menu">
+        For an item that has both a menu and a window of its own to show. Where
+        a press is told, one with the second button, or with Control held,
+        opens the menu instead. An item that has no menu is told of any press,
+        and one that has only a menu opens it with either button.
+      </description>
+      <arg name="does" type="uint" enum="press"/>
+    </request>
+
     <request name="get_menu">
       <description summary="the menu it opens">
         As a menu bar's, but id 0 is this one menu, so items have it for a
@@ -368,8 +383,8 @@
     </event>
 
     <event name="pressed">
-      <description summary="an item with an empty menu, or none, was pressed">
-        Not sent where that press closed the item's panel.
+      <description summary="the item was pressed">
+        One with an empty menu, or none, or that set_press has told. Not sent where that press closed the item's panel.
       </description>
     </event>
   </interface>

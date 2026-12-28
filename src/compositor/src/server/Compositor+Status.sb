@@ -16,8 +16,8 @@ final class StatusItem: JinxStatusItemV1Requests {
     var menu: MenuBar? = none
     var isOpen = false
     var isShown = false
-    var pending: (icon: String, text: String, description: String) = (icon: "", text: "", description: "")
-    var shown: (icon: String, text: String, description: String) = (icon: "", text: "", description: "")
+    var pending: (icon: String, text: String, description: String, press: U32) = (icon: "", text: "", description: "", press: 0)
+    var shown: (icon: String, text: String, description: String, press: U32) = (icon: "", text: "", description: "", press: 0)
     weak var compositor: Compositor?
 
     /// What the application draws, and its size: 0 while it is not to be shown.
@@ -53,6 +53,10 @@ final class StatusItem: JinxStatusItemV1Requests {
 
     fn setDescription(_ object: JinxStatusItemV1, description: String) {
         pending.description = description
+    }
+
+    fn setPress(_ object: JinxStatusItemV1, does: U32) {
+        pending.press = does
     }
 
     fn setSurface(_ object: JinxStatusItemV1, surface: RawPtr<wl_resource>?) {
@@ -192,7 +196,7 @@ final class StatusItem: JinxStatusItemV1Requests {
 
     fn describe(to shell: JinxDesktopV1) {
         guard isShown else { return }
-        shell.sendStatusItem(item: id, icon: shown.icon, text: shown.text, description: shown.description, width: U32(size.width))
+        shell.sendStatusItem(item: id, icon: shown.icon, text: shown.text, description: shown.description, width: U32(size.width), press: shown.press)
         for item in menu?.shown.outline() ?? [] {
             shell.sendStatusMenuItem(item: id, id: item.id, parent: item.parent, kind: item.kind, state: item.state, keysym: item.keysym, modifiers: item.modifiers, label: item.label)
         }

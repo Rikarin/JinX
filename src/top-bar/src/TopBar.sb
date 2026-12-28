@@ -59,7 +59,7 @@ public final class TopBar {
     /// The menu of a status item was dismissed.
     public var dismissedStatus: (U32) -> () = { _ in }
 
-    /// A status item without a menu was pressed; how far from the left it is.
+    /// A status item was pressed that has no menu, or one for the second button only; how far from the left it is.
     public var pressedStatus: (U32, Int) -> () = { _, _ in }
 
     /// There is room for what a status item draws, so far from the left.
@@ -364,11 +364,20 @@ public final class TopBar {
                 self?.choseStatus?(id, entry)
             }
 
-            // One that has no menu is the application's to answer.
+            // The second button opens the menu there is; the first is the
+            // application's to answer where it wants that, or has no menu.
             EventRouter.addHandler(PointerEvent.self, on: part.title, strategy: .Tunnel, [weak self, weak part] { _, event in
-                if let self, let part, event.args.phase == .Down, !part.hasMenu {
+                if let self, let part, event.args.phase == .Down {
+                    let isSecond = event.args.button == .Secondary
+                    if part.hasMenu && !isSecond && !part.item.isPressTold { return }
                     event.handled = true
+                    let wasOpen = part.menu.isOpen
                     self.bar.current?.close()
+                    if isSecond {
+                        if part.hasMenu && !wasOpen { part.menu.open(at: part.title) }
+                        return
+                    }
+
                     self.pressedStatus(id, Int(part.title.bounds.x))
                 }
             })

@@ -390,27 +390,56 @@ extension Compositor {
     }
 
     fn button(_ event: wlr_pointer_button_event) {
+        var button = event.button
         if event.state.rawValue == wl_pointer_button_state.WL_POINTER_BUTTON_STATE_PRESSED.rawValue {
-            if press(event.button) {
-                _ = keptButtons.insert(event.button)
+            if button == 0x110 && isForMenu() { // BTN_LEFT
+                isTurned = true
+                button = 0x111 // BTN_RIGHT
+            }
+
+            if press(button) {
+                _ = keptButtons.insert(button)
                 return
             }
         } else {
-            if event.button == firstButton {
+            if button == 0x110 && isTurned {
+                isTurned = false
+                button = 0x111
+            }
+
+            if button == firstButton {
                 release()
             }
 
-            if keptButtons.remove(event.button) {
+            if keptButtons.remove(button) {
                 point(event.time_msec)
                 return
             }
         }
 
         unsafe {
-            _ = wlr_seat_pointer_notify_button(seat, event.time_msec, event.button, event.state)
+            _ = wlr_seat_pointer_notify_button(seat, event.time_msec, button, event.state)
         }
 
         point(event.time_msec)
+    }
+
+    /// Whether Control makes a press one of the second button: in the bar, which
+    /// does not have the keyboard and so cannot tell. Windows are told of both.
+    fn isForMenu() -> Bool {
+        guard let found = under(), found.window == none else { return false }
+        unsafe {
+            let keyboard = wlr_seat_get_keyboard(seat)
+            if keyboard.isNull || (wlr_keyboard_get_modifiers(keyboard) & 4) == 0 { // WLR_MODIFIER_CTRL
+                return false
+            }
+
+            return screens.contains { screen in
+                unsafe {
+                    bar(on: name(of: screen.output))?.surface.load().surface == found.surface
+                }
+            }
+        }
     }
 
     /// Whether a press is the compositor's, and not to be passed on.

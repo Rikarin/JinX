@@ -56,7 +56,7 @@ async fn statusShell() throws {
     var heard = 0
     while true {
         match shell.heard(try await client.next()) {
-            case .StatusItem(_, let icon, let text, let description, _)                => line = "\(icon) '\(text)' \(description):"
+            case .StatusItem(_, let icon, let text, let description, _, _)             => line = "\(icon) '\(text)' \(description):"
             case .StatusMenuItem(_, let id, let parent, _, let state, _, _, let label) => line += " \(id) in \(parent) state \(state) \(label);"
             case .StatusItemDone(let item) => {
                 tell(line)
@@ -160,6 +160,10 @@ async fn drawnStatus() throws {
     let item = manager.getStatusItem()
     item.setDescription(description: "Load")
     item.setSurface(surface: plate)
+    item.setPress(does: JinxStatusItemV1.Press.told)
+    let menu = item.getMenu()
+    menu.add(1, "Quit")
+    menu.commit()
     item.commit()
     try await client.flush()
     tell("ready")
@@ -189,6 +193,13 @@ async fn drawnStatus() throws {
                 try await client.flush()
                 break
             }
+        }
+    }
+
+    while true {
+        if case .AboutToShow(let id) = menu.heard(try await client.next()) {
+            tell("about to show \(id)")
+            return
         }
     }
 }
