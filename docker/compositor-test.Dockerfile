@@ -41,7 +41,7 @@ ENV PATH=/opt/sable:$PATH
 
 # The typeface of the image, by which the names in the bar have their places.
 RUN archive=$(jinx-fetch inter) && dir=/usr/share/fonts/truetype/inter && mkdir -p "$dir" \
- && unzip -qj "$archive" 'extras/ttf/Inter-Regular.ttf' 'extras/ttf/Inter-Bold.ttf' -d "$dir" && rm "$archive"
+ && unzip -qj "$archive" 'extras/ttf/Inter-Regular.ttf' 'extras/ttf/Inter-Medium.ttf' 'extras/ttf/Inter-Bold.ttf' -d "$dir" && rm "$archive"
 
 COPY base/recipes/jinx-protocols/protocol /protocol
 COPY base/recipes/jinx-wl-demo/src/demo.c /demo.c

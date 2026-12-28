@@ -139,7 +139,11 @@ final class Bar {
     }
 
     fn turn() -> Bool {
+        // Laid out first, for what is drawn next to have its blur already.
+        application.document.update()
+        blur()
         application.turnFrame()
+        blur()
         top.settle()
         if top.isOpen != isTall {
             isTall = top.isOpen
@@ -148,13 +152,15 @@ final class Bar {
             window.size = Int2(0, (isTall ? room : TopBar.height) as I32)
         }
 
-        // Shown with the picture of the next frame.
+        return application.document.wantsFrames || isTall != top.isOpen
+    }
+
+    // Has what is behind the glass blurred.
+    fn blur() {
         if window.blur(behind: top.glass()) != isFrosted {
             isFrosted = !isFrosted
             top.isFrosted = isFrosted
         }
-
-        return application.document.wantsFrames || isTall != top.isOpen
     }
 
     fn end() {

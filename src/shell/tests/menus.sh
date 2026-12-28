@@ -31,6 +31,7 @@ says shell '^menus of test.lazy: 1$'
 # not under a menu stays as it was. (The names' places are those of the font.)
 "$client" pointer 25,14 down up
 opened
+cp "$work/menu.ppm" "$work/alone.ppm"
 [ "$(pixel menu 900 600)" = "$(pixel bare 900 600)" ] || fail 'the bar hides the screen while a menu is open'
 "$client" pointer 128,14
 says lazy '^about to show 1'
@@ -61,6 +62,13 @@ says window '^drawn 300x200'
 wait_for 'grep -q "^window ? 300x200 at" "$log"'
 # As far from the left as from the bar.
 at=$(sed -n 's/^window ? 300x200 at \([0-9]*\)$/\1/p' "$log" | tail -n 1)
+# Behind an open menu it is blurred at once: its red is seen beyond its edge,
+# where there was none with no window there.
+redness() { local rgb; rgb=$(pixel "$1" "$((at - 4))" 151); echo $((16#${rgb:0:2} - 16#${rgb:2:2})); }
+"$client" pointer 25,14 down up
+wait_for 'shot menu; [ "$(redness menu)" -gt $(($(redness alone) + 30)) ]'
+"$client" pointer 900,600 down up
+wait_for 'shot now; [ "$(pixel now 60 60)" = "$(pixel bare 60 60)" ]'
 "$client" pointer "$((at + 100)),$((at + 28 + 100))" down up
 says window '^at 100,100'
 says window '^button 272 0'
