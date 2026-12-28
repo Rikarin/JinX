@@ -219,6 +219,8 @@ extension Compositor {
                     keyboard.load().num_keycodes, field(keyboard, Offsets.keyboardModifiers, as: wlr_keyboard_modifiers.self))
             }
         }
+
+        showMenuBar()
     }
 
     fn closed(_ toplevel: RawPtr<wlr_xdg_toplevel>) {
@@ -241,6 +243,8 @@ extension Compositor {
             unsafe {
                 wlr_seat_keyboard_notify_clear_focus(seat)
             }
+
+            showMenuBar()
         }
     }
 

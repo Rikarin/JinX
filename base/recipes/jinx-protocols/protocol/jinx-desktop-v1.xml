@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="jinx_desktop_v1">
+  <copyright>
+    Copyright © 2026 The JinX authors
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice (including the next
+    paragraph) shall be included in all copies or substantial portions of the
+    Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
+    THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+  </copyright>
+
+  <description summary="what the desktop shell alone may see and do">
+    The shell draws what belongs to no application, the menu bar among it. The
+    menus themselves come to the compositor, by jinx_menu_v1: it knows which
+    window is active, and it acts on an item's shortcut without waiting for the
+    shell. This protocol is how the shell learns what to draw, and how it says
+    what was done with it.
+
+    What it tells of one application another has no business to know. The
+    compositor therefore offers it to the shell's own process and to no other:
+    any other client does not find it in the registry, and is refused if it
+    binds it all the same.
+
+    Warning! This protocol is JinX's own and is not stable.
+  </description>
+
+  <interface name="jinx_desktop_v1" version="1">
+    <description summary="the menu bar as it is now">
+      Right after binding, and whenever the menu bar is another or has changed,
+      all of it is sent: menu_bar, a menu_item for each item, and
+      menu_bar_done.
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="release the object"/>
+    </request>
+
+    <request name="open_menu">
+      <description summary="a submenu is about to be shown">
+        The application is told, and may fill the menu in first: what it then
+        commits comes as a menu bar of the same serial. The shell is not to
+        wait for that for long.
+
+        Opening another submenu while one is open is the same session, as when
+        the user moves along the menu bar. An id that is no submenu, or that is
+        gone by now, is ignored, and so is a serial that is not that of the
+        menu bar now, here and below.
+      </description>
+      <arg name="serial" type="uint" summary="of the menu bar it is in"/>
+      <arg name="id" type="uint"/>
+    </request>
+
+    <request name="choose">
+      <description summary="the user chose an item">
+        The application is told, and then that the menus are closed. One that
+        cannot be chosen, as it is a submenu, disabled or hidden, only closes
+        them.
+      </description>
+      <arg name="serial" type="uint" summary="of the menu bar it is in"/>
+      <arg name="id" type="uint"/>
+    </request>
+
+    <request name="close_menus">
+      <description summary="the user dismissed the menus">
+        Without an open menu it does nothing.
+      </description>
+      <arg name="serial" type="uint" summary="of the menu bar they are in"/>
+    </request>
+
+    <event name="menu_bar">
+      <description summary="a menu bar follows">
+        The serial stays while the menu bar is the same, whatever changes in
+        it. With another serial, any menu that is open is no more, which its
+        application has been told.
+
+        No items follow where the active application has no menu bar, or none
+        is active.
+      </description>
+      <arg name="serial" type="uint"/>
+      <arg name="application" type="string" summary="the application id of the active window, empty where it has none"/>
+    </event>
+
+    <event name="menu_item">
+      <description summary="an item of it">
+        A parent comes before its children, and siblings come in their order.
+      </description>
+      <arg name="id" type="uint"/>
+      <arg name="parent" type="uint" summary="0 for a menu of the bar itself"/>
+      <arg name="kind" type="uint" summary="as in jinx_menu_v1.kind"/>
+      <arg name="state" type="uint" summary="as in jinx_menu_v1.state"/>
+      <arg name="keysym" type="uint" summary="of its shortcut, or 0"/>
+      <arg name="modifiers" type="uint" summary="as in jinx_menu_v1.modifier"/>
+      <arg name="label" type="string"/>
+    </event>
+
+    <event name="menu_bar_done">
+      <description summary="the menu bar is complete"/>
+    </event>
+  </interface>
+</protocol>

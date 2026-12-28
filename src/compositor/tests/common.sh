@@ -41,7 +41,8 @@ stop() {
     rm -rf "$work"
 }
 
-"$1" --testing > "$log" 2>&1 &
+# shellcheck disable=SC2154  # a test may set more flags for it
+"$1" --testing ${flags[@]+"${flags[@]}"} > "$log" 2>&1 &
 compositor=$!
 wait_for 'grep -q "^socket" "$log"'
 WAYLAND_DISPLAY=$(sed -n 's/^socket //p' "$log")

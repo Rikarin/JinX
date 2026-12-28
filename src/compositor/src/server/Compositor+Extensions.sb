@@ -20,6 +20,8 @@ extension Compositor: JinxShellV1Requests, JinxMenuManagerV1Requests {
                 manager.serve(self)
             }
         }))
+
+        offerDesktop()
     }
 
     fn window(of toplevel: RawPtr<wl_resource>) -> Window? {
@@ -63,7 +65,16 @@ extension Compositor: JinxShellV1Requests, JinxMenuManagerV1Requests {
         guard let made = JinxMenuV1.create(client: client, version: object.version, id: id) else { return }
         let menu = MenuBar(made)
         clientMenus[client.address] = menu
-        made.serve(menu, gone: [weak self] { self?.clientMenus[client.address] = none })
+        menu.changed = [weak self, weak menu] { self?.showMenuBar(committed: menu) }
+        made.serve(menu, gone: [weak self] {
+            if let self {
+                self.letGo(of: self.clientMenus[client.address])
+                self.clientMenus[client.address] = none
+                self.showMenuBar()
+            }
+        })
+
+        showMenuBar()
     }
 
     fn getToplevelMenuBar(_ object: JinxMenuManagerV1, id: U32, toplevel: RawPtr<wl_resource>) {
@@ -75,6 +86,13 @@ extension Compositor: JinxShellV1Requests, JinxMenuManagerV1Requests {
         guard let made = JinxMenuV1.create(client: object.client, version: object.version, id: id) else { return }
         let menu = MenuBar(made)
         window.menu = menu
-        made.serve(menu, gone: [weak window] { window?.menu = none })
+        menu.changed = [weak self, weak menu] { self?.showMenuBar(committed: menu) }
+        made.serve(menu, gone: [weak self, weak window, weak menu] {
+            self?.letGo(of: menu)
+            window?.menu = none
+            self?.showMenuBar()
+        })
+
+        showMenuBar()
     }
 }

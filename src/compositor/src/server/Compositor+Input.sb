@@ -9,7 +9,7 @@ extension Compositor {
         unsafe {
             // Both from the start: a client told of the keyboard only as it is
             // first typed on may ask for it too late for that key.
-            wlr_seat_set_capabilities(seat, U32(wl_seat_capability.WL_SEAT_CAPABILITY_KEYBOARD.rawValue | wl_seat_capability.WL_SEAT_CAPABILITY_POINTER.rawValue))
+            tellDevices()
             listen(field(backend, Offsets.backendNewInput, as: wl_signal.self), [weak self] { self?.add(device: $0.cast(to: wlr_input_device.self)) })
             listen(field(seat, Offsets.seatRequestSelection, as: wl_signal.self), [weak self] { event in
                 unsafe {
@@ -21,6 +21,7 @@ extension Compositor {
             })
 
             watchPointer()
+            watchTouch()
 
             guard testing else { return }
             _ = wlr_screencopy_manager_v1_create(display)
@@ -35,6 +36,19 @@ extension Compositor {
                     }
                 }
             })
+        }
+    }
+
+    // A touch screen only where there is one, by which an application may
+    // choose how large its controls are.
+    fn tellDevices() {
+        var all = wl_seat_capability.WL_SEAT_CAPABILITY_KEYBOARD.rawValue | wl_seat_capability.WL_SEAT_CAPABILITY_POINTER.rawValue
+        if hasTouch {
+            all = all | wl_seat_capability.WL_SEAT_CAPABILITY_TOUCH.rawValue
+        }
+
+        unsafe {
+            wlr_seat_set_capabilities(seat, U32(all))
         }
     }
 
@@ -58,7 +72,12 @@ extension Compositor {
                     add(keyboard: keyboard)
                 }
                 case .WLR_INPUT_DEVICE_POINTER => wlr_cursor_attach_input_device(cursor, device)
-                case _                         => return
+                case .WLR_INPUT_DEVICE_TOUCH => {
+                    wlr_cursor_attach_input_device(cursor, device)
+                    hasTouch = true
+                    tellDevices()
+                }
+                case _ => return
             }
 
             say("input \(its.name.isNull ? "?" : CStr.viewing(its.name).string)")

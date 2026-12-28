@@ -31,9 +31,10 @@ goal. The C that came along from the proof of concept (`jinx-wl-demo`,
 wlroots' own headers by `sable bindgen` as the compositor is built, so struct
 layouts follow the pinned version. The proof of concept had 2,000 lines of C in
 between, because C# could not reach wlroots' structs and listeners. Sable can,
-and `src/compositor` has no C. It serves JinX's own protocols, `jinx-shell-v1`
-and `jinx-menu-v1`, in Sable too: `src/protocol-scanner` turns their XML into
-Sable, as wayland-scanner does into C.
+and `src/compositor` has no C. It serves JinX's own protocols, `jinx-shell-v1`,
+`jinx-menu-v1` and `jinx-desktop-v1`, in Sable too: as it is built,
+`src/protocol-scanner` turns their XML into Sable for the server and for a
+client, as wayland-scanner does into C.
 
 **The compositor draws the shadow, the application its title bar.** An
 application says through `jinx-shell-v1` where its title bar, edges and close
@@ -60,6 +61,20 @@ speak it still gets a shadow.
 **A client cannot watch or type for another.** The protocols for a virtual
 keyboard, a virtual pointer and copies of the screen are served only with
 `--testing`, which the unit does not have.
+
+**Only the shell learns what others do.** The menus of the active application
+reach the shell through the compositor, by `jinx-desktop-v1`, and the shell says
+back which menu opens, what is chosen and when all are closed. An application
+has no business with that, so a client does not find that protocol, nor the one
+for surfaces that are not windows, unless systemd started its process as
+`jinx-shell.service`: the compositor looks up the control group of the process
+at the other end of the socket. A name or a path would not do, as anyone can
+start a program with either, and everything of a user's runs as the same user. An
+application that the shell starts must therefore get a unit of its own.
+
+**A finger is the application's where it draws,** and the pointer where the
+compositor acts: on a title bar, an edge or a control, and over an application
+that knows nothing of touch.
 
 **zsh is the shell a user gets.** root keeps bash, so that a broken zsh can be
 repaired, and `/bin/sh` is dash.

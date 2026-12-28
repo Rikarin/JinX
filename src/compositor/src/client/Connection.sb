@@ -26,6 +26,8 @@ struct Event {
     let opcode: U32
     var body: U8[]
 
+    var values: EventValues => EventValues { event: self }
+
     /// The number at a place, counted in fours of bytes.
     fn number(_ place: Int) -> U32 {
         var made: U32 = 0
@@ -40,6 +42,25 @@ struct Event {
         let count = Int(number(place))
         let start = place * 4 + 4
         return String.fromUtf8Lossy(body[start..<start + count - 1].toArray())
+    }
+}
+
+/// An event's arguments, one after the other.
+struct EventValues {
+    let event: Event
+    var place = 0
+
+    mutating fn number() -> U32 {
+        place += 1
+        return event.number(place - 1)
+    }
+
+    mutating fn signed() -> I32 => I32.truncating(number())
+
+    mutating fn text() -> String {
+        let made = event.text(place)
+        place += 1 + (Int(event.number(place)) + 3) / 4
+        return made
     }
 }
 

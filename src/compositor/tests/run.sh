@@ -21,8 +21,10 @@ for profile in dev release; do
         tests/windows.sh "$program" & windows=$!
         tests/extensions.sh "$program" "$client" "$demo" & extensions=$!
         tests/pointer.sh "$program" "$client" & pointer=$!
+        tests/touch.sh "$program" "$client" & touch=$!
+        tests/desktop.sh "$program" "$client" & desktop=$!
         failed=0
-        for test in $windows $extensions $pointer; do wait "$test" || failed=1; done
+        for test in $windows $extensions $pointer $touch $desktop; do wait "$test" || failed=1; done
         [ "$failed" = 0 ]
     done
 done

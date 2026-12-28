@@ -1,0 +1,196 @@
+module Main
+
+import Sable.Interop
+import Sable.IO
+import Wlroots
+
+/// The menu bar as the shell was last told of it.
+struct Desktop {
+    /// What only the shell may bind, by address.
+    var kept: Int[] = []
+    var shells: JinxDesktopV1[] = []
+
+    /// None of a menu bar that is gone: its object is answered no more.
+    weak var menu: MenuBar? = none
+    var application = ""
+    var serial: U32 = 1
+    var isOpen = false
+}
+
+// jinx_desktop_v1, and who is the shell.
+extension Compositor: JinxDesktopV1Requests {
+    fn offerDesktop() {
+        let global = Global(display, JinxDesktopV1.interface, [weak self] { client, version, id in
+            guard let self, let made = JinxDesktopV1.create(client: client, version: version, id: id) else { return }
+            made.serve(self, gone: [weak self] {
+                guard let self else { return }
+                self.desktop.shells.removeAll { $0.resource == made.resource }
+                if self.desktop.shells.isEmpty {
+                    self.closeMenus()
+                }
+            })
+
+            self.desktop.shells.append(made)
+            self.describeMenuBar(to: made)
+        })
+
+        globals.append(global)
+        keepForShell(global.global)
+        unsafe {
+            let filter = RawPtr<Filter>.allocate(count: 1)
+            filter.initialize(to: Filter { allows: [weak self] { client, global in
+                guard let self else { return false }
+                return !self.desktop.kept.contains(global) || self.isShell(client)
+            } })
+
+            wl_display_set_global_filter(display, cFunction(allow), filter.cast(to: Opaque.self))
+        }
+    }
+
+    /// No client but the shell finds this global or can bind it.
+    fn keepForShell(_ global: RawPtr<wl_global>) {
+        desktop.kept.append(global.address)
+    }
+
+    /// Whether systemd started the client's process as the shell. Everything
+    /// of a user's runs as the same user, and any program can be started under
+    /// the shell's name; but none can put itself in the control group of a
+    /// service of the system.
+    fn isShell(_ client: RawPtr<wl_client>) -> Bool {
+        unsafe {
+            guard let process = PeerProcess.connected(to: wl_client_get_fd(client)) else { return false }
+            return process.controlGroup == shellCgroup
+        }
+    }
+
+    /// The menu bar has gone: nothing is said to it any more.
+    fn letGo(of menu: MenuBar?) {
+        if let menu, menu === desktop.menu {
+            desktop.menu = none
+            desktop.isOpen = false
+        }
+    }
+
+    /// Tells the shell of the menu bar where it is another than last time, or
+    /// where it is the one that was committed.
+    fn showMenuBar(committed: MenuBar? = none) {
+        let now = focused.flatMap { menu(of: $0) }
+        let application = focused?.name ?? ""
+        if now !== desktop.menu || application != desktop.application {
+            closeMenus()
+            desktop.menu = now
+            desktop.application = application
+            desktop.serial = desktop.serial &+ 1
+        } else if committed == none || committed !== now {
+            return
+        }
+
+        for shell in desktop.shells {
+            describeMenuBar(to: shell)
+        }
+    }
+
+    fn describeMenuBar(to shell: JinxDesktopV1) {
+        shell.sendMenuBar(serial: desktop.serial, application: desktop.application)
+        for item in desktop.menu?.shown.outline() ?? [] {
+            shell.sendMenuItem(id: item.id, parent: item.parent, kind: item.kind, state: item.state, keysym: item.keysym, modifiers: item.modifiers, label: item.label)
+        }
+
+        shell.sendMenuBarDone()
+    }
+
+    fn closeMenus() {
+        if desktop.isOpen {
+            desktop.isOpen = false
+            desktop.menu?.object.sendClosed()
+        }
+    }
+
+    fn openMenu(_ object: JinxDesktopV1, serial: U32, id: U32) {
+        guard serial == desktop.serial, let menu = desktop.menu, menu.shown.items[id]?.kind == JinxMenuV1.Kind.submenu else { return }
+        desktop.isOpen = true
+        menu.object.sendAboutToShow(id: id)
+    }
+
+    fn choose(_ object: JinxDesktopV1, serial: U32, id: U32) {
+        guard serial == desktop.serial, let menu = desktop.menu else { return }
+        if let item = menu.shown.items[id], item.canBeChosen {
+            menu.object.sendActivated(id: id)
+        }
+
+        closeMenus()
+    }
+
+    fn closeMenus(_ object: JinxDesktopV1, serial: U32) {
+        if serial == desktop.serial {
+            closeMenus()
+        }
+    }
+}
+
+struct Filter {
+    let allows: (RawPtr<wl_client>, Int) -> Bool
+}
+
+fn allow(_ client: RawPtr<wl_client>, _ global: RawPtr<wl_global>, _ data: RawPtr<Opaque>) -> CBool {
+    unsafe {
+        return data.cast(to: Filter.self).load().allows(client, global.address)
+    }
+}
+
+@extern("c")
+unsafe fn getsockopt(_ socket: CInt, _ level: CInt, _ name: CInt, _ value: RawPtr<Opaque>, _ size: RawPtr<U32>) -> CInt
+
+@extern("c")
+unsafe fn close(_ file: CInt) -> CInt
+
+/// The process that connected a socket.
+struct PeerProcess {
+    /// Its control group, as /proc has it: '/system.slice/some.service'.
+    let controlGroup: String
+
+    /// None where it has ended, or where nothing can be said of it.
+    static fn connected(to socket: CInt) -> PeerProcess? {
+        // Its number alone could be another process's by now. This holds the
+        // very process, and its number is read from it before and after.
+        var handle: CInt = -1
+        var size: U32 = 4
+        let status = Memory.withPointer(to: &handle) { handle in
+            Memory.withPointer(to: &size) { size in
+                unsafe {
+                    return getsockopt(socket, 1, 77, handle.cast(to: Opaque.self), size) // SOL_SOCKET, SO_PEERPIDFD
+                }
+            }
+        }
+
+        if status != 0 || handle < 0 {
+            return none
+        }
+
+        defer {
+            unsafe {
+                _ = close(handle)
+            }
+        }
+
+        guard let before = PeerProcess.number(handle),
+            let groups = try? File.read("/proc/\(before)/cgroup"),
+            PeerProcess.number(handle) == before,
+            let line = groups.split(separator: '\n').first(where: { $0.hasPrefix("0::") }) else {
+            return none
+        }
+
+        return PeerProcess { controlGroup: String(line.dropFirst(3)) }
+    }
+
+    static fn number(_ handle: CInt) -> Int? {
+        guard let told = try? File.read("/proc/self/fdinfo/\(handle)"),
+            let line = told.split(separator: '\n').first(where: { $0.hasPrefix("Pid:") }),
+            let number = try? Int.parse("\(line.dropFirst(4))".trimmed()) else {
+            return none
+        }
+
+        // -1 once it has ended.
+        return number > 0 ? number : none
+    }
+}

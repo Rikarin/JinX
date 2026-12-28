@@ -73,13 +73,23 @@ extension Compositor {
                     let moved = event.cast(to: wlr_pointer_motion_absolute_event.self).load()
                     guard let self else { return }
                     wlr_cursor_warp_absolute(self.cursor, moved.pointer.cast(to: wlr_input_device.self), moved.x, moved.y)
-                    self.moved(moved.time_msec)
+                    if self.touches.isEmpty || !self.testing {
+                        self.moved(moved.time_msec)
+                    } else {
+                        self.touchMoved(0, self.position, moved.time_msec)
+                    }
                 }
             })
 
             listen(field(cursor, Offsets.cursorButton, as: wl_signal.self), [weak self] { event in
                 unsafe {
-                    self?.button(event.cast(to: wlr_pointer_button_event.self).load())
+                    let its = event.cast(to: wlr_pointer_button_event.self).load()
+                    guard let self else { return }
+                    if self.testing && its.button == Compositor.testFinger {
+                        self.testTouch(its)
+                    } else {
+                        self.button(its)
+                    }
                 }
             })
 
@@ -127,11 +137,11 @@ extension Compositor {
         }
     }
 
-    fn under() -> Under? {
+    fn under(at place: (F64, F64)? = none) -> Under? {
         unsafe {
             var x: CDouble = 0.0
             var y: CDouble = 0.0
-            let (atX, atY) = position
+            let (atX, atY) = place ?? position
             let node = Memory.withPointer(to: &x) { x in
                 Memory.withPointer(to: &y) { y in
                     unsafe {
@@ -163,7 +173,7 @@ extension Compositor {
         }
     }
 
-    fn part(_ under: Under) -> Part {
+    fn part(_ under: Under, at place: (F64, F64)? = none) -> Part {
         guard let window = under.window, let decoration = window.decoration else { return .Content }
         unsafe {
             // A popup that lies over the title bar is not the title bar.
@@ -173,8 +183,9 @@ extension Compositor {
         }
 
         let its = window.box
-        let x = whole(position.0) - its.x
-        let y = whole(position.1) - its.y
+        let (atX, atY) = place ?? position
+        let x = whole(atX) - its.x
+        let y = whole(atY) - its.y
         if x < 0 || y < 0 || x >= its.width || y >= its.height {
             return .Content
         }

@@ -1,0 +1,105 @@
+module Main
+
+import Sable.Core
+
+/// A window whose menu bar has one submenu, 1, that is empty until it is about
+/// to be shown. It says what it hears of, and ends as the menus are closed for
+/// the third time.
+async fn lazy() throws {
+    let client = try await Connection.open()
+    let window = try await client.window()
+    client.send(window.2, 3, Arguments().text("test.lazy"))
+    let menu = try await client.menuBar()
+    menu.add(1, kind: JinxMenuV1.Kind.submenu, "_File")
+    menu.commit()
+    try await client.show(window)
+    tell("ready")
+    var closed = 0
+    var isFilled = false
+    while closed < 3 {
+        match menu.heard(try await client.next()) {
+            case .AboutToShow(let id) => {
+                tell("about to show \(id)")
+                if !isFilled {
+                    isFilled = true
+                    menu.add(2, in: 1, "_New")
+                    menu.setAccelerator(id: 2, keysym: 0x6e, modifiers: JinxMenuV1.Modifier.logo)
+                    menu.add(3, in: 1, "Never")
+                    menu.update(id: 3, label: "Never", state: 0)
+                    menu.commit()
+                }
+            }
+            case .Activated(let id) => tell("chosen \(id)")
+            case .Closed => {
+                closed += 1
+                tell("closed")
+            }
+            case .Nothing => ()
+        }
+    }
+}
+
+/// The shell, to a 'lazy' that is active: opens its menu, chooses from it what
+/// can be chosen and what cannot, dismisses it, and leaves it open. It ends once
+/// another menu bar is there.
+async fn desktop() throws {
+    let client = try await Connection.open()
+    let shell = JinxDesktopV1 { connection: client, object: try await client.bind(JinxDesktopV1.name) }
+
+    /// Reads one menu bar, and says it.
+    async fn read() throws -> U32 {
+        var line = ""
+        var its: U32 = 0
+        while true {
+            match shell.heard(try await client.next()) {
+                case .MenuBar(let serial, let application) => {
+                    its = serial
+                    line = "menu bar of \(application):"
+                }
+                case .MenuItem(let id, let parent, let kind, let state, let keysym, let modifiers, let label) => {
+                    line += " \(id) in \(parent) kind \(kind) state \(state) key \(modifiers)+\(keysym) \(label);"
+                }
+                case .MenuBarDone => {
+                    tell(line)
+                    return its
+                }
+                case .Nothing => ()
+            }
+        }
+    }
+
+    let serial = try await read()
+    // Nothing comes of what is not there: another menu bar, an item, a menu to close.
+    shell.openMenu(serial: serial &+ 1, id: 1)
+    shell.openMenu(serial: serial, id: 9)
+    shell.closeMenus(serial: serial)
+    shell.openMenu(serial: serial, id: 1)
+    let filled = try await read()
+    if filled != serial {
+        throw ClientError("the menu bar has another serial for being filled in")
+    }
+
+    shell.choose(serial: serial, id: 2)
+    shell.openMenu(serial: serial, id: 1)
+    shell.choose(serial: serial, id: 3)
+    shell.openMenu(serial: serial, id: 1)
+    try await client.sync()
+    tell("left open")
+    if (try await read()) == serial {
+        throw ClientError("another menu bar has the same serial")
+    }
+}
+
+/// Binds what the registry does not tell of, by the numbers left out.
+async fn guess() throws {
+    let told = (try await Connection.open()).globals.values.map { $0.0 }.sorted()
+    let last = told.last ?? 0
+    for number in 1...last + 3 where !told.contains(number) {
+        for interface in [JinxDesktopV1.name, "zwlr_layer_shell_v1"] {
+            try await refused("\(interface) as number \(number)", code: 0) { client in
+                client.send(2, 0, Arguments().number(number).text(interface).number(1).number(client.newId()))
+                return 2
+            }
+        }
+    }
+}

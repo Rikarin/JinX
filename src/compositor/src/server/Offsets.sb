@@ -46,6 +46,11 @@ enum Offsets {
     static let cursorButton: Int = offset(in: wlr_cursor()) { (v: inout wlr_cursor, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.button, at) }
     static let cursorAxis: Int = offset(in: wlr_cursor()) { (v: inout wlr_cursor, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.axis, at) }
     static let cursorFrame: Int = offset(in: wlr_cursor()) { (v: inout wlr_cursor, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.frame, at) }
+    static let cursorTouchDown: Int = offset(in: wlr_cursor()) { (v: inout wlr_cursor, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.touch_down, at) }
+    static let cursorTouchUp: Int = offset(in: wlr_cursor()) { (v: inout wlr_cursor, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.touch_up, at) }
+    static let cursorTouchMotion: Int = offset(in: wlr_cursor()) { (v: inout wlr_cursor, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.touch_motion, at) }
+    static let cursorTouchCancel: Int = offset(in: wlr_cursor()) { (v: inout wlr_cursor, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.touch_cancel, at) }
+    static let cursorTouchFrame: Int = offset(in: wlr_cursor()) { (v: inout wlr_cursor, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.touch_frame, at) }
     static let seatRequestCursor: Int = offset(in: wlr_seat()) { (v: inout wlr_seat, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.request_set_cursor, at) }
     static let seatRequestSelection: Int = offset(in: wlr_seat()) { (v: inout wlr_seat, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.request_set_selection, at) }
     static let toplevelRequestMove: Int = offset(in: wlr_xdg_toplevel()) { (v: inout wlr_xdg_toplevel, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.request_move, at) }
@@ -82,6 +87,11 @@ enum Offsets {
         ("wlr_cursor.events.button", cursorButton),
         ("wlr_cursor.events.axis", cursorAxis),
         ("wlr_cursor.events.frame", cursorFrame),
+        ("wlr_cursor.events.touch_down", cursorTouchDown),
+        ("wlr_cursor.events.touch_up", cursorTouchUp),
+        ("wlr_cursor.events.touch_motion", cursorTouchMotion),
+        ("wlr_cursor.events.touch_cancel", cursorTouchCancel),
+        ("wlr_cursor.events.touch_frame", cursorTouchFrame),
         ("wlr_seat.events.request_set_cursor", seatRequestCursor),
         ("wlr_seat.events.request_set_selection", seatRequestSelection),
         ("wlr_xdg_toplevel.events.request_move", toplevelRequestMove),

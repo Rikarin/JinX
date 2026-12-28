@@ -52,6 +52,46 @@ struct Argument {
         }
     }
 
+    /// What a client gives it as: an object by its number.
+    var clientType: String {
+        get {
+            let plain = match type {
+                case "int"    => "I32"
+                case "string" => "String"
+                case _        => "U32"
+            }
+
+            return allowsNull ? plain + "?" : plain
+        }
+    }
+
+    /// It, as a client puts it after what is already in the request.
+    var written: String => match type {
+        case "int"    => ".signed(\(name))"
+        case "string" => ".text(\(name))"
+        case _        => ".number(\(name)\(allowsNull ? " ?? 0" : ""))"
+    }
+
+    /// What a client's reader of events has for it.
+    var reading: String => match type {
+        case "int"    => "signed"
+        case "string" => "text"
+        case _        => "number"
+    }
+
+    /// It, as the server hands it to libwayland. Text is 'text' and its place
+    /// among the texts there are.
+    fn sent(_ texts: inout Int) -> String {
+        match type {
+            case "int"  => return "wl_argument(i: \(name))"
+            case "uint" => return "wl_argument(u: \(name))"
+            case _ => {
+                texts += 1
+                return "wl_argument(s: text\(texts).pointer)"
+            }
+        }
+    }
+
     /// It, read from libwayland's arguments.
     fn read(at index: Int) -> String {
         let value = "arguments.load(at: \(index))"

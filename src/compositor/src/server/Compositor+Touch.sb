@@ -1,0 +1,173 @@
+module Main
+
+import Sable.Interop
+import Wlroots
+
+/// A finger on an application: what is added to where it is for where that is
+/// in the surface it came down on, which hears of it until it is lifted.
+struct Touch {
+    let offX: F64
+    let offY: F64
+}
+
+// Fingers. One on what an application draws is the application's. One on what
+// the compositor acts on (a title bar, an edge, a control), or on an
+// application that knows nothing of touch, is the pointer with its button down.
+extension Compositor {
+    /// The button by which a test's virtual pointer is a finger: BTN_TOUCH.
+    static var testFinger: U32 => 0x14a
+
+    fn watchTouch() {
+        unsafe {
+            listen(field(cursor, Offsets.cursorTouchDown, as: wl_signal.self), [weak self] { event in
+                unsafe {
+                    let its = event.cast(to: wlr_touch_down_event.self).load()
+                    if let self {
+                        self.touchDown(its.touch_id, self.place(its.touch, its.x, its.y), its.time_msec)
+                    }
+                }
+            })
+
+            listen(field(cursor, Offsets.cursorTouchMotion, as: wl_signal.self), [weak self] { event in
+                unsafe {
+                    let its = event.cast(to: wlr_touch_motion_event.self).load()
+                    if let self {
+                        self.touchMoved(its.touch_id, self.place(its.touch, its.x, its.y), its.time_msec)
+                    }
+                }
+            })
+
+            listen(field(cursor, Offsets.cursorTouchUp, as: wl_signal.self), [weak self] { event in
+                unsafe {
+                    let its = event.cast(to: wlr_touch_up_event.self).load()
+                    self?.touchUp(its.touch_id, its.time_msec)
+                }
+            })
+
+            listen(field(cursor, Offsets.cursorTouchCancel, as: wl_signal.self), [weak self] { event in
+                unsafe {
+                    let its = event.cast(to: wlr_touch_cancel_event.self).load()
+                    self?.touchCanceled(its.touch_id, its.time_msec)
+                }
+            })
+
+            listen(field(cursor, Offsets.cursorTouchFrame, as: wl_signal.self), [weak self] { _ in
+                unsafe {
+                    if let self {
+                        wlr_seat_touch_notify_frame(self.seat)
+                    }
+                }
+            })
+        }
+    }
+
+    // Where on the desktop a part of a touch screen is.
+    fn place(_ touch: RawPtr<wlr_touch>, _ x: F64, _ y: F64) -> (F64, F64) {
+        var toX: CDouble = 0.0
+        var toY: CDouble = 0.0
+        Memory.withPointer(to: &toX) { toX in
+            Memory.withPointer(to: &toY) { toY in
+                unsafe {
+                    wlr_cursor_absolute_to_layout_coords(cursor, touch.cast(to: wlr_input_device.self), x, y, toX, toY)
+                }
+            }
+        }
+
+        return (toX, toY)
+    }
+
+    fn touchDown(_ id: I32, _ place: (F64, F64), _ time: U32) {
+        guard let under = under(at: place) else { return }
+        unsafe {
+            if case .Content = part(under, at: place), wlr_surface_accepts_touch(under.surface, seat) {
+                if let window = under.window, focused !== window {
+                    focus(window)
+                }
+
+                touches[id] = Touch { offX: under.x - place.0, offY: under.y - place.1 }
+                _ = wlr_seat_touch_notify_down(seat, under.surface, time, id, under.x, under.y)
+                return
+            }
+        }
+
+        // There is one pointer, and the mouse may be busy with it.
+        guard pointingFinger == none, case .Free = pointer else { return }
+        pointingFinger = id
+        point(to: place, time)
+        press(isDown: true, time)
+    }
+
+    fn touchMoved(_ id: I32, _ place: (F64, F64), _ time: U32) {
+        if let touch = touches[id] {
+            unsafe {
+                wlr_seat_touch_notify_motion(seat, time, id, place.0 + touch.offX, place.1 + touch.offY)
+            }
+        } else if pointingFinger == id {
+            point(to: place, time)
+        }
+    }
+
+    fn touchUp(_ id: I32, _ time: U32) {
+        if touches[id] != none {
+            touches[id] = none
+            unsafe {
+                _ = wlr_seat_touch_notify_up(seat, time, id)
+            }
+        } else if pointingFinger == id {
+            pointingFinger = none
+            press(isDown: false, time)
+        }
+    }
+
+    // The screen took the finger for something else, such as a palm.
+    fn touchCanceled(_ id: I32, _ time: U32) {
+        if touches[id] == none {
+            touchUp(id, time)
+            return
+        }
+
+        unsafe {
+            let point = wlr_seat_touch_get_point(seat, id)
+            if !point.isNull {
+                // The client hears that all of its fingers are off.
+                wlr_seat_touch_notify_cancel(seat, point.load().client)
+            }
+        }
+
+        touches[id] = none
+    }
+
+    fn point(to place: (F64, F64), _ time: U32) {
+        unsafe {
+            _ = wlr_cursor_warp(cursor, .null, place.0, place.1)
+        }
+
+        moved(time)
+        unsafe {
+            wlr_seat_pointer_notify_frame(seat)
+        }
+    }
+
+    fn press(isDown: Bool, _ time: U32) {
+        var event = wlr_pointer_button_event()
+        event.time_msec = time
+        event.button = 0x110 // BTN_LEFT
+        event.state = isDown ? .WL_POINTER_BUTTON_STATE_PRESSED : .WL_POINTER_BUTTON_STATE_RELEASED
+        button(event)
+        unsafe {
+            wlr_seat_pointer_notify_frame(seat)
+        }
+    }
+
+    fn testTouch(_ event: wlr_pointer_button_event) {
+        if event.state.rawValue == wl_pointer_button_state.WL_POINTER_BUTTON_STATE_PRESSED.rawValue {
+            touchDown(0, position, event.time_msec)
+        } else {
+            touchUp(0, event.time_msec)
+        }
+
+        unsafe {
+            wlr_seat_touch_notify_frame(seat)
+        }
+    }
+}

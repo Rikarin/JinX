@@ -49,6 +49,10 @@ final class Compositor {
     var listeners: Listener[] = []
     var globals: Global[] = []
     var clientMenus: [Int: MenuBar] = [:]
+
+    /// What the shell is told of the menu bar, and which clients are the shell.
+    var desktop = Desktop()
+    let shellCgroup: String
     var opened = 0
     weak var focused: Window? = none
 
@@ -64,12 +68,20 @@ final class Compositor {
     var hover = Hover()
     var cursorName = ""
 
+    /// The fingers on applications, by their numbers, and the one that is the
+    /// pointer.
+    var touches: [I32: Touch] = [:]
+    var pointingFinger: I32? = none
+    var hasTouch = false
+
     /// Where the surface lies whose client has a button held: it is told of
     /// motion outside of it too.
     var heldAt: (F64, F64) = (0.0, 0.0)
 
-    init(testing: Bool) throws(StartError) {
+    init(testing: Bool, shellCgroup: String) throws(StartError) {
         self.testing = testing
+        self.shellCgroup = shellCgroup
+        hasTouch = testing
         unsafe {
             display = wl_display_create()
             // What a client may leave unread before its connection is ended.

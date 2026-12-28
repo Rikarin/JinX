@@ -14,6 +14,7 @@ fn say(_ line: String) {
 fn main() -> Int {
     var socket: String? = none
     var testing = false
+    var shellCgroup = "/system.slice/jinx-shell.service"
     var arguments = Environment.arguments()
     while !arguments.isEmpty {
         let argument = arguments.remove(at: 0)
@@ -21,7 +22,8 @@ fn main() -> Int {
             case "--socket" where !arguments.isEmpty => socket = arguments.remove(at: 0)
             // For the tests: what lets a client type, point and look at the
             // screen, which no client may do otherwise.
-            case "--testing" => testing = true
+            case "--testing"                               => testing = true
+            case "--shell-cgroup" where !arguments.isEmpty => shellCgroup = arguments.remove(at: 0)
             case "--layout" => {
                 for (name, value) in Offsets.all {
                     print("\(name) \(value)")
@@ -30,7 +32,7 @@ fn main() -> Int {
                 return 0
             }
             case _ => {
-                say("usage: jinx-compositor [--socket <name>] [--testing | --layout]")
+                say("usage: jinx-compositor [--socket <name>] [--shell-cgroup <path>] [--testing | --layout]")
                 return 2
             }
         }
@@ -41,7 +43,7 @@ fn main() -> Int {
     }
 
     do {
-        let compositor = try Compositor(testing: testing)
+        let compositor = try Compositor(testing: testing, shellCgroup: shellCgroup)
         let name = try compositor.start(socket)
         say("socket \(name)")
         Systemd.notify("READY=1\nSTATUS=on \(name)")

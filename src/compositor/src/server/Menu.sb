@@ -11,6 +11,13 @@ struct MenuItem {
     var keysym: U32 = 0
     var modifiers: U32 = 0
     var children: U32[] = []
+
+    var canBeChosen: Bool {
+        get {
+            let usable = (state & JinxMenuV1.State.enabled) != 0 && (state & JinxMenuV1.State.hidden) == 0
+            return usable && kind != JinxMenuV1.Kind.submenu && kind != JinxMenuV1.Kind.separator
+        }
+    }
 }
 
 /// A menu bar's items. Nothing here calls itself: how deep a menu goes is the
@@ -66,8 +73,7 @@ struct Menu {
     /// The item a key chooses, if there is one that can be chosen.
     fn item(keysym: U32, modifiers: U32) -> U32? {
         for item in outline() where item.keysym != 0 && xkb_keysym_to_lower(item.keysym) == xkb_keysym_to_lower(keysym) && item.modifiers == modifiers {
-            let usable = (item.state & JinxMenuV1.State.enabled) != 0 && (item.state & JinxMenuV1.State.hidden) == 0
-            if usable && item.kind != JinxMenuV1.Kind.submenu && item.kind != JinxMenuV1.Kind.separator {
+            if item.canBeChosen {
                 return item.id
             }
         }
@@ -82,6 +88,9 @@ final class MenuBar: JinxMenuV1Requests {
     let object: JinxMenuV1
     var pending = Menu()
     var shown = Menu()
+
+    /// Told of each commit.
+    var changed: () -> () = { }
 
     init(_ object: JinxMenuV1) {
         self.object = object
@@ -125,6 +134,7 @@ final class MenuBar: JinxMenuV1Requests {
         shown = pending
         let order = shown.items.count > 20 ? "" : ": " + shown.outline().map { "\($0.id)" }.joined(separator: " ")
         say("menu of \(shown.items.count)\(order)")
+        changed()
     }
 
     // An id that is unknown is a mistake of the client's.
