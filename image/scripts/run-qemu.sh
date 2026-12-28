@@ -573,7 +573,7 @@ if [ "$check" -eq 1 ]; then
             await 'COMPOSITOR-IS-active' 60       || verdict="$verdict compositor-started"
             await 'output [^ ]* [0-9]*x[0-9]*' 60 || verdict="$verdict output"
             # shellcheck disable=SC2016
-            type_line 'm=SHELL; while ! journalctl -u jinx-shell -o cat --no-pager | grep "^wallpaper .* on "; do sleep 1; done; echo "$m-DREW"'
+            type_line 'drew() { [[ $(journalctl _PID=$(systemctl show -P MainPID jinx-shell) -o cat --no-pager) == *wallpaper*" on "* ]]; }; m=SHELL; until drew; do sleep 1; done; echo "$m-DREW"'
             await 'SHELL-DREW' 180 || verdict="$verdict wallpaper"
 
             type_line 'systemctl start jinx-wl-demo'
@@ -658,7 +658,7 @@ if [ "$check" -eq 1 ]; then
                 # The shell is started again when it dies, and draws again; the
                 # compositor and the window do not notice.
                 # shellcheck disable=SC2016
-                type_line 'm=SHELL; systemctl kill -s KILL jinx-shell; n=0; while [ $n -lt 2 ]; do sleep 1; n=0; while read -r l; do [[ $l != wallpaper*" on "* ]] || n=$((n+1)); done < <(journalctl -u jinx-shell -o cat --no-pager); done; echo "$m-AGAIN-$(systemctl show -P NRestarts jinx-shell)-$(systemctl show -P NRestarts jinx-compositor)-$(systemctl is-active jinx-hello)"'
+                type_line 'm=SHELL; systemctl kill -s KILL jinx-shell; until [ "$(systemctl show -P NRestarts jinx-shell)" != 0 ] && drew; do sleep 1; done; echo "$m-AGAIN-$(systemctl show -P NRestarts jinx-shell)-$(systemctl show -P NRestarts jinx-compositor)-$(systemctl is-active jinx-hello)"'
                 await 'SHELL-AGAIN-1-0-active' 180 || verdict="$verdict shell-restarted"
                 click_at $((at + ${button%,*})) $((top + ${button#*,}))
                 await 'JINX-HELLO: clicked 3' 60 || verdict="$verdict app-without-shell"
