@@ -108,6 +108,14 @@ public final class TopBar {
             }
         })
 
+        // Tab goes nowhere from a menu: it would close it, and leave the focus
+        // on a title.
+        EventRouter.addHandler(KeyEvent.self, on: document.root, strategy: .Tunnel, [weak self] { _, event in
+            if let self, event.args.key == .Tab, self.isOpen {
+                event.handled = true
+            }
+        })
+
         EventRouter.addHandler(KeyEvent.self, on: document.root, [weak self] { _, event in
             if let self, event.args.phase == .Down, event.args.key == .Escape, self.about.isOpen {
                 self.about.close()

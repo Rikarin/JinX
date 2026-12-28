@@ -81,6 +81,18 @@ final class Bars {
         }
     }
 
+    /// Called before the events are asked for.
+    fn ask() {
+        let now = Instant.now()
+        for bar in all.values {
+            bar.platform.asked = now
+        }
+
+        for dock in docks.values {
+            dock.platform.asked = now
+        }
+    }
+
     fn take(_ event: PlatformEvent) {
         for (id, bar) in all {
             if event.kind == .WindowCloseRequested && event.windowId == bar.window.id {
@@ -173,6 +185,7 @@ final class Bar {
         var options = UiApplicationOptions()
         options.title = "bar"
         options.renderer = .Software
+        options.clock = [platform] { platform.asked }
         // The rest of the screen shows through while a menu is open.
         options.ground = Color(r: 0, g: 0, b: 0, a: 0)
         options.styles = [Glass.sheet, TopBar.sheet]
