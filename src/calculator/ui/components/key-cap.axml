@@ -1,0 +1,31 @@
+@component KeyCap
+@tag key-cap
+@param face: Key
+@event pressed: Action
+<!-- A key. Its color says what it is: a digit, a function or an operator. -->
+<style>
+    :host { @apply flex min-w-0 min-h-0; }
+    button { @apply grow self-stretch min-w-0 p-0 rounded-lg border-0 text-[13px] text-fg; background-color: var(--function); }
+    button:hover:not(:disabled) { background-color: var(--function-hover); }
+    button:active:not(:disabled) { background-color: var(--function-held); }
+    button.digit { @apply text-[18px]; background-color: var(--key); }
+    button.digit:hover:not(:disabled) { background-color: var(--key-hover); }
+    button.digit:active:not(:disabled) { background-color: var(--key-held); }
+    button.operator { @apply text-[20px] text-accent; }
+    button.equals, button.on { @apply bg-accent text-on-accent; }
+    button.equals { @apply text-[20px]; }
+    button.equals:hover:not(:disabled), button.on:hover:not(:disabled) { @apply bg-accent/90; }
+    button:disabled { @apply opacity-40; }
+</style>
+<Button class="@classes" label="@label" isDisabled="@isDisabled" use:name="@name" on:click="@press"/>
+
+@code {
+    var label: String => face.label
+    var name: String => face.name
+    var isDisabled: Bool => face.isDisabled
+    var classes: String => face.style
+
+    fn press() {
+        pressed(face.action)
+    }
+}

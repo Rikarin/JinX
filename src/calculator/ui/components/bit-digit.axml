@@ -1,0 +1,20 @@
+@component BitDigit
+@tag bit-digit
+@param cell: BitCell
+@event turned: Int
+<style>
+    bit-cell { @apply w-4 h-5 text-center text-[13px] font-mono text-muted rounded-sm; }
+    bit-cell:hover { @apply bg-raised; }
+    bit-cell.set { @apply text-accent; }
+    bit-cell.unused { @apply opacity-30; }
+</style>
+<bit-cell class="@classes" on:click="@turn">@digit</bit-cell>
+
+@code {
+    var digit: String => cell.isSet ? "1" : "0"
+    var classes: String => cell.isSet ? "set" : cell.isUsed ? "" : "unused"
+
+    fn turn() {
+        turned(cell.index)
+    }
+}

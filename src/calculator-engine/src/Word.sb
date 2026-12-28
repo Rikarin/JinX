@@ -1,0 +1,117 @@
+module CalculatorEngine
+
+import Sable.Math
+
+/// An integer of so many bits, as a processor has it: what does not fit is cut
+/// off.
+@derive(Equatable, Hashable)
+public struct Word {
+    /// Its bits, the unused ones above them 0.
+    public let pattern: U64
+    public let format: WordFormat
+
+    /// The lowest bits of the pattern.
+    public init(pattern: U64, _ format: WordFormat) {
+        self.pattern = pattern & format.mask
+        self.format = format
+    }
+
+    /// The lowest bits of the integer.
+    public init(_ value: Int, _ format: WordFormat) {
+        self = Word(pattern: value unchecked as U64, format)
+    }
+
+    /// The lowest bits of a number's whole part.
+    public init(_ value: Number, _ format: WordFormat) {
+        let fraction = value.fraction
+        let whole = fraction.sign < 0 ? fraction.ceiling() : fraction.floor()
+        self = Word(pattern: (whole & BigInt(U64.max)).wideBitPattern unchecked as U64, format)
+    }
+
+    public var isNegative: Bool => format.isSigned && (pattern & format.signBit) != 0
+
+    /// What it is worth.
+    public var value: I128 => isNegative ? I128(pattern) - I128(format.mask) - 1 : I128(pattern)
+
+    public var number: Number => .Exact(Rational(BigInt(value)))
+
+    /// In another width: the same number where that has it, and otherwise its
+    /// lowest bits.
+    public fn converted(to format: WordFormat) -> Word => Word(pattern: value unchecked as U64, format)
+
+    /// Its digits in a base from 2 to 36. In base 10 it has its sign, and in
+    /// the others its bits are written.
+    public fn text(radix: Int) -> String {
+        return radix == 10 ? "\(value)" : BigInt(pattern).toString(radix: radix, uppercase: true)
+    }
+
+    /// Whether the bit is set, the lowest being 0.
+    public fn bit(_ index: Int) -> Bool => ((pattern >> U64(index)) & 1) == 1
+
+    /// With one bit turned over.
+    public fn toggling(_ index: Int) -> Word => Word(pattern: pattern ^ (1 << U64(index)), format)
+
+    public var negated: Word => Word(pattern: 0 &- pattern, format)
+
+    /// With each bit turned over.
+    public var inverted: Word => Word(pattern: ~pattern, format)
+
+    /// Its bytes from the other end.
+    public var byteSwapped: Word => Word(pattern: pattern.byteSwapped >> U64(64 - format.bits), format)
+
+    /// Its halves the other way around.
+    public var halfSwapped: Word {
+        get {
+            let half = U64(format.bits / 2)
+            return Word(pattern: pattern << half | pattern >> half, format)
+        }
+    }
+
+    /// Its bits moved up, those that fall off coming back below.
+    public fn rotatedLeft(by count: Int) -> Word {
+        let steps = ((count % format.bits) + format.bits) % format.bits
+        if steps == 0 { return self }
+        return Word(pattern: pattern << U64(steps) | pattern >> U64(format.bits - steps), format)
+    }
+
+    public fn rotatedRight(by count: Int) -> Word => rotatedLeft(by: -(count % format.bits))
+
+    /// The operation on two of the same format.
+    public fn applying(_ operation: WordOperation, _ other: Word) throws(CalculationError) -> Word {
+        match operation {
+            case .Add      => return Word(pattern: pattern &+ other.pattern, format)
+            case .Subtract => return Word(pattern: pattern &- other.pattern, format)
+            case .Multiply => return Word(pattern: pattern &* other.pattern, format)
+            case .Divide => {
+                if other.pattern == 0 { throw .DivisionByZero }
+                return Word(pattern: (value / other.value) unchecked as U64, format)
+            }
+            case .Remainder => {
+                if other.pattern == 0 { throw .DivisionByZero }
+                return Word(pattern: (value % other.value) unchecked as U64, format)
+            }
+            case .And         => return Word(pattern: pattern & other.pattern, format)
+            case .Or          => return Word(pattern: pattern | other.pattern, format)
+            case .ExclusiveOr => return Word(pattern: pattern ^ other.pattern, format)
+            case .NotAnd      => return Word(pattern: ~(pattern & other.pattern), format)
+            case .NotOr       => return Word(pattern: ~(pattern | other.pattern), format)
+            case .ShiftLeft => {
+                let count = try shift(other)
+                return Word(pattern: count >= format.bits ? 0 : pattern << U64(count), format)
+            }
+            // A negative one stays negative.
+            case .ShiftRight => {
+                let count = try shift(other)
+                return Word(pattern: (value >> I128(min(count, format.bits))) unchecked as U64, format)
+            }
+            case .RotateLeft  => return rotatedLeft(by: try shift(other) % format.bits)
+            case .RotateRight => return rotatedRight(by: try shift(other) % format.bits)
+        }
+    }
+
+    // How far to move the bits, no further than there are any.
+    fn shift(_ count: Word) throws(CalculationError) -> Int {
+        if count.isNegative { throw .NotDefined }
+        return Int(min(count.pattern, U64(1 << 32)))
+    }
+}

@@ -1,0 +1,175 @@
+module CalculatorApp
+
+import Anbu
+import Anbu.Controls
+import Anbu.Input
+import Anbu.Markup
+import Anbu.Markup.Core
+import Anbu.Reactive
+import App
+import CalculatorEngine
+import Platform
+import Sable.Math.Geometry
+
+/// The documents in `ui`, compiled with the program.
+@markupCode
+enum Views { }
+
+/// The calculator's views, for `App.run`.
+public fn views() -> AppViews {
+    var types = ControlTypes.registry()
+    types.register(ElementType("EntryArea") { EntryArea() })
+    // What a screen reader says of a control whose label is a sign.
+    types.register(directive: MarkupDirective("name", String.self) { target, name in
+        let label = Element("label")
+        label.text = name
+        target.labeledBy = label
+        return MarkupAction(update: { next in label.text = next }, destroy: { target.labeledBy = none })
+    })
+
+    return AppViews(Views.markupFiles(), code: Views.markupCode(), components: Views.markupComponents(), types: types)
+}
+
+/// How large the window is for a mode, with what is open in it.
+public fn calculatorSize(_ mode: Mode, showsHistory: Bool, converts: Bool) -> Int2 {
+    let width = match mode {
+        case .Basic      => converts ? 360 : 240
+        case .Scientific => 600
+        case .Programmer => 420
+    }
+
+    let height = match mode {
+        case .Basic      => 400
+        case .Scientific => 400
+        case .Programmer => 560
+    }
+
+    return Int2(I32(width + (showsHistory ? 220 : 0)), I32(height + (converts && mode != .Programmer ? 128 : 0)))
+}
+
+/// Puts the calculator in an application's window, with its menus and its keys.
+@discardable
+public fn build(_ app: App) -> Calculator {
+    let preferences = app.preferences
+    let calculator = Calculator(kept: { preferences.text($0, "") }, keep: { preferences.set($0, $1) })
+    app.show("ui/calculator.axml", "calculator", calculator)
+    addCommands(app, calculator)
+    listen(app, calculator)
+
+    // The window is as large as what is in it needs, until the user makes it
+    // another size: it changes only with what is shown.
+    var fitted: Int2? = none
+    app.frame = { running in
+        let wanted = calculatorSize(calculator.mode.value, showsHistory: calculator.showsHistory.value, converts: calculator.conversion.isOn.value)
+        if fitted != wanted {
+            fitted = wanted
+            running.window.minimumSize = wanted
+            running.window.size = wanted
+        }
+
+        // What nothing else has the keyboard for goes to the calculation.
+        if app.document.focused == none, let area = entryArea(in: app.root) { app.document.focus(area) }
+    }
+
+    return calculator
+}
+
+fn entryArea(in element: Element) -> EntryArea? {
+    if let area = element as? EntryArea { return area }
+    for child in element.children {
+        if let found = entryArea(in: child) { return found }
+    }
+
+    return none
+}
+
+fn listen(_ app: App, _ calculator: Calculator) {
+    let root = app.root
+    EventRouter.addHandler(TextInputEvent.self, on: root) { _, event in
+        guard event.source is EntryArea else { return }
+        for character in event.args.text {
+            if let action = Keyboard.action(character, calculator.mode.value) { calculator.press(action) }
+        }
+
+        event.handled = true
+    }
+
+    // Before a key that has the focus: Enter is always the equals key, and
+    // Space is what presses one.
+    EventRouter.addHandler(KeyEvent.self, on: root, strategy: .Tunnel) { _, event in
+        let isOnKey = event.source is Button
+        guard event.args.phase == .Down && !event.args.isChord && (isOnKey || event.source is EntryArea) else { return }
+        if let action = Keyboard.action(event.args.key) {
+            calculator.press(action)
+            event.handled = true
+        } else if isOnKey, let character = event.args.character, !character.isWhitespace, let action = Keyboard.action(character, calculator.mode.value) {
+            // It is no target of text, so the key says what it types.
+            calculator.press(action)
+            event.handled = true
+        }
+    }
+
+    // One pressed with the pointer leaves the keyboard to the calculation.
+    EventRouter.addHandler(ClickEvent.self, on: root, handledToo: true) { _, event in
+        if event.args.device == .Pointer && event.source is Button, let area = entryArea(in: app.root) { app.document.focus(area) }
+    }
+}
+
+fn addCommands(_ app: App, _ calculator: Calculator) {
+    fn choice(_ id: String, _ title: String, _ chord: KeyChord = .unbound, to menu: String, isOn: @escaping () -> Bool, when: (() -> Bool)? = none, _ run: @escaping () -> ()) {
+        let command = EditorCommand(id, title: title, run: run)
+        command.checked = isOn
+        command.enablement = when
+        app.add(command, chord, to: menu)
+    }
+
+    fn mode(_ mode: Mode, _ title: String, _ key: KeyCode) {
+        choice("view.\(mode.name)", title, KeyChord(key, .Control), to: "View", isOn: { calculator.mode.value == mode }) { calculator.setMode(mode) }
+    }
+
+    let isProgrammer = { calculator.mode.value == .Programmer }
+    let isReal = { calculator.mode.value != .Programmer }
+    mode(.Basic, "Basic", .Number1)
+    mode(.Scientific, "Scientific", .Number2)
+    mode(.Programmer, "Programmer", .Number3)
+    app.separate(in: "View")
+    choice("view.history", "Show History", KeyChord(.S, [.Control, .Alt]), to: "View", isOn: { calculator.showsHistory.value }) {
+        calculator.setShowsHistory(!calculator.showsHistory.value)
+    }
+
+    choice("view.convert", "Convert", KeyChord(.C, [.Control, .Alt]), to: "View", isOn: { calculator.conversion.isOn.value }, when: isReal) {
+        calculator.conversion.isOn.value = !calculator.conversion.isOn.value
+    }
+
+    app.separate(in: "View")
+    choice("view.thousands", "Show Thousands Separators", to: "View", isOn: { calculator.groups }) { calculator.setGroups(!calculator.groups) }
+    choice("view.radians", "Angles in Radians", to: "View", isOn: { calculator.usesRadians.value }, when: isReal) {
+        calculator.setRadians(!calculator.usesRadians.value)
+    }
+
+    for (base, title) in [(2, "Binary"), (8, "Octal"), (10, "Decimal"), (16, "Hexadecimal")] {
+        choice("integer.base-\(base)", title, to: "Integer", isOn: { calculator.radix.value == base }, when: isProgrammer) { calculator.setRadix(base) }
+    }
+
+    app.separate(in: "Integer")
+    for bits in WordFormat.widths {
+        choice("integer.bits-\(bits)", "\(bits)-Bit", to: "Integer", isOn: { calculator.format.value.bits == bits }, when: isProgrammer) {
+            calculator.setFormat(WordFormat(bits: bits, isSigned: calculator.format.value.isSigned))
+        }
+    }
+
+    app.separate(in: "Integer")
+    choice("integer.signed", "Signed", to: "Integer", isOn: { calculator.format.value.isSigned }, when: isProgrammer) {
+        calculator.setFormat(WordFormat(bits: calculator.format.value.bits, isSigned: !calculator.format.value.isSigned))
+    }
+
+    let clearing = EditorCommand("edit.clear-history", title: "Clear History", run: { calculator.clearHistory() })
+    clearing.enablement = { !calculator.history.value.isEmpty }
+    app.add(clearing, to: "Edit")
+
+    // Of the whole window, where no field of its own has the focus.
+    CommandRoute.handle(UndoCommands.copy, on: app.root) { app.document.clipboard?.write(calculator.copied) }
+    CommandRoute.handle(UndoCommands.paste, on: app.root, enablement: { app.document.clipboard?.hasText ?? false }) {
+        if let clipboard = app.document.clipboard { calculator.paste(clipboard.read()) }
+    }
+}

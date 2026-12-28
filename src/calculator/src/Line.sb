@@ -1,0 +1,237 @@
+module CalculatorApp
+
+import CalculatorEngine
+
+/// A calculation as it is put in, key by key: it only ever has what may follow
+/// what is there, so that it can always be worked out up to its end.
+struct Line {
+    private(set) var pieces: Piece[] = []
+
+    var isEmpty: Bool => pieces.isEmpty
+
+    var endsOperand: Bool => pieces.last?.endsOperand ?? false
+
+    /// How many parentheses are open.
+    var open: Int => pieces.reduce(0) { $0 + ($1.kind == .Open ? 1 : $1.kind == .Close ? -1 : 0) }
+
+    /// The digits that are being typed.
+    var digits: String? {
+        get {
+            guard let last = pieces.last, last.kind == .Number else { return none }
+            return last.text
+        }
+    }
+
+    mutating fn clear() {
+        pieces = []
+    }
+
+    /// Puts an operand after what there is, multiplied by it where that is one.
+    mutating fn append(_ piece: Piece) {
+        if piece.beginsOperand && endsOperand { pieces.append(Line.times) }
+        pieces.append(piece)
+    }
+
+    static let times: Piece = Piece(.Operator, "×", "×")
+
+    /// Puts the number's digits in place of those that are there.
+    mutating fn type(_ digits: String) {
+        if self.digits != none { pieces.removeLast() }
+        append(Piece(.Number, digits, digits))
+    }
+
+    /// An operator after an operand, or in place of another.
+    mutating fn operate(_ text: String, _ source: String) {
+        if pieces.last?.kind == .Operator { pieces.removeLast() }
+        if isEmpty { type("0") }
+        if endsOperand { pieces.append(Piece(.Operator, text, source)) }
+    }
+
+    /// Something after an operand, which there must be.
+    mutating fn follow(_ text: String, _ source: String) {
+        if endsOperand { pieces.append(Piece(.Postfix, text, source)) }
+    }
+
+    mutating fn close() {
+        if open > 0 && endsOperand { pieces.append(Piece(.Close, ")", ")")) }
+    }
+
+    /// Where the last operand begins, if the line ends with one.
+    var operandStart: Int? {
+        get {
+            if !endsOperand { return none }
+            var at = pieces.count - 1
+            while pieces[at].kind == .Postfix {
+                at -= 1
+            }
+
+            if pieces[at].kind != .Close { return at }
+            var depth = 0
+            while true {
+                depth += pieces[at].kind == .Close ? 1 : pieces[at].kind == .Open ? -1 : 0
+                if depth == 0 { return at }
+                at -= 1
+            }
+        }
+    }
+
+    /// The last operand, in a function's parentheses; or, where there is none
+    /// yet, the function, for its operand to follow.
+    mutating fn wrap(_ text: String, _ source: String) {
+        let function = Piece(.Open, text + "(", source + "(")
+        guard let start = operandStart else {
+            pieces.append(function)
+            return
+        }
+
+        // What is in parentheses of its own needs no more of them.
+        if pieces[start].kind == .Open && pieces[start].text == "(" && pieces.last!.kind == .Close {
+            pieces[start] = function
+            return
+        }
+
+        pieces.insert(function, at: start)
+        pieces.append(Piece(.Close, ")", ")"))
+    }
+
+    /// The other sign for the last operand: in the number itself, or before it.
+    mutating fn negate() {
+        guard let start = operandStart else { return }
+        let first = pieces[start]
+        if start == pieces.count - 1 && first.kind == .Value {
+            pieces[start] = Piece(first.value.negated)
+        } else if start == pieces.count - 1 && first.kind == .Number {
+            type(Line.negated(first.text))
+        } else if first.kind == .Open && first.text == "-(" && pieces.last!.kind == .Close {
+            pieces[start] = Piece(.Open, "(", "(")
+        } else {
+            wrap("-", "-")
+        }
+    }
+
+    // Of a number with an exponent, that is what has the other sign.
+    static fn negated(_ digits: String) -> String {
+        let (number, exponent) = digits.splitOnce("e").map { (String($0.0), String($0.1)) } ?? (digits, "")
+        if digits.contains("e") { return number + "e" + (exponent.hasPrefix("-") ? String(exponent.dropFirst(1)) : "-" + exponent) }
+        return number.hasPrefix("-") ? String(number.dropFirst(1)) : "-" + number
+    }
+
+    /// Takes the last digit back, or all of what is no number.
+    mutating fn erase() {
+        guard let digits else {
+            pieces.popLast()
+            return
+        }
+
+        let rest = String(digits.dropLast(1))
+        if rest.isEmpty || rest == "-" {
+            pieces.removeLast()
+        } else {
+            type(rest)
+        }
+    }
+
+    /// Without an operator or a function at the end that has nothing after it,
+    /// and with every parenthesis closed.
+    mutating fn finish() {
+        while let last = pieces.last, !last.endsOperand {
+            pieces.removeLast()
+        }
+
+        while open > 0 {
+            close()
+        }
+    }
+
+    /// One value in place of the last operand.
+    mutating fn replaceOperand(_ value: Number) {
+        guard let start = operandStart else { return }
+        pieces.removeLast(pieces.count - start)
+        pieces.append(Piece(value))
+    }
+
+    /// The operator that is worked out last and what follows it, or a sign
+    /// after the only operand: what is done when it is done again.
+    var tail: Line {
+        get {
+            var line = Line()
+            if let last = pieces.last, last.kind == .Postfix { line.pieces = [last] }
+            var depth = 0
+            var loosest = Int.max
+            for (index, piece) in pieces.enumerated() {
+                depth += piece.kind == .Open ? 1 : piece.kind == .Close ? -1 : 0
+                if piece.kind != .Operator || depth != 0 { continue }
+                let level = Line.level(piece.source)
+                // Of two alike the last, but for powers.
+                if level < loosest || level == loosest && level < 6 {
+                    loosest = level
+                    line.pieces = pieces[index...].toArray()
+                }
+            }
+
+            return line
+        }
+    }
+
+    // How tightly an operator binds, as in the engine.
+    static fn level(_ source: String) -> Int => match source {
+        case "OR", "NOR"              => 0
+        case "XOR"                    => 1
+        case "AND"                    => 2
+        case "<<", ">>", "ROL", "ROR" => 3
+        case "+", "-"                 => 4
+        case "^", "yroot"             => 6
+        case _                        => 5
+    }
+
+    /// Each value changed.
+    mutating fn change(_ body: (Number) -> Number) {
+        pieces = pieces.map { $0.kind == .Value ? Piece(body($0.value)) : $0 }
+    }
+
+    /// The digits that were typed as values, where they are one.
+    mutating fn settle(_ body: (String) -> Number?) {
+        pieces = pieces.map { piece in
+            piece.kind == .Number ? body(piece.text).map { Piece($0) } ?? piece : piece
+        }
+    }
+
+    /// Only the last operand.
+    var operand: Line {
+        get {
+            var line = Line()
+            if let start = operandStart { line.pieces = pieces[start...].toArray() }
+            return line
+        }
+    }
+
+    /// The text the engine reads, in which the value at `i` is the name `v` and
+    /// `i`.
+    var source: String => pieces.enumerated().map { (index, piece) in
+        return match piece.kind {
+            case .Value => "(v\(index))"
+            // An exponent that is not there yet is none.
+            case .Number => "(\(piece.text.trimmedEnd(where: { $0 == 'e' || $0 == '-' })))"
+            case _       => " \(piece.source) "
+        }
+    }.joined()
+
+    /// As it is shown, its numbers and its values each by their own writer.
+    fn text(number: (String) -> String, value: (Number) -> String) -> String {
+        var text = ""
+        for (index, piece) in pieces.enumerated() {
+            let shown = match piece.kind {
+                case .Number   => number(piece.text)
+                case .Value    => value(piece.value)
+                case .Operator => " \(piece.text) "
+                case _         => piece.text
+            }
+
+            // What is raised below zero is raised with its sign.
+            let isRaised = index + 1 < pieces.count && (pieces[index + 1].kind == .Postfix || pieces[index + 1].text == "^" || pieces[index + 1].text == "ʸ√")
+            text += piece.endsOperand && isRaised && shown.hasPrefix("-") ? "(\(shown))" : shown
+        }
+
+        return text.replacing("-", with: "−")
+    }
+}

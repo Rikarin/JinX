@@ -1,0 +1,116 @@
+module CalculatorEngine
+
+/// What is worked out of one or more numbers, by its name.
+public enum Function {
+    SquareRoot
+    CubeRoot
+    Root
+    Sine
+    Cosine
+    Tangent
+    ArcSine
+    ArcCosine
+    ArcTangent
+    HyperbolicSine
+    HyperbolicCosine
+    HyperbolicTangent
+    HyperbolicArcSine
+    HyperbolicArcCosine
+    HyperbolicArcTangent
+    Exponential
+    NaturalLogarithm
+    Logarithm
+    BinaryLogarithm
+    Magnitude
+    Floor
+    Ceiling
+    Round
+    Least
+    Greatest
+    GreatestCommonDivisor
+    LeastCommonMultiple
+
+    /// The one of a name, in lowercase letters.
+    static fn named(_ name: String) -> Function? => match name {
+        case "sqrt"            => .SquareRoot
+        case "cbrt"            => .CubeRoot
+        case "root"            => .Root
+        case "sin"             => .Sine
+        case "cos"             => .Cosine
+        case "tan"             => .Tangent
+        case "asin", "arcsin"  => .ArcSine
+        case "acos", "arccos"  => .ArcCosine
+        case "atan", "arctan"  => .ArcTangent
+        case "sinh"            => .HyperbolicSine
+        case "cosh"            => .HyperbolicCosine
+        case "tanh"            => .HyperbolicTangent
+        case "asinh", "arsinh" => .HyperbolicArcSine
+        case "acosh", "arcosh" => .HyperbolicArcCosine
+        case "atanh", "artanh" => .HyperbolicArcTangent
+        case "exp"             => .Exponential
+        case "ln"              => .NaturalLogarithm
+        case "log", "log10"    => .Logarithm
+        case "log2", "lb"      => .BinaryLogarithm
+        case "abs"             => .Magnitude
+        case "floor"           => .Floor
+        case "ceil"            => .Ceiling
+        case "round"           => .Round
+        case "min"             => .Least
+        case "max"             => .Greatest
+        case "gcd"             => .GreatestCommonDivisor
+        case "lcm"             => .LeastCommonMultiple
+        case _                 => none
+    }
+
+    /// How many numbers it takes, at the least and at the most.
+    var arity: ClosedRange<Int> => match self {
+        case .Root                                                           => 2...2
+        case .Logarithm                                                      => 1...2
+        case .Least, .Greatest, .GreatestCommonDivisor, .LeastCommonMultiple => 1...mostTokens
+        case _                                                               => 1...1
+    }
+
+    /// Its value; there are as many arguments as it takes.
+    fn value(_ arguments: Number[], _ unit: AngleUnit) throws(CalculationError) -> Number {
+        let x = arguments[0]
+        return match self {
+            case .SquareRoot            => try x.squareRoot()
+            case .CubeRoot              => try x.root(.of(3))
+            case .Root                  => try x.root(arguments[1])
+            case .Sine                  => try x.sine(unit)
+            case .Cosine                => try x.cosine(unit)
+            case .Tangent               => try x.tangent(unit)
+            case .ArcSine               => try x.arcSine(unit)
+            case .ArcCosine             => try x.arcCosine(unit)
+            case .ArcTangent            => try x.arcTangent(unit)
+            case .HyperbolicSine        => try x.hyperbolicSine()
+            case .HyperbolicCosine      => try x.hyperbolicCosine()
+            case .HyperbolicTangent     => try x.hyperbolicTangent()
+            case .HyperbolicArcSine     => try x.hyperbolicArcSine()
+            case .HyperbolicArcCosine   => try x.hyperbolicArcCosine()
+            case .HyperbolicArcTangent  => try x.hyperbolicArcTangent()
+            case .Exponential           => try x.exponential()
+            case .NaturalLogarithm      => try x.logarithm()
+            case .Logarithm             => try x.logarithm(base: arguments.count == 2 ? arguments[1] : .of(10))
+            case .BinaryLogarithm       => try x.logarithm(base: .of(2))
+            case .Magnitude             => x.magnitude
+            case .Floor                 => x.floor()
+            case .Ceiling               => x.ceiling()
+            case .Round                 => x.rounded()
+            case .Least                 => arguments.reduce(x) { $1.isLess(than: $0) ? $1 : $0 }
+            case .Greatest              => arguments.reduce(x) { $0.isLess(than: $1) ? $1 : $0 }
+            case .GreatestCommonDivisor => try Function.folded(arguments) { a, b throws(CalculationError) in try a.greatestCommonDivisor(b) }
+            case .LeastCommonMultiple   => try Function.folded(arguments) { a, b throws(CalculationError) in try a.leastCommonMultiple(b) }
+        }
+    }
+
+    // One after the other; of a single number, with itself.
+    static fn folded(_ arguments: Number[], _ body: (Number, Number) throws(CalculationError) -> Number) throws(CalculationError) -> Number {
+        var result = arguments[0]
+        for argument in arguments {
+            result = try body(result, argument)
+        }
+
+        return result
+    }
+}

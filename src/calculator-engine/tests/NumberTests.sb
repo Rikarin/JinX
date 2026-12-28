@@ -1,0 +1,122 @@
+module NumberTests
+
+import CalculatorEngine
+import Sable.Math
+import Sable.Testing
+
+let fractions: Gen<Rational> = Gen.number(in: -10_000...10_000).zip(Gen.number(in: 1...10_000)).map { Rational($0.0, $0.1) }
+
+@test
+fn fractionsAreAField() {
+    forAll(fractions, fractions, fractions, cases: 500) { a, b, c in
+        expect(a + b == b + a)
+        expect((a + b) + c == a + (b + c))
+        expect(a * (b + c) == a * b + a * c)
+        expect(a - a == .zero)
+        expect(a.denominator.sign > 0 && a.numerator.gcd(a.denominator) == .one)
+        if !b.isZero { expect(a / b * b == a) }
+        expect((a < b) == ((a - b).sign < 0))
+        expect(Rational(a.floor()) <= a && a < Rational(a.floor()) + .one)
+        expect(a.ceiling() == -(-a).floor())
+        expect((Rational(a.rounded()) - a).magnitude <= Rational(1, 2))
+    }
+}
+
+@test
+fn aBinaryNumberIsAFraction() {
+    forAll(Gen.finite(), cases: 1_000) { value in
+        expect(Rational(exactly: value).float == value)
+    }
+
+    expect(Rational(exactly: 0.1) != Rational(1, 10) && Rational(1, 10).float == 0.1)
+    expect(Rational(exactly: .leastNonzeroMagnitude).float == .leastNonzeroMagnitude)
+    expect(Rational(1, 3).float == 1.0 / 3.0)
+    expect(Rational(BigInt(10).pow(400)).float.isInfinite)
+    expect(Rational(BigInt.one, BigInt(10).pow(400)).float == 0)
+    expect((Rational(BigInt(10).pow(400), BigInt(3) * BigInt(10).pow(399))).float == 10.0 / 3.0)
+}
+
+@test
+fn aRootIsTheOneOfItsPower() {
+    forAll(fractions, Gen.number(in: 1...9), cases: 500) { value, degree in
+        let base = degree % 2 == 0 ? value.magnitude : value
+        expect(base.pow(degree).root(degree) == base)
+        // One beside a power is none.
+        if degree > 1 && base > Rational(1) { expect((base.pow(degree) + Rational(BigInt.one, BigInt(10).pow(60))).root(degree) == none) }
+    }
+
+    expect(Rational(-4).root(2) == none && Rational(2).root(2) == none && Rational(0).root(3) == .zero)
+}
+
+@test
+fn sineAndCosineAreOfACircle() {
+    forAll(Gen.number(in: -100_000...100_000), cases: 500) { hundredths in
+        let angle = Number.Exact(Rational(hundredths, 100))
+        for unit in [AngleUnit.Degrees, .Radians] {
+            let sine = (try! angle.sine(unit)).float
+            let cosine = (try! angle.cosine(unit)).float
+            expect((sine * sine + cosine * cosine - 1).abs() < 1e-14)
+            // The library's own, where nothing is reduced first.
+            let radians = unit == .Degrees ? angle.float * F64.pi / 180 : angle.float
+            expect((sine - F64.sin(radians)).abs() < 1e-11 && (cosine - F64.cos(radians)).abs() < 1e-11)
+        }
+    }
+}
+
+@test
+fn aLogarithmUndoesAPower() {
+    forAll(Gen.number(in: 2...50), Gen.number(in: -40...40), cases: 500) { base, exponent in
+        let power = try! Number.of(base).power(.of(exponent))
+        expect(power.isExact && (try! power.logarithm(base: .of(base))) == .of(exponent))
+    }
+}
+
+@test(arguments: [
+    ("0", "0"),
+    ("1234567.891", "1,234,567.891"),
+    ("-1234.5", "-1,234.5"),
+    ("999", "999"),
+    ("1000", "1,000"),
+    ("999999999999999", "999,999,999,999,999"),
+    ("1000000000000000", "1e15"),
+    ("0.0000001", "0.0000001"),
+    ("0.00000001", "1e-8"),
+    ("0.1234567890123454", "0.123456789012345"),
+    ("0.1234567890123455", "0.123456789012346"),
+    ("-0.1234567890123455", "-0.123456789012346"),
+    ("0.9999999999999999", "1"),
+    ("99.99999999999999", "100"),
+    ("999999999999999.9", "1e15"),
+    ("1.5e30", "1.5e30"),
+    ("1e4000 / 3", "3.33333333333333e3999"),
+    ("1e-4000 * 2/3", "6.66666666666667e-4001"),
+    ("9.9999999999999999e-9", "1e-8"),
+] as (String, String)[])
+fn aNumberIsShownWithItsDigits(_ text: String, _ shown: String) {
+    let value = try! (try! Expression.parse(text)).value()
+    expect(NumberStyle(group: ",").text(value) == shown)
+}
+
+@test
+fn aStyleSaysHow() {
+    let third = Number.Exact(Rational(1, 3))
+    expect(NumberStyle(digits: 5).text(third) == "0.33333")
+    expect(NumberStyle(digits: 20).text(third) == "0.33333333333333333333")
+    expect(NumberStyle(digits: 20).text(.Approximate(1.0 / 3.0)) == "0.333333333333333")
+    expect(NumberStyle(group: ".", point: ",").text(.Exact(Rational(12_345_678, 100))) == "123.456,78")
+    expect(NumberStyle(isScientific: true).text(.of(1_234)) == "1.234e3")
+    expect(NumberStyle(isScientific: true).text(.of(7)) == "7e0")
+    expect(NumberStyle.grouped("11110000", " ", every: 4) == "1111 0000")
+    expect(NumberStyle.grouped("110000", " ", every: 4) == "11 0000")
+}
+
+@test
+fn whatIsShownIsReadBack() {
+    forAll(fractions, cases: 500) { value in
+        let shown = NumberStyle(digits: 15, group: ",").text(.Exact(value))
+        let read = (try! (try! Expression.parse(shown)).value()).fraction
+        expect((read - value).magnitude * Rational(BigInt(10).pow(14)) <= value.magnitude, shown)
+        // One with an end is shown to it.
+        if (Rational(10_000) * value).isInteger { expect(read == value) }
+    }
+}

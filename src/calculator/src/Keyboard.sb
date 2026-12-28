@@ -1,0 +1,68 @@
+module CalculatorApp
+
+import Anbu.Input
+
+/// What the keyboard does.
+public struct Keyboard {
+    /// The action of a character that was typed; none where it has none.
+    public static fn action(_ character: Char, _ mode: Mode) -> Action? {
+        if mode == .Programmer {
+            if character.isAsciiHexDigit { return .Digits("\(character.asciiUppercased())") }
+            match character {
+                case '&' => return .Operate("AND", "AND")
+                case '|' => return .Operate("OR", "OR")
+                case '^' => return .Operate("XOR", "XOR")
+                case '%' => return .Operate("MOD", "MOD")
+                case '<' => return .Operate("<<", "<<")
+                case '>' => return .Operate(">>", ">>")
+                case '~' => return .Invert
+                case _   => { }
+            }
+        } else if character.isAsciiDigit {
+            return .Digits("\(character)")
+        } else if let action = scientific(character) {
+            return action
+        }
+
+        return match character {
+            case '.', ','      => .Point
+            case '+'           => .Operate("+", "+")
+            case '-', '−'      => .Operate("−", "-")
+            case '*', '×'      => .Operate("×", "×")
+            case '/', '÷', ':' => .Operate("÷", "÷")
+            case '='           => .Equals
+            case '('           => .Open
+            case ')'           => .Close
+            case _             => none
+        }
+    }
+
+    // By the first letters of the functions, and the capitals for the inverse.
+    static fn scientific(_ character: Char) -> Action? => match character {
+        case '%'      => .Follow("%", "%")
+        case '!'      => .Follow("!", "!")
+        case '²'      => .Follow("²", "²")
+        case '³'      => .Follow("³", "³")
+        case '^'      => .Operate("^", "^")
+        case 'e', 'E' => .Exponent
+        case 'p', 'π' => .Constant("π", "pi")
+        case 'r', '√' => .Wrap("√", "sqrt")
+        case 's'      => .Wrap("sin", "sin")
+        case 'c'      => .Wrap("cos", "cos")
+        case 't'      => .Wrap("tan", "tan")
+        case 'S'      => .Wrap("sin⁻¹", "asin")
+        case 'C'      => .Wrap("cos⁻¹", "acos")
+        case 'T'      => .Wrap("tan⁻¹", "atan")
+        case 'l'      => .Wrap("log₁₀", "log")
+        case 'n'      => .Wrap("ln", "ln")
+        case _        => none
+    }
+
+    /// The action of a key that types nothing.
+    public static fn action(_ key: KeyCode) -> Action? => match key {
+        case .Enter, .KeypadEnter => .Equals
+        case .Escape, .Delete     => .Clear
+        case .Backspace           => .Erase
+        case _                    => none
+    }
+}

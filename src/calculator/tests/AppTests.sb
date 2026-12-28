@@ -1,0 +1,303 @@
+module AppTests
+
+import Anbu
+import Anbu.Controls
+import Anbu.Input
+import Anbu.Markup
+import App
+import CalculatorApp
+import CalculatorEngine
+import Platform
+import Platform.Ui
+import Sable.Drawing
+import Sable.IO
+import Sable.Testing
+
+/// The calculator in a window that is nowhere.
+final class Trial {
+    let base: AppTrial
+    let calculator: Calculator
+
+    init() {
+        var made: Calculator? = none
+        base = AppTrial(views: views()) { app in made = build(app) }
+        // The trial's platform has no clipboard.
+        base.app.document.clipboard = Anbu.Clipboard()
+        calculator = made!
+        turn()
+    }
+
+    var app: App => base.app
+    var running: UiApplication => base.running
+
+    fn turn() {
+        base.turn()
+    }
+
+    fn end() {
+        expect(app.viewProblems.isEmpty, "\(app.viewProblems)")
+        base.end()
+    }
+
+    fn type(_ text: String) {
+        running.document.dispatch(TextInputEvent(text: text))
+        turn()
+    }
+
+    fn press(_ key: KeyCode, _ modifiers: Anbu.Input.KeyModifiers = .None, character: Char? = none) {
+        running.document.dispatch(Anbu.Input.KeyEvent(key: key, phase: .Down, modifiers: modifiers, character: character))
+        running.document.dispatch(Anbu.Input.KeyEvent(key: key, phase: .Up, modifiers: modifiers, character: character))
+        turn()
+    }
+
+    static fn all<T: Element>(_ type: T.Type, in element: Element) -> T[] {
+        var found: T[] = []
+        if let one = element as? T { found.append(one) }
+        for child in element.children {
+            found.append(contentsOf: all(type, in: child))
+        }
+
+        return found
+    }
+
+    var buttons: Button[] => Trial.all(Button.self, in: app.root)
+
+    fn button(_ label: String) -> Button => buttons.first { $0.label == label }!
+
+    /// With the pointer, where the key is drawn.
+    fn click(_ label: String) {
+        let bounds = button(label).bounds
+        let x = bounds.x + bounds.width / 2
+        let y = bounds.y + bounds.height / 2
+        running.document.dispatch(PointerEvent(phase: .Down, x: x, y: y, button: .Primary))
+        running.document.dispatch(PointerEvent(phase: .Up, x: x, y: y, button: .Primary))
+        turn()
+    }
+
+    fn item(_ menu: String, _ title: String) -> SystemMenuItem => base.item(menu, title)
+
+    fn choose(_ menu: String, _ title: String) {
+        base.choose(menu, title)
+    }
+}
+
+let command: Anbu.Input.KeyModifiers = .Meta
+
+@test
+fn itsKeysArePressedWithThePointer() {
+    let trial = Trial()
+    for key in ["1", "2", ".", "5", "×", "4", "="] {
+        trial.click(key)
+    }
+
+    expect(trial.calculator.shown.value == "50" && trial.calculator.trail.value == "12.5 × 4")
+    // After that the keyboard still types.
+    trial.type("+1")
+    trial.press(.Enter)
+    expect(trial.calculator.shown.value == "51")
+    trial.click("AC")
+    expect(trial.calculator.shown.value == "0")
+    trial.type("12")
+    trial.click("⌫")
+    expect(trial.calculator.shown.value == "1")
+    trial.end()
+}
+
+@test
+fn itIsUsedByTheKeyboardAlone() {
+    let trial = Trial()
+    trial.type("0.1+0.2")
+    trial.press(.KeypadEnter)
+    expect(trial.calculator.shown.value == "0.3")
+    trial.press(.Escape)
+    trial.type("12")
+    trial.press(.Backspace)
+    expect(trial.calculator.shown.value == "1")
+
+    // Tab goes to the keys, Space presses one, and Enter is still equals.
+    trial.press(.Tab)
+    expect(trial.running.document.focused is Button)
+    trial.press(.Space)
+    expect(trial.calculator.shown.value == "0")
+    trial.press(.Number7, character: '7')
+    trial.press(.Enter)
+    expect(trial.calculator.shown.value == "7")
+    trial.end()
+}
+
+@test
+fn eachModeHasItsKeysAndItsWindow() {
+    let trial = Trial()
+    expect(trial.buttons.count == 19)
+    expect(trial.item("View", "Basic").mark == .Checked && !trial.item("Integer", "Binary").isEnabled)
+    let basic = trial.running.window.size
+    trial.press(.Number2, command)
+    expect(trial.calculator.mode.value == .Scientific && trial.buttons.count == 49)
+    expect(trial.running.window.size.x > basic.x)
+    for key in ["3", "0", "sin", "="] {
+        trial.click(key)
+    }
+
+    expect(trial.calculator.shown.value == "0.5")
+    trial.click("2ⁿᵈ")
+    trial.click("sin⁻¹")
+    trial.click("=")
+    expect(trial.calculator.shown.value == "30")
+
+    trial.press(.Number3, command)
+    expect(trial.buttons.count == 36 && trial.button("F").isDisabled)
+    trial.choose("Integer", "Hexadecimal")
+    expect(!trial.button("F").isDisabled && trial.item("Integer", "Hexadecimal").mark == .Checked)
+    trial.press(.Escape)
+    trial.type("ff")
+    trial.click("NOT")
+    expect(trial.calculator.shown.value == "FFFF FFFF FFFF FF00")
+    trial.choose("Integer", "8-Bit")
+    expect(trial.calculator.shown.value == "0")
+    trial.press(.Number1, command)
+    expect(trial.buttons.count == 19 && trial.running.window.size == basic)
+    trial.end()
+}
+
+@test
+fn everyKeyIsInTheWindowAndHasAName() {
+    let trial = Trial()
+    for mode in [Mode.Basic, .Scientific, .Programmer] {
+        for isMore in [false, true] {
+            trial.calculator.setMode(mode)
+            trial.calculator.setShowsHistory(isMore)
+            trial.calculator.conversion.isOn.value = isMore
+            trial.turn()
+            let size = trial.running.window.size
+            for button in trial.buttons {
+                let its = button.bounds
+                expect(its.width >= 26 && its.height >= 26 || button.label == "⇄" || button.label == "Clear", "\(mode) \(button.label) \(its)")
+                expect(its.x >= 0 && its.y >= 0 && its.x + its.width <= F32(size.x) && its.y + its.height <= F32(size.y), "\(mode) \(button.label) \(its)")
+                expect(!(button.accessibleName ?? "").isEmpty)
+            }
+        }
+    }
+
+    trial.calculator.setMode(.Basic)
+    trial.turn()
+    expect(trial.button("÷").accessibleName == "Divide")
+    trial.end()
+}
+
+@test
+fn aBitIsTurnedOver() {
+    let trial = Trial()
+    trial.press(.Number3, command)
+    let bits = Trial.all(Element.self, in: trial.app.root).filter { $0.tag == "bit-cell" }
+    expect(bits.count == 64)
+    let bounds = bits[61].bounds
+    trial.running.document.dispatch(PointerEvent(phase: .Down, x: bounds.x + 4, y: bounds.y + 4, button: .Primary))
+    trial.running.document.dispatch(PointerEvent(phase: .Up, x: bounds.x + 4, y: bounds.y + 4, button: .Primary))
+    trial.turn()
+    expect(trial.calculator.shown.value == "4")
+    trial.end()
+}
+
+@test
+fn itCopiesAndPastes() {
+    let trial = Trial()
+    trial.type("1/4")
+    trial.press(.Enter)
+    trial.press(.C, command)
+    expect(trial.app.document.clipboard!.read() == "0.25")
+    trial.app.document.clipboard!.write("1,000")
+    trial.type("+")
+    trial.choose("Edit", "Paste")
+    trial.press(.Enter)
+    expect(trial.calculator.shown.value == "1,000.25")
+    trial.end()
+}
+
+@test
+fn theHistoryIsBesideIt() {
+    let trial = Trial()
+    trial.type("6*7")
+    trial.press(.Enter)
+    trial.press(.S, [.Meta, .Alt])
+    expect(trial.item("View", "Show History").mark == .Checked)
+    trial.press(.Escape)
+    trial.click("42")
+    expect(trial.calculator.shown.value == "42")
+    trial.click("Clear")
+    expect(trial.calculator.history.value.isEmpty && !trial.item("Edit", "Clear History").isEnabled)
+    trial.end()
+}
+
+@test
+fn itConvertsByItsLists() {
+    let trial = Trial()
+    trial.choose("View", "Convert")
+    let lists = Trial.all(Select.self, in: trial.app.root)
+    expect(lists.count == 3 && lists.map { $0.accessibleName ?? "" } == ["Kind of unit", "From", "To"])
+    lists[0].value = "Temperature"
+    trial.turn()
+    trial.type("100")
+    trial.turn()
+    expect(trial.calculator.conversion.shown.value == "212 °F")
+    let after = Trial.all(Select.self, in: trial.app.root)
+    expect(after[1].value == "degrees Celsius")
+    after[2].value = "kelvins"
+    trial.turn()
+    expect(trial.calculator.conversion.shown.value == "373.15 K")
+    trial.end()
+}
+
+/// Writes what is drawn into the folder that JINX_PICTURES names, to be looked
+/// at; without one it only draws.
+@test
+fn itIsDrawnInEveryMode() {
+    let trial = Trial()
+    SystemFonts.install(in: trial.app.document)
+    SystemFonts.installMonospace(in: trial.app.document)
+    for isDark in [true, false] {
+        trial.base.platform.colorScheme = isDark ? .Dark : .Light
+        for mode in [Mode.Basic, .Scientific, .Programmer] {
+            for isMore in [false, true] {
+                trial.calculator.setMode(mode)
+                trial.calculator.setShowsHistory(isMore)
+                trial.calculator.conversion.isOn.value = isMore
+                trial.press(.Escape)
+                trial.type(mode == .Programmer ? "12+34" : "1234.5*8")
+                trial.press(.Enter)
+                trial.turn()
+                expect(trial.running.lastFrame != none)
+                if let folder = Environment.variable("JINX_PICTURES"), let frame = trial.running.lastFrame {
+                    try! File.writeBytes(FilePath("\(folder)/\(mode)-\(isDark ? "dark" : "light")\(isMore ? "-more" : "").png"), Png.encode(frame))
+                }
+            }
+        }
+    }
+
+    trial.end()
+}
+
+/// `viewProblems` has the page's, and not those of the components in it.
+@test
+fn noComponentHasAProblem() {
+    fn look(_ element: Element) {
+        if let component = element as? MarkupComponent {
+            expect(component.content.diagnostics.isEmpty, "\(element.tag): \(component.content.diagnostics)")
+        }
+
+        for child in element.children {
+            look(child)
+        }
+    }
+
+    let trial = Trial()
+    for mode in [Mode.Basic, .Scientific, .Programmer] {
+        trial.calculator.setMode(mode)
+        trial.calculator.setShowsHistory(true)
+        trial.calculator.conversion.isOn.value = true
+        trial.type("1+1")
+        trial.press(.Enter)
+        look(trial.app.root)
+    }
+
+    trial.end()
+}

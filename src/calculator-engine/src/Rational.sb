@@ -1,0 +1,192 @@
+module CalculatorEngine
+
+import Sable.Math
+
+/// A fraction of two integers of any size, always in its lowest terms.
+public struct Rational: Comparable, Hashable {
+    public let numerator: BigInt
+
+    /// Above zero: the sign is the numerator's.
+    public let denominator: BigInt
+
+    public init(_ value: Int) {
+        numerator = BigInt(value)
+        denominator = .one
+    }
+
+    public init(_ value: BigInt) {
+        numerator = value
+        denominator = .one
+    }
+
+    /// One over the other, which must not be zero.
+    public init(_ numerator: BigInt, _ denominator: BigInt) {
+        precondition(!denominator.isZero, "a fraction over zero")
+        if denominator == .one {
+            self = Rational(numerator)
+            return
+        }
+
+        let common = numerator.gcd(denominator)
+        let divisor = denominator.sign < 0 ? -common : common
+        self.numerator = numerator / divisor
+        self.denominator = denominator / divisor
+    }
+
+    // Of two that have no factor in common, the lower one above zero.
+    init(lowest numerator: BigInt, _ denominator: BigInt) {
+        self.numerator = numerator
+        self.denominator = denominator
+    }
+
+    public init(_ numerator: Int, _ denominator: Int) {
+        self = Rational(BigInt(numerator), BigInt(denominator))
+    }
+
+    /// What the binary number is exactly, which must be finite.
+    public init(exactly value: F64) {
+        precondition(value.isFinite, "a fraction of what is not finite")
+        let bits = value.bits
+        let field = Int((bits >> 52) & 0x7FF)
+        let fraction = bits & 0xF_FFFF_FFFF_FFFF
+        let significand = BigInt(field == 0 ? fraction : fraction | 1 << 52)
+        let exponent = (field == 0 ? 1 : field) - 1075
+        let signed = value < 0 ? -significand : significand
+        self = exponent >= 0 ? Rational(signed << exponent) : Rational(signed, BigInt.one << -exponent)
+    }
+
+    public static var zero: Rational => Rational(0)
+
+    public static var one: Rational => Rational(1)
+
+    public var isZero: Bool => numerator.isZero
+
+    public var isInteger: Bool => denominator == .one
+
+    /// -1, 0 or 1.
+    public var sign: Int => numerator.sign
+
+    public var magnitude: Rational => numerator.sign < 0 ? -self : self
+
+    /// How many bits the longer half takes.
+    var bitLength: Int => max(numerator.magnitude.bitLength, denominator.bitLength)
+
+    /// As an Int, where it is one.
+    public var int: Int? {
+        get {
+            guard isInteger && numerator.bitLength < 63 else { return none }
+            return Int.exactly(numerator)
+        }
+    }
+
+    /// The greatest integer that is not above it.
+    public fn floor() -> BigInt {
+        let (quotient, rest) = numerator.divRem(denominator)
+        return rest.sign < 0 ? quotient - .one : quotient
+    }
+
+    public fn ceiling() -> BigInt => -(-self).floor()
+
+    /// The nearest integer, a half going away from zero.
+    public fn rounded() -> BigInt {
+        let nearest = (magnitude + Rational(1, 2)).floor()
+        return sign < 0 ? -nearest : nearest
+    }
+
+    /// To a power that is not negative, unless it is one of zero.
+    public fn pow(_ exponent: Int) -> Rational {
+        if exponent < 0 {
+            precondition(!isZero, "a fraction over zero")
+            let size = Rational(lowest: denominator.pow(-exponent), numerator.magnitude.pow(-exponent))
+            return sign < 0 && exponent % 2 != 0 ? -size : size
+        }
+
+        return Rational(lowest: numerator.pow(exponent), denominator.pow(exponent))
+    }
+
+    /// The fraction that is this one when it is multiplied by itself so many
+    /// times, where there is one. Of a negative one only an odd root is.
+    public fn root(_ degree: Int) -> Rational? {
+        guard degree > 0 else { return none }
+        if sign < 0 {
+            return degree % 2 == 0 ? none : (-self).root(degree).map { -$0 }
+        }
+
+        guard let top = numerator.exactRoot(degree), let bottom = denominator.exactRoot(degree) else { return none }
+        return Rational(lowest: top, bottom)
+    }
+
+    /// The nearest binary number, infinite where it is past the greatest.
+    public var float: F64 {
+        get {
+            if isZero { return 0 }
+            // A quotient of 64 bits or more, whose last one says that there was a rest.
+            let shift = 66 - (numerator.magnitude.bitLength - denominator.bitLength)
+            let top = shift > 0 ? numerator.magnitude << shift : numerator.magnitude
+            let bottom = shift < 0 ? denominator << -shift : denominator
+            let (quotient, rest) = top.divRem(bottom)
+            let nearest = F64.converting(rest.isZero ? quotient : quotient | .one)
+            // In two steps, since the power alone may be out of range.
+            let half = shift / 2
+            let size = nearest * F64.pow(2, F64(-half)) * F64.pow(2, F64(half - shift))
+            return sign < 0 ? -size : size
+        }
+    }
+
+    public operator + (lhs: Rational, rhs: Rational) -> Rational {
+        return Rational(lhs.numerator * rhs.denominator + rhs.numerator * lhs.denominator, lhs.denominator * rhs.denominator)
+    }
+
+    public operator - (lhs: Rational, rhs: Rational) -> Rational {
+        return Rational(lhs.numerator * rhs.denominator - rhs.numerator * lhs.denominator, lhs.denominator * rhs.denominator)
+    }
+
+    public operator * (lhs: Rational, rhs: Rational) -> Rational {
+        return Rational(lhs.numerator * rhs.numerator, lhs.denominator * rhs.denominator)
+    }
+
+    /// The other must not be zero.
+    public operator / (lhs: Rational, rhs: Rational) -> Rational {
+        return Rational(lhs.numerator * rhs.denominator, lhs.denominator * rhs.numerator)
+    }
+
+    public prefix operator - (operand: Rational) -> Rational {
+        return Rational(lowest: -operand.numerator, operand.denominator)
+    }
+
+    public operator == (lhs: Rational, rhs: Rational) -> Bool {
+        return lhs.numerator == rhs.numerator && lhs.denominator == rhs.denominator
+    }
+
+    public operator < (lhs: Rational, rhs: Rational) -> Bool {
+        return lhs.numerator * rhs.denominator < rhs.numerator * lhs.denominator
+    }
+
+    public fn hash(into hasher: inout Hasher) {
+        numerator.hash(into: &hasher)
+        denominator.hash(into: &hasher)
+    }
+}
+
+extension BigInt {
+    /// The integer whose power this is, which is not negative; none where
+    /// there is none.
+    fn exactRoot(_ degree: Int) -> BigInt? {
+        if self <= .one || degree == 1 { return self }
+        // Above 1 and less than 2 to the degree, it is between 1 and 2.
+        if bitLength <= degree { return none }
+        var root = BigInt.one << ((bitLength + degree - 1) / degree)
+        if degree == 2 {
+            root = isqrt()
+        } else {
+            // Newton's, from above, which comes down until it is there.
+            while true {
+                let next = (root * BigInt(degree - 1) + self / root.pow(degree - 1)) / BigInt(degree)
+                if next >= root { break }
+                root = next
+            }
+        }
+
+        return root.pow(degree) == self ? root : none
+    }
+}

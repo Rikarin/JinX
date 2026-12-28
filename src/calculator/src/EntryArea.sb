@@ -1,0 +1,18 @@
+module CalculatorApp
+
+import Anbu
+import Sable.Drawing
+
+/// Where the calculation is shown, and what the keyboard types into: a target
+/// of text, so that a sign is the one that the user's layout has on the key.
+@markupElement("EntryArea")
+public final class EntryArea: Element, TextInputTarget {
+    init() {
+        super.init("entry-area")
+        focusable = true
+    }
+
+    public var acceptsTextInput: Bool => true
+
+    public var caretArea: RectF => bounds
+}

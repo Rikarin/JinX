@@ -1,0 +1,86 @@
+module CalculatorEngine
+
+import Sable.Math
+
+/// How a number is written.
+public struct NumberStyle {
+    /// The most digits that are shown, and one past them rounds: a half goes
+    /// away from zero, as in school. An approximate number has 15 at the most,
+    /// which are those that are right.
+    public var digits: Int = 15
+
+    /// Between thousands; empty for nothing.
+    public var group: String = ""
+    public var point: String = "."
+
+    /// Always with an exponent, and not only where it would be too long.
+    public var isScientific: Bool = false
+
+    public init() { }
+
+    public init(digits: Int = 15, group: String = "", point: String = ".", isScientific: Bool = false) {
+        self.digits = max(1, digits)
+        self.group = group
+        self.point = point
+        self.isScientific = isScientific
+    }
+
+    /// The number as text: 1234.5, 0.333333333333333 or 1.5e30.
+    public fn text(_ number: Number) -> String {
+        let shown = number.isExact ? digits : min(digits, 15)
+        guard let (all, exponent) = NumberStyle.digits(of: number.fraction.magnitude, shown) else { return "0" }
+        let sign = number.sign < 0 ? "-" : ""
+        if isScientific || exponent >= shown || exponent < -7 {
+            let rest = String(all.dropFirst(1))
+            return "\(sign)\(all.prefix(1))\(rest.isEmpty ? "" : point + rest)e\(exponent)"
+        }
+
+        if exponent < 0 { return sign + "0" + point + "0".repeated(-exponent - 1) + all }
+        let whole = String(all.prefix(exponent + 1)).paddedEnd(toWidth: exponent + 1, with: '0')
+        let rest = String(all.dropFirst(exponent + 1))
+        return sign + NumberStyle.grouped(whole, group) + (rest.isEmpty ? "" : point + rest)
+    }
+
+    /// An integer's digits with something between each so many of them.
+    public static fn grouped(_ digits: String, _ group: String, every size: Int = 3) -> String {
+        if group.isEmpty || digits.count <= size { return digits }
+        let first = digits.count % size
+        var parts = first == 0 ? [] : [String(digits.prefix(first))]
+        var at = first
+        while at < digits.count {
+            parts.append(String(digits.dropFirst(at).prefix(size)))
+            at += size
+        }
+
+        return parts.joined(separator: group)
+    }
+
+    /// The first so many digits of one that is not negative, rounded and
+    /// without the zeros at their end, and the power of ten of the first; none
+    /// of zero.
+    static fn digits(of value: Rational, _ count: Int) -> (String, Int)? {
+        if value.isZero { return none }
+        // The power of ten may be one off, which the number of digits tells.
+        var exponent = Int(((value.numerator.log() - value.denominator.log()) / F64.ln10).rounded(.Down))
+        var text = scaled(value, count - 1 - exponent)
+        while text.count < count {
+            exponent -= 1
+            text = scaled(value, count - 1 - exponent)
+        }
+
+        while text.count > count {
+            exponent += 1
+            text = scaled(value, count - 1 - exponent)
+        }
+
+        return (String(text.trimmedEnd(where: { $0 == '0' })), exponent)
+    }
+
+    /// The integer nearest to one times a power of ten.
+    static fn scaled(_ value: Rational, _ power: Int) -> String {
+        let ten = BigInt(10)
+        let top = power > 0 ? value.numerator * ten.pow(power) : value.numerator
+        let bottom = power < 0 ? value.denominator * ten.pow(-power) : value.denominator
+        return "\((top + top + bottom) / (bottom + bottom))"
+    }
+}

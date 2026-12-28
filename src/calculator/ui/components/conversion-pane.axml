@@ -1,0 +1,47 @@
+@component ConversionPane
+@tag conversion-pane
+@param conversion: Conversion
+<!-- The number in another unit: what it measures, and the two units. -->
+<style>
+    :host { @apply flex flex-col shrink-0 gap-2 p-2 rounded-lg; background-color: var(--well); }
+    conversion-units { @apply flex items-center gap-2 min-w-0; }
+    conversion-result { @apply self-end max-w-full text-lg text-fg overflow-hidden whitespace-nowrap; }
+</style>
+<Select class="self-stretch" value="@kind" use:name="Kind of unit" change:value="@chooseKind">
+    @for (var name in Conversion.kinds) {
+        <Option value="@name" label="@name"/>
+    }
+</Select>
+<conversion-units>
+    <Select class="flex-1 min-w-0" value="@from" use:name="From" change:value="@chooseFrom">
+        @for (var unit in conversion.units.value) {
+            <Option key="@unit.name" value="@unit.name" label="@unit.name"/>
+        }
+    </Select>
+    <Button label="⇄" size="small" class="self-center" use:name="Swap the units" on:click="@conversion.swap"/>
+    <Select class="flex-1 min-w-0" value="@to" use:name="To" change:value="@chooseTo">
+        @for (var unit in conversion.units.value) {
+            <Option key="@unit.name" value="@unit.name" label="@unit.name"/>
+        }
+    </Select>
+</conversion-units>
+<conversion-result>@result</conversion-result>
+
+@code {
+    var kind: String => conversion.kind.value
+    var from: String => conversion.from.value
+    var to: String => conversion.to.value
+    var result: String => conversion.shown.value
+
+    fn chooseKind(_ value: String) {
+        conversion.setKind(value)
+    }
+
+    fn chooseFrom(_ value: String) {
+        conversion.setFrom(value)
+    }
+
+    fn chooseTo(_ value: String) {
+        conversion.setTo(value)
+    }
+}

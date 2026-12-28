@@ -1,0 +1,23 @@
+import Sable.Build
+
+// The calculator. What it works out is `calculator-engine`'s; here are its
+// keys, its display and its menus.
+
+let manifest = Package {
+    name: "calculator",
+    version: "0.1.0",
+    publish: false,
+    targets: [
+        // Everything but `main`, for the tests to run without a window.
+        .library(path: "src/CalculatorApp.sb"),
+        .executable("jinx-calculator", path: "src/bin/jinx-calculator.sb"),
+    ],
+    generatorInputs: ["ui/"],
+    dependencies: [
+        .path("app", "../app"),
+        .path("calculator-engine", "../calculator-engine"),
+        .git("platform", "https://github.com/SableLang/Platform", rev: "61ac1beb1dbeb41e472a59bdf71c81fefa0c939e"),
+        .git("platform-ui", "https://github.com/SableLang/Platform", rev: "61ac1beb1dbeb41e472a59bdf71c81fefa0c939e"),
+        .git("anbu", "https://github.com/SableLang/Anbu", rev: "f1fdd3ab3cb85402bfbfe5109b06c66c1d39bfcf"),
+    ],
+}

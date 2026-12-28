@@ -1,0 +1,210 @@
+module CalculatorTests
+
+import CalculatorApp
+import CalculatorEngine
+import Sable.Testing
+
+/// Presses the keys of a text, as the keyboard does: `<` erases, `~` is the
+/// other sign, and `_` clears.
+fn type(_ keys: String, _ calculator: Calculator = Calculator()) -> Calculator {
+    for key in keys where key != ' ' {
+        match key {
+            case '<' => calculator.press(.Erase)
+            case '~' => calculator.press(.Negate)
+            case '_' => calculator.press(.Clear)
+            case _   => calculator.press(Keyboard.action(key, calculator.mode.value)!)
+        }
+    }
+
+    return calculator
+}
+
+@test(arguments: [
+    ("", "", "0"),
+    ("0012", "", "12"),
+    ("1234567.50", "", "1,234,567.50"),
+    (".5", "", "0.5"),
+    ("1.2.3", "", "1.23"),
+    ("0.1+0.2=", "0.1 + 0.2", "0.3"),
+    ("1/3=*3=", "0.333333333333333 × 3", "1"),
+    ("2+3*4=", "2 + 3 × 4", "14"),
+    // Another operator in place of one, and none where nothing was typed.
+    ("5+*3", "", "5 × 3"),
+    ("+3", "", "0 + 3"),
+    ("5+=", "5", "5"),
+    ("=", "", "0"),
+    // Goes on with a result, or begins anew.
+    ("2+3=4", "", "4"),
+    ("2+3=+4=", "5 + 4", "9"),
+    ("2+3=.", "", "0."),
+    ("2+3=<", "", "0"),
+    ("2+3=~", "", "−5"),
+    // Again.
+    ("5+3==", "8 + 3", "11"),
+    ("5+3===", "11 + 3", "14"),
+    ("2+3*4==", "14 + 3 × 4", "26"),
+    ("2*3==", "6 × 3", "18"),
+    ("5²==", "25²", "625"),
+    ("5==", "5", "5"),
+    // Percent.
+    ("100+10%=", "100 + 10%", "110"),
+    ("50%3", "", "50% × 3"),
+    // Signs.
+    ("5~", "", "−5"),
+    ("5~~", "", "5"),
+    ("5~²=", "(−5)²", "25"),
+    ("8-5~=", "8 − −5", "13"),
+    ("4*(2+3)~=", "4 × −(2 + 3)", "−20"),
+    ("4*(2+3)~~=", "4 × (2 + 3)", "20"),
+    // Parentheses, of which the last may be missing.
+    ("2(3+4=", "2 × (3 + 4)", "14"),
+    ("(1+2))", "", "(1 + 2)"),
+    ("()", "", "("),
+    // A function takes the last operand, or waits for one.
+    ("30s", "", "sin(30)"),
+    ("30s=", "sin(30)", "0.5"),
+    ("s30=", "sin(30)", "0.5"),
+    ("2+9r=", "2 + √(9)", "5"),
+    ("(7+9)r=", "√(7 + 9)", "4"),
+    ("5!r", "", "√(5!)"),
+    ("p", "", "π"),
+    ("2p=", "2 × π", "6.28318530717959"),
+    // An exponent, and its sign.
+    ("1.5e3=", "1.5e3", "1,500"),
+    ("2e3~=", "2e-3", "0.002"),
+    ("2e=", "2e", "2"),
+    ("2e-3=", "2e-3", "0.002"),
+    ("2e--3=", "2e- − 3", "−1"),
+    // Taken back.
+    ("123<", "", "12"),
+    ("12+<", "", "12"),
+    ("1<<<", "", "0"),
+    ("s<", "", "0"),
+    ("5~<", "", "0"),
+    ("1+2_", "", "0"),
+    // What cannot be.
+    ("1/0=", "Cannot divide by zero", "1 ÷ 0"),
+    ("1/0=5", "", "1 ÷ 5"),
+] as (String, String, String)[])
+fn itShowsWhatIsTyped(_ keys: String, _ trail: String, _ shown: String) {
+    let calculator = type(keys)
+    expect(calculator.shown.value == shown.replacing("-", with: "−"))
+    expect(calculator.trail.value == trail.replacing("-", with: "−"))
+}
+
+@test
+fn everyLineCanBeWorkedOut() {
+    // Whatever is pressed, the text is one the engine reads.
+    let keys = "0123456789.+-*/^%!²()=e<~_prsctSCTln"
+    forAll(Gen.string(of: .element(of: keys.toArray()), count: 0...20), cases: 2_000) { text in
+        let calculator = type(text + "=")
+        expect(calculator.trail.value != CalculationError.Syntax(at: 0).message, text)
+    }
+}
+
+@test
+fn everyIntegerCanBeWorkedOut() {
+    let keys = "0123456789ABCDEF+-*/%&|^()=<~_"
+    forAll(Gen.string(of: .element(of: keys.toArray()), count: 0...20), Gen.element(of: [2, 8, 10, 16]), cases: 1_000) { text, base in
+        let calculator = Calculator()
+        calculator.setMode(.Programmer)
+        calculator.setRadix(base)
+        expect(type(text + "=", calculator).trail.value != CalculationError.Syntax(at: 0).message, text)
+    }
+}
+
+@test
+fn itCalculatesIntegers() {
+    let calculator = Calculator()
+    calculator.setMode(.Programmer)
+    calculator.setRadix(16)
+    expect(type("FF&0F=", calculator).shown.value == "F")
+    expect(type("_12345678", calculator).shown.value == "1234 5678")
+    calculator.setRadix(10)
+    expect(calculator.shown.value == "305,419,896")
+    calculator.press(.SwapHalves)
+    calculator.setFormat(WordFormat(bits: 16, isSigned: false))
+    calculator.setRadix(16)
+    expect(calculator.shown.value == "0")
+    expect(type("_1234", calculator).shown.value == "1234")
+    calculator.press(.SwapBytes)
+    expect(calculator.shown.value == "3412")
+    calculator.press(.Invert)
+    expect(calculator.shown.value == "CBED")
+    // No more digits than there is room for, and none the base does not have.
+    expect(type("_12345", calculator).shown.value == "1234")
+    calculator.setRadix(2)
+    expect(type("_1021", calculator).shown.value == "101")
+    // To the others only the value goes along.
+    calculator.setMode(.Basic)
+    expect(calculator.shown.value == "5")
+    expect(type("/2=", calculator).shown.value == "2.5")
+    calculator.setMode(.Programmer)
+    expect(calculator.shown.value == "10")
+}
+
+@test
+fn itRemembers() {
+    let calculator = type("7")
+    calculator.press(.MemoryAdd)
+    type("_2", calculator).press(.MemorySubtract)
+    type("_10+", calculator).press(.MemoryRecall)
+    expect(calculator.shown.value == "10 + 5")
+    calculator.press(.MemoryClear)
+    calculator.press(.MemoryRecall)
+    expect(calculator.shown.value == "10 + 5")
+}
+
+@test
+fn whatIsCopiedIsExact() {
+    expect(type("1/3=").copied == "0.333333333333333")
+    expect(type("2^99=").copied == "633825300114114700748351602688")
+    expect(type("1234567*2=").copied == "2469134")
+    expect(type("5~").copied == "-5")
+    let calculator = type("10+")
+    expect(calculator.paste(" 1,234.5 \n") && calculator.shown.value == "10 + 1,234.5")
+    expect(calculator.paste("2*(3+4)") && calculator.shown.value == "14")
+    expect(!calculator.paste("some words") && calculator.shown.value == "14")
+}
+
+@test
+fn itKeepsWhatWasWorkedOutAndChosen() {
+    var kept: [String: String] = [:]
+    let make = { Calculator(kept: { kept[$0] ?? "" }, keep: { kept[$0] = $1 }) }
+    let first = type("1/3=5=2*4=", make())
+    // A number alone was not worked out.
+    expect(first.history.value.map { $0.expression } == ["2 × 4", "1 ÷ 3"])
+    first.setMode(.Programmer)
+    first.setRadix(16)
+    first.setFormat(WordFormat(bits: 8, isSigned: false))
+    first.setShowsHistory(true)
+    let second = make()
+    expect(second.mode.value == .Programmer && second.radix.value == 16 && second.format.value == WordFormat(bits: 8, isSigned: false) && second.showsHistory.value)
+    second.setMode(.Basic)
+    second.recall(second.history.value[1])
+    expect(type("*3=", second).shown.value == "1")
+    // After an operator it is the operand.
+    type("5+", second).recall(second.history.value[1])
+    expect(second.shown.value == "5 + 8")
+    second.clearHistory()
+    expect(second.history.value.isEmpty && make().history.value.isEmpty)
+}
+
+@test
+fn itConverts() {
+    let calculator = type("2.5")
+    let conversion = calculator.conversion
+    conversion.setKind("Length")
+    conversion.setFrom("inches")
+    conversion.setTo("centimeters")
+    expect(conversion.shown.value == "6.35 cm")
+    _ = type("*2", calculator)
+    expect(conversion.shown.value == "12.7 cm")
+    conversion.swap()
+    expect(conversion.shown.value == "1.968503937 in")
+    conversion.setKind("Temperature")
+    conversion.setFrom("degrees Celsius")
+    conversion.setTo("degrees Fahrenheit")
+    _ = type("_40~", calculator)
+    expect(conversion.shown.value == "−40 °F")
+}

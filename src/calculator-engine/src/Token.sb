@@ -1,0 +1,34 @@
+module CalculatorEngine
+
+/// A part of a calculation as it is written.
+@derive(Equatable)
+union Token {
+    Number(Rational)
+    Name(String)
+    Plus
+    Minus
+    Times
+    Divide
+    Power
+
+    /// The root of what is before it, whose degree is after it.
+    RootOf
+    Percent
+    Remainder
+    Factorial
+    Degree
+    Root(Int)
+
+    /// A power written small, as in 5².
+    Raised(Int)
+    Open
+    Close
+    Comma
+
+    /// Whether an operand begins with it, so that one before it is multiplied
+    /// by what it begins, as in 2π.
+    var beginsOperand: Bool => match self {
+        case .Number(_), .Name(_), .Root(_), .Open => true
+        case _                                     => false
+    }
+}

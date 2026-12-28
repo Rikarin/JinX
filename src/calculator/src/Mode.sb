@@ -1,0 +1,21 @@
+module CalculatorApp
+
+/// Which keys there are, and what a number is.
+@derive(Equatable)
+public enum Mode {
+    Basic
+    Scientific
+    Programmer
+
+    var name: String => match self {
+        case .Basic      => "basic"
+        case .Scientific => "scientific"
+        case .Programmer => "programmer"
+    }
+
+    static fn named(_ name: String) -> Mode => match name {
+        case "scientific" => .Scientific
+        case "programmer" => .Programmer
+        case _            => .Basic
+    }
+}

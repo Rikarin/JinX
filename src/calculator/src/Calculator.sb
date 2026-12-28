@@ -1,0 +1,496 @@
+module CalculatorApp
+
+import Anbu.Reactive
+import CalculatorEngine
+
+/// The calculator: what was put in, what it came to, and what its views show
+/// of that. It knows nothing of a window.
+public final class Calculator {
+    // ---- What is shown ----------------------------------------------------------
+
+    /// The large line: the calculation as it is put in, or its result.
+    public let shown: Signal<String> = Signal("0")
+
+    /// The small one over it: the calculation that has the result, or why there
+    /// is none.
+    public let trail: Signal<String> = Signal("")
+    public let hasFailed: Signal<Bool> = Signal(false)
+    let size: Signal<String> = Signal("")
+
+    /// The keys beside the basic ones, in scientific mode.
+    let functionRows: Signal<KeyRow[]> = Signal([])
+    let rows: Signal<KeyRow[]> = Signal([])
+    let bits: Signal<BitCell[][]> = Signal([])
+    public let mode: Signal<Mode> = Signal(.Basic)
+    public let history: Signal<HistoryEntry[]> = Signal([])
+    public let showsHistory: Signal<Bool> = Signal(false)
+    public let radix: Signal<Int> = Signal(10)
+    public let format: Signal<WordFormat> = Signal(WordFormat())
+    let usesRadians: Signal<Bool> = Signal(false)
+    let hasMemory: Signal<Bool> = Signal(false)
+    public let conversion: Conversion = Conversion()
+
+    // ---- What it knows ----------------------------------------------------------
+
+    /// Where what the user chose is kept: a name, and its text.
+    let keep: (String, String) -> ()
+    var groups: Bool = true
+    var line: Line = Line()
+    var past: History = History()
+    var memory: Number? = none
+    var isSecond: Bool = false
+
+    /// Whether the line is a result, which the next number replaces.
+    var isResult: Bool = false
+
+    // What the last result came of, for the equals key pressed again.
+    var last: Expression? = none
+    var lastWord: WordExpression? = none
+
+    /// `kept` is what was given to `keep` before, by its name.
+    public init(kept: (String) -> String = { _ in "" }, keep: @escaping (String, String) -> () = { _, _ in }) {
+        self.keep = keep
+        mode.value = .named(kept("mode"))
+        groups = kept("thousands") != "no"
+        usesRadians.value = kept("angles") == "radians"
+        showsHistory.value = kept("shows-history") == "yes"
+        past = History(text: kept("history"))
+        history.value = past.entries
+        if let base = kept("base").toInt(), Calculator.bases.contains(base) { radix.value = base }
+        if let width = kept("width").toInt(), WordFormat.widths.contains(width) {
+            format.value = WordFormat(bits: width, isSigned: kept("signed") != "no")
+        }
+
+        refresh()
+    }
+
+    static let bases: Int[] = [2, 8, 10, 16]
+
+    // ---- Keys -------------------------------------------------------------------
+
+    /// Does what a key does.
+    public fn press(_ action: Action) {
+        hasFailed.value = false
+        if !isResult { trail.value = "" }
+        match action {
+            case .Digits(let digits)             => type(digits)
+            case .Point                          => point()
+            case .Exponent                       => exponent()
+            case .Operate(let text, let source)  => operate(text, source)
+            case .Follow(let text, let source)   => then { $0.follow(text, source) }
+            case .Wrap(let text, let source)     => then { $0.wrap(text, source) }
+            case .Constant(let text, let source) => anew { $0.append(Piece(.Constant, text, source)) }
+            case .Open                           => anew { $0.append(Piece(.Open, "(", "(")) }
+            case .Close                          => then { $0.close() }
+            case .Negate                         => mode.value == .Programmer ? apply { $0.negated } : then { $0.negate() }
+            case .Equals                         => equals()
+            case .Erase                          => isResult ? clear() : line.erase()
+            case .Clear                          => clear()
+            case .Random                         => anew { $0.append(Piece(.Exact(Rational(.random(in: 0..<1_000_000_000_000), 1_000_000_000_000)))) }
+            case .Second                         => isSecond = !isSecond
+            case .Radians                        => setRadians(!usesRadians.value)
+            case .MemoryClear                    => memory = none
+            case .MemoryAdd                      => remember { try $0.plus($1) }
+            case .MemorySubtract                 => remember { try $0.minus($1) }
+            case .MemoryRecall => {
+                if let memory {
+                    anew { $0.append(Piece(memory)) }
+                }
+            }
+            case .Invert     => apply { $0.inverted }
+            case .SwapBytes  => apply { $0.byteSwapped }
+            case .SwapHalves => apply { $0.halfSwapped }
+        }
+
+        refresh()
+    }
+
+    // Goes on with a result: it is the first operand of what follows.
+    fn then(_ change: (inout Line) -> ()) {
+        isResult = false
+        trail.value = ""
+        change(&line)
+    }
+
+    // Begins anew after a result.
+    fn anew(_ change: (inout Line) -> ()) {
+        if isResult { line.clear() }
+        then(change)
+    }
+
+    fn clear() {
+        line.clear()
+        isResult = false
+        trail.value = ""
+    }
+
+    // A minus right after the e is the exponent's.
+    fn operate(_ text: String, _ source: String) {
+        if !isResult && source == "-", let digits = line.digits, digits.hasSuffix("e") {
+            line.type(digits + "-")
+        } else {
+            then { $0.operate(text, source) }
+        }
+    }
+
+    static let mostDigits: Int = 30
+
+    fn type(_ digits: String) {
+        if mode.value == .Programmer {
+            let isDigit = digits.allSatisfy { $0.digitValue(radix: radix.value) != none }
+            if !isDigit { return }
+            let before = isResult ? "" : line.digits ?? ""
+            let text = before + digits
+            let trimmed = String(text.trimmedStart(where: { $0 == '0' }))
+            let number = trimmed.isEmpty ? "0" : trimmed
+            // One more digit than there is room for is not taken.
+            guard (try? WordExpression.parse(number, radix: radix.value, format.value)) != none else { return }
+            anew { $0.type(number) }
+            return
+        }
+
+        if !digits.allSatisfy({ $0.isAsciiDigit }) { return }
+        let before = isResult ? "" : line.digits ?? ""
+        if before.count >= Calculator.mostDigits { return }
+        let isZero = before == "0" || before == "-0"
+        let text = isZero ? String(before.dropLast(1)) + digits : before + digits
+        // The engine has no longer exponents.
+        if let (_, power) = text.splitOnce("e"), power.count > 4 { return }
+        anew { $0.type(text) }
+    }
+
+    fn point() {
+        if mode.value == .Programmer { return }
+        let before = isResult ? "" : line.digits ?? ""
+        if before.contains(".") || before.contains("e") { return }
+        anew { $0.type(before.isEmpty ? "0." : before + ".") }
+    }
+
+    fn exponent() {
+        guard !isResult, let digits = line.digits, !digits.contains("e") else { return }
+        then { $0.type(digits + "e") }
+    }
+
+    // ---- Working out --------------------------------------------------------------
+
+    var angles: AngleUnit => usesRadians.value ? .Radians : .Degrees
+
+    /// The values in a line, by the names its source has for them.
+    static fn named<T>(_ line: Line, _ value: (Number) -> T) -> [String: T] {
+        var values: [String: T] = [:]
+        for (index, piece) in line.pieces.enumerated() where piece.kind == .Value {
+            values["v\(index)"] = value(piece.value)
+        }
+
+        return values
+    }
+
+    /// What a line comes to, and what it does, for the equals key to do again.
+    fn value(of line: Line) throws(CalculationError) -> Number {
+        if mode.value == .Programmer {
+            let names = Calculator.named(line) { Word($0, self.format.value) }
+            return (try (try WordExpression.parse(line.source, radix: radix.value, format.value)).value(format.value, variables: names)).number
+        }
+
+        return try (try Expression.parse(line.source)).value(angles: angles, variables: Calculator.named(line) { $0 })
+    }
+
+    /// What the line comes to, as far as it goes; none where that is nothing.
+    var current: Number? {
+        get {
+            var finished = line
+            finished.finish()
+            return finished.isEmpty ? .zero : try? value(of: finished)
+        }
+    }
+
+    fn fail(_ error: CalculationError) {
+        trail.value = error.message
+        hasFailed.value = true
+    }
+
+    fn equals() {
+        var finished = line
+        finished.finish()
+        if finished.isEmpty { return }
+        do {
+            if isResult {
+                try again()
+                return
+            }
+
+            let result = try value(of: finished)
+            let text = written(finished)
+            // What it did last is the end of its source, whose names it has.
+            if mode.value == .Programmer {
+                lastWord = try? .parse(finished.source, radix: radix.value, format.value)
+            } else {
+                last = try? .parse(finished.source)
+            }
+
+            names = finished
+            show(result, of: text, isWorthKeeping: finished.pieces.count > 1)
+        } catch {
+            line = finished
+            fail(error)
+        }
+    }
+
+    // The line the last result came of, whose values its names are.
+    var names: Line = Line()
+
+    fn again() throws(CalculationError) {
+        guard let before = line.pieces.first?.value else { return }
+        let result: Number
+        if mode.value == .Programmer {
+            guard let expression = lastWord?.repeated(on: Word(before, format.value)) else { return }
+            result = (try expression.value(format.value, variables: Calculator.named(names) { Word($0, self.format.value) })).number
+        } else {
+            guard let expression = last?.repeated(on: before) else { return }
+            result = try expression.value(angles: angles, variables: Calculator.named(names) { $0 })
+        }
+
+        show(result, of: "\(written(line))\(written(names.tail))", isWorthKeeping: true)
+    }
+
+    fn show(_ result: Number, of text: String, isWorthKeeping: Bool) {
+        line.clear()
+        line.append(Piece(result))
+        isResult = true
+        trail.value = text
+        if !isWorthKeeping { return }
+        past.add(HistoryEntry(text, result, radix: mode.value == .Programmer ? radix.value : 10))
+        keepHistory()
+    }
+
+    /// Changes the last number at once, as a processor would; or all of it,
+    /// where it ends with an operator.
+    fn apply(_ change: (Word) -> Word) {
+        if mode.value != .Programmer { return }
+        let operand = line.endsOperand ? line.operand : line
+        if operand.isEmpty { return }
+        var finished = operand
+        finished.finish()
+        do {
+            let changed = change(Word(try value(of: finished), format.value)).number
+            isResult = false
+            trail.value = ""
+            if line.endsOperand {
+                line.replaceOperand(changed)
+            } else {
+                line.clear()
+                line.append(Piece(changed))
+            }
+        } catch {
+            fail(error)
+        }
+    }
+
+    fn remember(_ change: (Number, Number) throws(CalculationError) -> Number) {
+        guard let current else { return }
+        do {
+            memory = try change(memory ?? .zero, current)
+        } catch {
+            fail(error)
+        }
+    }
+
+    // ---- Choices ------------------------------------------------------------------
+
+    public fn setMode(_ next: Mode) {
+        if next == mode.value { return }
+        // A programmer's number is whole, and another's is no word: what goes
+        // along is the value.
+        if next == .Programmer || mode.value == .Programmer {
+            let value = current ?? .zero
+            clear()
+            mode.value = next
+            let carried = next == .Programmer ? Word(value, format.value).number : value
+            if !carried.isZero { line.append(Piece(carried)) }
+            isResult = !carried.isZero
+            last = none
+            lastWord = none
+        }
+
+        mode.value = next
+        keep("mode", next.name)
+        refresh()
+    }
+
+    public fn setRadians(_ isOn: Bool) {
+        usesRadians.value = isOn
+        keep("angles", isOn ? "radians" : "degrees")
+        refresh()
+    }
+
+    public fn setGroups(_ isOn: Bool) {
+        groups = isOn
+        keep("thousands", isOn ? "yes" : "no")
+        refresh()
+    }
+
+    public fn setShowsHistory(_ isOn: Bool) {
+        showsHistory.value = isOn
+        keep("shows-history", isOn ? "yes" : "no")
+    }
+
+    /// The numbers that were typed are the same in another base.
+    public fn setRadix(_ base: Int) {
+        settle()
+        radix.value = base
+        keep("base", "\(base)")
+        refresh()
+    }
+
+    public fn setFormat(_ next: WordFormat) {
+        settle()
+        line.change { Word(Word($0, self.format.value).converted(to: next).number, next).number }
+        format.value = next
+        keep("width", "\(next.bits)")
+        keep("signed", next.isSigned ? "yes" : "no")
+        refresh()
+    }
+
+    // Digits become values, which no base has a part in.
+    fn settle() {
+        let base = radix.value
+        let format = format.value
+        line.settle { digits in (try? (try? WordExpression.parse(digits, radix: base, format))?.value(format))?.number }
+        last = none
+        lastWord = none
+    }
+
+    fn turnBit(_ index: Int) {
+        guard mode.value == .Programmer, let current, index < format.value.bits else { return }
+        clear()
+        line.append(Piece(Word(current, format.value).toggling(index).number))
+        isResult = true
+        lastWord = none
+        refresh()
+    }
+
+    // ---- History ------------------------------------------------------------------
+
+    fn keepHistory() {
+        history.value = past.entries
+        keep("history", past.text)
+    }
+
+    public fn clearHistory() {
+        past.clear()
+        keepHistory()
+    }
+
+    /// Puts a result from the history in.
+    public fn recall(_ entry: HistoryEntry) {
+        put(entry.value)
+    }
+
+    /// Puts a value in, after an operator or in place of what is there.
+    fn put(_ value: Number) {
+        hasFailed.value = false
+        if line.endsOperand { clear() }
+        anew { $0.append(Piece(self.mode.value == .Programmer ? Word(value, self.format.value).number : value)) }
+        refresh()
+    }
+
+    // ---- Copy and paste -------------------------------------------------------------
+
+    /// What is copied: the result with all the digits it has, where they end.
+    public var copied: String {
+        get {
+            guard let value = current else { return "" }
+            if mode.value == .Programmer { return Word(value, format.value).text(radix: radix.value) }
+            let long = NumberStyle(digits: 40).text(value)
+            return value.isExact && NumberStyle(digits: 60).text(value) == long ? long : NumberStyle().text(value)
+        }
+    }
+
+    /// Takes a number, or a calculation, which is put in with its value. False
+    /// where it is neither.
+    @discardable
+    public fn paste(_ text: String) -> Bool {
+        let written = String(text.trimmed())
+        let read: Number?
+        if mode.value == .Programmer {
+            read = (try? (try? WordExpression.parse(written, radix: radix.value, format.value))?.value(format.value))?.number
+        } else {
+            read = try? (try? Expression.parse(written))?.value(angles: angles)
+        }
+
+        guard let number = read else { return false }
+        put(number)
+        return true
+    }
+
+    // ---- Showing --------------------------------------------------------------------
+
+    fn text(_ value: Number, radix wanted: Int? = none) -> String {
+        if mode.value != .Programmer { return NumberStyle(group: groups ? "," : "").text(value) }
+        let base = wanted ?? radix.value
+        return grouped(Word(value, format.value).text(radix: base), base)
+    }
+
+    /// The result of an entry of the history.
+    static fn text(_ entry: HistoryEntry) -> String {
+        if entry.radix == 10 { return NumberStyle(group: ",").text(entry.value).replacing("-", with: "−") }
+        return Word(entry.value, WordFormat()).text(radix: entry.radix)
+    }
+
+    // A programmer's digits are by four, but for decimal ones.
+    fn grouped(_ digits: String, _ base: Int) -> String {
+        if !groups { return digits }
+        let sign = digits.hasPrefix("-") ? "-" : ""
+        let rest = String(digits.trimmingPrefix("-"))
+        return sign + (base == 10 ? NumberStyle.grouped(rest, ",") : NumberStyle.grouped(rest, " ", every: base == 8 ? 3 : 4))
+    }
+
+    // As far as it was typed: 1,234.50 and 2e.
+    fn typed(_ digits: String) -> String {
+        if mode.value == .Programmer { return grouped(digits, radix.value) }
+        let whole = String(digits.prefix(while: { $0 != '.' && $0 != 'e' }))
+        return grouped(whole, 10) + String(digits.dropFirst(whole.count))
+    }
+
+    fn written(_ line: Line) -> String => line.text(number: { self.typed($0) }, value: { self.text($0) })
+
+    fn refresh() {
+        let text = line.isEmpty ? "0" : written(line)
+        shown.value = text
+        size.value = text.count <= (mode.value == .Basic ? 9 : 22) ? "" : text.count <= (mode.value == .Basic ? 14 : 34) ? "medium" : "small"
+        hasMemory.value = memory != none
+        let canErase = !line.isEmpty && !isResult
+        let keys = mode.value == .Programmer ? Keypad.programmer : Keypad.basic
+        set(rows, keys.map { $0.map { state($0.id == "erase" && canErase ? Keypad.erase : $0) } })
+        set(functionRows, mode.value == .Scientific ? Keypad.scientific(isSecond: isSecond).map { $0.map { state($0) } } : [])
+        let current = current
+        conversion.follow(current ?? .zero, groups: groups)
+        guard mode.value == .Programmer else { return }
+        let word = Word(current ?? .zero, format.value)
+        let used = format.value.bits
+        // The highest first, in four rows of sixteen.
+        let cells = (0..<4).map { row in
+            (0..<16).map { column in 63 - row * 16 - column }.map { BitCell(index: $0, isSet: $0 < used && word.bit($0), isUsed: $0 < used) }
+        }
+
+        if cells != bits.value { bits.value = cells }
+    }
+
+    fn set(_ signal: Signal<KeyRow[]>, _ keys: Key[][]) {
+        let rows = keys.enumerated().map { (index, row) in KeyRow(id: index, keys: row) }.toArray()
+        if rows != signal.value { signal.value = rows }
+    }
+
+    fn state(_ made: Key) -> Key {
+        var key = made
+        match key.action {
+            case .Second                                             => key.isOn = isSecond
+            case .Radians                                            => key.isOn = usesRadians.value
+            case .MemoryRecall, .MemoryClear                         => key.isDisabled = memory == none
+            case .Digits(let digits) where mode.value == .Programmer => key.isDisabled = !digits.allSatisfy { $0.digitValue(radix: radix.value) != none }
+            case _                                                   => { }
+        }
+
+        return key
+    }
+}

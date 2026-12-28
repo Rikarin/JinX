@@ -1,0 +1,164 @@
+module CalculatorEngine
+
+import Sable.Math
+
+/// Takes a calculation's text apart.
+struct Lexer {
+    let text: Char[]
+    var at: Int = 0
+
+    /// For each parenthesis that is open, whether commas in it are between a
+    /// function's arguments and so never between thousands: max(1,200).
+    var separates: Bool[] = []
+
+    init(_ text: String) {
+        self.text = text.toArray()
+    }
+
+    /// Each token, and the character it begins at.
+    static fn tokens(_ text: String) throws(CalculationError) -> (Token, Int)[] {
+        if text.count > longestText { throw .TooLarge }
+        var lexer = Lexer(text)
+        var tokens: (Token, Int)[] = []
+        while true {
+            while let character = lexer.peek(), character.isWhitespace {
+                lexer.at += 1
+            }
+
+            let start = lexer.at
+            guard let character = lexer.peek() else { return tokens }
+            if tokens.count == mostTokens { throw .TooLarge }
+            let token = try lexer.token(character)
+            if token == .Open {
+                lexer.separates.append(Lexer.takesSeveral(tokens.last?.0))
+            } else if token == .Close && !lexer.separates.isEmpty {
+                lexer.separates.removeLast()
+            }
+
+            tokens.append((token, start))
+        }
+    }
+
+    static fn takesSeveral(_ token: Token?) -> Bool {
+        guard let token, case .Name(let name) = token, let function = Function.named(name) else { return false }
+        return function.arity.upperBound > 1
+    }
+
+    fn peek(_ ahead: Int = 0) -> Char? => at + ahead < text.count ? text[at + ahead] : none
+
+    mutating fn token(_ character: Char) throws(CalculationError) -> Token {
+        if character.isAsciiDigit || character == '.' { return .Number(try number()) }
+        if character.isAsciiLetter || character == 'π' || character == 'τ' { return name() }
+        at += 1
+        return match character {
+            case '+'                => .Plus
+            case '-', '−', '–'      => .Minus
+            case '*'                => star()
+            case '×', '·', '⋅', '∙' => .Times
+            case '/', '÷', '∕', ':' => .Divide
+            case '^'                => .Power
+            case '%'                => .Percent
+            case '!'                => .Factorial
+            case '°'                => .Degree
+            case '√'                => .Root(2)
+            case '∛'                => .Root(3)
+            case '²'                => .Raised(2)
+            case '³'                => .Raised(3)
+            case '(', '['           => .Open
+            case ')', ']'           => .Close
+            case ',', ';'           => .Comma
+            case _                  => throw .Syntax(at: at - 1)
+        }
+    }
+
+    // Twice is a power, as in many languages.
+    mutating fn star() -> Token {
+        guard peek() == '*' else { return .Times }
+        at += 1
+        return .Power
+    }
+
+    mutating fn name() -> Token {
+        if text[at] == 'π' || text[at] == 'τ' {
+            at += 1
+            return .Name(text[at - 1] == 'π' ? "pi" : "tau")
+        }
+
+        var name = ""
+        while let character = peek(), character.isAsciiLetter || character.isAsciiDigit {
+            name += "\(character.asciiLowercased())"
+            at += 1
+        }
+
+        // sin⁻¹ is the arc's sine, not one over it.
+        if peek() == '⁻' && peek(1) == '¹' {
+            at += 2
+            return .Name("a" + name)
+        }
+
+        return match name {
+            case "x"     => .Times
+            case "of"    => .Times
+            case "mod"   => .Remainder
+            case "yroot" => .RootOf
+            case _       => .Name(name)
+        }
+    }
+
+    // Whether three digits and no more come after a comma here.
+    fn groupFollows() -> Bool {
+        if separates.last ?? false { return false }
+        for ahead in 1...3 {
+            guard let digit = peek(ahead), digit.isAsciiDigit else { return false }
+        }
+
+        return !(peek(4)?.isAsciiDigit ?? false)
+    }
+
+    /// Digits, thousands with commas between them, a point, and an exponent.
+    mutating fn number() throws(CalculationError) -> Rational {
+        let start = at
+        var digits = ""
+        var places = 0
+        var hasPoint = false
+        while let character = peek() {
+            if character.isAsciiDigit {
+                digits += "\(character)"
+                places += hasPoint ? 1 : 0
+            } else if character == '.' && !hasPoint {
+                hasPoint = true
+            } else if character != ',' || hasPoint || !groupFollows() {
+                break
+            }
+
+            at += 1
+        }
+
+        if digits.isEmpty { throw .Syntax(at: start) }
+        let exponent = try exponent()
+        guard let whole = try? BigInt.parse(digits) else { throw .Syntax(at: start) }
+        return Rational(whole) * Rational(10).pow(exponent - places)
+    }
+
+    // The e of an exponent is one only with digits after it: 2e is 2 times e.
+    mutating fn exponent() throws(CalculationError) -> Int {
+        guard let letter = peek(), letter == 'e' || letter == 'E' else { return 0 }
+        var ahead = 1
+        var isNegative = false
+        if let sign = peek(1), sign == '+' || sign == '-' || sign == '−' {
+            isNegative = sign != '+'
+            ahead = 2
+        }
+
+        guard let first = peek(ahead), first.isAsciiDigit else { return 0 }
+        at += ahead
+        var exponent = 0
+        while let digit = peek()?.digitValue() {
+            exponent = exponent * 10 + digit
+            if exponent > longestText { throw .TooLarge }
+            at += 1
+        }
+
+        return isNegative ? -exponent : exponent
+    }
+}

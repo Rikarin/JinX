@@ -1,0 +1,110 @@
+module CalculatorEngine
+
+import Sable.Math
+
+/// A real number: a fraction for as long as it is one, and otherwise a binary
+/// number of 53 bits, whose first 15 digits are to be believed.
+@derive(Equatable, Hashable)
+public union Number {
+    Exact(Rational)
+
+    /// Always finite.
+    Approximate(F64)
+
+    public static var zero: Number => .Exact(.zero)
+
+    public static var one: Number => .Exact(.one)
+
+    public static fn of(_ value: Int) -> Number => .Exact(Rational(value))
+
+    /// The fraction, or the nearest to it where it is too long to go on with.
+    static fn of(_ value: Rational) throws(CalculationError) -> Number {
+        return value.bitLength <= mostBits ? .Exact(value) : try .approximate(value.float)
+    }
+
+    /// What a function gave, unless that is no number.
+    static fn approximate(_ value: F64) throws(CalculationError) -> Number {
+        if value.isNaN { throw .NotDefined }
+        if value.isInfinite { throw .TooLarge }
+        return .Approximate(value)
+    }
+
+    public var isExact: Bool => rational != none
+
+    public var rational: Rational? {
+        get {
+            guard case .Exact(let value) = self else { return none }
+            return value
+        }
+    }
+
+    /// The nearest binary number, infinite where it is past the greatest.
+    public var float: F64 => match self {
+        case .Exact(let value)       => value.float
+        case .Approximate(let value) => value
+    }
+
+    /// The fraction it is, or that its binary number is.
+    public var fraction: Rational => match self {
+        case .Exact(let value)       => value
+        case .Approximate(let value) => Rational(exactly: value)
+    }
+
+    public var isZero: Bool => sign == 0
+
+    /// -1, 0 or 1.
+    public var sign: Int => match self {
+        case .Exact(let value)       => value.sign
+        case .Approximate(let value) => value > 0 ? 1 : value < 0 ? -1 : 0
+    }
+
+    public var negated: Number => match self {
+        case .Exact(let value)       => .Exact(-value)
+        case .Approximate(let value) => .Approximate(0 - value)
+    }
+
+    public var magnitude: Number => sign < 0 ? negated : self
+
+    public fn isLess(than other: Number) -> Bool => fraction < other.fraction
+
+    public fn plus(_ other: Number) throws(CalculationError) -> Number {
+        if let a = rational, let b = other.rational { return try .of(a + b) }
+        let a = float
+        let b = other.float
+        let sum = a + b
+        // Of two that are the same but for how they were rounded, nothing is
+        // left: the root of 2, squared, less 2.
+        if sum.abs() <= max(a.abs(), b.abs()) * rounding { return .zero }
+        return try .approximate(sum)
+    }
+
+    public fn minus(_ other: Number) throws(CalculationError) -> Number => try plus(other.negated)
+
+    public fn times(_ other: Number) throws(CalculationError) -> Number {
+        if let a = rational, let b = other.rational { return try .of(a * b) }
+        if isExact && isZero || other.isExact && other.isZero { return .zero }
+        return try .approximate(float * other.float)
+    }
+
+    public fn over(_ other: Number) throws(CalculationError) -> Number {
+        if other.isZero { throw .DivisionByZero }
+        if let a = rational, let b = other.rational { return try .of(a / b) }
+        if isExact && isZero { return .zero }
+        // One that no binary number holds makes nothing of the other.
+        return try .approximate(float / other.float)
+    }
+
+    /// What is left of it after whole times the other, with the other's sign:
+    /// -7 mod 5 is 3.
+    public fn remainder(by other: Number) throws(CalculationError) -> Number {
+        if other.isZero { throw .DivisionByZero }
+        let a = fraction
+        let b = other.fraction
+        let rest = a - b * Rational((a / b).floor())
+        return isExact && other.isExact ? try .of(rest) : try .approximate(rest.float)
+    }
+}
+
+/// How far two binary numbers that should be the same are apart, in parts of
+/// them, after a few operations.
+let rounding: F64 = 8.881784197001252e-16

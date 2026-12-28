@@ -1,0 +1,27 @@
+module Helpers
+
+import CalculatorEngine
+import Sable.Math
+
+/// What a calculation comes to, as it is shown, or why it does not.
+public fn shown(_ text: String, _ angles: AngleUnit = .Degrees, _ style: NumberStyle = NumberStyle()) -> String {
+    do {
+        return style.text(try (try Expression.parse(text)).value(angles: angles))
+    } catch {
+        return "\(error)".trimmingPrefix("CalculationError.")
+    }
+}
+
+/// The fraction it is exactly, or none.
+public fn exact(_ text: String, _ angles: AngleUnit = .Degrees) -> String {
+    guard let value = (try? (try? Expression.parse(text))?.value(angles: angles))?.rational else { return "not exact" }
+    return value.isInteger ? "\(value.numerator)" : "\(value.numerator)/\(value.denominator)"
+}
+
+public fn word(_ text: String, _ format: WordFormat, radix: Int = 10, shownIn other: Int = 10) -> String {
+    do {
+        return (try (try WordExpression.parse(text, radix: radix, format)).value(format)).text(radix: other)
+    } catch {
+        return "\(error)".trimmingPrefix("CalculationError.")
+    }
+}

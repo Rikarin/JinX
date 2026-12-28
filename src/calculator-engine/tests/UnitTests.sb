@@ -1,0 +1,71 @@
+module UnitTests
+
+import CalculatorEngine
+import Sable.Testing
+
+@test(arguments: [
+    ("1 inch in cm", "2.54 cm"),
+    ("5 km in miles", "3.10685596118667 mi"),
+    ("1 mile to km", "1.609344 km"),
+    ("6 ft to m", "1.8288 m"),
+    ("5 in in mm", "127 mm"),
+    ("miles to km", "1.609344 km"),
+    ("100 F in C", "37.7777777777778 °C"),
+    ("0 °C to °F", "32 °F"),
+    ("-40 c to f", "-40 °F"),
+    ("0 K in celsius", "-273.15 °C"),
+    ("1 lb to g", "453.59237 g"),
+    ("1 kg in pounds", "2.20462262184878 lb"),
+    ("2 gallons in liters", "7.570823568 L"),
+    ("1 acre to m²", "4,046.8564224 m²"),
+    ("5 square feet to square inches", "720 in²"),
+    ("90 minutes in hours", "1.5 h"),
+    ("1 year in days", "365.25 d"),
+    ("100 km/h to mph", "62.1371192237334 mph"),
+    ("8 Mb in MB", "1 MB"),
+    ("1 GiB to MB", "1,073.741824 MB"),
+    ("1 kWh in kJ", "3,600 kJ"),
+    ("1 cal to J", "4.184 J"),
+    ("1 atm in psi", "14.6959487755134 psi"),
+    ("1 hp to W", "745.69987158227 W"),
+    ("180 degrees to rad", "3.14159265358979 rad"),
+    ("1 turn in degrees", "360°"),
+    ("(2 + 3) * 2 m to cm", "1,000 cm"),
+    ("1,500 m → km", "1.5 km"),
+    ("1 kgf = N", "9.80665 N"),
+    // Calculations.
+    ("12 * 4", "48"),
+    ("0.1 + 0.2 =", "0.3"),
+    ("2 pi", "6.28318530717959"),
+    ("15% of 80", "12"),
+    ("sqrt 2", "1.4142135623731"),
+] as (String, String)[])
+fn aLineIsAnswered(_ line: String, _ answer: String) {
+    expect(QuickAnswer.of(line)?.text(NumberStyle(group: ",")) == answer)
+}
+
+@test(arguments: ["", "2024", "-5", "pi", "calculator", "terminal", "5 km in kg", "5 km in", "in", "to", "1/0", "3 apples in pears", "hello in m", "C++", "10 usd in eur", "man in the moon"])
+fn whatIsNoQuestionHasNoAnswer(_ line: String) {
+    expect(QuickAnswer.of(line) == none)
+}
+
+@test
+fn everyUnitComesBack() {
+    for kind in UnitKind.cases() {
+        let units = Unit.all(kind)
+        expect(units.count > 1 && !kind.name.isEmpty)
+        for from in units {
+            for to in units {
+                let there = try! from.convert(.of(7), to: to)!
+                let back = try! to.convert(there, to: from)!
+                expect(kind == .Angle ? (back.float - 7).abs() < 1e-12 : back == .of(7), "\(from.name) to \(to.name)")
+            }
+
+            // By each of its names it is the one that is meant.
+            expect(Unit.named(from.symbol)?.name == from.name, from.symbol)
+            expect(Unit.named(from.name)?.name == from.name && Unit.named(from.name.uppercased())?.name == from.name, from.name)
+        }
+    }
+
+    expect((try! Unit.named("m")!.convert(.one, to: Unit.named("kg")!)) == none)
+}

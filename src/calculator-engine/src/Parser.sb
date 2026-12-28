@@ -1,0 +1,170 @@
+module CalculatorEngine
+
+/// Reads a calculation, the loosest operators first: a sum of products of
+/// signed powers.
+struct Parser {
+    let tokens: (Token, Int)[]
+    let end: Int
+    var at: Int = 0
+    var depth: Int = 0
+
+    init(_ tokens: (Token, Int)[], end: Int) {
+        self.tokens = tokens
+        self.end = end
+    }
+
+    var token: Token? => at < tokens.count ? tokens[at].0 : none
+
+    /// What is wrong is the token it is at.
+    var error: CalculationError => .Syntax(at: at < tokens.count ? tokens[at].1 : end)
+
+    mutating fn take(_ wanted: Token) -> Bool {
+        if token != wanted { return false }
+        at += 1
+        return true
+    }
+
+    mutating fn all() throws(CalculationError) -> Expression {
+        let expression = try sum()
+        if token != none { throw error }
+        return expression
+    }
+
+    mutating fn sum() throws(CalculationError) -> Expression {
+        depth += 1
+        if depth > deepestNesting { throw .TooLarge }
+        var left = try product()
+        while true {
+            if take(.Plus) {
+                left = .Binary(.Add, left, try product())
+            } else if take(.Minus) {
+                left = .Binary(.Subtract, left, try product())
+            } else {
+                depth -= 1
+                return left
+            }
+        }
+    }
+
+    mutating fn product() throws(CalculationError) -> Expression {
+        var left = try signed()
+        while let next = token {
+            if take(.Times) {
+                left = .Binary(.Multiply, left, try signed())
+            } else if take(.Divide) {
+                left = .Binary(.Divide, left, try signed())
+            } else if take(.Remainder) || take(.Percent) {
+                // A percent sign that has an operand after it: 17 % 5.
+                left = .Binary(.Remainder, left, try signed())
+            } else if next.beginsOperand && !isBetweenNumbers {
+                left = .Binary(.Multiply, left, try power())
+            } else {
+                break
+            }
+        }
+
+        return left
+    }
+
+    // Two numbers side by side are no product but a mistake.
+    var isBetweenNumbers: Bool {
+        get {
+            guard case .Number(_) = tokens[at].0, case .Number(_) = tokens[at - 1].0 else { return false }
+            return true
+        }
+    }
+
+    /// With its signs, which are looser than a power: -2² is -4.
+    mutating fn signed() throws(CalculationError) -> Expression {
+        var isNegative = false
+        while true {
+            if take(.Minus) {
+                isNegative = !isNegative
+            } else if !take(.Plus) {
+                break
+            }
+        }
+
+        let operand = try power()
+        return isNegative ? .Negated(operand) : operand
+    }
+
+    /// From the right: 2^3^2 is 2^9.
+    mutating fn power() throws(CalculationError) -> Expression {
+        depth += 1
+        if depth > deepestNesting { throw .TooLarge }
+        var base = try postfix()
+        if take(.Power) {
+            base = .Binary(.Power, base, try signed())
+        } else if take(.RootOf) {
+            base = .Binary(.Root, base, try signed())
+        }
+
+        depth -= 1
+        return base
+    }
+
+    mutating fn postfix() throws(CalculationError) -> Expression {
+        var operand = try primary()
+        while let next = token {
+            match next {
+                case .Factorial      => operand = .Factorial(operand)
+                case .Degree         => operand = .Degrees(operand)
+                case .Raised(let by) => operand = .Binary(.Power, operand, .Value(.of(by)))
+                case .Percent => {
+                    if at + 1 < tokens.count && tokens[at + 1].0.beginsOperand { return operand }
+                    operand = .Percent(operand)
+                }
+                case _ => return operand
+            }
+
+            at += 1
+        }
+
+        return operand
+    }
+
+    mutating fn primary() throws(CalculationError) -> Expression {
+        guard let first = token else { throw error }
+        match first {
+            case .Number(let value) => {
+                at += 1
+                return .Value(try Number.of(value))
+            }
+            case .Root(let degree) => {
+                at += 1
+                return .Call(degree == 3 ? .CubeRoot : .SquareRoot, [try power()])
+            }
+            case .Open => {
+                at += 1
+                let inner = try sum()
+                // Those at the end may be left out.
+                if token != none && !take(.Close) { throw error }
+                return inner
+            }
+            case .Name(let name) => {
+                at += 1
+                guard let function = Function.named(name) else { return .Variable(name) }
+                return .Call(function, try arguments(of: function))
+            }
+            case _ => throw error
+        }
+    }
+
+    // In parentheses, or without them one power: sin 30.
+    mutating fn arguments(of function: Function) throws(CalculationError) -> Expression[] {
+        guard take(.Open) else { return [try power()] }
+        var arguments = [try sum()]
+        while take(.Comma) {
+            arguments.append(try sum())
+        }
+
+        if token != none && !take(.Close) { throw error }
+        if !function.arity.contains(arguments.count) {
+            at -= 1
+            throw error
+        }
+
+        return arguments
+    }
+}

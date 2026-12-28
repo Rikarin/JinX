@@ -1,0 +1,333 @@
+module ExpressionTests
+
+import CalculatorEngine
+import Helpers
+import Sable.Math
+import Sable.Testing
+
+@test(arguments: [
+    // The sums that binary numbers get wrong.
+    ("0.1 + 0.2", "3/10"),
+    ("0.1 + 0.2 - 0.3", "0"),
+    ("1/3*3", "1"),
+    ("1/3 + 1/3 + 1/3", "1"),
+    ("1.1 * 1.1", "121/100"),
+    ("4.35 * 100", "435"),
+    ("1e20 + 1 - 1e20", "1"),
+    ("0.1 * 3", "3/10"),
+    ("9007199254740993 + 0", "9007199254740993"),
+    ("2^100", "1267650600228229401496703205376"),
+    ("1/7 - 1/8", "1/56"),
+    // Order.
+    ("2 + 3 * 4", "14"),
+    ("(2 + 3) * 4", "20"),
+    ("10 - 4 - 3", "3"),
+    ("100 / 10 / 5", "2"),
+    ("2^3^2", "512"),
+    ("(2^3)^2", "64"),
+    ("-2^2", "-4"),
+    ("(-2)^2", "4"),
+    ("2^-2", "1/4"),
+    ("2 * -3", "-6"),
+    ("--5", "5"),
+    ("+-5", "-5"),
+    ("5 - -3", "8"),
+    ("2^3!", "64"),
+    ("-3!", "-6"),
+    ("3!!", "720"),
+    ("5² + 2³", "33"),
+    ("√16²", "16"),
+    // A multiplication left out.
+    ("2(3 + 4)", "14"),
+    ("(1 + 2)(3 + 4)", "21"),
+    ("(2)3", "6"),
+    ("2√9", "6"),
+    ("6 / 2(1 + 2)", "9"),
+    // As it is typed and as it is shown.
+    ("6 × 7", "42"),
+    ("6 x 7", "42"),
+    ("6·7", "42"),
+    ("84 ÷ 2", "42"),
+    ("5 − 8", "-3"),
+    ("2**10", "1024"),
+    ("1,234,567 + 1", "1234568"),
+    (".5 + 5.", "11/2"),
+    ("1.5e3", "1500"),
+    ("1.5E-3", "3/2000"),
+    ("2e+3", "2000"),
+    ("[1 + 2] * 3", "9"),
+    // The last parentheses may be missing.
+    ("(1 + 2", "3"),
+    ("2 * (3 + (4", "14"),
+    ("sqrt(16", "4"),
+    // Percent.
+    ("10%", "1/10"),
+    ("200 * 10%", "20"),
+    ("100 + 10%", "110"),
+    ("100 - 10%", "90"),
+    ("50 + 50 + 10%", "110"),
+    ("10% + 5%", "21/200"),
+    ("10% of 50", "5"),
+    ("200 * 10% - 5", "15"),
+    ("17 % 5", "2"),
+    ("17 mod 5", "2"),
+    ("-7 mod 5", "3"),
+    ("7 mod -5", "-3"),
+    ("5.5 mod 2", "3/2"),
+] as (String, String)[])
+fn itIsWorkedOutExactly(_ text: String, _ value: String) {
+    expect(exact(text) == value)
+}
+
+@test(arguments: [
+    ("sqrt(4/9)", "2/3"),
+    ("√2.25", "3/2"),
+    ("∛27", "3"),
+    ("cbrt(-8)", "-2"),
+    ("root(81, 4)", "3"),
+    ("root(-32, 5)", "-2"),
+    ("27 yroot 3", "3"),
+    ("2 * 81 yroot 4 + 1", "7"),
+    ("4^0.5", "2"),
+    ("8^(2/3)", "4"),
+    ("(-8)^(1/3)", "-2"),
+    ("(-8)^(2/3)", "4"),
+    ("(4/9)^-1.5", "27/8"),
+    ("0^0", "1"),
+    ("1^1e9", "1"),
+    ("(-1)^1000000000001", "-1"),
+    ("sin(0)", "0"),
+    ("sin 30", "1/2"),
+    ("sin(-30)", "-1/2"),
+    ("sin(210)", "-1/2"),
+    ("sin(90)", "1"),
+    ("sin(180)", "0"),
+    ("sin(1e30 * 360 + 30)", "1/2"),
+    ("cos(0)", "1"),
+    ("cos(60)", "1/2"),
+    ("cos(90)", "0"),
+    ("cos(180)", "-1"),
+    ("tan(45)", "1"),
+    ("tan(-45)", "-1"),
+    ("tan(180)", "0"),
+    ("asin(1/2)", "30"),
+    ("asin(-1)", "-90"),
+    ("acos(0)", "90"),
+    ("acos(-0.5)", "120"),
+    ("atan(1)", "45"),
+    ("sin⁻¹(1)", "90"),
+    ("sinh(0)", "0"),
+    ("cosh(0)", "1"),
+    ("exp(0)", "1"),
+    ("ln(1)", "0"),
+    ("log(1000)", "3"),
+    ("log(0.001)", "-3"),
+    ("log10(1e300)", "300"),
+    ("log(1e4000)", "4000"),
+    ("log2(1024)", "10"),
+    ("log(8, 4)", "3/2"),
+    ("log(1/9, 27)", "-2/3"),
+    ("abs(-3.5)", "7/2"),
+    ("floor(-3.5)", "-4"),
+    ("ceil(-3.5)", "-3"),
+    ("round(2.5)", "3"),
+    ("round(-2.5)", "-3"),
+    ("min(3, 1, 2)", "1"),
+    ("max(3, 1/3, 2)", "3"),
+    ("max(1,200)", "200"),
+    ("max((1,200), 3)", "1200"),
+    ("max(1,200) + 1,200", "1400"),
+    ("sqrt(1,600)", "40"),
+    ("gcd(12, 18, 27)", "3"),
+    ("lcm(4, 6, 10)", "60"),
+    ("20!", "2432902008176640000"),
+    ("25!", "15511210043330985984000000"),
+    ("0!", "1"),
+] as (String, String)[])
+fn aFunctionIsExactWhereItCanBe(_ text: String, _ value: String) {
+    expect(exact(text) == value)
+}
+
+@test(arguments: [
+    ("√2", "1.4142135623731"),
+    ("√2²", "2"),
+    ("(√2)^2 - 2", "0"),
+    ("pi", "3.14159265358979"),
+    ("2π", "6.28318530717959"),
+    ("tau / 2", "3.14159265358979"),
+    ("e", "2.71828182845905"),
+    ("2e", "5.43656365691809"),
+    ("exp(1)", "2.71828182845905"),
+    ("e^2", "7.38905609893065"),
+    ("ln(e)", "1"),
+    ("ln(2)", "0.693147180559945"),
+    ("ln(1e4000)", "9210.34037197618"),
+    ("ln(1 + 1e-20)", "1e-20"),
+    ("log(2)", "0.301029995663981"),
+    ("0.5!", "0.886226925452758"),
+    ("sin(1)", "0.0174524064372835"),
+    ("cos(1)", "0.999847695156391"),
+    ("sin(60)", "0.866025403784439"),
+    ("tan(60)", "1.73205080756888"),
+    ("sinh(1)", "1.1752011936438"),
+    ("cosh(1)", "1.54308063481524"),
+    ("tanh(1)", "0.761594155955765"),
+    ("asinh(1)", "0.881373587019543"),
+    ("acosh(2)", "1.31695789692482"),
+    ("atanh(0.5)", "0.549306144334055"),
+    ("2^0.5", "1.4142135623731"),
+    ("π^e", "22.4591577183610"),
+    ("(-2)^(1/3)", "-1.25992104989487"),
+    ("1000!", "4.02387260077094e2567"),
+    ("asin(sin(40))", "40"),
+    ("acos(√2 / √2)", "0"),
+] as (String, String)[])
+fn otherwiseItIsRightToFifteenDigits(_ text: String, _ value: String) {
+    // No zeros at the end are shown.
+    let wanted = value.contains(".") && !value.contains("e") ? String(value.trimmedEnd(where: { $0 == '0' })) : value
+    expect(shown(text) == wanted)
+}
+
+@test(arguments: [
+    ("sin(π)", "0"),
+    ("sin(π/6)", "0.5"),
+    ("sin(π/2)", "1"),
+    ("cos(π/2)", "0"),
+    ("cos(π)", "-1"),
+    ("tan(π/4)", "1"),
+    ("sin(30°)", "0.5"),
+    ("sin(1)", "0.841470984807897"),
+    ("cos(1)", "0.54030230586814"),
+    ("tan(1)", "1.5574077246549"),
+    ("sin(100)", "-0.506365641109759"),
+    ("asin(1)", "1.5707963267949"),
+    ("atan(1) * 4", "3.14159265358979"),
+    ("acos(-1)", "3.14159265358979"),
+    ("acos(1)", "0"),
+    ("tan(π/2)", "NotDefined"),
+] as (String, String)[])
+fn anglesAreInRadiansToo(_ text: String, _ value: String) {
+    expect(shown(text, .Radians) == value)
+}
+
+@test(arguments: [
+    ("1/0", .DivisionByZero),
+    ("1/(0.1 + 0.2 - 0.3)", .DivisionByZero),
+    ("5 mod 0", .DivisionByZero),
+    ("0^-1", .DivisionByZero),
+    ("√-1", .Syntax(at: 1)),
+    ("√(-1)", .NotDefined),
+    ("(-8)^0.5", .NotDefined),
+    ("(-8)^π", .NotDefined),
+    ("ln(0)", .NotDefined),
+    ("ln(-1)", .NotDefined),
+    ("log(5, 1)", .NotDefined),
+    ("tan(90)", .NotDefined),
+    ("asin(2)", .NotDefined),
+    ("acosh(0.5)", .NotDefined),
+    ("atanh(1)", .NotDefined),
+    ("(-3)!", .NotDefined),
+    ("gcd(1.5, 2)", .NotDefined),
+    ("9^9^9^9", .TooLarge),
+    ("1e99999", .TooLarge),
+    ("1e4999 * 1e4999", .TooLarge),
+    ("exp(1000)", .TooLarge),
+    ("99999999999999999999!", .TooLarge),
+    ("100000!", .TooLarge),
+    ("speed", .UnknownName(name: "speed")),
+    ("", .Syntax(at: 0)),
+    ("   ", .Syntax(at: 3)),
+    ("1 +", .Syntax(at: 3)),
+    ("1 2", .Syntax(at: 2)),
+    ("* 3", .Syntax(at: 0)),
+    ("2 $ 3", .Syntax(at: 2)),
+    ("(1 + 2))", .Syntax(at: 7)),
+    ("()", .Syntax(at: 1)),
+    (".", .Syntax(at: 0)),
+    ("1.2.3", .Syntax(at: 3)),
+    ("root(2)", .Syntax(at: 6)),
+    ("sin(1, 2)", .Syntax(at: 8)),
+] as (String, CalculationError)[])
+fn whatHasNoResultSaysWhy(_ text: String, _ error: CalculationError) {
+    expect(shown(text) == "\(error)".trimmingPrefix("CalculationError."))
+    expect(!error.message.isEmpty)
+}
+
+@test
+fn whatIsTooLongOrTooDeepIsRefused() {
+    expect(shown("(".repeated(5_000) + "1") == "TooLarge")
+    expect(shown("√".repeated(5_000) + "1") == "TooLarge")
+    expect(shown("2" + "^2".repeated(900)) == "TooLarge")
+    expect(shown("1" + "+1".repeated(20_000)) == "TooLarge")
+    expect(shown("1" + "+1".repeated(900)) == "901")
+    expect(shown("(".repeated(50) + "7" + ")".repeated(50)) == "7")
+}
+
+@test
+fn namesAreGivenTheirValues() {
+    let third = Number.Exact(Rational(1, 3))
+    let expression = try! Expression.parse("(ans1) * 3 + ans2")
+    expect((try! expression.value(variables: ["ans1": third, "ans2": .of(4)])) == .of(5))
+    expectThrows { _ = try expression.value() }
+}
+
+@test
+fn theLastOperationIsRepeated() {
+    fn again(_ text: String, _ times: Int) -> String {
+        let expression = try! Expression.parse(text)
+        var value = try! expression.value()
+        for _ in 0..<times {
+            value = try! expression.repeated(on: value)!.value()
+        }
+
+        return NumberStyle().text(value)
+    }
+
+    expect(again("5 + 3", 2) == "14")
+    expect(again("2 + 3 * 4", 1) == "26")
+    expect(again("2 * 3", 3) == "162")
+    expect(again("100 + 10%", 1) == "121")
+    expect((try! Expression.parse("5")).repeated(on: .one) == none)
+}
+
+// ---- Properties -------------------------------------------------------------
+
+/// A calculation without functions, and what it comes to, worked out beside it.
+fn calculation(_ depth: Int, _ random: inout SeededRandomNumberGenerator) -> (String, Rational) {
+    let choice = depth == 0 ? 0 : Int(random.next() % 7)
+    if choice < 2 {
+        let whole = Int(random.next() % 1_000)
+        let places = Int(random.next() % 3)
+        let scale = [1, 10, 100][places]
+        let text = places == 0 ? "\(whole)" : "\(whole / scale)." + "\(whole % scale)".paddedStart(toWidth: places, with: '0')
+        return (text, Rational(whole, scale))
+    }
+
+    let (left, a) = calculation(depth - 1, &random)
+    let (right, b) = calculation(depth - 1, &random)
+    return match choice {
+        case 2 => ("(\(left) + \(right))", a + b)
+        case 3 => ("(\(left) - \(right))", a - b)
+        case 4 => ("(\(left) × \(right))", a * b)
+        case 5 => ("(-\(left))", -a)
+        case _ => b.isZero ? ("(\(left)²)", a * a) : ("(\(left) ÷ \(right))", a / b)
+    }
+}
+
+@test
+fn anyCalculationIsExact() {
+    var random = SeededRandomNumberGenerator(seed: 72)
+    for _ in 0..<1_000 {
+        let (text, value) = calculation(4, &random)
+        expect((try? (try? Expression.parse(text))?.value()) == .Exact(value), text)
+    }
+}
+
+@test
+fn noTextMakesItFail() {
+    let characters = Gen.element(of: "0123456789.,+-*/^%!()√²πe sincoabt".toArray())
+    forAll(Gen.string(of: characters, count: 0...24), cases: 3_000) { text in
+        // It has a value or says why not; it never traps.
+        _ = try? (try? Expression.parse(text))?.value()
+    }
+}
