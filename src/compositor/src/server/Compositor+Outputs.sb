@@ -53,6 +53,27 @@ extension Compositor {
         return wlr_output_preferred_mode(output)
     }
 
+    fn scale(of output: RawPtr<wlr_output>) -> Int {
+        unsafe {
+            return Int(output.load().scale)
+        }
+    }
+
+    /// Two pixels to a unit where they are as small as on a Mac's screens, by
+    /// what the screen says of its size.
+    unsafe fn scale(for output: RawPtr<wlr_output>, _ mode: RawPtr<wlr_output_mode>) -> Int {
+        if let wantedScale {
+            return wantedScale
+        }
+
+        let across = Int(output.load().phys_width)
+        if mode.isNull || across <= 0 || mode.load().height < 1200 {
+            return 1
+        }
+
+        return Int(mode.load().width) * 254 / (across * 10) >= 192 ? 2 : 1
+    }
+
     fn add(output: RawPtr<wlr_output>) {
         unsafe {
             _ = wlr_output_init_render(output, allocator, renderer)
@@ -65,6 +86,8 @@ extension Compositor {
                     if !mode.isNull {
                         wlr_output_state_set_mode(state, mode)
                     }
+
+                    wlr_output_state_set_scale(state, CFloat(scale(for: output, mode)))
 
                     let committed = wlr_output_commit_state(output, state)
                     wlr_output_state_finish(state)
@@ -114,8 +137,9 @@ extension Compositor {
             ]
 
             let its = output.load()
-            say("output \(CStr.viewing(its.name).string) \(its.width)x\(its.height)")
+            say("output \(CStr.viewing(its.name).string) \(its.width)x\(its.height)\(its.scale > 1 ? ", \(Int(its.scale)) to a unit" : "")")
             arrange()
+            showCursorAnew()
         }
     }
 
@@ -153,5 +177,6 @@ extension Compositor {
         }
 
         arrange()
+        showCursorAnew()
     }
 }

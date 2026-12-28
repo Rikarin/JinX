@@ -7,7 +7,8 @@ import Wlroots
 /// next wl_surface.commit, and none once the surface is gone.
 final class Glass: ExtBackgroundEffectSurfaceV1Requests {
     /// How far a pixel is spread: what Den's `blur(24px)` is. It is done on a
-    /// picture a quarter as large, by three passes over boxes of 11.
+    /// picture a quarter as large, by three passes over boxes of 11; with more
+    /// pixels to a unit the picture is no larger. Both of these are in units.
     static let scale: Int = 4
     static let reach: Int = 5
     static let margin: CInt = 64
@@ -61,7 +62,7 @@ fn gatherGlass(_ buffer: RawPtr<wlr_scene_buffer>, _ x: CInt, _ y: CInt, _ data:
         }
 
         if !zones.isEmpty {
-            walk.compositor.rounding.glasses.append((place, zones))
+            walk.compositor.rounding.glasses.append((Rounding.times(place, walk.compositor.rounding.scale), zones.map { $0.times(walk.compositor.rounding.scale) }.toArray()))
         }
     }
 }
@@ -164,7 +165,7 @@ extension Compositor: ExtBackgroundEffectManagerV1Requests {
             }
 
             // Again after each, since it may reach into another.
-            var left = rounding.glasses.map { Rounding.bounds(of: $0.1, margin: Glass.margin, width: output.width, height: output.height) }
+            var left = rounding.glasses.map { Rounding.bounds(of: $0.1, margin: Glass.margin * CInt(rounding.scale), width: output.width, height: output.height) }
             var isMore = true
             while isMore {
                 isMore = false
@@ -226,14 +227,14 @@ extension Rounding {
                 return
             }
 
-            let area = Rounding.bounds(of: zones, margin: Glass.margin, width: width, height: height)
+            let area = Rounding.bounds(of: zones, margin: Glass.margin * CInt(scale), width: width, height: height)
             if area.width <= 0 || area.height <= 0 {
                 return
             }
 
             let stride = Int(pixman_image_get_stride(target)) / 4
             let start = pixman_image_get_data(target).advanced(by: Int(area.y) * stride + Int(area.x))
-            let small = SmallPicture(of: start, stride: stride, width: Int(area.width), height: Int(area.height))
+            let small = SmallPicture(of: start, stride: stride, width: Int(area.width), height: Int(area.height), scale: Glass.scale * scale)
             small.blur()
             small.saturate()
             for zone in zones {
@@ -245,16 +246,19 @@ extension Rounding {
     }
 }
 
-/// A part of the output at a quarter of its size, with 6 bits after the point:
+/// A part of the output at a quarter of its size or less, with 6 bits after the point:
 /// three numbers to a pixel, blue first.
 struct SmallPicture {
     let width: Int
     let height: Int
+
+    /// How many pixels of the output one of its own is across.
+    let scale: Int
     let values: RawPtr<I32>
     let other: RawPtr<I32>
 
-    init(of start: RawPtr<U32>, stride: Int, width full: Int, height fullHeight: Int) {
-        let scale = Glass.scale
+    init(of start: RawPtr<U32>, stride: Int, width full: Int, height fullHeight: Int, scale: Int) {
+        self.scale = scale
         width = (full + scale - 1) / scale
         height = (fullHeight + scale - 1) / scale
         unsafe {
@@ -348,13 +352,13 @@ struct SmallPicture {
 
     /// Draws a zone of it at its full size, smoothly.
     fn draw(on start: RawPtr<U32>, stride: Int, x left: Int, y top: Int, width across: Int, height down: Int) {
-        // In eighths of a pixel here: where the middle of one there is, which
-        // is four times (Glass.scale) as small.
+        // The two pixels here that the middle of one there is between, and how
+        // far to the second, in eighths.
         fn place(_ at: Int, _ count: Int) -> (Int, Int, I32) {
-            let eighths = 2 &* at &- 3
-            let before = eighths < 0 ? 0 : eighths >> 3
+            let halves = 2 &* at &+ 1 &- scale
+            let before = halves < 0 ? 0 : halves / (2 &* scale)
             let next = before + 1 < count ? before + 1 : count - 1
-            return (before < count ? before : count - 1, next, eighths < 0 ? 0 : I32(eighths & 7))
+            return (before < count ? before : count - 1, next, halves < 0 ? 0 : I32(halves % (2 &* scale) &* 4 / scale))
         }
 
         unsafe {

@@ -64,7 +64,8 @@ async fn pointer(_ steps: String[]) throws {
 /// the right button. The close button and xdg_toplevel.close end it.
 ///
 /// With `takesTouch` it hears of fingers too, and with `isLarge` it asks to fill
-/// the screen.
+/// the screen, and does or no longer does at every second press that asks for a
+/// move.
 async fn window(takesTouch: Bool, isLarge: Bool = false) throws {
     let client = try await Connection.open()
     let seat = try await client.bind("wl_seat")
@@ -99,6 +100,8 @@ async fn window(takesTouch: Bool, isLarge: Bool = false) throws {
     client.send(surface, 6)
 
     var size = (300, 200)
+    var isFull = false
+    var presses = 0
     // From those that are kept: some came while a reply was waited for.
     var heard = client.events.count
     while true {
@@ -120,6 +123,7 @@ async fn window(takesTouch: Bool, isLarge: Bool = false) throws {
 
         match (event.object, event.opcode) {
             case (toplevel, 0) => {
+                isFull = (0..<Int(event.number(2)) / 4).contains { event.number(3 + $0) == 1 }
                 if event.number(0) != 0 {
                     size = (Int(event.number(0)), Int(event.number(1)))
                 }
@@ -155,6 +159,10 @@ async fn window(takesTouch: Bool, isLarge: Bool = false) throws {
                     client.send(toplevel, 5, Arguments().number(seat).number(event.number(0)))
                     try await client.sync()
                     tell("asked to move")
+                    presses += 1
+                    if isLarge && presses % 2 == 0 {
+                        client.send(toplevel, isFull ? 10 : 9)
+                    }
                 }
             }
             case _ => ()

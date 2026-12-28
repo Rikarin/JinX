@@ -81,7 +81,7 @@ final class Compositor {
     var firstButton: U32 = 0
     var hover = Hover()
     var cursorName = ""
-    var arrows: [String: RawPtr<wlr_buffer>] = [:]
+    var cursorPictures: [String: CursorPicture] = [:]
 
     /// The fingers on applications, by their numbers, and the one that is the
     /// pointer.
@@ -96,8 +96,12 @@ final class Compositor {
     /// What the screens are to be, where they can.
     let size: (I32, I32)?
 
-    init(testing: Bool, shellCgroup: String, size: (I32, I32)?) throws(StartError) {
+    /// How many pixels they have to a unit, where that was said.
+    let wantedScale: Int?
+
+    init(testing: Bool, shellCgroup: String, size: (I32, I32)?, scale: Int?) throws(StartError) {
         self.size = size
+        wantedScale = scale
         self.testing = testing
         self.shellCgroup = shellCgroup
         hasTouch = testing
@@ -131,7 +135,7 @@ final class Compositor {
                 throw StartError { message: "no allocator" }
             }
 
-            _ = wlr_compositor_create(display, 5, renderer)
+            _ = wlr_compositor_create(display, 6, renderer)
             _ = wlr_subcompositor_create(display)
             _ = wlr_data_device_manager_create(display)
             _ = wlr_single_pixel_buffer_manager_v1_create(display)
@@ -231,8 +235,10 @@ final class Compositor {
             listeners = []
             globals = []
             wlr_scene_node_destroy(scene.cast(to: wlr_scene_node.self))
-            for (_, picture) in arrows {
-                wlr_buffer_drop(picture)
+            // The screens go last, and are to show none again.
+            cursorName = ""
+            for (_, picture) in cursorPictures {
+                wlr_buffer_drop(picture.buffer)
             }
 
             wlr_xcursor_manager_destroy(cursorImages)

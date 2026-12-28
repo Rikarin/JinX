@@ -185,9 +185,24 @@ wait "$hidden" || fail 'the hidden window failed'
 "$client" large > "$work/said-large" 2>&1 & large=$!
 wait_for 'grep -q "^window ? zoomed" "$log"'
 wait_for 'shot large; [ "$(pixel large 1270 700)" = ff0000 ]'
+# Its bar pressed twice, it is as large as before, and then fills it again: the
+# press alone, by which its client asks for a move, ends nothing.
+zoomed() { [ "$(grep -cE "^window \? (un)?zoomed" "$log")" = "$1" ] && grep -E "^window \? (un)?zoomed" "$log" | tail -n 1 | grep -qx "window ? $2"; }
+turns=$(grep -cE '^window \? (un)?zoomed' "$log")
+point 640,20 down2 up2 641,20 down2 up2
+wait_for "zoomed $((turns + 1)) unzoomed"
+wait_for 'shot small; [ "$(pixel small 1270 700)" = "$desktop" ]'
+at=$(sed -n 's/^window ? 300x200 at //p' "$log" | tail -n 1)
+point $((at + 100)),$((at + 20)) down2 up2 down2 up2
+wait_for "zoomed $((turns + 2)) zoomed"
+wait_for 'shot large; [ "$(pixel large 1270 700)" = ff0000 ]'
 point 640,20 down 650,30 660,40 700,80 740,120 up
 wait_for '[ "$(tail -n 1 "$log")" = "window ? moved to 100,100" ]'
 wait_for 'shot large; [ "$(pixel large 50 300)" = "$desktop" ] && [ "$(pixel large 1270 700)" = ff0000 ]'
+# Moved, it is no longer one that was made large, and is made so again.
+point 740,120 down2 up2 down2 up2
+wait_for "zoomed $((turns + 3)) zoomed"
+wait_for 'shot large; [ "$(pixel large 50 300)" = ff0000 ]'
 kill "$large"
 wait_for 'grep -q "^window closed, 0 left" <(tail -n 1 "$log")'
 

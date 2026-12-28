@@ -8,6 +8,17 @@ struct PixelBuffer {
     var base: wlr_buffer
     let pixels: RawPtr<U32>
     let stride: Int
+
+    /// Takes the pixels over.
+    static fn make(_ pixels: RawPtr<U32>, width: Int, height: Int) -> RawPtr<wlr_buffer> {
+        unsafe {
+            let made = RawPtr<PixelBuffer>.allocate(count: 1)
+            made.initialize(to: PixelBuffer { base: wlr_buffer(), pixels: pixels, stride: width * 4 })
+            let buffer = made.cast(to: wlr_buffer.self)
+            wlr_buffer_init(buffer, Shadow.implementation, CInt(width), CInt(height))
+            return buffer
+        }
+    }
 }
 
 fn freePixels(_ buffer: RawPtr<wlr_buffer>) {
@@ -169,11 +180,7 @@ final class Shadow {
                 }
             }
 
-            let made = RawPtr<PixelBuffer>.allocate(count: 1)
-            made.initialize(to: PixelBuffer { base: wlr_buffer(), pixels: pixels, stride: side * 4 })
-            let buffer = made.cast(to: wlr_buffer.self)
-            wlr_buffer_init(buffer, implementation, CInt(side), CInt(side))
-            return buffer
+            return PixelBuffer.make(pixels, width: side, height: side)
         }
     }
 }

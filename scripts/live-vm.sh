@@ -26,7 +26,10 @@ cd "$(dirname "$0")/.."
 
 live="$PWD/out/live"
 console="$live/console" log="$live/console.log" monitor="$live/monitor"
-size=1920x1080
+# On a Mac the window has a pixel of the guest to each of the screen's, of which
+# there are two to a unit.
+size=1920x1080 scale=1
+[ "$(uname -s)" != Darwin ] || { size=3840x2160; scale=2; }
 programs='jinx-shell jinx-compositor jinx-hello'
 
 die() { echo "live-vm.sh: $*" >&2; exit 1; }
@@ -102,28 +105,7 @@ start() {
         forward="$forward,guestfwd=tcp:10.0.2.100:$(port_of "$name")-cmd:cat '$live/files/$name'"
     done
 
-    # On a Retina screen QEMU's window has the guest's pixels as they are, half
-    # as large as a Mac's. In an application that knows of no such screens, macOS
-    # draws it twice as large.
-    if [ "$(uname -s)" = Darwin ]; then
-        local app="$live/JinX.app/Contents"
-        mkdir -p "$app/MacOS"
-        cp -f "$(command -v "$qemu")" "$app/MacOS/JinX"
-        cat > "$app/Info.plist" <<'PLIST'
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>io.jinx.live-vm</string>
-<key>CFBundleName</key><string>JinX</string>
-<key>CFBundleExecutable</key><string>JinX</string>
-<key>CFBundlePackageType</key><string>APPL</string>
-<key>NSHighResolutionCapable</key><false/>
-</dict></plist>
-PLIST
-        qemu="$app/MacOS/JinX"
-    fi
-
-    "$qemu" -name JinX -L "$share" -machine "$machine" -accel "$accel" -cpu host -smp 4 -m 4096 \
+    "$qemu" -name JinX -machine "$machine" -accel "$accel" -cpu host -smp 4 -m 4096 \
         -drive "if=pflash,format=raw,unit=0,readonly=on,file=$share/$firmware" \
         -drive "if=none,id=root,format=raw,snapshot=on,file=$image" \
         -device virtio-blk-pci,drive=root,bootindex=0 \
@@ -162,7 +144,7 @@ push() {
         || die "$1 did not arrive whole"
     # The screen stays as it was started, whichever monitor the window is on.
     local more=''
-    [ "$1" != jinx-compositor ] || more=" --size $size"
+    [ "$1" != jinx-compositor ] || more=" --size $size --scale $scale"
     # What the dock opens is a template beside the service.
     run "s=/usr/lib/systemd/system; for u in $1.service $1@.service; do [ -e \$s/\$u ] || continue; d=/run/systemd/system/\$u.d; mkdir -p \$d; c=\$(while read -r l; do [[ \$l != ExecStart=* ]] || echo \"\$l\"; done < \$s/\$u); printf '[Service]\\nExecStart=\\n%s\\n' \"\${c/\\/usr\\/bin\\/$1//data/live/$1}$more\" > \$d/live.conf; done; systemctl daemon-reload"
     # An application is only for the next time it is opened.

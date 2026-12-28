@@ -134,7 +134,7 @@ extension Compositor {
             })
         }
 
-        show(cursor: "left_ptr")
+        show(cursor: "default")
     }
 
     fn show(cursor name: String) {
@@ -143,18 +143,9 @@ extension Compositor {
         }
 
         cursorName = name
-        if let arrow = Arrow.of(name), let picture = picture(of: arrow) {
-            unsafe {
-                wlr_cursor_set_buffer(cursor, picture, Arrow.middle, Arrow.middle, 1.0)
-            }
-
-            return
-        }
-
-        name.withCString {
-            unsafe {
-                wlr_cursor_set_xcursor(cursor, cursorImages, $0.pointer)
-            }
+        guard let picture = picture(ofCursor: name) ?? picture(ofCursor: "default") else { return }
+        unsafe {
+            wlr_cursor_set_buffer(cursor, picture.buffer, picture.x, picture.y, picture.scale)
         }
     }
 
@@ -281,8 +272,11 @@ extension Compositor {
                 startMove(window, from: (fromX, fromY))
                 moved(time)
             }
-            case .Moving(let window, let inX, let inY)                => window.move(x: whole(x - inX), y: whole(y - inY))
-            case .Resizing(let window, let edges, let offX, let offY) => resize(window, edges, x - offX, y - offY)
+            case .Moving(let window, let inX, let inY) => window.move(x: whole(x - inX), y: whole(y - inY))
+            case .Resizing(let window, let edges, let offX, let offY) => {
+                letGo(ofZoomed: window)
+                resize(window, edges, x - offX, y - offY)
+            }
             case .Pressing(let window, let control) => {
                 let isOver = isOver(window, control)
                 tell(window, control, isOver ? JinxShellSurfaceV1.HoverState.pressed : JinxShellSurfaceV1.HoverState.left)
@@ -316,13 +310,13 @@ extension Compositor {
             }
 
             guard let under = found else {
-                leave("left_ptr")
+                leave("default")
                 return
             }
 
             match part(under) {
                 case .Control(let control) => {
-                    leave("left_ptr", keepingHover: true)
+                    leave("default", keepingHover: true)
                     if let window = under.window {
                         tell(window, control, JinxShellSurfaceV1.HoverState.entered)
                     }
@@ -331,7 +325,7 @@ extension Compositor {
                 case _ => {
                     tell(none, 0, JinxShellSurfaceV1.HoverState.left)
                     if state.focused_surface != under.surface {
-                        show(cursor: "left_ptr")
+                        show(cursor: "default")
                     }
 
                     wlr_seat_pointer_notify_enter(seat, under.surface, under.x, under.y)
@@ -354,7 +348,7 @@ extension Compositor {
         show(cursor: cursor)
     }
 
-    fn cursorFor(_ edges: U32) -> String => Arrow.of(edges).name
+    fn cursorFor(_ edges: U32) -> String => Drawn.named(for: edges)
 
     /// Tells a client what the pointer does to a control, where that is news.
     /// The window that is left hears of it first.
@@ -490,14 +484,20 @@ extension Compositor {
     }
 
     fn startMove(_ window: Window, from: (F64, F64)? = none) {
+        // A client asks as its bar is pressed, which may be to have it as large
+        // as it was: only a drag ends the zoom.
+        if window.unzoomed != none && from == none {
+            pointer = .Waiting(window, position.0, position.1)
+            return
+        }
+
         letGo(ofZoomed: window)
         let (x, y) = from ?? position
         pointer = .Moving(window, x - F64(window.box.x), y - F64(window.box.y))
-        leave("fleur")
+        leave("move")
     }
 
     fn startResize(_ window: Window, _ edges: U32) {
-        letGo(ofZoomed: window)
         let its = window.box
         let (x, y) = position
         let right = its.x + its.width

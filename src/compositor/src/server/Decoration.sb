@@ -12,6 +12,8 @@ struct Zone {
 
     fn contains(_ px: I32, _ py: I32) -> Bool => px >= x && py >= y && px < x + width && py < y + height
 
+    fn times(_ scale: Int) -> Zone => Zone { x: x * I32(scale), y: y * I32(scale), width: width * I32(scale), height: height * I32(scale) }
+
     /// Those of a wl_region, copied: it is the client's to destroy right after
     /// it was given.
     static fn all(of drawn: RawPtr<wl_resource>) -> Zone[] {

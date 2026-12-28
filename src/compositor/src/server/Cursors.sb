@@ -1,0 +1,185 @@
+module Main
+
+import Sable.Interop
+import Sable.Math
+import Wlroots
+
+/// The cursors that are drawn here, black with a white border, as sharp as the
+/// screen is. What is not among them is wlroots' own, which has one size.
+enum Drawn {
+    /// The arrows by which a window is resized have two heads, and lie along the
+    /// way that the edge goes.
+    Across
+    Upright
+    Falling
+    Rising
+    Pointer
+    Beam
+
+    static let size: Int = 24
+
+    /// Where in the picture it points.
+    var spot: CInt => match self {
+        case .Pointer => 3
+        case _        => 12
+    }
+
+    /// By what CSS calls a cursor. A Mac's do not say which side is meant, and
+    /// a window is moved with the pointer it was taken with.
+    static fn of(_ name: String) -> Drawn? => match name {
+        case "ew-resize", "e-resize", "w-resize", "col-resize" => .Across
+        case "ns-resize", "n-resize", "s-resize", "row-resize" => .Upright
+        case "nwse-resize", "nw-resize", "se-resize"           => .Falling
+        case "nesw-resize", "ne-resize", "sw-resize"           => .Rising
+        case "default", "move"                                 => .Pointer
+        case "text"                                            => .Beam
+        case _                                                 => none
+    }
+
+    static fn named(for edges: U32) -> String {
+        if (edges & (Edges.top | Edges.bottom)) == 0 {
+            return "ew-resize"
+        } else if (edges & (Edges.left | Edges.right)) == 0 {
+            return "ns-resize"
+        }
+
+        return ((edges & Edges.top) != 0) == ((edges & Edges.left) != 0) ? "nwse-resize" : "nesw-resize"
+    }
+
+    /// How far a place is from what is black, less than 0 inside of it.
+    fn distance(_ x: F64, _ y: F64) -> F64 => match self {
+        case .Across  => Drawn.arrow(along: x.abs(), across: y.abs())
+        case .Upright => Drawn.arrow(along: y.abs(), across: x.abs())
+        case .Falling => Drawn.arrow(along: (x + y).abs() * 0.70710678, across: (x - y).abs() * 0.70710678)
+        case .Rising  => Drawn.arrow(along: (x - y).abs() * 0.70710678, across: (x + y).abs() * 0.70710678)
+        case .Pointer => Drawn.outline(x, y)
+        case .Beam    => Drawn.beam(x.abs(), y.abs())
+    }
+
+    static fn arrow(along: F64, across: F64) -> F64 {
+        // A shaft, and a head from 3.5 to its tip at 9, 4.2 to each side.
+        let shaft = across - 1.25 > along - 4 ? across - 1.25 : along - 4
+        let slope = (along - 9) * 0.607 + across * 0.795
+        let head = 3.5 - along > slope ? 3.5 - along : slope
+        return shaft < head ? shaft : head
+    }
+
+    static fn beam(_ x: F64, _ y: F64) -> F64 {
+        let line = x - 0.5 > y - 7 ? x - 0.5 : y - 7
+        let end = x - 2.5 > (y - 7).abs() - 0.5 ? x - 2.5 : (y - 7).abs() - 0.5
+        return line < end ? line : end
+    }
+
+    static let corners: (F64, F64)[] = [(0, 0), (0, 15.5), (3.6, 12.3), (6, 17.8), (8.4, 16.8), (6, 11.4), (10.8, 11.4)]
+
+    /// Of the pointer, whose sides are straight from corner to corner.
+    static fn outline(_ x: F64, _ y: F64) -> F64 {
+        var nearest = 1.0e9
+        var isInside = false
+        for at in 0..<corners.count {
+            let (from, to) = (corners[at], corners[(at + 1) % corners.count])
+            let (wayX, wayY) = (to.0 - from.0, to.1 - from.1)
+            let (inX, inY) = (x - from.0, y - from.1)
+            let along = (inX * wayX + inY * wayY) / (wayX * wayX + wayY * wayY)
+            let part = along < 0 ? 0.0 : along > 1 ? 1.0 : along
+            let (offX, offY) = (inX - wayX * part, inY - wayY * part)
+            let far = offX * offX + offY * offY
+            nearest = far < nearest ? far : nearest
+            if (from.1 > y) != (to.1 > y) && x < from.0 + wayX * (y - from.1) / wayY {
+                isInside = !isInside
+            }
+        }
+
+        return isInside ? -nearest.squareRoot() : nearest.squareRoot()
+    }
+
+    /// One pixel of a picture with `scale` of them to a unit, whose color is
+    /// times its alpha.
+    fn pixel(_ x: Int, _ y: Int, scale: Int) -> U32 {
+        let far = distance((F64(x) + 0.5) / F64(scale) - F64(spot), (F64(y) + 0.5) / F64(scale) - F64(spot))
+        let black = Drawn.cover(far * F64(scale))
+        let whole = Drawn.cover((far - 1.3) * F64(scale))
+        let white = whole - black
+        return whole << 24 | white << 16 | white << 8 | white
+    }
+
+    static fn cover(_ distance: F64) -> U32 {
+        let part = 0.5 - distance
+        return U32(Int((part < 0 ? 0.0 : part > 1 ? 1.0 : part) * 255))
+    }
+}
+
+/// A cursor's picture, and where in it it points.
+struct CursorPicture {
+    let buffer: RawPtr<wlr_buffer>
+    let x: CInt
+    let y: CInt
+    let scale: CFloat
+}
+
+extension Compositor {
+    /// As many pixels to a unit as the sharpest screen has.
+    var largestScale: Int => screens.map { scale(of: $0.output) }.max() ?? 1
+
+    /// Its picture, made the first time that it is asked for.
+    fn picture(ofCursor name: String) -> CursorPicture? {
+        let scale = largestScale
+        let key = "\(name) \(scale)"
+        if let made = cursorPictures[key] {
+            return made
+        }
+
+        guard let made = Drawn.of(name).map({ draw($0, scale) }) ?? builtIn(name) else { return none }
+        cursorPictures[key] = made
+        return made
+    }
+
+    fn draw(_ cursor: Drawn, _ scale: Int) -> CursorPicture {
+        let side = Drawn.size * scale
+        unsafe {
+            let pixels = RawPtr<U32>.allocate(count: side * side)
+            for y in 0..<side {
+                for x in 0..<side {
+                    pixels.initialize(to: cursor.pixel(x, y, scale: scale), at: y * side + x)
+                }
+            }
+
+            return CursorPicture { buffer: PixelBuffer.make(pixels, width: side, height: side), x: cursor.spot, y: cursor.spot, scale: CFloat(scale) }
+        }
+    }
+
+    // It is drawn as large on every screen: wlroots would show its pixels as
+    // they are, which are half as large on one with twice as many.
+    fn builtIn(_ name: String) -> CursorPicture? {
+        unsafe {
+            _ = wlr_xcursor_manager_load(cursorImages, 1.0)
+            let found = name.withCString {
+                unsafe {
+                    return wlr_xcursor_manager_get_xcursor(cursorImages, $0.pointer, 1.0)
+                }
+            }
+
+            if found.isNull {
+                return none
+            }
+
+            let image = found.load().images.load().load()
+            let count = Int(image.width) * Int(image.height)
+            let pixels = RawPtr<U32>.allocate(count: count)
+            for at in 0..<count {
+                pixels.initialize(to: image.buffer.cast(to: U32.self).load(at: at), at: at)
+            }
+
+            return CursorPicture { buffer: PixelBuffer.make(pixels, width: Int(image.width), height: Int(image.height)), x: CInt(image.hotspot_x), y: CInt(image.hotspot_y), scale: 1.0 }
+        }
+    }
+
+    /// After the screens have changed: one may be sharper.
+    fn showCursorAnew() {
+        let name = cursorName
+        if !name.isEmpty {
+            cursorName = ""
+            show(cursor: name)
+        }
+    }
+}

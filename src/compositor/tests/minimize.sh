@@ -61,7 +61,7 @@ for way in in out; do
     hears "window $([ $way = in ] && echo 3 || echo 4) state 1 of three: Third"
     wtype -M logo m -m logo
     [ $way = in ] || "$client" ask activate 4
-    pkill -KILL -P $$ -x foot
+    kill -KILL "$!"
     hears "closed $([ $way = in ] && echo 3 || echo 4)"
 done
 stop
