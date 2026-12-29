@@ -89,8 +89,185 @@
         color: var(--accent-text);
     }
 
+    /* What is ticked, picked or switched on is cut into the surface, with the
+       light on its lower lip, and fills with the accent. */
+    :root checkbox box, :root radio box {
+        width: 14px;
+        height: 14px;
+        border-width: 1px;
+        border-style: solid;
+        border-color: var(--bezel-hairline-strong);
+        background-color: var(--bezel-field);
+        box-shadow: inset 0px 0px 2px var(--bezel-well-shadow), 0px 1px 0px var(--bezel-highlight);
+    }
+    :root checkbox box { border-radius: 4px; }
+    :root checkbox box mark { width: 10px; height: 10px; }
+    :root checkbox:checked box, :root checkbox:indeterminate box {
+        border-color: color-mix(in oklab, var(--accent) 55%, black);
+        background-color: var(--accent);
+        background-image: linear-gradient(180deg, #ffffff29, #ffffff00);
+        box-shadow: inset 0px 1px 0px #ffffff33, 0px 1px 1px var(--bezel-drop);
+    }
+    :root checkbox:invalid box { border-color: var(--danger); }
+
+    /* A picked one has a bead of the knob's metal in it. */
+    :root radio box { border-radius: 7px; }
+    :root radio:checked box {
+        border-color: color-mix(in oklab, var(--accent) 55%, black);
+        background-color: var(--accent);
+        background-image: linear-gradient(180deg, #00000038, #00000000);
+    }
+    :root radio box dot { width: 6px; height: 6px; border-radius: 3px; }
+    :root radio:checked box dot {
+        background-color: var(--bezel-knob-bottom);
+        background-image: linear-gradient(180deg, var(--bezel-knob-top), var(--bezel-knob-bottom));
+        box-shadow: 0px 1px 1px #00000073;
+    }
+
+    :root switch track {
+        box-sizing: border-box;
+        width: 32px;
+        height: 18px;
+        padding: 1px;
+        border-width: 1px;
+        border-style: solid;
+        border-color: var(--bezel-hairline-strong);
+        background-color: var(--bezel-field);
+        background-image: linear-gradient(180deg, #00000038, #00000000);
+        box-shadow: inset 0px 0px 2px var(--bezel-well-shadow), 0px 1px 0px var(--bezel-highlight);
+    }
+    :root switch:checked track { border-color: color-mix(in oklab, var(--accent) 55%, black); background-color: var(--accent); }
+    :root switch track knob {
+        width: 14px;
+        height: 14px;
+        background-color: var(--bezel-knob-bottom);
+        background-image: linear-gradient(180deg, var(--bezel-knob-top), var(--bezel-knob-bottom));
+        box-shadow: 0px 1px 2px #00000073, inset 0px 1px 0px #ffffff99;
+    }
+    :root switch:checked track knob { margin-left: 14px; }
+    /* The knob rides over, and the groove fills behind it. */
+    :root switch track { transition: background-color 160ms ease-out, border-color 160ms ease-out; }
+    :root switch track knob { transition: margin-left 160ms ease-out; }
+    @media (prefers-reduced-motion: reduce) {
+        :root switch track, :root switch track knob { transition: none; }
+    }
+
+    :root checkbox:focus-visible box, :root radio:focus-visible box, :root switch:focus-visible track {
+        outline: 2px solid var(--accent);
+        outline-offset: 1px;
+    }
+
+    /* What is typed into or filled in is a recess: a hard line where the light
+       falls off its top edge, a soft shadow from there, and a light along the
+       outside of its lower edge. Den has it for text; that a date, a number and
+       several of a list are fields too is xui's. */
+    :root textbox, :root textarea, :root secure-textbox, :root search-box, :root numeric-input, :root stepper, :root date-picker, :root multi-select {
+        border-color: var(--bezel-hairline-strong);
+        background-color: var(--bezel-field);
+        box-shadow: inset 0px 1px 0px var(--bezel-field-shadow), inset 0px 2px 3px var(--bezel-field-shadow), 0px 1px 0px var(--bezel-highlight);
+    }
+    :root textbox:focus, :root textarea:focus, :root secure-textbox:focus, :root search-box:focus, :root numeric-input:focus, :root stepper:focus,
+    :root date-picker:focus-visible, :root multi-select:focus-visible, :root color-input:focus-visible { border-color: var(--accent); }
+    :root textbox:invalid, :root textarea:invalid, :root secure-textbox:invalid, :root search-box:invalid, :root numeric-input:invalid, :root stepper:invalid,
+    :root date-picker:invalid, :root multi-select:invalid { border-color: var(--danger); }
+    :root combo-box .combo-toggle { background-color: transparent; }
+    /* What clears a field comes once there is something to clear, and is no
+       taller than the line. */
+    :root search-box icon-button, :root date-picker icon-button { align-self: center; margin-top: -3px; margin-bottom: -3px; padding: 1px; }
+
+    /* The keys at the end of a number are bezels of their own. */
+    :root stepper { padding: 3px 3px 3px 8px; gap: 2px; }
+    :root stepper .step-up, :root stepper .step-down {
+        padding: 3px;
+        border-color: var(--bezel-border);
+        border-radius: 4px;
+        background-image: linear-gradient(180deg, var(--bezel-top), var(--bezel-bottom));
+        box-shadow: inset 0px 1px 0px var(--bezel-highlight);
+    }
+    :root stepper .step-up:hover:not(:disabled), :root stepper .step-down:hover:not(:disabled) {
+        background-color: transparent;
+        background-image: linear-gradient(180deg, var(--bezel-hover-top), var(--bezel-hover-bottom));
+    }
+    :root stepper .step-up:active:not(:disabled), :root stepper .step-down:active:not(:disabled) {
+        background-color: transparent;
+        background-image: linear-gradient(180deg, var(--bezel-pressed-top), var(--bezel-pressed-bottom));
+    }
+
+    /* A color opens a panel, so it is a button with the color in it. */
+    :root color-input {
+        border-color: var(--bezel-border);
+        background-color: transparent;
+        background-image: linear-gradient(180deg, var(--bezel-top), var(--bezel-bottom));
+        box-shadow: inset 0px 1px 0px var(--bezel-highlight), 0px 1px 1px var(--bezel-drop);
+    }
+    :root color-input > color-swatch { box-shadow: inset 0px 0px 0px 1px var(--bezel-hairline); }
+
     /* How far something is, in the blue of everything else. */
-    :root progress-bar, :root slider { --fill-color: var(--accent); }
+    :root progress-bar, :root slider, :root range-slider, :root level-indicator, :root gauge { --fill-color: var(--accent); }
+    :root level-indicator.warning, :root gauge.warning { --fill-color: var(--warning); }
+    :root level-indicator.critical, :root gauge.critical { --fill-color: var(--danger); }
+
+    /* Text that is chosen, in a wash of the same blue. */
+    :root textbox, :root textarea, :root secure-textbox, :root search-box, :root numeric-input, :root stepper, :root combo-box, :root data-grid, :root tree-view {
+        --selection-color: color-mix(in srgb, var(--accent) 38%, var(--surface));
+    }
+
+    /* A groove, and the knob of the switch riding in it. */
+    :root slider track, :root range-slider track {
+        background-color: var(--bezel-field);
+        box-shadow: inset 0px 1px 1px var(--bezel-field-shadow), 0px 1px 0px var(--bezel-highlight);
+    }
+    :root slider thumb, :root range-slider thumb {
+        border-width: 0px;
+        background-color: var(--bezel-knob-bottom);
+        background-image: linear-gradient(180deg, var(--bezel-knob-top), var(--bezel-knob-bottom));
+        box-shadow: 0px 1px 2px #00000073, inset 0px 1px 0px #ffffff99;
+    }
+    :root slider:focus-visible thumb, :root range-slider thumb:focus-visible { outline: 2px solid var(--accent); }
+
+    /* A card is a pane with the light along its top, and its title a bar of its
+       own; a group is the same without being raised. */
+    :root card, :root group-box {
+        border-color: var(--bezel-hairline-strong);
+        border-radius: 8px;
+        background-color: var(--bezel-pane);
+        box-shadow: inset 0px 1px 0px var(--bezel-highlight), 0px 1px 1px var(--bezel-drop);
+    }
+    :root group-box { box-shadow: inset 0px 1px 0px var(--bezel-highlight); }
+    :root card-header {
+        padding: 6px 14px;
+        border-color: var(--bezel-hairline);
+        background-image: linear-gradient(180deg, var(--bezel-title-top), var(--bezel-title-bottom));
+        font-size: 13px;
+        font-weight: 600;
+    }
+
+    /* A note, washed with the color of what it says. */
+    :root alert { border-radius: 8px; background-color: var(--bezel-note); }
+    :root alert-title { font-weight: 600; }
+    :root alert.variant-primary, :root alert.variant-danger, :root alert.variant-success, :root alert.variant-warning {
+        --note: var(--accent);
+        border-color: color-mix(in oklab, var(--note) 35%, transparent);
+        background-color: color-mix(in oklab, var(--note) 12%, transparent);
+    }
+    :root alert.variant-danger { --note: var(--danger); }
+    :root alert.variant-success { --note: var(--success); }
+    :root alert.variant-warning { --note: var(--warning); }
+    :root alert.variant-subtle { background-color: transparent; }
+
+    /* A capsule that a light and a small shadow lift off the surface, by less
+       than a button. */
+    :root badge { background-color: var(--bezel-badge); box-shadow: inset 0px 1px 0px #ffffff1a, 0px 1px 1px var(--bezel-drop); color: var(--text); }
+    :root badge.variant-primary { background-color: var(--accent); color: var(--accent-text); }
+    :root badge.variant-danger { background-color: var(--danger); color: #ffffff; }
+    :root badge.variant-success { background-color: var(--success); color: #ffffff; }
+    :root badge.variant-warning { background-color: var(--warning); color: #ffffff; }
+    :root badge.variant-subtle { background-color: transparent; box-shadow: none; }
+
+    /* What cannot be used says so to the pointer. A row of a menu or a list is
+       only gray. */
+    :root link { cursor: pointer; }
+    :root :disabled:not(menu-item):not(option) { cursor: not-allowed; }
 
     /* A quiet button is a toolbar's: nothing until the pointer is on it. */
     :root button.variant-subtle, :root toggle-button.variant-subtle, :root icon-button.variant-subtle,
