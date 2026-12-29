@@ -121,6 +121,7 @@ extension Compositor {
     }
 
     fn key(_ event: wlr_keyboard_key_event, of keyboard: RawPtr<wlr_keyboard>) {
+        wake()
         unsafe {
             if event.state.rawValue == wl_keyboard_key_state.WL_KEYBOARD_KEY_STATE_PRESSED.rawValue {
                 // evdev's numbers are 8 below xkb's.

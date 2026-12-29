@@ -16,7 +16,7 @@ fn main() -> Int {
     var testing = false
     var shellCgroup = "/system.slice/jinx-shell.service"
     var size: (I32, I32)? = none
-    var scale: Int? = none
+    var scale: F64? = none
     var arguments = Environment.arguments()
     while !arguments.isEmpty {
         let argument = arguments.remove(at: 0)
@@ -37,9 +37,9 @@ fn main() -> Int {
                 size = (width, height)
             }
             case "--scale" where !arguments.isEmpty => {
-                scale = try? Int.parse(arguments.remove(at: 0))
-                guard let scale, scale >= 1, scale <= Rounding.largestScale else {
-                    say("a scale is 1 to \(Rounding.largestScale)")
+                scale = try? F64.parse(arguments.remove(at: 0))
+                guard let scale, scale >= 1, scale <= Rounding.largestScale, (scale * 4).floor() == scale * 4 else {
+                    say("a scale is 1 to \(Int(Rounding.largestScale)), in quarters")
                     return 2
                 }
             }

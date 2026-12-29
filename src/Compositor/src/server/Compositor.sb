@@ -114,13 +114,33 @@ final class Compositor {
     /// motion outside of it too.
     var heldAt: (F64, F64) = (0.0, 0.0)
 
+    /// What is dragged from one application to another, at the pointer.
+    var dragged: RawPtr<wlr_scene_tree>? = none
+
+    /// Who is told when nothing is done, and the surfaces that ask for the
+    /// screen to be kept on.
+    var idleness: RawPtr<wlr_idle_notifier_v1> = .null
+    var wakeful: [Int: RawPtr<wlr_surface>] = [:]
+    var isKeptAwake = false
+
+    /// Those that would hold the pointer, and the one that does.
+    var relative: RawPtr<wlr_relative_pointer_manager_v1> = .null
+    var constraints: RawPtr<wlr_pointer_constraints_v1> = .null
+    var constraint: RawPtr<wlr_pointer_constraint_v1> = .null
+
+    /// Where the surface lies whose client holds the pointer.
+    var constrainedAt: (F64, F64) = (0.0, 0.0)
+
+    /// Where a device was last that gives places, not ways.
+    var pointedAt: (F64, F64)? = none
+
     /// What the screens are to be, where they can.
     let size: (I32, I32)?
 
     /// How many pixels they have to a unit, where that was said.
-    let wantedScale: Int?
+    let wantedScale: F64?
 
-    init(testing: Bool, shellCgroup: String, size: (I32, I32)?, scale: Int?) throws(StartError) {
+    init(testing: Bool, shellCgroup: String, size: (I32, I32)?, scale: F64?) throws(StartError) {
         self.size = size
         wantedScale = scale
         self.testing = testing
@@ -203,6 +223,7 @@ final class Compositor {
             listen(field(backend, Offsets.backendNewOutput, as: wl_signal.self), [weak self] { self?.add(output: $0.cast(to: wlr_output.self)) })
             watchInput()
             offerExtensions()
+            offerRequests()
 
             let shell = wlr_xdg_shell_create(display, 3)
             listen(field(shell, Offsets.shellNewToplevel, as: wl_signal.self), [weak self] { self?.add(toplevel: $0.cast(to: wlr_xdg_toplevel.self)) })

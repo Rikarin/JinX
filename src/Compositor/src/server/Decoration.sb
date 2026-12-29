@@ -12,7 +12,10 @@ struct Zone {
 
     fn contains(_ px: I32, _ py: I32) -> Bool => px >= x && py >= y && px < x + width && py < y + height
 
-    fn times(_ scale: Int) -> Zone => Zone { x: x * I32(scale), y: y * I32(scale), width: width * I32(scale), height: height * I32(scale) }
+    fn times(_ scale: F64) -> Zone {
+        let (left, top) = (Rounding.pixel(x, scale), Rounding.pixel(y, scale))
+        return Zone { x: left, y: top, width: Rounding.pixel(x + width, scale) - left, height: Rounding.pixel(y + height, scale) - top }
+    }
 
     /// Those of a wl_region, copied: it is the client's to destroy right after
     /// it was given.

@@ -53,15 +53,17 @@ extension Compositor {
         return wlr_output_preferred_mode(output)
     }
 
-    fn scale(of output: RawPtr<wlr_output>) -> Int {
+    fn scale(of output: RawPtr<wlr_output>) -> F64 {
         unsafe {
-            return Int(output.load().scale)
+            return F64(output.load().scale)
         }
     }
 
+    fn named(_ scale: F64) -> String => scale.floor() == scale ? "\(Int(scale))" : "\(scale)"
+
     /// Two pixels to a unit where they are as small as on a Mac's screens, by
     /// what the screen says of its size.
-    unsafe fn scale(for output: RawPtr<wlr_output>, _ mode: RawPtr<wlr_output_mode>) -> Int {
+    unsafe fn scale(for output: RawPtr<wlr_output>, _ mode: RawPtr<wlr_output_mode>) -> F64 {
         if let wantedScale {
             return wantedScale
         }
@@ -139,7 +141,7 @@ extension Compositor {
             ]
 
             let its = output.load()
-            say("output \(CStr.viewing(its.name).string) \(its.width)x\(its.height)\(its.scale > 1 ? ", \(Int(its.scale)) to a unit" : "")")
+            say("output \(CStr.viewing(its.name).string) \(its.width)x\(its.height)\(its.scale > 1 ? ", \(named(scale(of: output))) to a unit" : "")")
             arrange()
             showCursorAnew()
         }

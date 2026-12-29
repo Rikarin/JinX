@@ -64,7 +64,8 @@ extension Compositor {
                 unsafe {
                     let moved = event.cast(to: wlr_pointer_motion_event.self).load()
                     guard let self else { return }
-                    wlr_cursor_move(self.cursor, moved.pointer.cast(to: wlr_input_device.self), moved.delta_x, moved.delta_y)
+                    let (byX, byY) = self.allowed(moved.time_msec, moved.delta_x, moved.delta_y, moved.unaccel_dx, moved.unaccel_dy)
+                    wlr_cursor_move(self.cursor, moved.pointer.cast(to: wlr_input_device.self), byX, byY)
                     self.moved(moved.time_msec)
                 }
             })
@@ -73,7 +74,17 @@ extension Compositor {
                 unsafe {
                     let moved = event.cast(to: wlr_pointer_motion_absolute_event.self).load()
                     guard let self else { return }
-                    wlr_cursor_warp_absolute(self.cursor, moved.pointer.cast(to: wlr_input_device.self), moved.x, moved.y)
+                    let device = moved.pointer.cast(to: wlr_input_device.self)
+                    let (x, y) = self.place(of: device, moved.x, moved.y)
+                    let (oldX, oldY) = self.pointedAt ?? self.position
+                    self.pointedAt = (x, y)
+                    let (byX, byY) = self.allowed(moved.time_msec, x - oldX, y - oldY, x - oldX, y - oldY)
+                    if self.constraint.isNull {
+                        wlr_cursor_warp_absolute(self.cursor, device, moved.x, moved.y)
+                    } else {
+                        wlr_cursor_move(self.cursor, device, byX, byY)
+                    }
+
                     if self.touches.isEmpty || !self.testing {
                         self.moved(moved.time_msec)
                     } else {
@@ -98,6 +109,7 @@ extension Compositor {
                 unsafe {
                     let turned = event.cast(to: wlr_pointer_axis_event.self).load()
                     guard let self else { return }
+                    self.wake()
                     wlr_seat_pointer_notify_axis(self.seat, turned.time_msec, turned.orientation, turned.delta, turned.delta_discrete, turned.source, turned.relative_direction)
                 }
             })
@@ -138,6 +150,21 @@ extension Compositor {
         show(cursor: "default")
     }
 
+    /// Where on the screens a device means that gives a part of its width and
+    /// height.
+    unsafe fn place(of device: RawPtr<wlr_input_device>, _ x: F64, _ y: F64) -> (F64, F64) {
+        var (atX, atY) = (0.0, 0.0)
+        Memory.withPointer(to: &atX) { atX in
+            Memory.withPointer(to: &atY) { atY in
+                unsafe {
+                    wlr_cursor_absolute_to_layout_coords(cursor, device, x, y, atX, atY)
+                }
+            }
+        }
+
+        return (atX, atY)
+    }
+
     fn show(cursor name: String) {
         if name == cursorName {
             return
@@ -157,9 +184,17 @@ extension Compositor {
                 wlr_scene_node_set_enabled(flight.cover.cast(to: wlr_scene_node.self), false)
             }
 
+            if let dragged {
+                wlr_scene_node_set_enabled(dragged.cast(to: wlr_scene_node.self), false)
+            }
+
             defer {
                 for flight in flights {
                     wlr_scene_node_set_enabled(flight.cover.cast(to: wlr_scene_node.self), true)
+                }
+
+                if let dragged {
+                    wlr_scene_node_set_enabled(dragged.cast(to: wlr_scene_node.self), true)
                 }
             }
 
@@ -278,6 +313,8 @@ extension Compositor {
 
     fn moved(_ time: U32) {
         let (x, y) = position
+        wake()
+        placeDragged()
         revealParts()
         match pointer {
             case .Free => point(time)
@@ -317,7 +354,17 @@ extension Compositor {
     /// Tells what is under the pointer of it, whichever of the two has moved.
     fn point(_ time: U32 = milliseconds()) {
         guard case .Free = pointer else { return }
+        constrain()
         unsafe {
+            // It is all the client's then: the window has no edges to take.
+            if !constraint.isNull {
+                if !isLocked {
+                    wlr_seat_pointer_notify_motion(seat, time, position.0 - constrainedAt.0, position.1 - constrainedAt.1)
+                }
+
+                return
+            }
+
             let state = seat.load().pointer_state
             if state.button_count > 0 && !state.focused_surface.isNull && !wlr_seat_pointer_has_grab(seat) {
                 wlr_seat_pointer_notify_motion(seat, time, position.0 - heldAt.0, position.1 - heldAt.1)
@@ -325,7 +372,8 @@ extension Compositor {
             }
 
             let found = under()
-            if let (_, edges) = grab(beside: found) {
+            // What is dragged is for the application, at its edges as well.
+            if dragged == none, let (_, edges) = grab(beside: found) {
                 leave(cursorFor(edges))
                 return
             }
@@ -335,7 +383,7 @@ extension Compositor {
                 return
             }
 
-            match part(under) {
+            match dragged == none ? part(under) : .Content {
                 case .Control(let control) => {
                     leave("default", keepingHover: true)
                     if let window = under.window {
@@ -351,6 +399,7 @@ extension Compositor {
 
                     wlr_seat_pointer_notify_enter(seat, under.surface, under.x, under.y)
                     wlr_seat_pointer_notify_motion(seat, time, under.x, under.y)
+                    constrain()
                 }
             }
         }
@@ -366,6 +415,7 @@ extension Compositor {
             wlr_seat_pointer_notify_clear_focus(seat)
         }
 
+        constrain()
         show(cursor: cursor)
     }
 
@@ -389,6 +439,7 @@ extension Compositor {
     }
 
     fn button(_ event: wlr_pointer_button_event) {
+        wake()
         var button = event.button
         if event.state.rawValue == wl_pointer_button_state.WL_POINTER_BUTTON_STATE_PRESSED.rawValue {
             if button == 0x110 && isForMenu() { // BTN_LEFT
@@ -452,6 +503,12 @@ extension Compositor {
     fn press(_ button: U32) -> Bool {
         guard case .Free = pointer else { return true }
         presses += 1
+        if !constraint.isNull {
+            firstButton = button
+            heldAt = constrainedAt
+            return false
+        }
+
         let found = under()
         if found?.window == none {
             closePanels()

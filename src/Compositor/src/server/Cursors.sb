@@ -122,10 +122,10 @@ enum Drawn {
 
     /// One pixel of a picture with `scale` of them to a unit, whose color is
     /// times its alpha.
-    fn pixel(_ x: Int, _ y: Int, scale: Int) -> U32 {
-        let (toX, toY) = ((F64(x) + 0.5) / F64(scale) - F64(spot), (F64(y) + 0.5) / F64(scale) - F64(spot))
-        let black = Drawn.cover(distance(toX, toY) * F64(scale))
-        let whole = Drawn.cover(backing(toX, toY) * F64(scale))
+    fn pixel(_ x: Int, _ y: Int, scale: F64) -> U32 {
+        let (toX, toY) = ((F64(x) + 0.5) / scale - F64(spot), (F64(y) + 0.5) / scale - F64(spot))
+        let black = Drawn.cover(distance(toX, toY) * scale)
+        let whole = Drawn.cover(backing(toX, toY) * scale)
         let white = whole - black
         return whole << 24 | white << 16 | white << 8 | white
     }
@@ -146,7 +146,7 @@ struct CursorPicture {
 
 extension Compositor {
     /// As many pixels to a unit as the sharpest screen has.
-    var largestScale: Int => screens.map { scale(of: $0.output) }.max() ?? 1
+    var largestScale: F64 => screens.map { scale(of: $0.output) }.max() ?? 1
 
     /// Its picture, made the first time that it is asked for.
     fn picture(ofCursor name: String) -> CursorPicture? {
@@ -161,8 +161,8 @@ extension Compositor {
         return made
     }
 
-    fn draw(_ cursor: Drawn, _ scale: Int) -> CursorPicture {
-        let side = Drawn.size * scale
+    fn draw(_ cursor: Drawn, _ scale: F64) -> CursorPicture {
+        let side = Int(F64(Drawn.size) * scale)
         unsafe {
             let pixels = RawPtr<U32>.allocate(count: side * side)
             for y in 0..<side {

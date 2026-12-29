@@ -1,0 +1,116 @@
+module Main
+
+import Sable.Interop
+import Wlroots
+
+// A game or a 3D view may hold the pointer where it is, or in a part of its
+// window, and hear how far the mouse was moved instead. It can only while its
+// window is the active one and has the pointer: Command-Tab takes it back.
+extension Compositor {
+    fn offerConstraints() {
+        unsafe {
+            relative = wlr_relative_pointer_manager_v1_create(display)
+            constraints = wlr_pointer_constraints_v1_create(display)
+            listen(field(constraints, Offsets.newConstraint, as: wl_signal.self), [weak self] { event in
+                let made = event.cast(to: wlr_pointer_constraint_v1.self)
+                guard let self else { return }
+                let watch = Watch()
+                self.watches[made.address] = watch
+                watch.listeners = [
+                    Listener(field(made, Offsets.constraintDestroy, as: wl_signal.self), [weak self] { _ in
+                        self?.ended(made)
+                        self?.watches[made.address] = none
+                    }),
+                ]
+
+                self.constrain()
+            })
+        }
+    }
+
+    /// Whether the pointer stays where it is.
+    var isLocked: Bool {
+        get {
+            unsafe {
+                return !constraint.isNull && constraint.load().type == .WLR_POINTER_CONSTRAINT_V1_LOCKED
+            }
+        }
+    }
+
+    /// Lets the surface that has the pointer hold it, and no other.
+    fn constrain() {
+        unsafe {
+            if constraints.isNull { return }
+            let state = seat.load().pointer_state
+            var wanted: RawPtr<wlr_pointer_constraint_v1> = .null
+            if case .Free = pointer, let focused, !state.focused_surface.isNull,
+                wlr_surface_get_root_surface(state.focused_surface) == focused.surface, keyboardPart == none {
+                wanted = wlr_pointer_constraints_v1_constraint_for_surface(constraints, state.focused_surface, seat)
+            }
+
+            if wanted == constraint { return }
+            let old = constraint
+            constraint = .null
+            if !old.isNull {
+                say("pointer let go")
+                // One that is for once is gone after this.
+                wlr_pointer_constraint_v1_send_deactivated(old)
+            }
+
+            if wanted.isNull { return }
+            let allowed = field(wanted, Offsets.constraintRegion, as: pixman_region32.self)
+            // It begins once the pointer is where it is to stay.
+            if pixman_region32_contains_point(allowed, whole(state.sx), whole(state.sy), .null) == 0 { return }
+            constraint = wanted
+            constrainedAt = (position.0 - state.sx, position.1 - state.sy)
+            say("pointer \(isLocked ? "locked" : "confined")")
+            wlr_pointer_constraint_v1_send_activated(wanted)
+        }
+    }
+
+    // The client may say where the pointer is to come out, such as over what it
+    // has drawn as one.
+    fn ended(_ its: RawPtr<wlr_pointer_constraint_v1>) {
+        if its != constraint { return }
+        let wasLocked = isLocked
+        constraint = .null
+        say("pointer let go")
+        unsafe {
+            let hint = its.load().current.cursor_hint
+            let state = seat.load().pointer_state
+            if wasLocked && hint.enabled && state.focused_surface == its.load().surface {
+                let size = its.load().surface.load().current
+                if hint.x >= 0 && hint.y >= 0 && hint.x < F64(size.width) && hint.y < F64(size.height) {
+                    let (x, y) = position
+                    _ = wlr_cursor_warp(cursor, .null, x - state.sx + hint.x, y - state.sy + hint.y)
+                    wlr_seat_pointer_notify_motion(seat, milliseconds(), hint.x, hint.y)
+                    wlr_seat_pointer_notify_frame(seat)
+                }
+            }
+        }
+    }
+
+    /// The mouse was moved by so much. What of that the pointer is to go.
+    fn allowed(_ time: U32, _ byX: F64, _ byY: F64, _ rawX: F64, _ rawY: F64) -> (F64, F64) {
+        unsafe {
+            if !relative.isNull {
+                wlr_relative_pointer_manager_v1_send_relative_motion(relative, seat, U64(time) * 1000, byX, byY, rawX, rawY)
+            }
+
+            if constraint.isNull { return (byX, byY) }
+            if isLocked { return (0, 0) }
+            let state = seat.load().pointer_state
+            var (x, y) = (state.sx, state.sy)
+            let allowed = field(constraint, Offsets.constraintRegion, as: pixman_region32.self)
+            let isInside = Memory.withPointer(to: &x) { x in
+                Memory.withPointer(to: &y) { y in
+                    unsafe {
+                        return wlr_region_confine(allowed, state.sx, state.sy, state.sx + byX, state.sy + byY, x, y)
+                    }
+                }
+            }
+
+            return isInside ? (x - state.sx, y - state.sy) : (0, 0)
+        }
+    }
+}

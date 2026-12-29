@@ -72,6 +72,16 @@ enum Offsets {
     static let layerDestroy: Int = offset(in: wlr_layer_surface_v1()) { (v: inout wlr_layer_surface_v1, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.destroy, at) }
     static let layerNewPopup: Int = offset(in: wlr_layer_surface_v1()) { (v: inout wlr_layer_surface_v1, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.new_popup, at) }
     static let layerOutput: Int = offset(in: wlr_layer_surface_v1()) { (v: inout wlr_layer_surface_v1, at: (RawPtr<RawPtr<wlr_output>>) -> Int) in Memory.withPointer(to: &v.output, at) }
+    static let seatRequestPrimary: Int = offset(in: wlr_seat()) { (v: inout wlr_seat, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.request_set_primary_selection, at) }
+    static let seatRequestDrag: Int = offset(in: wlr_seat()) { (v: inout wlr_seat, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.request_start_drag, at) }
+    static let seatStartDrag: Int = offset(in: wlr_seat()) { (v: inout wlr_seat, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.start_drag, at) }
+    static let dragDestroy: Int = offset(in: wlr_drag()) { (v: inout wlr_drag, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.destroy, at) }
+    static let activationRequest: Int = offset(in: wlr_xdg_activation_v1()) { (v: inout wlr_xdg_activation_v1, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.request_activate, at) }
+    static let newInhibitor: Int = offset(in: wlr_idle_inhibit_manager_v1()) { (v: inout wlr_idle_inhibit_manager_v1, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.new_inhibitor, at) }
+    static let inhibitorDestroy: Int = offset(in: wlr_idle_inhibitor_v1()) { (v: inout wlr_idle_inhibitor_v1, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.destroy, at) }
+    static let newConstraint: Int = offset(in: wlr_pointer_constraints_v1()) { (v: inout wlr_pointer_constraints_v1, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.new_constraint, at) }
+    static let constraintDestroy: Int = offset(in: wlr_pointer_constraint_v1()) { (v: inout wlr_pointer_constraint_v1, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.destroy, at) }
+    static let constraintRegion: Int = offset(in: wlr_pointer_constraint_v1()) { (v: inout wlr_pointer_constraint_v1, at: (RawPtr<pixman_region32>) -> Int) in Memory.withPointer(to: &v.region_, at) }
 
     /// Each with the name C has for it, for tests/layout.sh to check.
     static let all: (String, Int)[] = [
@@ -127,6 +137,16 @@ enum Offsets {
         ("wlr_layer_surface_v1.events.destroy", layerDestroy),
         ("wlr_layer_surface_v1.events.new_popup", layerNewPopup),
         ("wlr_layer_surface_v1.output", layerOutput),
+        ("wlr_seat.events.request_set_primary_selection", seatRequestPrimary),
+        ("wlr_seat.events.request_start_drag", seatRequestDrag),
+        ("wlr_seat.events.start_drag", seatStartDrag),
+        ("wlr_drag.events.destroy", dragDestroy),
+        ("wlr_xdg_activation_v1.events.request_activate", activationRequest),
+        ("wlr_idle_inhibit_manager_v1.events.new_inhibitor", newInhibitor),
+        ("wlr_idle_inhibitor_v1.events.destroy", inhibitorDestroy),
+        ("wlr_pointer_constraints_v1.events.new_constraint", newConstraint),
+        ("wlr_pointer_constraint_v1.events.destroy", constraintDestroy),
+        ("wlr_pointer_constraint_v1.region", constraintRegion),
         ("sizeof wlr_output", MemoryLayout<wlr_output>.size),
         ("sizeof wlr_surface", MemoryLayout<wlr_surface>.size),
         ("sizeof wlr_xdg_surface", MemoryLayout<wlr_xdg_surface>.size),
@@ -141,5 +161,6 @@ enum Offsets {
         ("sizeof wlr_layer_surface_v1", MemoryLayout<wlr_layer_surface_v1>.size),
         ("sizeof wlr_scene_layer_surface_v1", MemoryLayout<wlr_scene_layer_surface_v1>.size),
         ("sizeof wlr_keyboard", MemoryLayout<wlr_keyboard>.size),
+        ("sizeof wlr_pointer_constraint_v1", MemoryLayout<wlr_pointer_constraint_v1>.size),
     ]
 }

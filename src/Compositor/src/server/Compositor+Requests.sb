@@ -1,0 +1,160 @@
+module Main
+
+import Sable.Interop
+import Wlroots
+
+// What applications and toolkits expect to find, beside windows and input.
+extension Compositor {
+    fn offerRequests() {
+        unsafe {
+            // The scene tells each surface the scale of the screen it is on.
+            _ = wlr_fractional_scale_manager_v1_create(display, 1)
+            _ = wlr_primary_selection_v1_device_manager_create(display)
+            listen(field(seat, Offsets.seatRequestPrimary, as: wl_signal.self), [weak self] { event in
+                unsafe {
+                    let asked = event.cast(to: wlr_seat_request_set_primary_selection_event.self).load()
+                    if let self {
+                        wlr_seat_set_primary_selection(self.seat, asked.source, asked.serial)
+                    }
+                }
+            })
+        }
+
+        offerDrags()
+        offerActivation()
+        offerIdle()
+        offerConstraints()
+    }
+
+    // From one application to another. wlroots tells what the pointer is over
+    // of the drag, and asks its source for what is dropped.
+    fn offerDrags() {
+        unsafe {
+            listen(field(seat, Offsets.seatRequestDrag, as: wl_signal.self), [weak self] { event in
+                unsafe {
+                    let asked = event.cast(to: wlr_seat_request_start_drag_event.self).load()
+                    guard let self else { return }
+                    if wlr_seat_validate_pointer_grab_serial(self.seat, asked.origin, asked.serial) {
+                        wlr_seat_start_pointer_drag(self.seat, asked.drag, asked.serial)
+                        // What it begins over hears of it before it is moved on.
+                        self.point()
+                    } else if !asked.drag.load().source.isNull {
+                        wlr_data_source_destroy(asked.drag.load().source)
+                    }
+                }
+            })
+
+            listen(field(seat, Offsets.seatStartDrag, as: wl_signal.self), [weak self] { event in
+                let drag = event.cast(to: wlr_drag.self)
+                guard let self else { return }
+                unsafe {
+                    let tree = wlr_scene_tree_create(self.scene.cast(to: wlr_scene_tree.self))
+                    if !drag.load().icon.isNull {
+                        _ = wlr_scene_drag_icon_create(tree, drag.load().icon)
+                    }
+
+                    self.dragged = tree
+                    self.placeDragged()
+                    let watch = Watch()
+                    self.watches[drag.address] = watch
+                    watch.listeners = [
+                        Listener(field(drag, Offsets.dragDestroy, as: wl_signal.self), [weak self] { _ in
+                            guard let self else { return }
+                            unsafe {
+                                wlr_scene_node_destroy(tree.cast(to: wlr_scene_node.self))
+                            }
+
+                            self.dragged = none
+                            self.watches[drag.address] = none
+                        }),
+                    ]
+                }
+            })
+        }
+    }
+
+    fn placeDragged() {
+        if let dragged {
+            let (x, y) = position
+            unsafe {
+                wlr_scene_node_set_position(dragged.cast(to: wlr_scene_node.self), whole(x), whole(y))
+            }
+        }
+    }
+
+    /// An application may have another made active only for what the user has
+    /// just done in it: it names the press or the key, and wlroots sees that it
+    /// was this client's, and that the surface had the focus. One that names
+    /// neither is refused, or any could take the focus as it likes.
+    fn offerActivation() {
+        unsafe {
+            let activation = wlr_xdg_activation_v1_create(display)
+            listen(field(activation, Offsets.activationRequest, as: wl_signal.self), [weak self] { event in
+                unsafe {
+                    let asked = event.cast(to: wlr_xdg_activation_v1_request_activate_event.self).load()
+                    let token = asked.token.load()
+                    guard let self, let window = self.windows.first(where: { $0.surface == asked.surface }) else { return }
+                    if token.seat.isNull || token.surface.isNull {
+                        say("window \(window.name) not activated: nothing was done for it")
+                    } else {
+                        say("window \(window.name) activated by another")
+                        self.bring(window)
+                    }
+                }
+            })
+        }
+    }
+
+    /// Only the shell is told when nothing is done. Any client may ask for the
+    /// screen to be kept on, for as long as its window is on the screen.
+    fn offerIdle() {
+        unsafe {
+            idleness = wlr_idle_notifier_v1_create(display)
+            keepForShell(idleness.load().global)
+            let inhibitors = wlr_idle_inhibit_v1_create(display)
+            listen(field(inhibitors, Offsets.newInhibitor, as: wl_signal.self), [weak self] { event in
+                let inhibitor = event.cast(to: wlr_idle_inhibitor_v1.self)
+                guard let self else { return }
+                unsafe {
+                    self.wakeful[inhibitor.address] = inhibitor.load().surface
+                    let watch = Watch()
+                    self.watches[inhibitor.address] = watch
+                    watch.listeners = [
+                        Listener(field(inhibitor, Offsets.inhibitorDestroy, as: wl_signal.self), [weak self] { _ in
+                            self?.wakeful[inhibitor.address] = none
+                            self?.watches[inhibitor.address] = none
+                            self?.tellIdle()
+                        }),
+                    ]
+                }
+
+                self.tellIdle()
+            })
+        }
+    }
+
+    /// Something was done with a key, the pointer or a finger.
+    fn wake() {
+        unsafe {
+            if !idleness.isNull {
+                wlr_idle_notifier_v1_notify_activity(idleness, seat)
+            }
+        }
+    }
+
+    fn tellIdle() {
+        let isWakeful = wakeful.values.contains { surface in
+            unsafe {
+                let root = wlr_surface_get_root_surface(surface)
+                return windows.contains { $0.isUp && $0.surface == root }
+            }
+        }
+
+        if isWakeful == isKeptAwake { return }
+        isKeptAwake = isWakeful
+        say(isWakeful ? "kept awake" : "no longer kept awake")
+        unsafe {
+            wlr_idle_notifier_v1_set_inhibited(idleness, isWakeful)
+        }
+    }
+}

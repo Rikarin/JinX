@@ -12,10 +12,7 @@ final class Flight {
     static let length: F64 = 400
 
     let window: Window
-    let picture: U32[]
-
-    /// How many of its pixels there are to a unit.
-    let sharpness: Int
+    let picture: Picture
     let from: wlr_box
     var tile: wlr_box
 
@@ -29,10 +26,9 @@ final class Flight {
     var time: U32
     var isOdd = false
 
-    init(_ window: Window, _ picture: U32[], sharpness: Int, to tile: wlr_box, isIntoDock: Bool, under tree: RawPtr<wlr_scene_tree>) {
+    init(_ window: Window, _ picture: Picture, to tile: wlr_box, isIntoDock: Bool, under tree: RawPtr<wlr_scene_tree>) {
         self.window = window
         self.picture = picture
-        self.sharpness = sharpness
         self.tile = tile
         self.isIntoDock = isIntoDock
         from = window.box
@@ -101,7 +97,7 @@ final class Flight {
     static fn between(_ from: CInt, _ to: CInt, _ part: F64) -> F64 => F64(from) + F64(to - from) * part
 
     /// Draws it on an output whose upper left corner is at `x` and `y`.
-    fn draw(on target: RawPtr<pixman_image_t>, clip: RawPtr<pixman_region32>, x: CInt, y: CInt, scale: Int) {
+    fn draw(on target: RawPtr<pixman_image_t>, clip: RawPtr<pixman_region32>, x: CInt, y: CInt, scale: F64) {
         unsafe {
             var whole = pixman_box32()
             whole.x2 = pixman_image_get_width(target)
@@ -129,23 +125,29 @@ final class Flight {
         }
     }
 
-    fn draw(on target: RawPtr<pixman_image_t>, _ box: pixman_box32, _ across: CInt, _ down: CInt, _ scale: Int) {
-        let (from, tile) = (Rounding.times(from, scale), Rounding.times(tile, scale))
-        let (x, y) = (across * CInt(scale), down * CInt(scale))
+    fn draw(on target: RawPtr<pixman_image_t>, _ box: pixman_box32, _ x: CInt, _ y: CInt, _ scale: F64) {
+        fn placed(_ box: wlr_box) -> wlr_box {
+            var box = box
+            box.x -= x
+            box.y -= y
+            return Rounding.times(box, scale)
+        }
+
+        let (from, tile) = (placed(from), placed(tile))
         // The sides are drawn in first, then the lower edge arrives, and last
         // the upper one.
         let squeeze = Flight.smooth(progress / 0.45)
-        let top = Flight.between(from.y, tile.y, Flight.smooth((progress - 0.2) / 0.8)) - F64(y)
-        let bottom = Flight.between(from.y + from.height, tile.y + tile.height, Flight.smooth(progress / 0.7)) - F64(y)
+        let top = Flight.between(from.y, tile.y, Flight.smooth((progress - 0.2) / 0.8))
+        let bottom = Flight.between(from.y + from.height, tile.y + tile.height, Flight.smooth(progress / 0.7))
         // It is lost in the tile at the end.
         let strength = progress < 0.85 ? 1.0 : (1 - progress) / 0.15
         let depth = tile.y > from.y ? F64(tile.y - from.y) : 1.0
-        let (width, height) = (Int(self.from.width) * sharpness, Int(self.from.height) * sharpness)
+        let (width, height) = (picture.width, picture.height)
         guard bottom - top >= 1 else { return }
         unsafe {
             let pixels = pixman_image_get_data(target)
             let stride = Int(pixman_image_get_stride(target)) / 4
-            picture.withPointer { picture in
+            picture.pixels.withPointer { picture in
                 unsafe {
                     for row in Int(box.y1)..<Int(box.y2) {
                         let middle = F64(row) + 0.5
@@ -153,9 +155,9 @@ final class Flight {
                             continue
                         }
 
-                        let bend = Flight.smooth((middle + F64(y) - F64(from.y)) / depth) * squeeze
-                        let left = Flight.between(from.x, tile.x, bend) - F64(x)
-                        let right = Flight.between(from.x + from.width, tile.x + tile.width, bend) - F64(x)
+                        let bend = Flight.smooth((middle - F64(from.y)) / depth) * squeeze
+                        let left = Flight.between(from.x, tile.x, bend)
+                        let right = Flight.between(from.x + from.width, tile.x + tile.width, bend)
                         let (first, end) = (Int(left.floor()), Int(right.ceiling()))
                         let source = picture.advanced(by: Int((middle - top) / (bottom - top) * F64(height)) * width)
                         // How far one pixel is in the picture, in 65,536ths.
@@ -203,9 +205,19 @@ final class Flight {
 /// What a walk over a window's surfaces draws on.
 struct Portrait {
     let pass: RawPtr<wlr_render_pass>
+
+    /// Where on the screen the surfaces start, and the window in pixels.
     let x: CInt
     let y: CInt
-    let scale: CInt
+    let window: wlr_box
+    let scale: F64
+}
+
+/// What a window looked like.
+struct Picture {
+    let pixels: U32[]
+    let width: Int
+    let height: Int
 }
 
 fn portray(_ surface: RawPtr<wlr_surface>, _ x: CInt, _ y: CInt, _ data: RawPtr<Opaque>) {
@@ -223,13 +235,18 @@ fn portray(_ surface: RawPtr<wlr_surface>, _ x: CInt, _ y: CInt, _ data: RawPtr<
             }
         }
 
-        options.dst_box.x = (x - walk.x) * walk.scale
-        options.dst_box.y = (y - walk.y) * walk.scale
-        options.dst_box.width = surface.load().current.width * walk.scale
-        options.dst_box.height = surface.load().current.height * walk.scale
+        var place = wlr_box()
+        place.x = walk.x + x
+        place.y = walk.y + y
+        place.width = surface.load().current.width
+        place.height = surface.load().current.height
+        place = Rounding.times(place, walk.scale)
+        place.x -= walk.window.x
+        place.y -= walk.window.y
+        options.dst_box = place
         Memory.withPointer(to: &options) { options in
             unsafe {
-                wlr_render_pass_add_texture(walk.pass, options)
+                Rounding.draw(options, on: walk.pass)
             }
         }
     }
@@ -238,8 +255,12 @@ fn portray(_ surface: RawPtr<wlr_surface>, _ x: CInt, _ y: CInt, _ data: RawPtr<
 extension Compositor {
     /// What a window looks like now, with its round corners; none where it
     /// cannot be drawn.
-    fn picture(of window: Window, scale: Int) -> U32[]? {
-        let its = Rounding.times(window.box, scale)
+    fn picture(of window: Window, on screen: Screen) -> Picture? {
+        let scale = scale(of: screen.output)
+        var box = window.box
+        box.x -= screen.area.x
+        box.y -= screen.area.y
+        let its = Rounding.times(box, scale)
         guard its.width > 0, its.height > 0 else { return none }
         unsafe {
             let format = wlr_drm_format_set_get(roundRenderFormats(renderer), 0x3432_5241) // AR24
@@ -261,17 +282,17 @@ extension Compositor {
             }
 
             let inside = window.toplevel.load().base.load().geometry
-            var walk = Portrait { pass: pass, x: inside.x, y: inside.y, scale: CInt(scale) }
+            var walk = Portrait { pass: pass, x: box.x - inside.x, y: box.y - inside.y, window: its, scale: scale }
             Memory.withPointer(to: &walk) { walk in
                 unsafe {
                     wlr_surface_for_each_surface(window.surface, cFunction(portray), walk.cast(to: Opaque.self))
                 }
             }
 
-            var box = wlr_box()
-            box.width = its.width
-            box.height = its.height
-            Rounding.eachPixel(of: box, on: image, scale: scale) { pixel, cover in
+            var all = wlr_box()
+            all.width = its.width
+            all.height = its.height
+            Rounding.eachPixel(of: all, on: image, scale: scale) { pixel, cover in
                 unsafe {
                     pixel.store(Rounding.mix(pixel.load(), 0, cover))
                 }
@@ -286,7 +307,7 @@ extension Compositor {
             }
 
             _ = wlr_render_pass_submit(pass)
-            return made
+            return Picture { pixels: made, width: width, height: height }
         }
     }
 
@@ -298,8 +319,8 @@ extension Compositor {
             return true
         }
 
-        guard let screen = screen(of: window), let picture = picture(of: window, scale: scale(of: screen.output)) else { return false }
-        flights.append(Flight(window, picture, sharpness: scale(of: screen.output), to: window.tile ?? someTile(on: screen), isIntoDock: isIntoDock, under: layers.windows))
+        guard let screen = screen(of: window), let picture = picture(of: window, on: screen) else { return false }
+        flights.append(Flight(window, picture, to: window.tile ?? someTile(on: screen), isIntoDock: isIntoDock, under: layers.windows))
         unsafe {
             wlr_output_schedule_frame(screen.output)
         }

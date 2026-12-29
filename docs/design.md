@@ -62,6 +62,14 @@ speak it still gets a shadow.
 keyboard, a virtual pointer and copies of the screen are served only with
 `--testing`, which the unit does not have.
 
+**An application takes the focus only for what the user did in it.** It may have
+another activated (`xdg-activation`) for a press or a key that was its own while
+it had the focus. Without one the request is refused, not shown as a wish. A game
+may hold the pointer (`pointer-constraints`) while its window is the active one
+and has the pointer, so Command-Tab always takes it back. Any window may keep the
+screen on for as long as it is seen (`idle-inhibit`), but only the shell is told
+when the user does nothing (`ext-idle-notify`).
+
 **Only the shell learns what others do.** The menus of the active application
 reach the shell through the compositor, by `jinx-desktop-v1`, and the shell says
 back which menu opens, what is chosen and when all are closed. An application
@@ -77,6 +85,15 @@ not windows: they are on a layer under or over the windows and held to the edges
 of a screen. The protocol for that is the one other Linux desktops have, which
 wlroots serves and Platform speaks (`WaylandLayer`), so JinX has none of its
 own. The compositor lays them out and keeps the windows clear of a bar.
+
+**A scale is a number of quarters,** 1 to 4 pixels to a unit. A client is told of
+it by `fractional-scale` and draws that many pixels, and the compositor shows
+them pixel for pixel: a window that starts between two pixels is not drawn out to
+fill the one more that its place then has, which would blur all of its text.
+What the compositor draws itself, corners, glass, cursors and a window on its way
+to the dock, is of whole pixels at each of these scales. Which scale a screen
+starts with is 1 or 2, by how small its pixels are; another is chosen with
+`--scale` until there are settings for it (#44).
 
 **The shell is one process of small parts.** `jinx-shell` starts with the
 session, and systemd starts it again when it dies, with no harm to windows. What

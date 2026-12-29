@@ -150,13 +150,13 @@ public final class Connection {
         return made
     }
 
-    public async fn bind(_ interface: String) throws -> U32 {
+    public async fn bind(_ interface: String, version: U32 = 1) throws -> U32 {
         guard let global = globals[interface] else {
             throw ClientError("the compositor has no \(interface)")
         }
 
         let id = newId()
-        send(2, 0, Arguments().number(global.0).text(interface).number(1).number(id))
+        send(2, 0, Arguments().number(global.0).text(interface).number(version).number(id))
         return id
     }
 

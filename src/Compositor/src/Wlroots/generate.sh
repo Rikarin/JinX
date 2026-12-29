@@ -32,6 +32,9 @@ wayland-scanner server-header \
 wayland-scanner server-header \
     "$(directory wayland-protocols pkgdatadir)/staging/cursor-shape/cursor-shape-v1.xml" \
     "$work/shared/cursor-shape-v1-protocol.h"
+wayland-scanner server-header \
+    "$(directory wayland-protocols pkgdatadir)/unstable/pointer-constraints/pointer-constraints-unstable-v1.xml" \
+    "$work/shared/pointer-constraints-unstable-v1-protocol.h"
 wayland-scanner server-header "$protocols/wlr-layer-shell-unstable-v1.xml" "$work/shared/wlr-layer-shell-unstable-v1-protocol.h"
 
 # Rikarin/Sable#6505: a header cannot be bound from a directory it shares with

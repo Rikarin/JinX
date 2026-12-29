@@ -13,6 +13,9 @@ protocols=${PROTOCOLS:-$(pkg-config --variable=pkgdatadir jinx-protocols)}
 wayland-scanner server-header \
     "$(pkg-config --variable=pkgdatadir wayland-protocols)/staging/cursor-shape/cursor-shape-v1.xml" \
     "$work/cursor-shape-v1-protocol.h"
+wayland-scanner server-header \
+    "$(pkg-config --variable=pkgdatadir wayland-protocols)/unstable/pointer-constraints/pointer-constraints-unstable-v1.xml" \
+    "$work/pointer-constraints-unstable-v1-protocol.h"
 wayland-scanner server-header "$protocols/wlr-layer-shell-unstable-v1.xml" "$work/wlr-layer-shell-unstable-v1-protocol.h"
 "$@" --layout > "$work/sable.txt"
 {

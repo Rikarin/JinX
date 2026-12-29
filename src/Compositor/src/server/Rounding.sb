@@ -27,14 +27,17 @@ struct RoundPass {
 final class Rounding {
     /// The same for every window.
     static let radius: Int = 10
-    static let largestScale: Int = 4
+
+    /// A scale is a number of quarters, so that what is drawn here in blocks and
+    /// curves is of whole pixels.
+    static let largestScale: F64 = 4
 
     /// How much of each pixel of an upper left corner is the window's, of 255,
-    /// by how many pixels there are to a unit, less 1.
-    static let covers: U32[][] = (1...largestScale).map { makeCover(radius * $0) }.toArray()
+    /// by how many quarters of a pixel more than one there are to a unit.
+    static let covers: U32[][] = (4...16).map { makeCover(F64(radius * $0) / 4) }.toArray()
 
     /// Of the output that is drawn. All below is in its pixels.
-    var scale: Int = 1
+    var scale: F64 = 1
 
     /// Where on the output each surface of a window lies, and its window. By
     /// place, not by picture: one of a single pixel is drawn with no texture.
@@ -78,12 +81,13 @@ final class Rounding {
         }
     }
 
-    static fn makeCover(_ radius: Int) -> U32[] {
+    static fn makeCover(_ radius: F64) -> U32[] {
         var made: U32[] = []
-        for y in 0..<radius {
-            for x in 0..<radius {
-                let (across, down) = (F64(radius - x) - 0.5, F64(radius - y) - 0.5)
-                let inside = F64(radius) - (across * across + down * down).squareRoot() + 0.5
+        let count = Int(radius.ceiling())
+        for y in 0..<count {
+            for x in 0..<count {
+                let (across, down) = (max(radius - F64(x) - 0.5, 0), max(radius - F64(y) - 0.5, 0))
+                let inside = radius - (across * across + down * down).squareRoot() + 0.5
                 made.append(inside <= 0 ? 0 : inside >= 1 ? 255 : U32(Int(inside * 255.0 + 0.5)))
             }
         }
@@ -93,8 +97,8 @@ final class Rounding {
 
     /// Calls `act` with each pixel of a window's corners that is not all its
     /// own, and how much of it is. One with no room for four has none.
-    static fn eachPixel(of box: wlr_box, on target: RawPtr<pixman_image_t>, scale: Int, _ act: (RawPtr<U32>, U32) -> ()) {
-        let (radius, covers) = (radius * scale, covers[scale - 1])
+    static fn eachPixel(of box: wlr_box, on target: RawPtr<pixman_image_t>, scale: F64, _ act: (RawPtr<U32>, U32) -> ()) {
+        let (radius, covers) = (Int((F64(radius) * scale).ceiling()), covers[Int(scale * 4) - 4])
         unsafe {
             let pixels = pixman_image_get_data(target)
             let stride = Int(pixman_image_get_stride(target)) / 4
@@ -122,14 +126,68 @@ final class Rounding {
         }
     }
 
-    /// In pixels, of which there are `scale` to a unit.
-    static fn times(_ box: wlr_box, _ scale: Int) -> wlr_box {
+    /// In pixels, of which there are `scale` to a unit: from the pixel nearest to
+    /// one edge to that nearest to the other, as wlroots' scene has it.
+    static fn times(_ box: wlr_box, _ scale: F64) -> wlr_box {
         var made = wlr_box()
-        made.x = box.x * CInt(scale)
-        made.y = box.y * CInt(scale)
-        made.width = box.width * CInt(scale)
-        made.height = box.height * CInt(scale)
+        made.x = pixel(box.x, scale)
+        made.y = pixel(box.y, scale)
+        made.width = pixel(box.x + box.width, scale) - made.x
+        made.height = pixel(box.y + box.height, scale) - made.y
         return made
+    }
+
+    // Halves go away from 0, as in C.
+    static fn pixel(_ place: CInt, _ scale: F64) -> CInt {
+        let exact = F64(place) * scale
+        return CInt(exact < 0 ? (exact - 0.5).ceiling() : (exact + 0.5).floor())
+    }
+
+    /// Draws a texture. A window has the pixels of its size, but where it starts
+    /// between two the place it is drawn in has one more or less: it is drawn
+    /// pixel for pixel all the same, with the last ones once more or not at all.
+    /// Drawn out by one, all of its text would be blurred.
+    static unsafe fn draw(_ options: RawPtr<wlr_render_texture_options>, on pass: RawPtr<wlr_render_pass>) {
+        unsafe {
+            let its = options.load()
+            var from = its.src_box
+            if from.width <= 0 || from.height <= 0 {
+                from.width = F64(its.texture.load().width)
+                from.height = F64(its.texture.load().height)
+            }
+
+            let place = its.dst_box
+            let (wide, high) = (CInt(from.width.floor()), CInt(from.height.floor()))
+            let (moreX, moreY) = (place.width - wide, place.height - high)
+            let isWhole = F64(wide) == from.width && F64(high) == from.height && from.x.floor() == from.x && from.y.floor() == from.y
+            let isNear = moreX >= -1 && moreX <= 1 && moreY >= -1 && moreY <= 1 && (moreX != 0 || moreY != 0)
+            if !isWhole || !isNear || wide < 2 || high < 2 || its.transform.rawValue != 0 {
+                wlr_render_pass_add_texture(pass, options)
+                return
+            }
+
+            // From where in the picture, to where in the place, and how many.
+            let columns: (CInt, CInt, CInt)[] = moreX > 0 ? [(0, 0, wide), (wide - 1, wide, 1)] : [(0, 0, place.width)]
+            let rows: (CInt, CInt, CInt)[] = moreY > 0 ? [(0, 0, high), (high - 1, high, 1)] : [(0, 0, place.height)]
+            for row in rows {
+                for column in columns {
+                    var part = its
+                    part.src_box.x = from.x + F64(column.0)
+                    part.src_box.y = from.y + F64(row.0)
+                    part.src_box.width = F64(column.2)
+                    part.src_box.height = F64(row.2)
+                    part.dst_box.x = place.x + column.1
+                    part.dst_box.y = place.y + row.1
+                    part.dst_box.width = column.2
+                    part.dst_box.height = row.2
+                    Memory.withPointer(to: &part) { part in
+                        unsafe {
+                            wlr_render_pass_add_texture(pass, part)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     static fn mix(_ new: U32, _ old: U32, _ cover: U32) -> U32 {
@@ -274,7 +332,7 @@ fn roundAddTexture(_ pass: RawPtr<wlr_render_pass>, _ options: RawPtr<wlr_render
         whole.rounding.round(options.load().dst_box, on: whole.target) {
             unsafe {
                 whole.rounding.blur(behind: options.load().dst_box, clip: options.load().clip, on: whole.target)
-                wlr_render_pass_add_texture(whole.inner, options)
+                Rounding.draw(options, on: whole.inner)
             }
         }
     }

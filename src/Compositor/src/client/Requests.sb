@@ -1,0 +1,162 @@
+module Main
+
+import Wire
+import Sable.IO
+
+/// A window of 300 by 200 that does one of the things applications do beside
+/// drawing, and says what it hears of that.
+///
+/// 'lock' and 'confine' hold the pointer until a button is pressed, 'wakeful'
+/// keeps the screen on, and 'scaled' hears how sharp its picture is to be.
+/// 'opener' says a token for each press, by which another may be activated, and
+/// 'opened' reads one and is activated by it, or tries with one it has made
+/// itself where the line is empty. 'source' is dragged from, and 'target' is
+/// dropped on.
+async fn requests(_ part: String) throws {
+    let client = try await Connection.open()
+    let seat = try await client.bind("wl_seat")
+    let hand = client.newId()
+    client.send(seat, 0, Arguments().number(hand))
+    let its = try await client.window()
+    let (_, xdgSurface, toplevel) = its
+    client.send(toplevel, 3, Arguments().text(part))
+    let viewports = try await client.bind("wp_viewporter")
+    let viewport = client.newId()
+    client.send(viewports, 1, Arguments().number(viewport).number(its.0))
+    client.send(viewport, 2, Arguments().signed(300).signed(200))
+
+    var (held, moves, scale, device, offer, source) = (0 as U32, 0 as U32, 0 as U32, 0 as U32, 0 as U32, 0 as U32)
+    match part {
+        case "lock", "confine" => {
+            let relative = try await client.bind("zwp_relative_pointer_manager_v1")
+            moves = client.newId()
+            client.send(relative, 1, Arguments().number(moves).number(hand))
+            let constraints = try await client.bind("zwp_pointer_constraints_v1")
+            held = client.newId()
+            // For as long as it is there, wherever the pointer is let in.
+            client.send(constraints, part == "lock" ? 1 : 2, Arguments().number(held).number(its.0).number(hand).number(0).number(2))
+            if part == "lock" {
+                client.send(held, 1, Arguments().signed(20 * 256).signed(30 * 256))
+            }
+        }
+        case "wakeful" => {
+            let inhibitors = try await client.bind("zwp_idle_inhibit_manager_v1")
+            client.send(inhibitors, 1, Arguments().number(client.newId()).number(its.0))
+        }
+        case "scaled" => {
+            let scales = try await client.bind("wp_fractional_scale_manager_v1")
+            scale = client.newId()
+            client.send(scales, 1, Arguments().number(scale).number(its.0))
+        }
+        case "source", "target" => {
+            let manager = try await client.bind("wl_data_device_manager", version: 3)
+            device = client.newId()
+            client.send(manager, 1, Arguments().number(device).number(seat))
+            source = client.newId()
+            client.send(manager, 0, Arguments().number(source))
+            client.send(source, 0, Arguments().text("text/plain"))
+            client.send(source, 2, Arguments().number(1))
+        }
+        case _ => ()
+    }
+
+    try await client.show(its)
+    tell("shown")
+    if part == "opened" {
+        let activation = try await client.bind("xdg_activation_v1")
+        while let line = try Console.readLine() {
+            var token = line
+            if line.isEmpty {
+                let made = client.newId()
+                client.send(activation, 1, Arguments().number(made))
+                client.send(made, 3)
+                try await client.sync()
+                token = client.events.last { $0.object == made }?.text(0) ?? ""
+            }
+
+            client.send(activation, 2, Arguments().text(token).number(its.0))
+            try await client.sync()
+            tell("asked")
+        }
+
+        return
+    }
+
+    let activation = part == "opener" ? try await client.bind("xdg_activation_v1") : 0
+    var token: U32 = 0
+    // What came while the window was shown is heard as well, but for its size,
+    // which was answered then.
+    let answered = client.events.count
+    var heard = 0
+    while true {
+        while heard == client.events.count {
+            _ = try await client.next()
+        }
+
+        let event = client.events[heard]
+        heard += 1
+        match (event.object, event.opcode) {
+            case (hand, 0) => tell("entered at \(fixed(event.number(2))),\(fixed(event.number(3)))")
+            case (hand, 1) => tell("left")
+            case (hand, 2) => tell("at \(fixed(event.number(1))),\(fixed(event.number(2)))")
+            case (hand, 3) where event.number(3) == 1 => {
+                if held != 0 {
+                    client.send(held, 0)
+                    held = 0
+                } else if activation != 0 {
+                    token = client.newId()
+                    client.send(activation, 1, Arguments().number(token))
+                    client.send(token, 0, Arguments().number(event.number(0)).number(seat))
+                    client.send(token, 2, Arguments().number(its.0))
+                    client.send(token, 3)
+                } else if part == "source" {
+                    client.send(device, 0, Arguments().number(source).number(its.0).number(0).number(event.number(0)))
+                }
+
+                try await client.sync()
+            }
+            case (token, 0) where token != 0   => tell("token \(event.text(0))")
+            case (held, 0) where held != 0     => tell("held")
+            case (held, 1) where held != 0     => tell("let go")
+            case (moves, 0) where moves != 0   => tell("moved \(fixed(event.number(2))),\(fixed(event.number(3)))")
+            case (scale, 0) where scale != 0   => tell("scale \(event.number(0))")
+            case (source, 2) where source != 0 => tell("drag canceled")
+            case (source, 3) where source != 0 => tell("drag dropped")
+            case (device, 0) where device != 0 => offer = event.number(0)
+            case (device, 1) where device != 0 => {
+                tell("drag entered at \(fixed(event.number(2))),\(fixed(event.number(3)))")
+                if part == "target" {
+                    client.send(offer, 0, Arguments().number(event.number(0)).text("text/plain"))
+                    client.send(offer, 4, Arguments().number(1).number(1))
+                    try await client.sync()
+                }
+            }
+            case (device, 2) where device != 0 => tell("drag left")
+            case (device, 4) where device != 0 => tell("dropped on")
+            case (xdgSurface, 0) where heard > answered => {
+                client.send(xdgSurface, 4, Arguments().number(event.number(0)))
+                try await client.sync()
+            }
+            case (toplevel, 1) => return
+            case _             => ()
+        }
+    }
+}
+
+/// As the shell: says when nothing has been done for so many milliseconds, and
+/// when something is again.
+async fn idle(_ time: U32) throws {
+    let client = try await Connection.open()
+    let seat = try await client.bind("wl_seat")
+    let notifier = try await client.bind("ext_idle_notifier_v1")
+    let note = client.newId()
+    client.send(notifier, 1, Arguments().number(note).number(time).number(seat))
+    try await client.sync()
+    tell("ready")
+    while true {
+        let event = try await client.next()
+        if event.object == note {
+            tell(event.opcode == 0 ? "idle" : "busy")
+        }
+    }
+}

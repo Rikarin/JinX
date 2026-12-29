@@ -149,6 +149,7 @@ extension Compositor: JinxDesktopV1Requests {
 
     /// Tells the shell of every window that is not as it last heard.
     fn showWindows() {
+        tellIdle()
         let active = active
         for window in windows where !window.isPanel {
             guard window.isShown else {

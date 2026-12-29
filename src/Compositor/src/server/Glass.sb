@@ -11,7 +11,9 @@ final class Glass: ExtBackgroundEffectSurfaceV1Requests {
     /// pixels to a unit the picture is no larger. Both of these are in units.
     static let scale: Int = 4
     static let reach: Int = 5
-    static let margin: CInt = 64
+
+    /// In pixels, of which there are so many to a unit.
+    static fn margin(_ scale: F64) -> CInt => CInt(64 * scale)
 
     var pending: Zone[] = []
     var current: Zone[] = []
@@ -165,7 +167,7 @@ extension Compositor: ExtBackgroundEffectManagerV1Requests {
             }
 
             // Again after each, since it may reach into another.
-            var left = rounding.glasses.map { Rounding.bounds(of: $0.1, margin: Glass.margin * CInt(rounding.scale), width: output.width, height: output.height) }
+            var left = rounding.glasses.map { Rounding.bounds(of: $0.1, margin: Glass.margin(rounding.scale), width: output.width, height: output.height) }
             var isMore = true
             while isMore {
                 isMore = false
@@ -227,14 +229,14 @@ extension Rounding {
                 return
             }
 
-            let area = Rounding.bounds(of: zones, margin: Glass.margin * CInt(scale), width: width, height: height)
+            let area = Rounding.bounds(of: zones, margin: Glass.margin(scale), width: width, height: height)
             if area.width <= 0 || area.height <= 0 {
                 return
             }
 
             let stride = Int(pixman_image_get_stride(target)) / 4
             let start = pixman_image_get_data(target).advanced(by: Int(area.y) * stride + Int(area.x))
-            let small = SmallPicture(of: start, stride: stride, width: Int(area.width), height: Int(area.height), scale: Glass.scale * scale)
+            let small = SmallPicture(of: start, stride: stride, width: Int(area.width), height: Int(area.height), scale: Int(F64(Glass.scale) * scale))
             small.blur()
             small.saturate()
             for zone in zones {
