@@ -272,3 +272,14 @@ fn aFolderIsMadeAndNamed() {
     _ = Worker(.Undo(named.deed!), trash: trash) { }.run { _ in (.Skip, false) }
     expect(Directory.exists(first.made[0]))
 }
+
+@test
+fn theTrashKnowsWhetherItIsEmpty() {
+    let bench = Bench()
+    expect(bench.trash.isEmpty, "before there is one")
+    bench.write("here/a.txt", "a")
+    let item = try! bench.trash.put(bench.at("here/a.txt"))
+    expect(!bench.trash.isEmpty)
+    try! bench.trash.restore(item)
+    expect(bench.trash.isEmpty)
+}

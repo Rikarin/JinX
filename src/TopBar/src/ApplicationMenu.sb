@@ -32,18 +32,24 @@ final class ApplicationMenu {
     /// Lines above the last two.
     let lines: Separator[]
 
-    /// Whether what is for a window and Quit are in it, which the desktop has not.
+    /// Whether what is for a window is in it, which the desktop has not.
+    var hasWindow = true {
+        didSet { if hasWindow != oldValue { arrange() } }
+    }
+
+    /// Whether Quit is in it, which Files has not either.
     var canQuit = true {
-        didSet {
-            if canQuit == oldValue { return }
-            let last: Element[] = [lines[0], full, lines[1], quit]
-            for item in last {
-                if canQuit {
-                    menu.append(item)
-                } else {
-                    item.removeFromParent()
-                }
-            }
+        didSet { if canQuit != oldValue { arrange() } }
+    }
+
+    fn arrange() {
+        let last: (Element, Bool)[] = [(lines[0], hasWindow), (full, hasWindow), (lines[1], canQuit), (quit, canQuit)]
+        for (item, _) in last {
+            item.removeFromParent()
+        }
+
+        for (item, isIn) in last where isIn {
+            menu.append(item)
         }
     }
 

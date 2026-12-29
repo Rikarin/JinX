@@ -18,7 +18,20 @@ public struct Folders {
     /// One thing, by its path; none where it is gone. A link is what it leads to.
     public static fn item(at path: FilePath) -> FolderItem? {
         guard let its = (try? File.metadata(path)) ?? (try? File.metadata(path, followLinks: false)) else { return none }
-        return FolderItem(path, name: path.fileName ?? "Computer", isFolder: its.isDirectory, size: its.size, modified: its.modified)
+        let isLink = (try? File.metadata(path, followLinks: false))?.isSymlink ?? false
+        return FolderItem(path, name: path.fileName ?? "Computer", isFolder: its.isDirectory, size: its.size, modified: its.modified, isLink: isLink, hasContent: its.isDirectory && hasContent(path))
+    }
+
+    // Looks no further than the first that is not hidden.
+    static fn hasContent(_ folder: FilePath) -> Bool {
+        guard let entries = try? Directory.entries(folder) else { return false }
+        do {
+            for try entry in entries {
+                if !entry.name.hasPrefix(".") { return true }
+            }
+        } catch { }
+
+        return false
     }
 
     /// In the order of their names.
@@ -32,7 +45,7 @@ public struct Folders {
             let name = entry.name
             if !showsHidden && name.hasPrefix(".") { continue }
             guard let its = (try? entry.metadata(followLinks: true)) ?? (try? entry.metadata()) else { continue }
-            items.append(FolderItem(entry.path, name: name, isFolder: its.isDirectory, size: its.size, modified: its.modified))
+            items.append(FolderItem(entry.path, name: name, isFolder: its.isDirectory, size: its.size, modified: its.modified, isLink: entry.isSymlink, hasContent: its.isDirectory && hasContent(entry.path)))
         }
 
         return items.sorted { isBefore($0, $1) }

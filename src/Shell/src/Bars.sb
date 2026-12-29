@@ -3,6 +3,7 @@ module Main
 import Anbu
 import Anbu.Input
 import Dock
+import FileWork
 import Platform
 import Platform.Ui
 import Platform.Wayland
@@ -32,6 +33,7 @@ final class Bars {
     /// The applications that have status items.
     var inBar: String[] => status.compactMap { applications.application(of: $0.program) }
 
+    let trash: TrashWatch
     let computer: Computer
     let backdrops: Backdrops
 
@@ -43,6 +45,8 @@ final class Bars {
         self.computer = computer
         self.backdrops = backdrops
         self.applications = applications
+        let waker = platform.waker
+        trash = TrashWatch(.ofUser()) { waker.wake() }
         do {
             link = try DesktopLink(waker: platform.waker)
         } catch {
@@ -79,7 +83,7 @@ final class Bars {
         for display in displays where docks[display.id] == none {
             do {
                 let dock = try DockPart(on: platform, display.index, link, applications)
-                dock.dock.show(windows, inBar: inBar)
+                dock.dock.show(windows, inBar: inBar, hidden: hidden)
                 dock.dock.quit = [weak self] { application in self?.quit(application) }
                 dock.changed = [weak self] {
                     if let self {
@@ -280,7 +284,7 @@ final class Bars {
                 }
 
                 for dock in docks.values {
-                    dock.dock.show(now, inBar: inBar)
+                    dock.dock.show(now, inBar: inBar, hidden: hidden)
                 }
             }
 
@@ -297,7 +301,7 @@ final class Bars {
                 }
 
                 for dock in docks.values {
-                    dock.dock.show(windows, inBar: inBar)
+                    dock.dock.show(windows, inBar: inBar, hidden: hidden)
                 }
 
                 say("status items: \(now.count)")
@@ -357,6 +361,7 @@ final class Bars {
         }
 
         for dock in docks.values {
+            dock.dock.showTrash(isFull: trash.isFull)
             wantsFrames = dock.turn() || wantsFrames
         }
 
@@ -507,7 +512,7 @@ final class Bar {
     fn show(_ active: ActiveMenus, isSame: Bool) {
         serial = active.serial
         isDesktop = active.isDesktop
-        top.show(active.shown, isDesktop ? DesktopMenus.bar(hasFiles: applications.bundles[DesktopMenus.application] != none) : active.entries, isSame: isSame, isDesktop: isDesktop)
+        top.show(active.shown, isDesktop ? DesktopMenus.bar(hasFiles: applications.bundles[DesktopMenus.application] != none) : active.entries, isSame: isSame, isDesktop: isDesktop, canQuit: active.shown != DesktopMenus.application)
     }
 
     fn show(_ windows: DockWindow[], hidden: U32[], _ application: String) {

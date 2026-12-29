@@ -331,9 +331,10 @@ public final class TopBar {
 
     /// Shows an application's name and menus. Those of the same menu bar as
     /// before (`isSame`) stay open as they are changed.
-    /// The desktop's (`isDesktop`) cannot be quit.
-    public fn show(_ application: String, _ entries: MenuEntry[], isSame: Bool, isDesktop: Bool = false) {
-        own.canQuit = !isDesktop
+    /// The desktop's (`isDesktop`) cannot be quit, nor can Files (`canQuit`).
+    public fn show(_ application: String, _ entries: MenuEntry[], isSame: Bool, isDesktop: Bool = false, canQuit: Bool = true) {
+        own.hasWindow = !isDesktop
+        own.canQuit = !isDesktop && canQuit
         if !isDesktop {
             context.menu.close()
         }

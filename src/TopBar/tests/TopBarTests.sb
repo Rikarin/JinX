@@ -361,6 +361,9 @@ fn theDesktopHasNoQuit() {
     top.show("io.jinx.Hello", file(wrap: true), isSame: false)
     ui.run(.Layout)
     expect(bar.items[1].label == "Hello" && bar.items[1].menu.items.last?.label == "Quit Hello")
+    top.show("io.jinx.Files", file(wrap: true), isSame: false, canQuit: false)
+    ui.run(.Layout)
+    expect(bar.items[1].label == "Files" && bar.items[1].menu.items.last?.label == "Enter Full Screen")
 }
 
 @test

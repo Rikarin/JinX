@@ -254,3 +254,36 @@ fn aFileThatDoesNotFitChangesNoColumn() {
         expect(picking.items.isEmpty && picking.columns[1].items.count == 1)
     }
 }
+
+@test
+fn theLastFoldersAreKept() {
+    trial((0..<10).map { "\($0)/" }.toArray()) { folder in
+        let recent = RecentFolders(in: folder.appending("state/recent"))
+        expect(recent.all().isEmpty)
+        for number in 0..<10 {
+            try! recent.add(folder.appending("\(number)"))
+        }
+
+        try! recent.add(folder.appending("5"))
+        expect(recent.all().map { $0.fileName ?? "" } == ["5", "9", "8", "7", "6", "4", "3", "2"])
+        try! Directory.remove(folder.appending("9"))
+        expect(recent.all().map { $0.fileName ?? "" } == ["5", "8", "7", "6", "4", "3", "2"])
+    }
+}
+
+@test
+fn whatIsShownSaysWhatItIs() {
+    trial(["full/", "full/a.txt", "empty/", "empty/.hidden", "b.PNG", "c", "d.sb", "App.app/", "App.app/x"]) { folder in
+        try! File.createSymlink(at: folder.appending("link"), to: folder.appending("full"))
+        let items = try! Folders.read(folder)
+        expect(items.map { "\($0.name) \($0.art)" } == [
+            "App.app art-application", "b.PNG art-picture", "c art-document", "d.sb art-code",
+            "empty art-folder-empty", "full art-folder", "link art-folder",
+        ], "\(items.map { "\($0.name) \($0.art)" })")
+        expect(items.filter { $0.isLink }.map { $0.name } == ["link"])
+        expect(items.allSatisfy { Folders.item(at: $0.path) == $0 }, "read alone it is the same")
+        expect(items.allSatisfy { item in
+            FileArt.pictures.contains { $0.path == item.art + ".svg" }
+        })
+    }
+}

@@ -1,0 +1,31 @@
+module Main
+
+import FileWork
+import Sable.Concurrency
+import Sable.IO
+import Sable.Time
+
+/// Whether something is in the user's Trash, that of every disk. It is looked at
+/// once a second beside the loop, which a disk that does not answer would stop.
+final class TrashWatch {
+    let trash: Trash
+    let state: Atomic<Bool>
+
+    /// What Files shows the Trash for.
+    static var folder: FilePath => Trash.ofUser().folder
+
+    var isFull: Bool => state.load()
+
+    init(_ trash: Trash, _ wake: @escaping @Sendable () -> ()) {
+        self.trash = trash
+        let state = Atomic(false)
+        self.state = state
+        _ = Thread.spawn {
+            while true {
+                let isFull = !trash.isEmpty
+                if state.exchange(isFull) != isFull { wake() }
+                Thread.sleep(.seconds(1))
+            }
+        }
+    }
+}

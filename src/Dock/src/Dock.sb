@@ -4,6 +4,7 @@ import Anbu
 import Anbu.Controls
 import Anbu.Input
 import Sable.Drawing
+import Sable.Math
 import Sable.Time
 import Theme
 
@@ -30,7 +31,7 @@ public struct DockWindow: Sendable {
 }
 
 /// The dock at the bottom of a screen: the applications that are kept in it,
-/// those that run, and the windows that are minimized.
+/// those that run, the windows that are minimized, and the Trash.
 ///
 /// It is in a document as wide as the screen, with room above it for what it
 /// opens. It says what is to be done, and is told what there is.
@@ -39,7 +40,7 @@ public final class Dock {
     public static let reserved: Int = 74
 
     /// How high its document is, for the tiles that swell and for menus.
-    public static let height: Int = 340
+    public static let height: Int = 640
 
     /// Its look, for a document that has that of 'Look'.
     public static let sheet: String = #embed("Dock.css")
@@ -59,6 +60,16 @@ public final class Dock {
     /// An application that has no window is to end.
     public var quit: (String) -> () = { _ in }
 
+    /// The application that is the desktop itself, Files: it always runs, so it
+    /// cannot be quit, nor taken out of the dock.
+    public var desktop: String? = none
+
+    /// Its menu asks for something.
+    public var request: (DesktopRequest) -> () = { _ in }
+
+    /// The folders the user was in, the last first. Asked for as its menu opens.
+    public var folders: () -> String[] = { [] }
+
     /// Other applications are kept in it now, or in another order.
     public var kept: (String[]) -> () = { _ in }
 
@@ -72,6 +83,13 @@ public final class Dock {
     static let corner: Int = 18
     static let labelCorner: Int = 6
 
+    // Of windows and folders together, in the menu of Files.
+    static let mostLines: Int = 10
+
+    // What stands for the Trash among the applications, and its pictures.
+    static let trash: String = "dock:trash"
+    static let pictures: (String, String)[] = [("dock:trash", #embed("Trash.svg")), ("dock:trash-full", #embed("TrashFull.svg"))]
+
     // How far above the dock a tile is taken out of it.
     static let away: F32 = 90
 
@@ -82,6 +100,10 @@ public final class Dock {
     var icons: [String: String] = [:]
     var pinned: String[] = []
     var windows: DockWindow[] = []
+    var hidden: U32[] = []
+
+    // Whether something is in the Trash; none for a dock without one.
+    var isTrashFull: Bool? = none
 
     // Those that have something in the bar, and so run without a window too;
     // and the one that is to end once its windows have closed.
@@ -143,13 +165,18 @@ public final class Dock {
     /// out.
     public fn keep(_ applications: String[]) {
         pinned = applications.filter { installed.contains($0) }
+        if let desktop, installed.contains(desktop), !pinned.contains(desktop) {
+            pinned.insert(desktop, at: 0)
+        }
+
         rebuild()
     }
 
     /// Shows the windows there are, in the order they were active in, and which
     /// applications have something in the bar. One that has only that runs in
     /// the background: its tile says so where it is kept, and it gets none for it.
-    public fn show(_ windows: DockWindow[], inBar: String[] = []) {
+    public fn show(_ windows: DockWindow[], inBar: String[] = [], hidden: U32[] = []) {
+        self.hidden = hidden
         if windows != self.windows || inBar != self.inBar {
             self.windows = windows
             self.inBar = inBar
@@ -162,6 +189,19 @@ public final class Dock {
                 quit(leaving)
             }
         }
+    }
+
+    /// Shows the Trash at its right end, with paper in it where it is full.
+    public fn showTrash(isFull: Bool) {
+        if isTrashFull == isFull { return }
+        if isTrashFull == none {
+            for (name, picture) in Dock.pictures {
+                _ = try! document.images.add(encoded: picture.utf8.toArray(), named: name)
+            }
+        }
+
+        isTrashFull = isFull
+        rebuild()
     }
 
     /// Whether its menu is open, so that a press beside it is to be the dock's.
@@ -261,6 +301,8 @@ public final class Dock {
             wanted.append((window.application, window.id))
         }
 
+        if isTrashFull != none { wanted.append((Dock.trash, none)) }
+
         let isAsBefore = wanted.count == tiles.count && !(0..<wanted.count).contains { wanted[$0].0 != tiles[$0].application || wanted[$0].1 != tiles[$0].window }
         if !isAsBefore {
             var old = tiles
@@ -285,7 +327,7 @@ public final class Dock {
 
             var children: Element[] = []
             for tile in tiles {
-                if tile.window != none && !children.isEmpty && !children.contains(where: { $0 === separator }) {
+                if (tile.window != none || tile.isTrash) && !children.isEmpty && !children.contains(where: { $0 === separator }) {
                     children.append(separator)
                 }
 
@@ -307,11 +349,17 @@ public final class Dock {
         }
 
         for tile in tiles {
+            if tile.isTrash {
+                tile.title = "Trash"
+                (tile.children[0] as? Picture)?.source = isTrashFull == true ? "dock:trash-full" : Dock.trash
+                continue
+            }
+
             let its = windows.filter { tile.window == none ? $0.application == tile.application : $0.id == tile.window }
             let title = tile.window == none ? "" : its.first?.title ?? ""
             tile.title = title.isEmpty ? Dock.name(of: tile.application) : title
             let isInBar = tile.window == none && inBar.contains(tile.application)
-            tile.mark("running", !its.isEmpty)
+            tile.mark("running", !its.isEmpty || tile.window == none && tile.application == desktop)
             tile.mark("background", its.isEmpty && isInBar)
             if !its.isEmpty || isInBar {
                 tile.mark("launching", false)
@@ -323,7 +371,7 @@ public final class Dock {
     }
 
     fn make(_ application: String, _ window: U32?) -> Tile {
-        let tile = Tile(application, window: window, icon: icons[application])
+        let tile = Tile(application, window: window, icon: application == Dock.trash ? Dock.trash : icons[application])
         EventRouter.addHandler(TapEvent.self, on: tile, [weak self, weak tile] { _, _ in
             if let self, let tile {
                 self.choose(tile)
@@ -343,7 +391,7 @@ public final class Dock {
             }
         })
 
-        if window == none {
+        if window == none && !tile.isTrash {
             EventRouter.addHandler(DragEvent.self, on: tile, [weak self, weak tile] { _, event in
                 if let self, let tile {
                     self.drag(tile, event.args)
@@ -357,6 +405,11 @@ public final class Dock {
     /// To its window that was active last, one that is minimized only where all
     /// are; or starts it.
     fn choose(_ tile: Tile) {
+        if tile.isTrash {
+            request(.OpenTrash)
+            return
+        }
+
         if let window = tile.window {
             activate(window)
             return
@@ -532,7 +585,7 @@ public final class Dock {
     /// Gives a tile the place that is under the pointer. An application that is
     /// put somewhere is one to keep.
     fn move(_ tile: Tile) {
-        let own = tiles.filter { $0.window == none }
+        let own = tiles.filter { $0.window == none && !$0.isTrash }
         guard let from = own.firstIndex(where: { $0 === tile }) else { return }
         let to = Int(((pointer - start) / Dock.size).rounded(.Down))
         let at = to < 0 ? 0 : to >= own.count ? own.count - 1 : to
@@ -554,6 +607,7 @@ public final class Dock {
     }
 
     fn unpin(_ application: String) {
+        if application == desktop { return }
         pin(pinned.filter { $0 != application })
     }
 
@@ -562,17 +616,37 @@ public final class Dock {
     fn openMenu(of tile: Tile) {
         menu.close()
         menu.clearItems()
+        if tile.isTrash {
+            ask("Open", .OpenTrash)
+            menu.addSeparator()
+            ask("Empty Trash…", .EmptyTrash)
+            menu.items.last?.isDisabled = isTrashFull != true
+            open(at: tile)
+            return
+        }
+
         let its = windows.filter { tile.window == none ? $0.application == tile.application : $0.id == tile.window }
         for window in its.sorted(by: { $0.id < $1.id }) {
-            add(window.title.isEmpty ? Dock.name(of: window.application) : window.title, [weak self] {
+            let item = add(window.title.isEmpty ? Dock.name(of: window.application) : window.title, [weak self] {
                 if let self {
                     self.activate(window.id)
                 }
             })
+
+            if window.isActive {
+                item.toggle = .CheckBox
+                item.isChecked = true
+            }
         }
 
         if !its.isEmpty {
             menu.addSeparator()
+        }
+
+        if tile.window == none && tile.application == desktop {
+            addDesktop(its)
+            open(at: tile)
+            return
         }
 
         if tile.window == none && installed.contains(tile.application) {
@@ -617,10 +691,62 @@ public final class Dock {
             })
         }
 
+        open(at: tile)
+    }
+
+    fn open(at tile: Tile) {
         name(none)
         menu.placement = .Top
         menu.gap = 10
         menu.open(at: tile)
+    }
+
+    fn ask(_ label: String, _ what: DesktopRequest) {
+        add(label, [weak self] {
+            if let self { self.request(what) }
+        })
+    }
+
+    /// What Files has below its windows. What it cannot do yet is disabled, as
+    /// in the desktop's own menus.
+    fn addDesktop(_ its: DockWindow[]) {
+        ask("New Files Window", .NewWindow)
+        menu.addItem("New Smart Folder").isDisabled = true
+        ask("Find…", .Find)
+        menu.addSeparator()
+        ask("Go to Folder…", .GoToFolder)
+        menu.addItem("Connect to Server…").isDisabled = true
+        menu.addSeparator()
+        // As many as there is room for above the dock.
+        let recent = folders().prefix(max(0, Dock.mostLines - its.count))
+        for folder in recent {
+            ask(folder.split(separator: '/').last(where: { !$0.isEmpty }).map { String($0) } ?? "Computer", .Open(folder: folder))
+        }
+
+        if !recent.isEmpty { menu.addSeparator() }
+        let kept = menu.addSubmenu("Options").addItem("Keep in Dock")
+        kept.toggle = .CheckBox
+        kept.isChecked = true
+        kept.isDisabled = true
+        menu.addSeparator()
+
+        // In the order they were active in, so the last is in front again.
+        let ids = its.map { $0.id }
+        let all = add("Show All Windows", [weak self] {
+            if let self {
+                ids.forEach { self.activate($0) }
+            }
+        })
+
+        all.isDisabled = ids.isEmpty
+        if let last = ids.last, ids.allSatisfy({ hidden.contains($0) }) {
+            add("Show", [weak self] {
+                if let self { self.activate(last) }
+            })
+        } else {
+            ask("Hide", .Hide)
+            menu.items.last?.isDisabled = ids.isEmpty
+        }
     }
 
     @discardable

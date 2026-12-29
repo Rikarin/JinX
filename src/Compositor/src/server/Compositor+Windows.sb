@@ -197,7 +197,10 @@ extension Compositor {
         point()
     }
 
+    /// Asks an application's windows to close. Files is the desktop itself, which
+    /// cannot be quit: its windows are only closed one by one.
     fn quit(_ application: String) {
+        if application == "io.jinx.Files" { return }
         for window in windows where window.isShown && !application.isEmpty && window.application == application {
             unsafe {
                 wlr_xdg_toplevel_send_close(window.toplevel)

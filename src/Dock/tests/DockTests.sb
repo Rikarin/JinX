@@ -316,3 +316,87 @@ fn whatToGoToIsShownAndPressed() {
     ui.run(.Layout)
     expect(!switcher.isOpen && switcher.glass().isEmpty)
 }
+
+@test
+fn filesIsTheDesktopAndCannotBeQuit() {
+    let (ui, dock, said) = shown()
+    dock.desktop = "io.jinx.Files"
+    dock.request = { said.lines.append("\($0)") }
+    dock.folders = { ["/home/me/Music", "/"] }
+    dock.keep(["io.jinx.Notes"])
+    ui.run(.Layout)
+    expect(names(ui) == ["Files", "Notes"])
+    expect(ui.query("dock-tile.running").elements.count == 1)
+
+    fn open() -> Menu {
+        let (x, y) = middle(ui, 0)
+        ui.click(x: x, y: y, button: .Secondary)
+        ui.run(.Layout)
+        return ui.query("menu").elements[0] as! Menu
+    }
+
+    fn choose(_ label: String) {
+        let item = open().items.first { $0.label == label }!.bounds
+        ui.click(x: item.x + item.width / 2, y: item.y + item.height / 2)
+        ui.run(.Layout)
+    }
+
+    let below = ["New Files Window", "New Smart Folder", "Find…", "Go to Folder…", "Connect to Server…", "Music", "Computer", "Options", "Show All Windows", "Hide"]
+    let bare = open()
+    expect(bare.items.map { $0.label } == below, "\(bare.items.map { $0.label })")
+    expect(bare.items.filter { $0.isDisabled }.map { $0.label } == ["New Smart Folder", "Connect to Server…", "Show All Windows", "Hide"])
+    expect(bare.bounds.y >= 0)
+    dock.closeMenu()
+    ui.run(.Layout)
+    choose("Find…")
+    choose("Music")
+    expect(said.lines == ["\(DesktopRequest.Find)", "\(DesktopRequest.Open(folder: "/home/me/Music"))"], "\(said.lines)")
+
+    let windows = [DockWindow(id: 7, "io.jinx.Files", "Trash"), DockWindow(id: 8, "io.jinx.Files", "Home", isActive: true)]
+    dock.show(windows)
+    ui.run(.Layout)
+    let full = open()
+    expect(full.items.prefix(2).map { $0.label } == ["Trash", "Home"] && full.items.dropFirst(2).map { $0.label } == below)
+    expect(full.items.filter { $0.isChecked }.map { $0.label } == ["Home"])
+    dock.closeMenu()
+    ui.run(.Layout)
+    said.lines = []
+    choose("Show All Windows")
+    expect(said.lines == ["activate 7", "activate 8"])
+    dock.show(windows, hidden: [7, 8])
+    said.lines = []
+    choose("Show")
+    expect(said.lines == ["activate 8"])
+}
+
+@test
+fn theTrashIsAtItsEnd() {
+    let (ui, dock, said) = shown()
+    dock.request = { said.lines.append("\($0)") }
+    dock.showTrash(isFull: false)
+    ui.run(.Layout)
+    expect(names(ui) == ["Files", "Notes", "Paint", "Trash"] && ui.query("dock-line").elements.count == 1)
+    dock.show([DockWindow(id: 1, "io.jinx.Notes", "Shopping", isMinimized: true)])
+    ui.run(.Layout)
+    expect(names(ui) == ["Files", "Notes", "Paint", "Shopping", "Trash"] && ui.query("dock-line").elements.count == 1)
+    fn picture() -> String => (ui.query("dock-tile").elements[4].children[0] as! Picture).source
+    expect(picture() == "dock:trash")
+
+    fn open() -> Menu {
+        let (x, y) = middle(ui, 4)
+        ui.click(x: x, y: y, button: .Secondary)
+        ui.run(.Layout)
+        return ui.query("menu").elements[0] as! Menu
+    }
+
+    expect(open().items.map { "\($0.label) \($0.isDisabled)" } == ["Open false", "Empty Trash… true"])
+    dock.closeMenu()
+    dock.showTrash(isFull: true)
+    ui.run(.Layout)
+    expect(picture() == "dock:trash-full" && !open().items[1].isDisabled)
+    dock.closeMenu()
+    ui.run(.Layout)
+    let (x, y) = middle(ui, 4)
+    ui.click(x: x, y: y)
+    expect(said.lines == ["\(DesktopRequest.OpenTrash)"], "\(said.lines)")
+}

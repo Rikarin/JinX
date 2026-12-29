@@ -226,6 +226,13 @@ it. The dock's window is higher than the dock, for tiles that swell and for its
 menu, and takes the pointer only where there is something. A minimized window
 has a tile of its own behind a line.
 
+**Files is the desktop, so it cannot be quit.** Its tile always says that it
+runs and cannot be taken out of the dock, Command-Q does nothing in it, and there
+is no Quit in its menus. No process waits for that: a window of it is a program
+that ends with it, and the shell and the compositor stand for the rest. Its menu
+in the dock has what works without a window too. It has the folders the user was
+in last from a list (`RecentFolders`) that Files writes and the shell reads.
+
 **A minimized window is seen to go into its tile,** and to come out of it. The
 compositor draws that, from a picture of the window it takes as it starts, so it
 is the same for every application and none has a part in it. The shell says

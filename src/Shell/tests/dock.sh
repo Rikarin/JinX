@@ -44,15 +44,16 @@ run() {
 shell_program=$2 pictures=$3
 run
 says shell '^dock on HEADLESS-1'
-# Two of 56 in the middle of the bottom, in the order of the alphabet.
-is 612 682 0000ff
-is 668 682 00ff00
+# Two of 56 in the order of the alphabet, then the line and the Trash: in the
+# middle of the bottom together.
+is 577 682 0000ff
+is 633 682 00ff00
 
 # Asked for by the socket. Where nobody listens, that is only said.
-"$client" pointer 612,682 down up 640,300
+"$client" pointer 577,682 down up 640,300
 says shell '^cannot open io.jinx.Blue'
 serve
-"$client" pointer 668,682 down up 640,300
+"$client" pointer 633,682 down up 640,300
 says open '^opened Lime'
 says shell '^opened io.jinx.Lime'
 
@@ -64,15 +65,15 @@ for name in one two; do
     says shell '^menus of io.jinx.Lime'
     wait_for '[ "$(grep -c "^window io.jinx.Lime [0-9]" "$log")" = '"$([ "$name" = one ] && echo 1 || echo 2)"' ]'
 done
-is 668 682 00ff00
+is 633 682 00ff00
 wtype -M logo m -m logo
 logs '^window io.jinx.Lime minimized'
 # Its tile is the third, behind the line, and is smaller.
-is 702 682 00ff00
-is 577 682 0000ff
-"$client" pointer 702,682 down up 640,300
+is 674 682 00ff00
+is 549 682 0000ff
+"$client" pointer 674,682 down up 640,300
 logs '^window io.jinx.Lime restored'
-is 612 682 0000ff
+is 577 682 0000ff
 wtype 'back again' -k Return
 wait_for '[ -e "$work/two" ]'
 [ "$(cat "$work/two")" = 'back again' ] || fail 'the window that was brought back does not get what is typed'
@@ -88,26 +89,26 @@ logs '^window ? moved to'
 says window '^button 272 0'
 says window '^at 100,160'
 # Nor is one on the dock the window's, whose tile makes three of them.
-is 584 682 0000ff
+is 549 682 0000ff
 clicks=$(grep -c '^button' "$work/said-window")
-"$client" pointer 200,460 down 612,600 up 584,682 down up
+"$client" pointer 200,460 down 612,600 up 549,682 down up
 says open '^opened Blue'
 [ "$(grep -c '^button' "$work/said-window")" -le "$((clicks + 2))" ] || fail 'the window behind the dock was clicked'
 
 kill -KILL "$window"
 "$client" pointer 640,300
-is 612 682 0000ff
+is 577 682 0000ff
 
 # The first of two dragged behind the second. It stays so in the next shell.
-"$client" pointer 612,682 down 625,682 650,682 668,682 690,682 up 640,100
-is 612 682 00ff00
-is 668 682 0000ff
+"$client" pointer 577,682 down 590,682 615,682 633,682 655,682 up 640,100
+is 577 682 00ff00
+is 633 682 0000ff
 kill "$shell"
 wait "$shell" 2> /dev/null || true
-wait_for 'shot now; [ "$(pixel now 612 682)" != 00ff00 ]'
+wait_for 'shot now; [ "$(pixel now 577 682)" != 00ff00 ]'
 run
-is 612 682 00ff00
-is 668 682 0000ff
+is 577 682 00ff00
+is 633 682 0000ff
 
 # Its last window closes, and it is chosen before the shell has heard of that:
 # it is opened all the same.
@@ -115,42 +116,42 @@ kill -STOP "$shell"
 closed=$(grep -c '^window closed' "$log")
 kill "${foots[0]}"
 wait_for '[ "$(grep -c "^window closed" "$log")" -gt '"$closed"' ]'
-"$client" pointer 612,682 down up 640,300
+"$client" pointer 577,682 down up 640,300
 kill -CONT "$shell"
 wait_for '[ "$(grep -c "^opened Lime" "$work/said-open")" = 2 ]'
 
 # One that has only an item in the bar runs in the background: the dot below its
 # tile is dimmer than that of one with a window, and Quit ends its process.
-wait_for 'shot bare; [ "$(pixel bare 612 682)" = 00ff00 ]'
-dot() { wait_for 'shot now; [ "$(pixel now 612 710)" '"$1"' "$(pixel bare 612 710)" ]'; }
+wait_for 'shot bare; [ "$(pixel bare 577 682)" = 00ff00 ]'
+dot() { wait_for 'shot now; [ "$(pixel now 577 710)" '"$1"' "$(pixel bare 577 710)" ]'; }
 mkdir "$work/applications/Lime.app/Contents/Bin"
 cp "$client" "$work/applications/Lime.app/Contents/Bin/lime"
 "$work/applications/Lime.app/Contents/Bin/lime" status > "$work/said-lime" 2>&1 & item=$!
 says shell '^status items: 1'
 dot '!='
-dim=$(pixel now 612 710)
+dim=$(pixel now 577 710)
 foot --app-id=io.jinx.Lime --window-size-pixels=500x300 2> "$work/said-window" & window=$!
-wait_for 'shot now; [ "$(pixel now 612 710)" != "$dim" ] && [ "$(pixel now 612 710)" != "$(pixel bare 612 710)" ]'
+wait_for 'shot now; [ "$(pixel now 577 710)" != "$dim" ] && [ "$(pixel now 577 710)" != "$(pixel bare 577 710)" ]'
 kill "$window"
-wait_for 'shot now; [ "$(pixel now 612 710)" = "$dim" ]'
+wait_for 'shot now; [ "$(pixel now 577 710)" = "$dim" ]'
 # As large as it gets first: its menu is above it.
-"$client" pointer 612,682
-is 612 624 00ff00
-"$client" pointer 612,682 down2 up2
-wait_for 'shot now; [ "$(pixel now 690 590)" != "$(pixel bare 690 590)" ]'
-"$client" pointer 612,590
-is 690 590 0071e3
-"$client" pointer 612,590 down up 640,300
+"$client" pointer 577,682
+is 577 624 00ff00
+"$client" pointer 577,682 down2 up2
+wait_for 'shot now; [ "$(pixel now 655 590)" != "$(pixel bare 655 590)" ]'
+"$client" pointer 577,590
+is 655 590 0071e3
+"$client" pointer 577,590 down up 640,300
 wait_for '! kill -0 $item 2>/dev/null'
 dot '='
 
 # A menu goes when something else is pressed: the dock no longer has the
 # keyboard then, so there has to be one.
 wtype -s 60000 &
-wait_for 'shot bare; [ "$(pixel bare 612 682)" = 00ff00 ]'
-"$client" pointer 612,682 down2 up2
-wait_for 'shot menu; [ "$(pixel menu 612 600)" != "$(pixel bare 612 600)" ]'
+wait_for 'shot bare; [ "$(pixel bare 577 682)" = 00ff00 ]'
+"$client" pointer 577,682 down2 up2
+wait_for 'shot menu; [ "$(pixel menu 577 600)" != "$(pixel bare 577 600)" ]'
 "$client" pointer 1000,200 down up
-wait_for 'shot now; [ "$(pixel now 612 600)" = "$(pixel bare 612 600)" ]'
+wait_for 'shot now; [ "$(pixel now 577 600)" = "$(pixel bare 577 600)" ]'
 stop
 echo 'dock: opened, switched, brought back, moved, kept, and out of the way'

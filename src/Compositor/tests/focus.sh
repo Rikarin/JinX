@@ -71,5 +71,19 @@ wait_for "grep -qx 'closed 2' '$work/said-windows'"
 [ "$(cat "$work/two")" = hello ] || fail "the window got '$(cat "$work/two")'"
 hears 'the desktop'
 
+# Command-Q ends an application, but not Files, which is the desktop.
+open three
+hears 'application three'
+open io.jinx.Files
+hears 'application io.jinx.Files'
+wtype -M logo q -m logo
+wtype 'still here' -k Return
+wait_for '[ -s "$work/io.jinx.Files" ]'
+[ "$(cat "$work/io.jinx.Files")" = 'still here' ] || fail 'Files did not get what was typed after Command-Q'
+hears 'application three'
+wtype -M logo q -m logo
+wait_for "grep -qx 'closed 3' '$work/said-windows'"
+hears 'the desktop'
+
 stop
 echo 'focus: the desktop is active after a press on it, and a window again'

@@ -1,0 +1,40 @@
+module Folders
+
+import Sable.IO
+
+/// The folders the user was in, the last first. Files writes them, and the dock
+/// has them in the menu of Files, whether that runs or not.
+public struct RecentFolders: Sendable {
+    /// How many are kept.
+    public static let limit: Int = 8
+
+    let list: FilePath
+
+    /// Those in a file.
+    public init(in list: FilePath) {
+        self.list = list
+    }
+
+    /// Those of a user, by their home.
+    public static fn ofUser(home: FilePath) -> RecentFolders => RecentFolders(in: home.appending(".local/state/jinx/recent-folders"))
+
+    /// Those that are still there.
+    public fn all() -> FilePath[] => read().filter { Directory.exists($0) }
+
+    fn read() -> FilePath[] {
+        guard let text = try? File.read(list) else { return [] }
+        return text.split(separator: '\n').map { FilePath(String($0)) }.toArray()
+    }
+
+    /// Puts one first.
+    public fn add(_ folder: FilePath) throws(IoError) {
+        // One to a line.
+        if "\(folder)".contains("\n") { return }
+        var its = read()
+        if its.first == folder { return }
+        its.removeAll { $0 == folder }
+        its.insert(folder, at: 0)
+        if let parent = list.parent { try Directory.create(parent, recursive: true) }
+        try File.replaceContents(list, its.prefix(RecentFolders.limit).map { "\($0)\n" }.joined())
+    }
+}

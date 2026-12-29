@@ -165,6 +165,22 @@ public struct Trash: Sendable {
         return all
     }
 
+    /// Whether nothing is in it, which is known without reading all of it.
+    public var isEmpty: Bool {
+        get {
+            for folder in folders() {
+                guard let entries = try? Directory.entries(folder.appending("files")) else { continue }
+                do {
+                    for try _ in entries {
+                        return false
+                    }
+                } catch { }
+            }
+
+            return true
+        }
+    }
+
     static fn note(of path: FilePath) -> FilePath? {
         guard let name = path.fileName, let folder = path.parent?.parent else { return none }
         return folder.appending("info").appending("\(name).trashinfo")

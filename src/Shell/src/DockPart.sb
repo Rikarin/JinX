@@ -1,10 +1,12 @@
 module Main
 
 import Dock
+import Folders
 import Platform
 import Platform.Ui
 import Platform.Wayland
 import Sable.Drawing
+import Sable.IO
 import Sable.Math.Geometry
 import Theme
 
@@ -47,6 +49,7 @@ final class DockPart {
         application = UiApplication(options, platform: platform, window: window)
         dock = Dock(in: application.document)
         dock.install(applications.icons)
+        dock.desktop = DesktopMenus.application
         dock.keep(applications.kept)
         application.begin()
         // Nothing of it is there to be pressed yet.
@@ -58,6 +61,25 @@ final class DockPart {
             applications.keep(kept)
             if let self {
                 self.changed()
+            }
+        }
+
+        dock.folders = { Environment.homeDirectory.map { RecentFolders.ofUser(home: $0).all().map { "\($0)" } } ?? [] }
+        dock.request = { request in
+            let files = DesktopMenus.application
+            let home = Environment.homeDirectory.map { "\($0)" } ?? "/"
+            match request {
+                case .NewWindow        => _ = applications.open(files, [home])
+                case .Find             => _ = applications.open(files, ["--find", home])
+                case .GoToFolder       => _ = applications.open(files, ["--go-to", home])
+                case .Open(let folder) => _ = applications.open(files, [folder])
+                case .OpenTrash        => _ = applications.open(files, ["\(TrashWatch.folder)"])
+                case .EmptyTrash       => _ = applications.open(files, ["--empty-trash", "\(TrashWatch.folder)"])
+                case .Hide => {
+                    link?.desktop.hideApplication(application: files)
+                    link?.flush()
+                }
+                case _ => ()
             }
         }
 

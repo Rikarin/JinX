@@ -73,10 +73,10 @@ async fn mistakes() throws {
 
     try await refused("to blur behind a surface that is gone", code: ExtBackgroundEffectSurfaceV1.Error.surfaceDestroyed) { client in
         let (effects, surface) = try await client.blurring()
-        let effect = effects.getBackgroundEffect(surface: surface)
+        let behind = effects.getBackgroundEffect(surface: surface)
         client.send(surface, 0)
-        effect.setBlurRegion(`region`: none)
-        return effect.object
+        behind.setBlurRegion(`region`: none)
+        return behind.object
     }
 
     try await refused("a second menu bar for a window", code: 0) { client in

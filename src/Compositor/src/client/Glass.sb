@@ -24,19 +24,19 @@ async fn glass(_ first: String) throws {
     let empty = client.newId()
     client.send(compositor, 1, Arguments().number(empty))
     client.send(surface, 5, Arguments().number(empty))
-    let effect = effects.getBackgroundEffect(surface: surface)
+    let behind = effects.getBackgroundEffect(surface: surface)
 
     fn blur(_ zone: String) throws {
         if zone == "none" {
-            effect.setBlurRegion(`region`: none)
+            behind.setBlurRegion(`region`: none)
         } else if zone == "gone" {
-            effect.destroy()
+            behind.destroy()
         } else {
             let numbers = try zone.split(",").map { try I32.parse("\($0)") }.toArray()
             let area = client.newId()
             client.send(compositor, 1, Arguments().number(area))
             client.send(area, 1, Arguments().signed(numbers[0]).signed(numbers[1]).signed(numbers[2]).signed(numbers[3]))
-            effect.setBlurRegion(`region`: area)
+            behind.setBlurRegion(`region`: area)
             client.send(area, 0)
         }
 

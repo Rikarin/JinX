@@ -254,16 +254,21 @@ public final class Worker: Sendable {
     }
 
     /// How many bytes are in something, at any depth.
-    public static fn size(_ path: FilePath, until isStopped: () -> Bool = { false }) -> Int {
-        guard let its = try? File.metadata(path, followLinks: false) else { return 0 }
-        if !its.isDirectory { return its.isFile ? its.size : 0 }
+    public static fn size(_ path: FilePath, until isStopped: () -> Bool = { false }) -> Int => measure(path, until: isStopped).bytes
+
+    /// The same, and how many files and folders are in it.
+    public static fn measure(_ path: FilePath, until isStopped: () -> Bool = { false }) -> (bytes: Int, items: Int) {
+        guard let its = try? File.metadata(path, followLinks: false) else { return (bytes: 0, items: 0) }
+        if !its.isDirectory { return (bytes: its.isFile ? its.size : 0, items: 1) }
         var sum = 0
+        var items = 0
         var open = [path]
         while let folder = open.popLast() {
-            if isStopped() { return sum }
+            if isStopped() { return (bytes: sum, items: items) }
             guard let entries = try? Directory.entries(folder) else { continue }
             do {
                 for try entry in entries {
+                    items += 1
                     match entry.kind {
                         case .Directory => open.append(entry.path)
                         case .File      => sum += (try? entry.metadata())?.size ?? 0
@@ -273,7 +278,7 @@ public final class Worker: Sendable {
             } catch { }
         }
 
-        return sum
+        return (bytes: sum, items: items)
     }
 
     // A copy that is whole, beside where it goes, under a name of its own that
