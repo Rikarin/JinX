@@ -4,7 +4,8 @@ import Sable.Interop
 import Sable.Math
 import Wlroots
 
-/// The cursors that are drawn here, black with a white border, as sharp as the
+/// The cursors that are drawn here, black with a white border (the hand the other
+/// way round), as sharp as the
 /// screen is. What is not among them is wlroots' own, which has one size.
 enum Drawn {
     /// The arrows by which a window is resized have two heads, and lie along the
@@ -19,11 +20,16 @@ enum Drawn {
     /// The pointer with a no-entry sign at its foot: not to be dropped here.
     Refused
 
+    /// A hand with its index finger out: a link. It is white with a black line
+    /// round it, since a black one is a blot at this size.
+    Hand
+
     static let size: Int = 24
 
     /// Where in the picture it points.
     var spot: CInt => match self {
         case .Pointer, .Refused => 3
+        case .Hand              => 7
         case _                  => 12
     }
 
@@ -37,6 +43,7 @@ enum Drawn {
         case "default", "move"                                 => .Pointer
         case "text"                                            => .Beam
         case "not-allowed", "no-drop"                          => .Refused
+        case "pointer"                                         => .Hand
         case _                                                 => none
     }
 
@@ -59,10 +66,12 @@ enum Drawn {
         case .Pointer => Drawn.outline(x, y)
         case .Beam    => Drawn.beam(x.abs(), y.abs())
         case .Refused => Drawn.refused(x, y)
+        case .Hand    => Drawn.handLines(x, y)
     }
 
     /// The same of what is behind the black: its border, and all of a sign.
     fn backing(_ x: F64, _ y: F64) -> F64 {
+        if self == .Hand { return Drawn.hand(x, y) - 1.1 }
         let border = distance(x, y) - 1.3
         if self != .Refused { return border }
         let sign = Drawn.fromSign(x, y) - 6.3
@@ -89,6 +98,44 @@ enum Drawn {
         let slope = (along - 9) * 0.607 + across * 0.795
         let head = 3.5 - along > slope ? 3.5 - along : slope
         return shaft < head ? shaft : head
+    }
+
+    /// Of a line with round ends, `radius` to each side.
+    static fn bar(_ x: F64, _ y: F64, from: (F64, F64), to: (F64, F64), radius: F64) -> F64 {
+        let (wayX, wayY) = (to.0 - from.0, to.1 - from.1)
+        let along = ((x - from.0) * wayX + (y - from.1) * wayY) / (wayX * wayX + wayY * wayY)
+        let part = along < 0 ? 0.0 : along > 1 ? 1.0 : along
+        let (offX, offY) = (x - from.0 - wayX * part, y - from.1 - wayY * part)
+        return (offX * offX + offY * offY).squareRoot() - radius
+    }
+
+    static fn least(_ distances: F64[]) -> F64 => distances.reduce(1.0e9) { $1 < $0 ? $1 : $0 }
+
+    /// The palm, whose corners are round, four fingers and the thumb.
+    static fn hand(_ x: F64, _ y: F64) -> F64 {
+        let (outX, outY) = ((x - 4.1).abs() - 3, (y - 11.6).abs() - 1.3)
+        let (awayX, awayY) = (outX > 0 ? outX : 0.0, outY > 0 ? outY : 0.0)
+        let inside = outX > outY ? outX : outY
+        let palm = (awayX * awayX + awayY * awayY).squareRoot() + (inside < 0 ? inside : 0.0) - 2.6
+        return least([
+            palm,
+            bar(x, y, from: (0, 1.2), to: (0, 10), radius: 1.5),
+            bar(x, y, from: (2.9, 7), to: (2.9, 10), radius: 1.5),
+            bar(x, y, from: (5.7, 7.4), to: (5.7, 10), radius: 1.5),
+            bar(x, y, from: (8.3, 8.2), to: (8.3, 11), radius: 1.4),
+            bar(x, y, from: (-4, 8.6), to: (0.2, 13), radius: 1.5)
+        ])
+    }
+
+    /// The line round it, and those between its fingers.
+    static fn handLines(_ x: F64, _ y: F64) -> F64 {
+        let far = hand(x, y)
+        return least([
+            -far > far - 1.1 ? -far : far - 1.1,
+            bar(x, y, from: (1.45, 7.4), to: (1.45, 10.6), radius: 0.35),
+            bar(x, y, from: (4.3, 7.6), to: (4.3, 10.6), radius: 0.35),
+            bar(x, y, from: (7, 8.2), to: (7, 10.6), radius: 0.35)
+        ])
     }
 
     static fn beam(_ x: F64, _ y: F64) -> F64 {

@@ -1,6 +1,7 @@
 module Main
 
 import Sable.Interop
+import Sable.Math
 import Wlroots
 
 // Windows: when they are shown, where, and which one is active.
@@ -256,7 +257,15 @@ extension Compositor {
             place(panel: window)
         } else if let owner = owner(of: window), owner.isShown {
             let its = owner.box
-            window.move(x: its.x + (its.width - window.box.width) / 2, y: its.y + (its.height - window.box.height) / 3)
+            var (x, y) = (its.x + (its.width - window.box.width) / 2, its.y + (its.height - window.box.height) / 3)
+            // One that is wider or higher than its owner may be over an edge,
+            // and its title bar is what it can be moved by.
+            if let free = screen(of: owner)?.free, free.width > 0 {
+                x = max(free.x, min(x, free.x + free.width - window.box.width))
+                y = max(free.y, min(y, free.y + free.height - window.box.height))
+            }
+
+            window.move(x: x, y: y)
             at = window.box.x
         } else if let start = window.start {
             put(window, at: start)
