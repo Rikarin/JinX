@@ -1,0 +1,57 @@
+module JinX
+
+import Anbu
+import Anbu.Controls.Advanced
+import Anbu.Input
+
+extension DataGrid {
+    /// Has the column called `id` take the width that the others leave, so that
+    /// a table has no empty one at its end. What the user makes of the columns
+    /// by hand stays as the table is resized.
+    //
+    // Until a column can say so itself:
+    // https://github.com/SableLang/Anbu/issues/4112
+    public fn fill(by id: String) {
+        guard let column = column(id) else { return }
+        append(FillingColumn(self, column))
+    }
+}
+
+/// Looks at how wide the table is, before each frame.
+final class FillingColumn: Element {
+    weak var grid: DataGrid?
+    let column: DataGridColumn
+
+    /// How wide the table was, and which columns it had.
+    var width: F32 = 0
+    var shown: Bool[] = []
+
+    /// What the user has left empty, or below 0 what is past the end.
+    var left: F32 = 0
+
+    init(_ grid: DataGrid, _ column: DataGridColumn) {
+        self.grid = grid
+        self.column = column
+        super.init("filling-column")
+        setStyle("display", "none")
+        EventRouter.addHandler(ColumnResizedEvent.self, on: grid, [weak self] { _, _ in
+            if let self, let grid = self.grid { self.left = self.width - FillingColumn.total(grid) }
+        })
+    }
+
+    static fn total(_ grid: DataGrid) -> F32 => grid.columns.filter { !$0.isHidden }.reduce(0 as F32) { $0 + $1.shownWidth }
+
+    override fn onAttached() {
+        document?.prepareDraws(for: self)
+    }
+
+    override fn onPrepareDraw() {
+        guard let grid else { return }
+        let (now, columns) = (grid.panel.bounds.width, grid.columns.map { !$0.isHidden }.toArray())
+        if now <= 0 || now == width && columns == shown { return }
+        if columns != shown { left = 0 }
+        (width, shown) = (now, columns)
+        let wanted = now - left - (FillingColumn.total(grid) - column.shownWidth)
+        column.width = wanted > column.minimumWidth ? wanted : column.minimumWidth
+    }
+}

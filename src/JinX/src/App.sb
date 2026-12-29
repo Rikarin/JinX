@@ -110,6 +110,9 @@ public final class App {
     // Of the documents it showed.
     var told: String[] = []
 
+    // Those that `openWindow` opened.
+    var beside: BesideWindow[] = []
+
     let menus: AppMenus = AppMenus()
     let views: AppViews?
     var files: HotReloadHost? = none
@@ -334,6 +337,7 @@ public final class App {
                 item.built = mount(item.view, item.name, item.model, in: item.content)
             }
 
+            item.content.addClass("active")
             let made = PlatformStatusItem(description: item.description, content: item.content)
             made.pressed = [weak self] { self?.open(item) }
             if settingsPage != none {
@@ -354,7 +358,7 @@ public final class App {
     public fn open(_ item: StatusItem) {
         closePanel(of: item)
         guard let application, let at = items.firstIndex(where: { $0 === item }), let shown = application.statusItems?.items[items.count - 1 - at] else { return }
-        let page = Element("status-panel", classes: ["window-glass"])
+        let page = Element("status-panel", classes: ["window-glass", "active"])
         // Laid out once before it is shown, for it to open as high as it is.
         page.setStyle("position", "absolute")
         page.setStyle("width", "\(item.width)px")
@@ -520,7 +524,13 @@ public final class App {
             if let reopened { reopened() } else { showSettings() }
         }
 
+        for opened in beside where opened.window.isClosed {
+            if let built = opened.built { files?.unmount(built) }
+        }
+
+        beside = beside.filter { !$0.window.isClosed }
         filing?.turn()
+        markActive(application)
         frame(application)
         inset(application)
         // What was typed is in the model from here, and what the model says in
@@ -532,6 +542,10 @@ public final class App {
             document.update()
             if glass?.document == none { glass = App.first("window-glass", in: root) }
             if let glass { frost(application.window, glass, marking: root) }
+        }
+
+        for opened in beside {
+            fit(opened)
         }
 
         for item in items {
@@ -548,15 +562,94 @@ public final class App {
         }
     }
 
+    // Says on each window's page whether it is the active one, for its colors. A
+    // panel and what is in the bar are above the others, and always have theirs.
+    fn markActive(_ application: UiApplication) {
+        if !kind.isInBar && !kind.isPanel { mark(root, application.window.isFocused) }
+        for opened in beside where !opened.window.isClosed {
+            mark(opened.window.surface.root, opened.window.window.isFocused)
+        }
+
+        if let settings = settings as? PlatformUiWindow, !settings.isClosed {
+            mark(settings.surface.root, settings.window.isFocused)
+        }
+    }
+
+    fn mark(_ page: Element, _ isActive: Bool) {
+        if page.hasClass(isActive ? "active" : "inactive") { return }
+        page.removeClass(isActive ? "inactive" : "active")
+        page.addClass(isActive ? "active" : "inactive")
+    }
+
+    /// Adds pictures that are embedded in the program, each by the name of its
+    /// file without the ending: what an `Image` of its views has as `source`.
+    public fn addPictures(_ pictures: (path: String, bytes: U8[])[]) {
+        for picture in pictures {
+            let name = FilePath(picture.path).stem ?? picture.path
+            if (try? document.images.add(encoded: picture.bytes, named: name)) == none {
+                fatalError("the picture \(name) cannot be drawn")
+            }
+        }
+    }
+
+    /// Opens a window beside the application's for a document of its views, as
+    /// wide as is said and as high as what is in it. It has no title bar: the
+    /// window's buttons are in the strip with the class `window-bar`, as in an
+    /// `AppKind.InsetWindow`. The title is what the desktop calls it.
+    @discardable
+    public fn openWindow(_ title: String, width: F32, _ view: String, _ name: String, _ model: any Any) -> (any Anbu.Window)? {
+        guard let host = application?.host else { return none }
+        // Of the windows that it opens from now on, so only of this one.
+        let usual = host.titleBar
+        host.titleBar = .Drawn
+        defer {
+            host.titleBar = usual
+        }
+
+        var request = WindowRequest(title: title, bounds: RectF(x: 160, y: 140, width: width, height: 400), owner: root)
+        request.isResizable = false
+        guard let window = document.openWindow(request) as? PlatformUiWindow else { return none }
+        let page = Element("window-page")
+        window.surface.root.append(page)
+        let opened = BesideWindow(window, page, mount(view, name, model, in: page))
+        window.showTitleBar(App.first("window-bar", in: page))
+        var shown = window.window
+        shown.dragArea = [weak self, weak window] { place in
+            guard let self, let window, !window.isClosed else { return false }
+            return self.isDragged(at: place, in: window.window) { self.document.hitTest(at: $0, on: window.surface) }
+        }
+
+        beside.append(opened)
+        EffectScheduler.shared.flush()
+        fit(opened)
+        return window
+    }
+
+    // As high as what is in it now.
+    fn fit(_ opened: BesideWindow) {
+        document.update()
+        let height = App.height(of: opened.page)
+        var its = opened.window.bounds
+        if height > 1 && height != its.height {
+            its.height = height
+            opened.window.bounds = its
+        }
+    }
+
     // How many of the window's units one of the document's is.
     static fn unit(of window: any Platform.Window) -> F32 => window.contentScale > 0 ? window.contentScale : 1
 
     /// Whether a press there, in the window's units, moves the window.
     fn isDragged(at place: Vector2) -> Bool {
-        guard let window = application?.window, document.openOverlays.isEmpty else { return false }
+        guard let window = application?.window else { return false }
+        return isDragged(at: place, in: window) { document.hitTest(at: $0) }
+    }
+
+    fn isDragged(at place: Vector2, in window: any Platform.Window, _ hit: (PointF) -> Element?) -> Bool {
+        guard document.openOverlays.isEmpty else { return false }
         let unit = App.unit(of: window)
         let shown = PointF(x: place.x / unit, y: place.y / unit)
-        var at = document.hitTest(at: document.fromWindow(shown))
+        var at = hit(document.fromWindow(shown))
         while let hit = at {
             if hit.hasClass("window-drag") || hit.hasClass("window-bar") { return true }
             if hit.focusable || hit.state.contains(.Disabled) || hit.hasClass("no-drag") { return false }

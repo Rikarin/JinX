@@ -16,13 +16,7 @@ public fn build(_ app: App) -> ChessApp {
     let waker = app.platform.waker
     let table = Table(app.preferences, seed: starts as U64) { waker.wake() }
     let chess = ChessApp(app, table)
-    for piece in ChessApp.pieces {
-        let name = String(piece.path.dropLast(4))
-        if (try? app.document.images.add(encoded: piece.bytes, named: name)) == none {
-            fatalError("the piece \(name) cannot be drawn")
-        }
-    }
-
+    app.addPictures(ChessApp.pieces)
     app.document.undoManager = table.undone
     app.show("ui/chess.axml", "table", table)
     app.setSettings("ui/settings.axml", "table", table)

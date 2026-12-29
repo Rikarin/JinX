@@ -12,12 +12,36 @@
     --color-muted: var(--text-muted);
     --color-accent: var(--accent);
     --color-on-accent: var(--accent-text);
+    /* The accent as the color of an icon or of text. */
+    --color-tint: var(--tint);
     --color-danger: var(--danger);
     --color-warning: var(--warning);
     /* What is filled rather than outlined, and what is marked beside what is
        selected. */
     --color-fill: var(--fill);
     --color-mark: var(--mark);
+}
+
+/* A window that is not the active one is gray where it was blue (App.mark).
+   Each has one of the two classes, since one window's page is in the page of
+   another. */
+:root { --tint: var(--accent); --unfocused: #d3d3d7; --unfocused-text: #262628; }
+@media (prefers-color-scheme: dark) { :root { --unfocused: #4a4a4e; --unfocused-text: #e6e6e8; } }
+.inactive {
+    --accent: var(--unfocused);
+    --accent-text: var(--unfocused-text);
+    --tint: var(--text-muted);
+    --color-accent: var(--unfocused);
+    --color-on-accent: var(--unfocused-text);
+    --color-tint: var(--text-muted);
+}
+.active {
+    --accent: var(--blue);
+    --accent-text: #ffffff;
+    --tint: var(--blue);
+    --color-accent: var(--blue);
+    --color-on-accent: #ffffff;
+    --color-tint: var(--blue);
 }
 
 /* Scroll bars are slim and over what they scroll, and are seen only while it
@@ -33,7 +57,9 @@
     :root .scrolling > scrollbar, :root scrollbar:hover, :root scrollbar:active { opacity: 1; transition: opacity 0ms; }
 }
 
-root { background-color: var(--surface); color: var(--text); }
+/* What an application says is no text to select, as by Command-A; what is typed
+   in a field is the field's. */
+root { background-color: var(--surface); color: var(--text); user-select: none; }
 /* A panel (App.isPanel): each of its parts has a background of its own. */
 root.panel { background-color: transparent; }
 .window-glass { background-color: var(--window-glass); }
@@ -44,6 +70,8 @@ root.panel { background-color: transparent; }
 status-content { display: flex; flex-direction: row; align-items: center; height: 100%; }
 status-panel { @apply flex flex-col grow gap-2 p-2.5 text-fg text-[12px]; }
 .card { @apply flex flex-col shrink-0 gap-1.5 p-2.5 bg-fill; border: 1px solid var(--mark); border-radius: 10px; }
+/* A window beside the application's (App.openWindow). */
+window-page { @apply flex flex-col grow bg-surface text-fg; }
 document-holder { display: none; }
 settings-page { @apply flex flex-col grow gap-3.5 p-6 bg-surface text-fg; }
 

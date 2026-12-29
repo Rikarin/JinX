@@ -76,6 +76,9 @@ buttons in it and no bar above (`App.run(id, .InsetWindow(size), …)`): the cla
 `window-bar` is on the strip at the top that has room for them, `window-drag` on
 what else moves the window, and `no-drag` on what in it does not.
 
+A second window, as Files' Get Info, is `app.openWindow(title, width:, view,
+name, model)`: it has its buttons inset too, and is as high as what is in it.
+
 An application that lives in the bar, as the [Meters](../Meters) do, has no window
 (`App.run(id, .MenuBar, …)`). `app.showStatusItems` puts its items there, each
 with a view that is drawn into the bar and one for the panel a press opens. In
@@ -87,7 +90,8 @@ the one that runs shows its settings, or what `app.reopened` does.
 
 **Icons are Material Design Icons,** from Anbu's symbols
 (`SymbolLibrary.material`, as in `src/Picker/src/PickerApp.sb`), and one is drawn
-only where there is none. The recipe ships their license.
+only where there is none. The recipe ships their license. Folders and files are
+pictures instead: `FolderItem.art`, after `app.addPictures(FileArt.pictures)`.
 
 **Buttons have Den's look** from the theme (`src/Theme/src/Controls.css`), and so has
 a `Select` with its list. The default one is `variant="primary"`, one that loses something
@@ -133,7 +137,10 @@ packs and opens. Beside `package.sb` are:
 - `Info.json`: what it is, as [Hello's](../Hello/Info.json). `documentTypes` has
   the files it opens: `[{"name": "Text", "extensions": ["txt"]}]`. `open` gives
   them as arguments, which `App.run` opens.
-- `<id>.svg`: its icon, drawn for JinX.
+- `<id>.svg`: its icon, drawn for JinX as the others are: 128 × 128 with a tile
+  of 108 × 108 and round corners of 26, a clear color that is lighter at the
+  top, a bright edge, and one raised shape with a soft shadow. No outlines, and
+  it can be told from the others at 16 pixels.
 
 A recipe of a few lines packs it with `jinx_sable_application`, as `jinx-hello`
 does. It gets no unit and no socket of its own. What came with it is read from

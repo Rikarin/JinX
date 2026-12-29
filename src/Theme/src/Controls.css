@@ -134,7 +134,28 @@
     :root dialog-footer:has(> button) { gap: 12px; padding: 24px 0px 0px 0px; }
     :root dialog-footer > button { flex: 1 1 0px; min-width: 0px; height: 28px; padding: 0px 6px; justify-content: center; font-size: 13px; white-space: nowrap; }
 
+    /* A line that a list keeps for later. Anbu hides it by a rule that any
+       'display' of the line's own would win over. */
+    .parked { display: none !important; }
+
     /* No ring on the answer that has the focus as it opens, until Tab says that
        the keyboard is what it is answered with (App.listen). */
     :root dialog:not(.tabbed) button:focus-visible { outline: none; }
+}
+
+/* The lines between a table's columns go on below its last row, down to its
+   end: each hangs from its heading, and goes along as that is resized. */
+data-grid { overflow: hidden; }
+/* A line is as wide as the table, though its columns are not. */
+data-grid .virtual-content > data-row { min-width: 100%; }
+data-header, data-header-cell { overflow: visible; }
+data-header-cell::after {
+    content: "";
+    position: absolute;
+    top: 100%;
+    inset-inline-end: -1px;
+    width: 1px;
+    height: 8000px;
+    background-color: var(--surface-sunken);
+    pointer-events: none;
 }

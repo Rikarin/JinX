@@ -2,6 +2,7 @@ module JinXTests
 
 import Anbu
 import Anbu.Controls
+import Anbu.Controls.Advanced
 import Anbu.Input
 import Anbu.Markup
 import Anbu.Markup.Core
@@ -383,5 +384,65 @@ fn aDocumentSavesItself() {
     expect(trial.app.dialogs.isOpen && (try! File.read(path)) == "of another program")
     trial.click("Replace")
     expect(try! File.read(path) == "mine" && !diary.hasUnsavedChanges)
+    trial.end()
+}
+
+@test
+fn whatItSaysIsNoTextToSelect() {
+    let page = MarkupCompiledFile(path: "ui/page.axml", text: "<page><page-title>Processes</page-title><row>One</row></page>")
+    let beside = MarkupCompiledFile(path: "ui/beside.axml", text: "<strip class=\"window-bar h-9\"/><fact>Kind</fact>")
+    let views = AppViews(MarkupCompiledFiles(documents: [page, beside], styleSheets: []), code: [], components: [])
+    let trial = AppTrial(views: views) { app in app.show("ui/page.axml", "trial", 1) }
+    let selection = trial.running.document.selection
+    trial.press(.A, command)
+    expect(selection.isEmpty, selection.text)
+    selection.selectAll()
+    expect(selection.isEmpty, selection.text)
+
+    let window = trial.app.openWindow("Facts", width: 300, "ui/beside.axml", "trial", 1)!
+    trial.turn()
+    expect(trial.app.viewProblems.isEmpty, "\(trial.app.viewProblems)")
+    selection.selectAll(on: window.surface)
+    expect(selection.isEmpty, selection.text)
+    // As high as what is in it.
+    let its = window.surface.root.children[0].children
+    expect(window.bounds.width == 300 && window.bounds.height == its.last!.bounds.maxY.rounded(.Up), "\(window.bounds)")
+    window.close()
+    trial.turn()
+    expect(trial.running.host.windows.isEmpty && trial.running.isRunning)
+    trial.end()
+}
+
+@test
+fn aColumnFillsItsTable() {
+    let page = MarkupCompiledFile(path: "ui/page.axml", text: "<page class=\"flex flex-col grow\"/>")
+    let trial = AppTrial(views: AppViews(MarkupCompiledFiles(documents: [page], styleSheets: []), code: [], components: [])) { app in app.show("ui/page.axml", "trial", 1) }
+    let grid = DataGrid()
+    for id in ["name", "size"] {
+        grid.append(DataGridColumnElement(id: id))
+    }
+
+    let (name, size) = (grid.columns[0], grid.columns[1])
+    grid.setStyle("width", "500px")
+    grid.setStyle("height", "200px")
+    grid.fill(by: "name")
+    trial.first("page").append(grid)
+    trial.turn()
+    fn total() -> F32 => name.shownWidth + (size.isHidden ? 0 : size.shownWidth)
+    let inside = grid.panel.bounds.width
+    expect(inside > 490 && total() == inside, "\(total()) of \(inside)")
+
+    // What the user leaves empty is left so.
+    name.width = 200
+    EventRouter.raise(ColumnResizedEvent(column: name, width: 200), at: grid)
+    trial.turn()
+    expect(name.width == 200)
+    grid.setStyle("width", "600px")
+    trial.turn()
+    expect(name.width == 300, "\(name.width)")
+
+    size.isHidden = true
+    trial.turn()
+    expect(total() == grid.panel.bounds.width)
     trial.end()
 }
