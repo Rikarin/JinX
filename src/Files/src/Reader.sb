@@ -96,9 +96,9 @@ final class Reader {
 
         // One nobody shows by now is not watched, and said nothing.
         for folder in changed.withLock({ changed in
-            let taken = changed
+            let folders = changed
             changed = Set()
-            return taken
+            return folders
         }) {
             read(folder)
         }
@@ -119,7 +119,7 @@ final class Reader {
             watches[folder] = Task.detached {
                 guard let watcher = try? FileWatcher.watch(folder, recursive: false) else { return }
                 for await _ in watcher {
-                    changed.withLock { $0.insert(folder) }
+                    _ = changed.withLock { $0.insert(folder) }
                     wake()
                     // What comes close together is read once.
                     do {

@@ -182,7 +182,7 @@ fn listen(_ app: App, _ files: Files) {
 
 fn copy(_ app: App, _ files: Files) {
     let paths = files.now.targets
-    _ = app.platform.clipboard.setContents(ClipboardContents(text: paths.map { $0.fileName ?? "" }.joined(separator: "\n"), files: paths))
+    app.platform.clipboard.setContents(ClipboardContents(text: paths.map { $0.fileName ?? "" }.joined(separator: "\n"), files: paths))
 }
 
 fn focusSearch(_ app: App) {

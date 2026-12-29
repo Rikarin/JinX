@@ -225,18 +225,6 @@ public final class Files {
         return shownFree?.1.map { Words.size($0) }
     }
 
-    /// The folder and those it is in, for the pop-up of its name.
-    var steps: FilePath[] {
-        get {
-            var all = [pane.folder]
-            while let parent = all.last?.parent {
-                all.append(parent)
-            }
-
-            return all
-        }
-    }
-
     fn isHere(_ place: Place) -> Bool => pane.folder == place.path
 
     // Where it goes.
@@ -248,10 +236,6 @@ public final class Files {
     public fn open(_ folder: FilePath, asPlace: Bool = true) {
         endNaming()
         go { $0.open(folder, asPlace: asPlace) }
-    }
-
-    fn openStep(_ step: FilePath) {
-        if step != now.folder { open(step) }
     }
 
     // In a folder, those beside each other begin with it.
@@ -332,10 +316,10 @@ public final class Files {
 
     /// Whether there was one to close beside the last.
     fn close(_ tab: Int? = none) -> Bool {
-        let tab = tab ?? current
-        if panes.count < 2 || !panes.indices.contains(tab) { return false }
-        _ = panes.remove(at: tab)
-        choose(tab < current || current >= panes.count ? current - 1 : current)
+        let at = tab ?? current
+        if panes.count < 2 || !panes.indices.contains(at) { return false }
+        panes.remove(at: at)
+        choose(at < current || current >= panes.count ? current - 1 : current)
         return true
     }
 
@@ -595,8 +579,8 @@ public final class Files {
             }
         }
 
-        for (application, files) in groups {
-            if let why = launch(application, files) {
+        for (application, its) in groups {
+            if let why = launch(application, its) {
                 tells("“\(application.stem ?? "")” could not be opened.", why)
             }
         }
@@ -739,7 +723,6 @@ public final class Files {
         put(coming, in: folder, moves: !copies && !(isElsewhere && folder != trash.folder))
     }
 
-    var undoTitle: String? => history.undoes.map { "Undo \($0.title)" }
     var canUndo: Bool => history.undoes != none && !hasWork
     var canRedo: Bool => history.redoes != none && !hasWork
 
