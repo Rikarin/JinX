@@ -41,11 +41,11 @@ done
 # From the last item to what opens beside it, and to the last wallpaper there.
 "$client" pointer 700,300 down2 up2
 wait_for 'differs 720 330'
-"$client" pointer 760,370
-wait_for 'differs 900 370'
+"$client" pointer 760,398
+wait_for 'differs 900 398'
 names=$(cd "$3" && printf '%s\n' *.svg | LC_ALL=C sort)
 name=$(tail -n 1 <<< "$names")
-"$client" pointer "900,$((386 + 22 * $(wc -l <<< "$names")))" down up
+"$client" pointer "900,$((412 + 24 * $(wc -l <<< "$names")))" down up
 wait_for "[ \"\$(cat '$work/state/wallpaper' 2> /dev/null)\" = '${name%.svg}' ]"
 wait_for "grep '^wallpaper' '$work/said-shell' | tail -n 1 | grep -q '^wallpaper ${name%.svg} of 12:00'"
 kill -KILL "$shell"

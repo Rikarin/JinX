@@ -38,20 +38,42 @@ struct DesktopMenus {
         MenuEntry(id: 42, in: 40, .Item, "Zoom", isEnabled: false),
     ]
 
+    /// What icons are sorted by.
+    static let orders: String[] = ["Name", "Kind", "Date Last Opened", "Date Added", "Date Modified", "Date Created", "Size", "Tags"]
+
     /// The one at the pointer, with the wallpapers there are and which is chosen;
     /// none for another each day.
     static fn context(_ wallpapers: String[], chosen: String?) -> MenuEntry[] {
         var all = [
             MenuEntry(id: 50, .Item, "New Folder", isEnabled: false),
-            MenuEntry(id: 51, .Separator),
-            MenuEntry(id: 52, .Item, "Get Info", isEnabled: false),
-            MenuEntry(id: 53, .Submenu, "Change Wallpaper"),
-            MenuEntry(id: anyWallpaper, in: 53, .Radio, "Another Each Day", isChecked: chosen == none),
-            MenuEntry(id: 54, in: 53, .Separator),
+            MenuEntry(id: 51, .Item, "Paste Item", isEnabled: false),
+            MenuEntry(id: 52, .Separator),
+            MenuEntry(id: 53, .Item, "Get Info", isEnabled: false),
+            MenuEntry(id: 54, .Submenu, "Change Wallpaper"),
+            MenuEntry(id: 55, .Separator),
+            MenuEntry(id: 56, .Item, "Use Stacks", isEnabled: false),
+            MenuEntry(id: 57, .Submenu, "Sort By"),
+            MenuEntry(id: 58, .Item, "Clean Up", isEnabled: false),
+            MenuEntry(id: 59, .Submenu, "Clean Up By"),
+            MenuEntry(id: 60, .Item, "Show View Options", isEnabled: false),
+            // Ticks, as in every menu here, though one of them is chosen.
+            MenuEntry(id: anyWallpaper, in: 54, .CheckBox, "Another Each Day", isChecked: chosen == none),
+            MenuEntry(id: 61, in: 54, .Separator),
+            MenuEntry(id: 62, in: 57, .CheckBox, "None", isEnabled: false, isChecked: true),
+            MenuEntry(id: 63, in: 57, .Separator),
+            MenuEntry(id: 64, in: 57, .CheckBox, "Snap to Grid", isEnabled: false),
+            MenuEntry(id: 65, in: 57, .Separator),
         ]
 
+        for (at, order) in orders.enumerated() {
+            all.append(MenuEntry(id: 70 + U32(at), in: 57, .CheckBox, order, isEnabled: false))
+            if order != "Date Last Opened" && order != "Date Added" {
+                all.append(MenuEntry(id: 80 + U32(at), in: 59, .Item, order, isEnabled: false))
+            }
+        }
+
         for (at, name) in wallpapers.enumerated() {
-            all.append(MenuEntry(id: firstWallpaper + U32(at), in: 53, .Radio, name.prefix(1).uppercased() + name.dropFirst(1), isChecked: name == chosen))
+            all.append(MenuEntry(id: firstWallpaper + U32(at), in: 54, .CheckBox, name.prefix(1).uppercased() + name.dropFirst(1), isChecked: name == chosen))
         }
 
         return all
