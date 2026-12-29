@@ -1,0 +1,27 @@
+module MetersApp
+
+import Anbu
+import JinX
+
+/// How full the battery in the bar is: as much of the width it lies in. Its
+/// color and its corners are the style's.
+@markupElement("BatteryCharge")
+public final class BatteryCharge: Element {
+    /// From 0 to 1.
+    public static let levelProperty = ElementProperty<F64>(
+        "level",
+        on: BatteryCharge.self,
+        defaultValue: 0,
+        invalidates: .Draw,
+        changed: (its: BatteryCharge, _before: F64, after: F64) => { its.setStyle("width", "\(Int((after * 100).rounded()))%") }
+    )
+
+    public var level: F64 {
+        get => BatteryCharge.levelProperty.value(of: self)
+        set => BatteryCharge.levelProperty.set(newValue, on: self)
+    }
+
+    init() {
+        super.init("battery-charge")
+    }
+}

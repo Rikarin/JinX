@@ -16,6 +16,7 @@ public fn views() -> AppViews {
     icons.include(SymbolLibrary.material, prefix: "mdi-")
     var types = ControlTypes.registry(icons: icons)
     ChartTypes.register(into: &types)
+    types.register(ElementType("BatteryCharge") { BatteryCharge() })
     // A chart that is all plot, as one that small has to be: no room around
     // it, no axes, and nothing said of a point.
     types.register(directive: MarkupDirective("bare", Bool.self) { target, _ in

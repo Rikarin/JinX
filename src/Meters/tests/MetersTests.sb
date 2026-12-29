@@ -4,6 +4,7 @@ import Anbu.Charts
 import JinX
 import MetersApp
 import Readings
+import Sable.Drawing
 import Sable.Testing
 
 /// The meters over a bar that is nowhere, which read what they are given.
@@ -29,6 +30,20 @@ final class Trial {
     fn places() -> String {
         fn say(_ element: Element) -> String => "\(element.tag) \(element.bounds) [\(element.children.map { say($0) }.joined(separator: ", "))]"
         return base.running.statusItems?.items.last?.content.map { say($0) } ?? "none"
+    }
+
+    /// Where the first part with that tag is in the last item in the bar.
+    fn place(of tag: String) -> RectF? {
+        fn look(_ element: Element) -> RectF? {
+            if element.tag == tag { return element.bounds }
+            for child in element.children {
+                if let its = look(child) { return its }
+            }
+
+            return none
+        }
+
+        return base.running.statusItems?.items.last?.content.flatMap { look($0) }
     }
 
     static fn cards(in element: Element) -> Element[] => element.hasClass("card") ? [element] : element.children.flatMap { cards(in: $0) }
@@ -215,5 +230,30 @@ fn everyLookCanBeChosenInTheSettings() {
     let shown = Trial.texts(in: trial.base.running.host.windows.last!.surface.root)
     let looks = trial.meters.items.flatMap { $0.meter.looks.map { $0.title } }
     expect(shown.filter { ["Graph", "Text", "Icon"].contains($0) } == looks, "\(shown)")
+    trial.end()
+}
+
+@test
+fn theBatteryIsAsFullAsItsCharge() {
+    let trial = Trial()
+    let item = trial.meters.item(.Battery)
+    trial.base.app.frame = { _ in }
+    trial.base.app.showStatusItems([StatusItem(item.title, view: "ui/item.axml", panel: "ui/panels/battery.axml", "item", item)])
+    fn width(at charge: F64, isCharging: Bool = false) -> F32 {
+        trial.meters.take(snapshot(battery: BatteryReading(charge: charge, isCharging: isCharging, isPluggedIn: false, health: none, cycles: none, minutesLeft: none)))
+        trial.base.turn()
+        return trial.place(of: "battery-charge")?.width ?? -1
+    }
+
+    let (half, full) = (width(at: 0.5), width(at: 1))
+    expect(full > 15 && (half * 2 - full).abs() < 1, "\(half) \(full) \(trial.places())")
+    expect(trial.place(of: "battery-bolt") == none)
+
+    // The bolt lies over it, in the middle, and takes no room.
+    expect(width(at: 1, isCharging: true) == full)
+    let (bolt, shell) = (trial.place(of: "icon"), trial.place(of: "battery-shell"))
+    let aside = bolt!.x + bolt!.width / 2 - shell!.x - shell!.width / 2
+    let above = bolt!.y + bolt!.height / 2 - shell!.y - shell!.height / 2
+    expect(aside.abs() < 1 && above.abs() < 1, "\(trial.places())")
     trial.end()
 }

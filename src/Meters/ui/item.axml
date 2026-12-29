@@ -9,11 +9,11 @@
     .short meter-top { @apply text-[8px]; line-height: 9px; }
     .short meter-low { @apply text-[10px]; line-height: 11px; }
     meter-word { @apply text-[13px] font-medium; }
-    battery-shell { @apply flex w-[27px] h-[14px] p-[2px] rounded-[4px]; border: 1px solid var(--status-text); }
-    battery-charge { @apply h-full rounded-[2px]; background-color: var(--status-text); }
-    battery-charge.charging { background-color: var(--charge); }
+    battery-shell { @apply relative flex w-[27px] h-[14px] p-[2px] rounded-[4px]; border: 1px solid var(--status-text); }
+    battery-charge { @apply h-full rounded-[1px]; background-color: var(--charge); }
     battery-charge.empty { background-color: var(--danger); }
-    battery-tip { @apply w-[2px] h-[6px] ml-px rounded-[1px]; background-color: var(--status-text); }
+    battery-bolt { @apply absolute inset-0 flex items-center justify-center; }
+    battery-tip { @apply w-[2px] h-[6px] rounded-[1px]; margin-left: -3px; background-color: var(--status-text); }
 </style>
 <meter-item class="flex items-center gap-1 mx-1">
     @if (item.look.value == .Graph) {
@@ -34,7 +34,12 @@
     }
     @if (item.look.value == .Icon) {
         @if (item.meter == .Battery) {
-            <battery-shell><battery-charge class="@charge" style:width="@level"/></battery-shell>
+            <battery-shell>
+                <BatteryCharge class="@charge" level="@item.meters.charge.value"/>
+                @if (item.meters.isCharging.value) {
+                    <battery-bolt><Icon class="w-3 h-3" name="mdi-lightning-bolt"/></battery-bolt>
+                }
+            </battery-shell>
             <battery-tip/>
         } else {
             <Icon class="w-4 h-4" name="@item.icon"/>
@@ -46,6 +51,5 @@
 @code {
     // A rate is as wide as the widest, so that the bar stands still.
     var width: String => item.meter == .Network || item.meter == .Disk ? "wide" : "short"
-    var level: String => "\(Int(item.meters.charge.value * 100))%"
-    var charge: String => item.meters.isCharging.value ? "charging" : (item.meters.charge.value <= 0.1 ? "empty" : "")
+    var charge: String => item.meters.charge.value <= 0.1 && !item.meters.isCharging.value ? "empty" : ""
 }
