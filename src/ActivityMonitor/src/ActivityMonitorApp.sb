@@ -41,16 +41,23 @@ public fn start(_ app: App) {
 /// The window, on the machine; not for a test, which says what is read.
 @discardable
 public fn build(_ app: App, me: String, reads: Bool = true, end: @escaping (Entry, Bool) -> String?) -> Activity {
-    let activity = Activity(app.preferences, me: me, end: end)
+    let waker = app.platform.waker
+    let reader = reads ? Reader { waker.wake() } : none
+    let activity = Activity(app.preferences, me: me) { entry, isForced in
+        let problem = end(entry, isForced)
+        reader?.watch(entry.programs)
+        return problem
+    }
+
     app.show("ui/activity.axml", "activity", activity)
     addCommands(app, activity)
     activity.asks = { entries in ask(app, activity, entries) }
     activity.informs = { entry in inform(app, entry) }
-    let waker = app.platform.waker
-    let reader = reads ? Reader { waker.wake() } : none
     app.frame = { _ in
         if let reader {
             if let state = reader.take() { activity.take(state) }
+            let gone = reader.takeGone()
+            if !gone.isEmpty { activity.forget(gone) }
             reader.read(every: activity.interval.peek())
         }
     }

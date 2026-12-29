@@ -1,6 +1,7 @@
 module ActivityMonitorApp
 
 import Sable.Concurrency
+import Sable.Process
 import Sable.Time
 
 /// Reads the machine beside the frame loop, and wakes the loop with each answer.
@@ -10,6 +11,9 @@ final class Reader {
     var reading: Task<Void>? = none
     let answer: Mutex<State?> = Mutex(none)
     let machine: Mutex<(Machine, Instant?)> = Mutex((Machine(), none))
+
+    /// Those that were watched and are no more, by their keys.
+    let gone: Mutex<String[]> = Mutex([])
 
     init(_ wake: @escaping @Sendable () -> ()) {
         self.wake = wake
@@ -41,6 +45,40 @@ final class Reader {
                 }
             }
         }
+    }
+
+    /// Says when each of those that were asked to end has, and not only with what
+    /// is read next. One that takes long, as with a question of its own, is left
+    /// to that.
+    fn watch(_ programs: Program[]) {
+        let gone = gone
+        let wake = wake
+        _ = Task.detached {
+            var left = programs
+            for _ in 0..<100 {
+                let ended = left.filter { !$0.isThere }
+                if !ended.isEmpty {
+                    gone.withLock { $0.append(contentsOf: ended.map { $0.key }) }
+                    wake()
+                    left = left.filter { program in
+                        !ended.contains(where: { $0.key == program.key })
+                    }
+                }
+
+                if left.isEmpty { return }
+                do {
+                    try await Task.sleep(for: .milliseconds(100))
+                } catch {
+                    return
+                }
+            }
+        }
+    }
+
+    fn takeGone() -> String[] => gone.withLock { gone in
+        let taken = gone
+        gone = []
+        return taken
     }
 
     fn take() -> State? => answer.withLock { answer in

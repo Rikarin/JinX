@@ -143,6 +143,27 @@ fn whatIsSelectedIsAskedAboutAndEnded() {
 }
 
 @test
+fn whatEndedIsNotInTheListAnyMore() {
+    trial { trial, activity, ended in
+        trial.press(.Down, .None)
+        trial.turn()
+        expect(activity.chosen.map { $0.name } == ["Chess"])
+        // One of its processes, and then the others.
+        let programs = activity.chosen[0].programs
+        activity.forget([programs[2].key])
+        trial.turn()
+        expect(names(trial) == ["Chess2", "dbus"], "\(names(trial))")
+        activity.forget(programs.map { $0.key }.toArray())
+        trial.turn()
+        expect(names(trial) == ["dbus"] && activity.chosen.isEmpty, "\(names(trial))")
+        // What was read while they still ran does not bring them back.
+        activity.take(state())
+        trial.turn()
+        expect(names(trial) == ["dbus"], "\(names(trial))")
+    }
+}
+
+@test
 fn timesAreReadable() {
     expect(Activity.time(0) == "0:00.00" && Activity.time(6_123) == "1:01.23" && Activity.time(366_000 * 10) == "10:10:00.00")
     expect(Activity.tenths(12.34) == "12.3")

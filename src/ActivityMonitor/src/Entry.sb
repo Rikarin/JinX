@@ -3,6 +3,7 @@ module ActivityMonitorApp
 import Readings
 import Sable.Collections
 import Sable.IO
+import Sable.Process
 
 /// A process as it was read last.
 @derive(Equatable)
@@ -14,6 +15,12 @@ public struct Program: Sendable {
     /// Since the time before, and in all; none for what others may not see.
     var disk: Flow = Flow()
     var total: ProcessDisk? = none
+
+    /// Its own, and not of another one with its number later.
+    package var key: String => "\(load.id) \(load.started)"
+
+    /// Whether it still runs.
+    var isThere: Bool => (try? Process.find(id: load.id)).flatMap { $0 }?.startMark == load.started
 }
 
 /// A line of the list: a process, or an application with all that belong to it.
@@ -46,7 +53,7 @@ public struct Entry: Sendable {
     package var energy: F64 => share * 100 + (reading + writing) / 1_000_000
 
     static fn alone(_ program: Program) -> Entry =>
-        Entry(key: "\(program.load.id) \(program.load.started)", name: program.note.name, programs: [program], isApplication: Entry.bundle(of: program) != none)
+        Entry(key: program.key, name: program.note.name, programs: [program], isApplication: Entry.bundle(of: program) != none)
 
     /// Those that belong together as one. An application has a control group for
     /// each window, and all of its windows are one here; a service is its group.
