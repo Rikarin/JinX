@@ -18,7 +18,9 @@ const Desktop = "/run/user/1000/wayland-0"
 
 /// Draws until the desktop is there.
 fn main() -> Int {
-    guard let screen = Screen.from(size: text("virtual_size"), stride: text("stride"), bits: text("bits_per_pixel")) else {
+    // The kernel may tell of one that is not there: a build machine's, seen from
+    // inside a container.
+    guard File.exists("/dev/fb0"), let screen = Screen.from(size: text("virtual_size"), stride: text("stride"), bits: text("bits_per_pixel")) else {
         // Not every machine has one, and the system starts without.
         print("no screen to draw on")
         return 0
