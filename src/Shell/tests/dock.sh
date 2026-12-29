@@ -113,6 +113,7 @@ is 633 682 0000ff
 # Its last window closes, and it is chosen before the shell has heard of that:
 # it is opened all the same.
 kill -STOP "$shell"
+shot lit
 closed=$(grep -c '^window closed' "$log")
 kill "${foots[0]}"
 wait_for '[ "$(grep -c "^window closed" "$log")" -gt '"$closed"' ]'
@@ -122,7 +123,8 @@ wait_for '[ "$(grep -c "^opened Lime" "$work/said-open")" = 2 ]'
 
 # One that has only an item in the bar runs in the background: the dot below its
 # tile is dimmer than that of one with a window, and Quit ends its process.
-wait_for 'shot bare; [ "$(pixel bare 577 682)" = 00ff00 ]'
+# The dot of the window that closed is to be out before it is what "bare" means.
+wait_for 'shot bare; [ "$(pixel bare 577 682)" = 00ff00 ] && [ "$(pixel bare 577 710)" != "$(pixel lit 577 710)" ]'
 dot() { wait_for 'shot now; [ "$(pixel now 577 710)" '"$1"' "$(pixel bare 577 710)" ]'; }
 mkdir "$work/applications/Lime.app/Contents/Bin"
 cp "$client" "$work/applications/Lime.app/Contents/Bin/lime"
