@@ -120,6 +120,13 @@ scripts/live-vm.sh start                          # a window on this machine; pu
 
 ## Tests
 
+- **Run only what a change affects:** `sable test --affected <base>` in each
+  package that was changed, not every suite. `<base>` is a commit, such as
+  `origin/master`; what is not committed counts too, and `--list` says which
+  tests and why. CI runs all of them.
+- The packages here are no workspace, so it does not look from one into another:
+  after a change to `src/JinX` or `src/Theme`, run the tests of an application or
+  two that show it.
 - No test depends on the clock, the network or scheduling. In the VM, wait for
   a line with a time limit, never for a number of seconds.
 - The console echoes what is typed at it. A boot check has the guest assemble
