@@ -380,7 +380,7 @@ public final class Dock {
         for (index, child) in strip.children.enumerated() {
             let size = sizes[index]
             let its = F64(child.bounds.width)
-            let into: F64 = at - now
+            let into = at - now
             if into >= its {
                 place = start + before + size + into - its
             } else if into >= 0 {
@@ -471,7 +471,7 @@ public final class Dock {
                 isOut = F64(event.y) < F64(Dock.height) - F64(Dock.reserved) - F64(Dock.away)
                 tile.mark("out", isOut)
                 if !isOut {
-                    move(tile, to: event.x)
+                    move(tile)
                 }
             }
             case .Completed => {
@@ -494,7 +494,7 @@ public final class Dock {
 
     /// Gives a tile the place that is under the pointer. An application that is
     /// put somewhere is one to keep.
-    fn move(_ tile: Tile, to x: F32) {
+    fn move(_ tile: Tile) {
         let own = tiles.filter { $0.window == none }
         guard let from = own.firstIndex(where: { $0 === tile }) else { return }
         let to = Int(((pointer - start) / Dock.size).rounded(.Down))

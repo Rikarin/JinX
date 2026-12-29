@@ -62,7 +62,7 @@ final class Rounding {
         }
 
         var kept: U32[] = []
-        Rounding.eachPixel(of: window, on: target, scale: scale) { (pixel: RawPtr<U32>, _) in
+        Rounding.eachPixel(of: window, on: target, scale: scale) { pixel, _ in
             unsafe {
                 kept.append(pixel.load())
             }
@@ -70,7 +70,7 @@ final class Rounding {
 
         draw()
         var next = 0
-        Rounding.eachPixel(of: window, on: target, scale: scale) { (pixel: RawPtr<U32>, cover: U32) in
+        Rounding.eachPixel(of: window, on: target, scale: scale) { pixel, cover in
             unsafe {
                 pixel.store(Rounding.mix(pixel.load(), kept[next], cover))
                 next += 1
@@ -320,7 +320,7 @@ extension Compositor {
                 box.x -= screen.x
                 box.y -= screen.y
                 var walk = Gathering { rounding: rounding, window: box, x: box.x - inside.x, y: box.y - inside.y }
-                Memory.withPointer(to: &walk) { (walk: RawPtr<Gathering>) in
+                Memory.withPointer(to: &walk) { walk in
                     unsafe {
                         wlr_surface_for_each_surface(window.surface, cFunction(gather), walk.cast(to: Opaque.self))
                     }

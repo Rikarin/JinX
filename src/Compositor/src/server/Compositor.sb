@@ -7,14 +7,14 @@ import Wlroots
 
 /// The listeners of one object, let go of together.
 final class Watch {
-    var listeners: Listener[] = []
+    var listeners: Listener[] = [] // sable:allow unused_internal: each hears for as long as it is kept
 }
 
 struct StartError: Error {
     let message: String
 }
 
-fn stopOnSignal(_ signal: CInt, _ display: RawPtr<Opaque>) -> CInt {
+fn stopOnSignal(_ _signal: CInt, _ display: RawPtr<Opaque>) -> CInt {
     unsafe {
         wl_display_terminate(display.cast(to: wl_display.self))
     }

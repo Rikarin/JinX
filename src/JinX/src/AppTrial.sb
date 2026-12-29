@@ -51,8 +51,8 @@ public final class AppTrial {
 
     /// Two frames: what the first changes is shown by the second.
     public fn turn() {
-        _ = running.turnFrame()
-        _ = running.turnFrame()
+        running.turnFrame()
+        running.turnFrame()
     }
 
     /// Turns until something is so, which another thread sees to.
@@ -112,7 +112,7 @@ public final class AppTrial {
     /// Presses an item in the bar, by what it is.
     public fn press(statusItem description: String) {
         let its = platform.statusItems.first { $0.description == description } ?? fatalError("there is no item \(description)")
-        _ = platform.press(statusItem: its.id)
+        platform.press(statusItem: its.id)
         turn()
     }
 
@@ -141,7 +141,7 @@ public final class AppTrial {
     }
 
     public fn choose(_ menu: String, _ title: String) {
-        _ = platform.choose(menuItem: item(menu, title).id)
+        platform.choose(menuItem: item(menu, title).id)
         turn()
     }
 }

@@ -75,9 +75,9 @@ final class DesktopLink {
                                     isActive: (state & JinxDesktopV1.WindowState.active) != 0,
                                     isMinimized: (state & JinxDesktopV1.WindowState.minimized) != 0)
                                 if (state & JinxDesktopV1.WindowState.hidden) != 0 {
-                                    _ = hidden.insert(id)
+                                    hidden.insert(id)
                                 } else {
-                                    _ = hidden.remove(id)
+                                    hidden.remove(id)
                                 }
 
                                 let at = windows.firstIndex { $0.id == id }
@@ -96,7 +96,7 @@ final class DesktopLink {
                                 waker.wake()
                             }
                             case .WindowClosed(let id) => {
-                                _ = hidden.remove(id)
+                                hidden.remove(id)
                                 windows.removeAll { $0.id == id }
                                 heard.trySend(.Windows(windows, hidden.toArray().sorted()))
                                 waker.wake()

@@ -46,9 +46,9 @@ fn lendPixels(_ buffer: RawPtr<wlr_buffer>, _ flags: U32, _ data: RawPtr<RawPtr<
     }
 }
 
-fn returnPixels(_ buffer: RawPtr<wlr_buffer>) { }
+fn returnPixels(_ _buffer: RawPtr<wlr_buffer>) { }
 
-fn acceptNoInput(_ buffer: RawPtr<wlr_scene_buffer>, _ x: RawPtr<CDouble>, _ y: RawPtr<CDouble>) -> Bool => false
+fn acceptNoInput(_ _buffer: RawPtr<wlr_scene_buffer>, _ _x: RawPtr<CDouble>, _ _y: RawPtr<CDouble>) -> Bool => false
 
 /// A window's drop shadow: one picture of a small window's, whose corners are
 /// placed and whose edges are drawn out to the size of this one.
@@ -166,7 +166,7 @@ final class Shadow {
         unsafe {
             let side = 4 * blur + 1
             let pixels = RawPtr<U32>.allocate(count: side * side)
-            let ramp: Int[] = (0..<side).map { (at: Int) -> Int in
+            let ramp: Int[] = (0..<side).map { at in
                 let far = F64(at < side - 1 - at ? at : side - 1 - at) + 0.5
                 let whole = far / F64(2 * blur)
                 let part = whole < 1.0 ? whole : 1.0

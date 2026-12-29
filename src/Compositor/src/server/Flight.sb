@@ -129,9 +129,9 @@ final class Flight {
         }
     }
 
-    fn draw(on target: RawPtr<pixman_image_t>, _ box: pixman_box32, _ x: CInt, _ y: CInt, _ scale: Int) {
+    fn draw(on target: RawPtr<pixman_image_t>, _ box: pixman_box32, _ across: CInt, _ down: CInt, _ scale: Int) {
         let (from, tile) = (Rounding.times(from, scale), Rounding.times(tile, scale))
-        let (x, y) = (x * CInt(scale), y * CInt(scale))
+        let (x, y) = (across * CInt(scale), down * CInt(scale))
         // The sides are drawn in first, then the lower edge arrives, and last
         // the upper one.
         let squeeze = Flight.smooth(progress / 0.45)
@@ -145,7 +145,7 @@ final class Flight {
         unsafe {
             let pixels = pixman_image_get_data(target)
             let stride = Int(pixman_image_get_stride(target)) / 4
-            picture.withPointer { (picture: RawPtr<U32>) in
+            picture.withPointer { picture in
                 unsafe {
                     for row in Int(box.y1)..<Int(box.y2) {
                         let middle = F64(row) + 0.5
@@ -165,8 +165,8 @@ final class Flight {
                         var at = Int((F64(start) + 0.5 - left) * F64(step))
                         let line = pixels.advanced(by: row * stride)
                         for column in start..<(stop > start ? stop : start) {
-                            let across = at < 0 ? 0 : at >> 16
-                            let pixel = source.load(at: across < width ? across : width - 1)
+                            let place = at < 0 ? 0 : at >> 16
+                            let pixel = source.load(at: place < width ? place : width - 1)
                             at += step
                             // An edge has the part of its pixel that is its own.
                             var part = strength
@@ -262,7 +262,7 @@ extension Compositor {
 
             let inside = window.toplevel.load().base.load().geometry
             var walk = Portrait { pass: pass, x: inside.x, y: inside.y, scale: CInt(scale) }
-            Memory.withPointer(to: &walk) { (walk: RawPtr<Portrait>) in
+            Memory.withPointer(to: &walk) { walk in
                 unsafe {
                     wlr_surface_for_each_surface(window.surface, cFunction(portray), walk.cast(to: Opaque.self))
                 }
@@ -271,7 +271,7 @@ extension Compositor {
             var box = wlr_box()
             box.width = its.width
             box.height = its.height
-            Rounding.eachPixel(of: box, on: image, scale: scale) { (pixel: RawPtr<U32>, cover: U32) in
+            Rounding.eachPixel(of: box, on: image, scale: scale) { pixel, cover in
                 unsafe {
                     pixel.store(Rounding.mix(pixel.load(), 0, cover))
                 }

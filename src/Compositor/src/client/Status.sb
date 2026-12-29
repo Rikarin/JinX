@@ -91,7 +91,7 @@ async fn manyStatus() throws {
     try await refused("a ninth status item", code: 0) { client in
         let manager = JinxStatusManagerV1 { connection: client, object: try await client.bind(JinxStatusManagerV1.name) }
         for _ in 0..<9 {
-            _ = manager.getStatusItem()
+            manager.getStatusItem()
         }
 
         return manager.object

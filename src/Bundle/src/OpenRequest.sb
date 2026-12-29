@@ -1,11 +1,9 @@
 module Bundle
 
 import Sable.Concurrency
-import Sable.IO
 import Sable.Net
 import Sable.Serialize.Json
 import Sable.Text
-import Sable.Time
 
 /// What is asked of the system to open an application: by its socket, of which
 /// systemd starts `open --serve` for each connection, in a unit and a control
@@ -55,7 +53,7 @@ public struct OpenRequest: Sendable {
                 }
 
                 stream.close()
-                return String.fromUtf8Lossy(heard)
+                return .fromUtf8Lossy(heard)
             }
         } catch {
             throw .NotOpened(bundle, "\(error)")

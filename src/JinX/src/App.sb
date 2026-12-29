@@ -239,7 +239,7 @@ public final class App {
     public fn add(_ command: EditorCommand, _ chord: KeyChord = .unbound, to menu: String) {
         commands.add(command)
         if chord.isBound {
-            _ = keys.setDefault(command.id, chord)
+            keys.setDefault(command.id, chord)
         }
 
         menus.add(.Command(command.id, command.title, chord, isToggle: command.isCheckable), to: menu)
@@ -307,7 +307,7 @@ public final class App {
                 made.menu.addSeparator()
             }
 
-            EventRouter.addHandler(ClickEvent.self, on: made.menu.addItem("Quit \(name)"), [weak self] (_, _) => { _ = self?.application?.quit(.Quit) })
+            EventRouter.addHandler(ClickEvent.self, on: made.menu.addItem("Quit \(name)"), [weak self] (_, _) => { self?.application?.quit(.Quit) })
             shown.append(made)
         }
 
@@ -353,7 +353,7 @@ public final class App {
         if let front = document.keySurface, !front.isPrimary, let window = front.window {
             window.askToClose()
         } else {
-            _ = application?.quit(.WindowClosed)
+            application?.quit(.WindowClosed)
         }
     }
 
@@ -369,14 +369,14 @@ public final class App {
         filing?.addCommands()
         if settingsPage != none {
             commands.add(EditorCommand("app.settings", title: "Settings…", run: [weak self] { self?.showSettings() }))
-            _ = keys.setDefault("app.settings", KeyChord(.Comma, .Control))
+            keys.setDefault("app.settings", KeyChord(.Comma, .Control))
         }
 
         commands.add(EditorCommand("window.close", title: "Close Window", run: [weak self] { self?.closeWindow() }))
-        _ = keys.setDefault("window.close", KeyChord(.W, .Control))
+        keys.setDefault("window.close", KeyChord(.W, .Control))
         menus.fill(bar, hasSettings: settingsPage != none, choose: [weak self] { id in
             if let self {
-                _ = self.commands.execute(id, in: self.document)
+                self.commands.execute(id, in: self.document)
             }
         })
 
@@ -393,7 +393,7 @@ public final class App {
         // answer, is shown at once.
         let waker = platform.waker
         EffectScheduler.shared.onWake { waker.wake() }
-        _ = application.showMenuBar(bar)
+        application.showMenuBar(bar)
         if kind.isPanel { dragByContent(application) }
         inset(application)
         placeItems(application)

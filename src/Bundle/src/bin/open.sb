@@ -12,7 +12,7 @@ usage: open <application>.app [<file> ...]
 
 /// Opens applications and files, from a shell as from the desktop.
 fn main() async -> Int {
-    var arguments = Environment.arguments()
+    let arguments = Environment.arguments()
     if arguments == ["--serve"] { return await serve() }
     guard let first = arguments.first, first != "--help" else {
         Console.writeErrorLine(usage)

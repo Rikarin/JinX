@@ -3,23 +3,23 @@ module Main
 import Sable.Interop
 
 // What is used here of libdbus, by hand: its header brings a hundred times as
-// much.
+// much. What starts with '_' is there for the layout alone.
 
 enum DBusConnection { }
 
 enum DBusMessage { }
 
 struct DBusError {
-    var name: RawPtr<CChar> = .null
+    var _name: RawPtr<CChar> = .null
     var message: RawPtr<CChar> = .null
-    var bits: U32 = 0
-    var padding: RawPtr<Opaque> = .null
+    var _bits: U32 = 0
+    var _padding: RawPtr<Opaque> = .null
 }
 
 struct DBusMessageIter {
-    var pointers: (RawPtr<Opaque>, RawPtr<Opaque>) = (.null, .null)
-    var numbers: (U32, U32, U32, U32, U32, U32, U32, U32, U32, U32) = (0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
-    var more: (RawPtr<Opaque>, RawPtr<Opaque>) = (.null, .null)
+    var _pointers: (RawPtr<Opaque>, RawPtr<Opaque>) = (.null, .null)
+    var _numbers: (U32, U32, U32, U32, U32, U32, U32, U32, U32, U32) = (0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+    var _more: (RawPtr<Opaque>, RawPtr<Opaque>) = (.null, .null)
 }
 
 @extern("c")

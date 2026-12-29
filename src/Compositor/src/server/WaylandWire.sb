@@ -68,7 +68,7 @@ struct Offered {
     let bound: (RawPtr<wl_client>, I32, U32) -> ()
 }
 
-fn answer(_ implementation: RawPtr<Opaque>, _ target: RawPtr<Opaque>, _ opcode: U32, _ message: RawPtr<wl_message>, _ arguments: RawPtr<wl_argument>) -> CInt {
+fn answer(_ implementation: RawPtr<Opaque>, _ _target: RawPtr<Opaque>, _ opcode: U32, _ _message: RawPtr<wl_message>, _ arguments: RawPtr<wl_argument>) -> CInt {
     unsafe {
         // Copied out first: a destructor frees what it is called from.
         let served = implementation.cast(to: Served.self).load()
@@ -101,7 +101,7 @@ final class Global {
 
     init(_ display: RawPtr<wl_display>, _ interface: RawPtr<wl_interface>, _ bound: @escaping (RawPtr<wl_client>, I32, U32) -> ()) {
         unsafe {
-            offered = RawPtr<Offered>.allocate(count: 1)
+            offered = .allocate(count: 1)
             offered.initialize(to: Offered { bound: bound })
             global = wl_global_create(display, interface, interface.load().version, offered.cast(to: Opaque.self), cFunction(bind))
             precondition(!global.isNull, "no memory for a global")
@@ -147,6 +147,7 @@ enum WaylandWire {
         }
     }
 
+    // sable:allow unused_internal: ProtocolScanner writes calls of it, for an event's text that may be none
     static fn optionalText(_ pointer: RawPtr<CChar>) -> String? => pointer.isNull ? none : text(pointer)
 
     static fn optionalResource(_ pointer: RawPtr<wl_object>) -> RawPtr<wl_resource>? => pointer.isNull ? none : pointer.cast(to: wl_resource.self)
@@ -154,7 +155,7 @@ enum WaylandWire {
     /// The table libwayland reads an interface's messages by, kept as long as
     /// the program runs.
     static fn interface(_ name: String, version: CInt, requests: (String, String, String?[])[], events: (String, String, String?[])[]) -> RawPtr<wl_interface> {
-        var made = named(name)
+        let made = named(name)
         unsafe {
             var described = made.load()
             described.version = version

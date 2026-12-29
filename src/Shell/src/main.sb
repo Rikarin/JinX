@@ -70,7 +70,7 @@ fn main() -> Int {
                 minute = now.minute
                 // The time zone is kept once read, and may be another by now.
                 TimeZone.clearCache()
-                now = ZonedDateTime.now()
+                now = .now()
             }
 
             backdrops.draw(on: now.date, at: time ?? now.time)
@@ -80,7 +80,7 @@ fn main() -> Int {
     } catch let error as WaylandUnavailable {
         say("no session: \(error.description())")
     } catch {
-        say("cannot start: \(error)")
+        say("cannot start: \(error.description())")
     }
 
     return 1

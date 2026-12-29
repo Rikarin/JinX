@@ -26,7 +26,7 @@ public struct Swell {
                 if pointer < before {
                     under = grown - before + pointer
                 } else {
-                    let part: F64 = (pointer - before) / size
+                    let part = (pointer - before) / size
                     under = grown + part * wanted
                 }
             }
@@ -47,7 +47,7 @@ public struct Swell {
         }
 
         // Smooth where it begins and where it is largest.
-        let far: F64 = away / reach
+        let far = away / reach
         let near: F64 = 1 - far * far
         return size + (largest - size) * near * near * strength
     }

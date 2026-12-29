@@ -24,7 +24,7 @@ final class Listener {
 
     init(_ signal: RawPtr<wl_signal>, _ act: @escaping (RawPtr<Opaque>) -> ()) {
         unsafe {
-            slot = RawPtr<Slot>.allocate(count: 1)
+            slot = .allocate(count: 1)
             var listener = wl_listener()
             listener.notify = cFunction(notify)
             slot.initialize(to: Slot { listener: listener, act: act })

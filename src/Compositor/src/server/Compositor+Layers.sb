@@ -25,7 +25,7 @@ final class DesktopPart {
     let surface: RawPtr<wlr_layer_surface_v1>
     let shown: RawPtr<wlr_scene_layer_surface_v1>
     let output: RawPtr<wlr_output>
-    var listeners: Listener[] = []
+    var listeners: Listener[] = [] // sable:allow unused_internal: each hears for as long as it is kept
 
     /// What its place was worked out from last, and what that left for others;
     /// none once it asks for another. A part is told its size each time.
@@ -111,12 +111,12 @@ extension Compositor {
                 Listener(field(content, Offsets.surfaceMap, as: wl_signal.self), [weak self, weak part] { _ in
                     if let self, let part {
                         say("part \(CStr.viewing(part.surface.load().namespace).string) on \(self.name(of: part.output))")
-                        self.changed(part)
+                        self.changed()
                     }
                 }),
                 Listener(field(content, Offsets.surfaceUnmap, as: wl_signal.self), [weak self, weak part] { _ in
-                    if let self, let part {
-                        self.changed(part)
+                    if let self, part != none {
+                        self.changed()
                     }
                 }),
                 Listener(field(surface, Offsets.layerNewPopup, as: wl_signal.self), [weak self, weak part] { event in
@@ -150,12 +150,12 @@ extension Compositor {
 
             if part.surface.load().initial_commit || part.state.committed != 0 {
                 part.placed = none
-                changed(part)
+                changed()
             }
         }
     }
 
-    fn changed(_ part: DesktopPart) {
+    fn changed() {
         arrange()
         giveKeyboard()
         point()

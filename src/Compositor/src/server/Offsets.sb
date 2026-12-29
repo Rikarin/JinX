@@ -1,6 +1,5 @@
 module Main
 
-import Sable.Interop
 import Wlroots
 
 // Sable has no '&pointer->field' and no offsetof (Rikarin/Sable#6504): from
@@ -16,7 +15,7 @@ fn offset<T, F>(in blank: T, _ take: (inout T, (RawPtr<F>) -> Int) -> Int) -> In
 
 /// The field that far into what `pointer` points at.
 fn field<T, F>(_ pointer: RawPtr<T>, _ offset: Int, as type: F.Type) -> RawPtr<F> {
-    return RawPtr<F>(address: pointer.address + offset)
+    return RawPtr(address: pointer.address + offset)
 }
 
 /// Where the fields are whose address C is given.

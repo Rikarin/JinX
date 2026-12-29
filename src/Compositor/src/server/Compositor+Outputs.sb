@@ -12,10 +12,10 @@ unsafe fn clockGetTime(_ clock: CInt, _ time: RawPtr<timespec>) -> CInt
 fn milliseconds() -> U32 {
     unsafe {
         var now: I64[2] = [0, 0]
-        return Memory.withPointer(to: &now) { (now: RawPtr<I64[2]>) in
+        return Memory.withPointer(to: &now) { now in
             unsafe {
                 _ = clockGetTime(1, now.cast(to: timespec.self))
-                return U32.truncating(now.load()[0] * 1000 + now.load()[1] / 1_000_000)
+                return .truncating(now.load()[0] * 1000 + now.load()[1] / 1_000_000)
             }
         }
     }
@@ -78,7 +78,7 @@ extension Compositor {
         unsafe {
             _ = wlr_output_init_render(output, allocator, renderer)
             var state = wlr_output_state()
-            let committed = Memory.withPointer(to: &state) { (state: RawPtr<wlr_output_state>) in
+            let committed = Memory.withPointer(to: &state) { state in
                 unsafe {
                     wlr_output_state_init(state)
                     wlr_output_state_set_enabled(state, true)
@@ -118,11 +118,11 @@ extension Compositor {
                         _ = wlr_scene_output_commit(shown, .null)
                         self?.keepFlying(on: output)
                         var now: I64[2] = [0, 0]
-                        Memory.withPointer(to: &now) { (now: RawPtr<I64[2]>) in
+                        Memory.withPointer(to: &now) { time in
                             unsafe {
-                                let now = now.cast(to: timespec.self)
-                                _ = clockGetTime(1, now)
-                                wlr_scene_output_send_frame_done(shown, now)
+                                let spec = time.cast(to: timespec.self)
+                                _ = clockGetTime(1, spec)
+                                wlr_scene_output_send_frame_done(shown, spec)
                             }
                         }
                     }

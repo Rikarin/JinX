@@ -310,8 +310,8 @@ public final class Picking {
 
     /// Gives what is in this folder another name; why not, where it kept its
     /// own. Nothing that is there is written over.
-    public fn rename(_ name: String, to wanted: String) -> String? {
-        let wanted = wanted.trimmed()
+    public fn rename(_ name: String, to typed: String) -> String? {
+        let wanted = typed.trimmed()
         if wanted == name || wanted.isEmpty { return none }
         guard Picking.isName(wanted) else { return "Nothing can be called \"\(wanted)\"." }
         let target = folder.appending(wanted)

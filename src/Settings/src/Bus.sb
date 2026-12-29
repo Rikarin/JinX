@@ -15,7 +15,7 @@ final class Bus {
         var error = DBusError()
         connection = address.withCString { address in
             unsafe {
-                return Memory.withPointer(to: &error) { (error: RawPtr<DBusError>) in
+                return Memory.withPointer(to: &error) { error in
                     unsafe {
                         dbus_error_init(error)
                         return dbus_connection_open_private(address.pointer, error)
@@ -29,7 +29,7 @@ final class Bus {
         }
 
         let connection = connection
-        let isIn = Memory.withPointer(to: &error) { (error: RawPtr<DBusError>) in
+        let isIn = Memory.withPointer(to: &error) { error in
             unsafe {
                 dbus_connection_set_exit_on_disconnect(connection, 0)
                 return dbus_bus_register(connection, error)
@@ -53,7 +53,7 @@ final class Bus {
         let connection = connection
         var error = DBusError()
         let answer = name.withCString { name in
-            return Memory.withPointer(to: &error) { (error: RawPtr<DBusError>) in
+            return Memory.withPointer(to: &error) { error in
                 unsafe {
                     dbus_error_init(error)
                     // DBUS_NAME_FLAG_DO_NOT_QUEUE
@@ -221,7 +221,7 @@ final class Message {
     fn values() -> Value[] {
         var found: Value[] = []
         var at = DBusMessageIter()
-        Memory.withPointer(to: &at) { (at: RawPtr<DBusMessageIter>) in
+        Memory.withPointer(to: &at) { at in
             unsafe {
                 if dbus_message_iter_init(pointer, at) != 0 {
                     found = Value.read(at)
@@ -236,7 +236,7 @@ final class Message {
     fn texts() -> String[] {
         var found: String[] = []
         var at = DBusMessageIter()
-        Memory.withPointer(to: &at) { (at: RawPtr<DBusMessageIter>) in
+        Memory.withPointer(to: &at) { at in
             unsafe {
                 if dbus_message_iter_init(pointer, at) != 0 {
                     Message.gather(at, into: &found)
@@ -319,10 +319,10 @@ struct Writer {
 
     /// A number as it is.
     fn plain(_ number: U32) {
-        var number = number
-        Memory.withPointer(to: &number) { (number: RawPtr<U32>) in
+        var value = number
+        Memory.withPointer(to: &value) { value in
             unsafe {
-                _ = dbus_message_iter_append_basic(at, 117, number.cast(to: Opaque.self))
+                _ = dbus_message_iter_append_basic(at, 117, value.cast(to: Opaque.self))
             }
         }
     }
@@ -330,10 +330,10 @@ struct Writer {
     /// A number as a variant.
     fn number(_ number: U32) {
         within(118, "u") { inner in
-            var number = number
-            Memory.withPointer(to: &number) { (number: RawPtr<U32>) in
+            var value = number
+            Memory.withPointer(to: &value) { value in
                 unsafe {
-                    _ = dbus_message_iter_append_basic(inner.at, 117, number.cast(to: Opaque.self))
+                    _ = dbus_message_iter_append_basic(inner.at, 117, value.cast(to: Opaque.self))
                 }
             }
         }

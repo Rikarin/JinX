@@ -140,7 +140,7 @@ extension Compositor: JinxDesktopV1Requests {
                 window.id = desktop.windows
             }
 
-            var state: U32 = window === active ? JinxDesktopV1.WindowState.active : 0
+            var state = window === active ? JinxDesktopV1.WindowState.active : 0
             state |= window.isMinimized ? JinxDesktopV1.WindowState.minimized : 0
             state |= window.isHidden ? JinxDesktopV1.WindowState.hidden : 0
             let now = (window.application, window.title, state)

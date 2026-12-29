@@ -141,7 +141,7 @@ public final class Picker {
     fn isHere(_ place: Place) -> Bool => seen.folder == place.path
 
     /// One of the list; what is gone meanwhile is empty.
-    fn item(_ index: Int) -> FolderItem => items.indices.contains(index) ? items[index] : FolderItem(FilePath(""), name: "", isFolder: false, modified: UtcDateTime.unixEpoch)
+    fn item(_ index: Int) -> FolderItem => items.indices.contains(index) ? items[index] : FolderItem(FilePath(""), name: "", isFolder: false, modified: .unixEpoch)
 
     fn icon(_ index: Int) -> String => Picker.icon(of: item(index))
     fn lookOf(_ index: Int) -> String => seen.canChoose(item(index)) ? "" : "pale"

@@ -39,7 +39,7 @@ union Value {
     var path: String? {
         get {
             guard case .Bytes(let bytes) = self else { return none }
-            return try? String.fromUtf8(bytes.prefix { $0 != 0 }.toArray())
+            return try? .fromUtf8(bytes.prefix { $0 != 0 }.toArray())
         }
     }
 
@@ -67,7 +67,7 @@ union Value {
                 // u, b
                 case 117, 98 => {
                     var number: U32 = 0
-                    Memory.withPointer(to: &number) { (number: RawPtr<U32>) in
+                    Memory.withPointer(to: &number) { number in
                         unsafe {
                             dbus_message_iter_get_basic(at, number.cast(to: Opaque.self))
                         }
@@ -78,7 +78,7 @@ union Value {
                 // y
                 case 121 => {
                     var byte: U8 = 0
-                    Memory.withPointer(to: &byte) { (byte: RawPtr<U8>) in
+                    Memory.withPointer(to: &byte) { byte in
                         unsafe {
                             dbus_message_iter_get_basic(at, byte.cast(to: Opaque.self))
                         }

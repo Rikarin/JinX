@@ -44,7 +44,7 @@ public struct Event {
     public fn text(_ place: Int) -> String {
         let count = Int(number(place))
         let start = place * 4 + 4
-        return String.fromUtf8Lossy(body[start..<start + count - 1].toArray())
+        return .fromUtf8Lossy(body[start..<start + count - 1].toArray())
     }
 }
 
@@ -58,7 +58,7 @@ public struct EventValues {
         return event.number(place - 1)
     }
 
-    public mutating fn signed() -> I32 => I32.truncating(number())
+    public mutating fn signed() -> I32 => .truncating(number())
 
     public mutating fn text() -> String {
         let made = event.text(place)
@@ -77,13 +77,13 @@ public struct Arguments {
     public fn number(_ value: U32) -> Arguments {
         var made = self
         for at in 0..<4 {
-            made.bytes.append(U8.truncating(value >> U32(at * 8)))
+            made.bytes.append(.truncating(value >> U32(at * 8)))
         }
 
         return made
     }
 
-    public fn signed(_ value: I32) -> Arguments => number(U32.truncating(value))
+    public fn signed(_ value: I32) -> Arguments => number(.truncating(value))
 
     public fn raw(_ text: U8[]) -> Arguments {
         var made = number(U32(text.count + 1))

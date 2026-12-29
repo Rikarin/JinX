@@ -111,7 +111,7 @@ final class Bars {
             return
         }
 
-        departure = Departure(request, at: Instant.now())
+        departure = Departure(request, at: .now())
         if let link {
             for window in windows {
                 link.desktop.closeWindow(id: window.id)
@@ -129,7 +129,7 @@ final class Bars {
     }
 
     /// The bar that says what belongs to no display.
-    var first: Bar? => all.keys.toArray().sorted().first.flatMap { all[$0] }
+    var first: Bar? => all.keys.toArray().min().flatMap { all[$0] }
 
     /// Called before the events are asked for.
     fn ask() {
@@ -214,7 +214,7 @@ final class Bars {
         }
 
         if let departure {
-            match departure.step(windows: windows.count, at: Instant.now()) {
+            match departure.step(windows: windows.count, at: .now()) {
                 case .Wait => ()
                 case .Go   => ask(departure.request)
                 case .CallOff => {
@@ -242,7 +242,7 @@ final class Bars {
     static fn applications(of windows: DockWindow[]) -> String[] {
         var all = Set<String>()
         for window in windows where !window.application.isEmpty {
-            _ = all.insert(window.application)
+            all.insert(window.application)
         }
 
         return all.toArray().sorted()
