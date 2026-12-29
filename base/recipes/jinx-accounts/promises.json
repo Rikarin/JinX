@@ -1,4 +1,4 @@
 [
-  {"name": "asked", "promise": "A call starts what knows who uses this machine", "run": ["dbus-send", "--system", "--print-reply", "--dest=io.jinx.Accounts", "/io/jinx/Accounts", "io.jinx.Accounts.List"], "says": "jinx"},
+  {"name": "asked", "promise": "A call starts what knows who uses this machine", "run": ["/usr/bin/bash", "-c", "[[ $(busctl call io.jinx.Accounts /io/jinx/Accounts io.jinx.Accounts List) == *'\"jinx\"'* ]] && echo known"], "says": "known"},
   {"name": "sandbox", "promise": "It is root for the accounts, and for nothing else", "unit": "jinx-accounts.service", "has": {"NoNewPrivileges": "yes", "ProtectSystem": "strict"}}
 ]

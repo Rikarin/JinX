@@ -1,0 +1,84 @@
+module Approval
+
+import Sable.Serialize.Json
+
+/// Someone who may say yes.
+@derive(Equatable)
+public struct Person: Sendable {
+    /// By which they log in.
+    public var name: String
+
+    /// What they are called, or their name where they have no other.
+    public var fullName: String
+
+    public init(_ name: String, _ fullName: String = "") {
+        self.name = name
+        self.fullName = fullName.isEmpty ? name : fullName
+    }
+}
+
+/// What someone is asked to say yes to.
+@derive(Equatable)
+public struct Question: Sendable {
+    public static let socket: String = "/run/jinx/approval"
+
+    /// What the service says when a reply was not right.
+    public static let again: String = "again"
+
+    /// What asks, found out by the system: "Files".
+    public var application: String
+
+    /// What it wants to do.
+    public var message: String
+
+    /// Whose password will do.
+    public var people: Person[]
+
+    /// Whether that is who asks, who then needs to type no name.
+    public var isOwn: Bool
+
+    public init(_ application: String, _ message: String, _ people: Person[], isOwn: Bool = true) {
+        self.application = application
+        self.message = message
+        self.people = people
+        self.isOwn = isOwn
+    }
+
+    /// One line.
+    public fn text() -> String => JsonValue.Object(members: [
+        Member("application", .Text(value: application)),
+        Member("message", .Text(value: message)),
+        Member("isOwn", .Bool(value: isOwn)),
+        Member("people", .Array(items: people.map { person in
+            JsonValue.Object(members: [Member("name", .Text(value: person.name)), Member("fullName", .Text(value: person.fullName))])
+        })),
+    ]).text()
+
+    public static fn parse(_ text: String) -> Question? {
+        guard let json = try? JsonValue.parse(text), let application = json["application"]?.string, let message = json["message"]?.string else { return none }
+        let people = (json["people"]?.items ?? []).compactMap { item in
+            item["name"]?.string.map { Person($0, item["fullName"]?.string ?? "") }
+        }
+
+        return people.isEmpty ? none : Question(application, message, people, isOwn: json["isOwn"]?.bool ?? false)
+    }
+}
+
+/// A name and a password. In its place an empty line is that they would not.
+public struct Reply: Sendable {
+    public var name: String
+    public var password: String
+
+    public init(_ name: String, _ password: String) {
+        self.name = name
+        self.password = password
+    }
+
+    /// One line.
+    public fn text() -> String => JsonValue.Object(members: [Member("name", .Text(value: name)), Member("password", .Text(value: password))]).text()
+
+    public static fn parse(_ text: String) -> Reply? {
+        guard let json = try? JsonValue.parse(text), let name = json["name"]?.string, let password = json["password"]?.string else { return none }
+        return Reply(name, password)
+    }
+}

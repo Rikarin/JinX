@@ -572,11 +572,23 @@ if [ "$check" -eq 1 ]; then
 
                     # An administrator, but not the system.
                     # shellcheck disable=SC2016
-                    type_line 'm=EVE; busctl call io.jinx.Accounts /io/jinx/Accounts io.jinx.Accounts Create ssbs eve Eve true x; id eve >/dev/null 2>&1 || echo "$m-REFUSED"; exit'
+                    type_line 'm=EVE; busctl call io.jinx.Accounts /io/jinx/Accounts io.jinx.Accounts Create ssbs eve Eve true x; id eve >/dev/null 2>&1 || echo "$m-REFUSED"'
                     await 'EVE-REFUSED' 60 || verdict="$verdict account-refused"
 
+                    # And is one once they say so. A wrong password is not that.
+                    # shellcheck disable=SC2016
+                    type_line 'm=SUDO; echo "$m-IS-$(sudo id -u)"; exit'
+                    if await 'Password for jinx' 60; then
+                        type_line 'wrong'
+                        await 'Sorry, try again' 60 || verdict="$verdict sudo-wrong-password"
+                        type_line "$JINX_LOGIN_PASSWORD"
+                        await 'SUDO-IS-0' 60 || verdict="$verdict sudo"
+                    else
+                        verdict="$verdict sudo-prompt"
+                    fi
+
                     echo '==> logging in as who was just added'
-                    if await_count 'jinx login:' 3 300 && type_line 'ada' && await_count 'Password' 3 120 && type_line 'secret' && await 'ada@jinx' 120; then
+                    if await_count 'jinx login:' 3 300 && type_line 'ada' && await_count 'Password:' 3 120 && type_line 'secret' && await 'ada@jinx' 120; then
                         # shellcheck disable=SC2016
                         type_line 'm=ADA; echo "$m-HAS-$(id -u)-$XDG_RUNTIME_DIR-$(systemctl --user is-active default.target)"'
                         await 'ADA-HAS-1001-/run/user/1001-active' 60 || verdict="$verdict account-session"

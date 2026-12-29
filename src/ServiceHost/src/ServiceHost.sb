@@ -87,6 +87,17 @@ struct Action {
     let run: @Sendable async () -> ()
 }
 
+struct Need {
+    let holds: @Sendable async () -> Bool
+}
+
+/// Who an action is asked for, as polkit has it.
+@record
+struct Asking {
+    var kind: String
+    var details: [String: Variant]
+}
+
 /// What a service is given as it starts.
 @immutable
 public final class Service {
@@ -94,6 +105,7 @@ public final class Service {
     let context: HostContext
     let names: Mutex<String[]> = Mutex([])
     let served: Mutex<Action[]> = Mutex([])
+    let needs: Mutex<Need[]> = Mutex([])
 
     init(_ connection: Connection, _ context: HostContext) {
         self.connection = connection
@@ -114,6 +126,37 @@ public final class Service {
         served.withLock { $0.append(Action { run: action }) }
     }
 
+    /// Keeps it from stopping while nobody asks, for as long as it holds something
+    /// that would end with it.
+    public fn staysWhile(_ isNeeded: @escaping @Sendable async () -> Bool) {
+        needs.withLock { $0.append(Need { holds: isNeeded }) }
+    }
+
+    /// Tells of each that leaves the bus, by the name of its connection.
+    public async fn onLeft(_ told: @escaping @Sendable async (String) -> ()) throws {
+        let bus = "org.freedesktop.DBus"
+        let changes = try await connection.signals(from: bus, "/org/freedesktop/DBus", bus, "NameOwnerChanged")
+        _ = Task.detached {
+            for await change in changes {
+                if let said = try? change.values(), said.count == 3, said[2].text == "", let name = said[0].text { await told(name) }
+            }
+        }
+    }
+
+    /// Whether who is answered now may do something that is not everyone's: an
+    /// action of a policy file (src/Approvals). They are asked for a password if
+    /// it takes one, with the message: what it is this time, "Add Ada Lovelace.".
+    /// A service that root alone may be asks no more than this.
+    public async fn allows(_ action: String, _ message: String) throws -> Bool {
+        // In a task of its own nobody knows any more who asked.
+        guard let caller = Caller.current else { return false }
+        let who = Asking { kind: "system-bus-name", details: ["name": .Text(caller.name)] }
+        let call = Message.call("org.freedesktop.PolicyKit1", "/org/freedesktop/PolicyKit1/Authority", "org.freedesktop.PolicyKit1.Authority", "CheckAuthorization")
+            .with(who).with(action).with(["polkit.message": message]).with(U32(1)).with("")
+        // Someone types meanwhile.
+        return (try await connection.ask(call, within: .minutes(2)).values().first?.held.first?.isTrue) ?? false
+    }
+
     /// A logger: `LOGGER=` in the journal. A line that is written while a call is
     /// answered says whose and which besides, `CALLER=` and `METHOD=`.
     public fn logger(_ name: String) -> Logger => context.logging.logger(name)
@@ -127,6 +170,7 @@ final class BusService: HostedService {
     let stopsAfter: Duration?
     let prepare: @Sendable async (Service) throws -> ()
     let connection: Mutex<Connection?> = Mutex(none)
+    let service: Mutex<Service?> = Mutex(none)
 
     init(_ context: HostContext, _ place: Place, _ stopsAfter: Duration?, _ prepare: @escaping @Sendable async (Service) throws -> ()) {
         self.context = context
@@ -152,6 +196,7 @@ final class BusService: HostedService {
             }
 
             self.connection.withLock { $0 = connection }
+            self.service.withLock { $0 = service }
             for action in service.served.withLock({ $0 }) {
                 await action.run()
             }
@@ -184,7 +229,7 @@ final class BusService: HostedService {
         var before: Int? = none
         while true {
             let calls = connection.callsWhenIdle
-            if calls != none && calls == before {
+            if calls != none && calls == before && !(await isNeeded()) {
                 context.logging.logger("bus").log(.Info, "nobody asks any more", [])
                 context.lifetime.requestStop()
                 return
@@ -193,6 +238,14 @@ final class BusService: HostedService {
             before = calls
             guard (try? await context.sleep(for: stopsAfter, cancellation: cancellation)) != none else { return }
         }
+    }
+
+    async fn isNeeded() -> Bool {
+        for need in service.withLock({ $0 })?.needs.withLock({ $0 }) ?? [] {
+            if await need.holds() { return true }
+        }
+
+        return false
     }
 
     // systemd knows by now that it is stopping, and starts it anew for a call

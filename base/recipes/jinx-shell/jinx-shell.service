@@ -13,6 +13,9 @@ After=jinx-compositor.service
 After=user@1000.service
 Wants=user@1000.service
 Requires=jinx-compositor.service
+# Where it is told to ask for a password.
+Requires=jinx-shell-approval.socket
+After=jinx-shell-approval.socket
 PartOf=jinx-compositor.service
 # A desktop without its shell is no use: it is tried for as long as it takes.
 StartLimitIntervalSec=0
@@ -22,6 +25,7 @@ StartLimitIntervalSec=0
 Type=notify
 NotifyAccess=main
 ExecStart=/usr/bin/jinx-shell
+Sockets=jinx-shell-approval.socket
 
 User=jinx
 Group=jinx

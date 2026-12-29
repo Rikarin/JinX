@@ -1,0 +1,59 @@
+module ApprovalService
+
+/// The arguments of `sudo` that people type, as run0 has them.
+public struct Sudo {
+    /// None is that it makes no sense, or asks for what there is not.
+    public static fn parse(_ arguments: String[]) -> String[]? {
+        // No color behind the terminal's text.
+        var made = ["--background="]
+        var left = arguments
+        var isShell = false
+        var variables: String[] = []
+        while let first = left.first {
+            if first == "--" {
+                left.remove(at: 0)
+                break
+            }
+
+            if first.hasPrefix("-") {
+                left.remove(at: 0)
+                match first {
+                    case "-u", "-g", "-D", "--user", "--group", "--chdir" => {
+                        guard !left.isEmpty else { return none }
+                        let name = match first {
+                            case "-u", "--user"  => "user"
+                            case "-g", "--group" => "group"
+                            case _               => "chdir"
+                        }
+
+                        made.append("--\(name)=\(left.remove(at: 0))")
+                    }
+                    case "-n", "--non-interactive" => made.append("--no-ask-password")
+                    case "-s", "--shell"           => isShell = true
+                    case "-i", "--login" => {
+                        isShell = true
+                        made.append("--chdir=~")
+                    }
+                    // A yes is kept nowhere, so there is none to forget.
+                    case "-k", "-K" => ()
+                    case _          => return none
+                }
+            } else if let at = first.indexOfEquals, at > 0, !first.contains("/") {
+                variables.append("--setenv=\(first)")
+                left.remove(at: 0)
+            } else {
+                break
+            }
+        }
+
+        made.append(contentsOf: variables)
+        if left.isEmpty { return isShell ? made : none }
+        made.append("--")
+        made.append(contentsOf: left)
+        return made
+    }
+}
+
+extension String {
+    var indexOfEquals: Int? => utf8.toArray().firstIndex(of: 0x3D)
+}

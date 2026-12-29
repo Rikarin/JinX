@@ -1,0 +1,84 @@
+module ApprovalDialogTests
+
+import Anbu
+import Anbu.Controls
+import Anbu.Input
+import Anbu.Testing
+import Approval
+import ApprovalDialog
+import Sable.Testing
+import Theme
+
+final class Said {
+    var replies: String[] = []
+}
+
+fn shown(_ people: Person[], isOwn: Bool = true) -> (TestDocument, ApprovalDialog, Said) {
+    let ui = TestDocument(width: 1280, height: 720)
+    ControlTheme.install(in: ui.document)
+    for sheet in Look.sheets(with: ApprovalDialog.sheet) {
+        ui.load(sheet)
+    }
+
+    let dialog = ApprovalDialog(in: ui.document)
+    let said = Said()
+    dialog.replied = { said.replies.append($0.map { "\($0.name) \($0.password)" } ?? "no") }
+    dialog.show(Question("Files", "Add Ada.", people, isOwn: isOwn))
+    ui.run(.Layout)
+    return (ui, dialog, said)
+}
+
+let ada = Person("ada", "Ada King")
+
+@test
+fn anAdministratorTypesOnlyThePassword() {
+    let (ui, dialog, said) = shown([ada])
+    expect(ui.query("approval-title").single().text == "“Files” wants to make changes.")
+    expect((ui.query("textbox").single() as! TextBox).value == "Ada King")
+    ui.type("secret")
+    ui.pressKey(.Enter)
+    expect(said.replies == ["ada secret"], "\(said.replies)")
+    // Once for each reply.
+    ui.pressKey(.Enter)
+    expect(said.replies.count == 1 && dialog.isOpen)
+}
+
+@test
+fn aWrongPasswordIsTypedAgain() {
+    let (ui, dialog, said) = shown([ada])
+    ui.type("x")
+    ui.pressKey(.Enter)
+    dialog.again()
+    ui.run(.Layout)
+    expect(ui.query("approval-panel.wrong").count == 1)
+    ui.type("secret")
+    ui.pressKey(.Enter)
+    expect(said.replies == ["ada x", "ada secret"], "\(said.replies)")
+}
+
+@test
+fn anyoneElseTypesAName() {
+    let (ui, dialog, said) = shown([Person("bob", "Bob")], isOwn: false)
+    // Whose it could be is not told.
+    expect((ui.query("textbox").single() as! TextBox).value.isEmpty)
+    ui.type("bob")
+    // Not before there is a password.
+    ui.pressKey(.Enter)
+    expect(said.replies.isEmpty)
+    ui.type("secret")
+    ui.pressKey(.Enter)
+    expect(said.replies == ["bob secret"], "\(said.replies)")
+    expect(dialog.isOpen)
+}
+
+@test
+fn escapeIsANo() {
+    let (ui, dialog, said) = shown([ada])
+    ui.type("secret")
+    ui.pressKey(.Escape)
+    expect(said.replies == ["no"] && !dialog.isOpen)
+    // What was typed is not there for the next question.
+    dialog.show(Question("Meters", "Something else.", [ada]))
+    ui.run(.Layout)
+    expect((ui.query("secure-textbox").single() as! SecureTextBox).value.isEmpty)
+}

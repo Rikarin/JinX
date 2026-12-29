@@ -142,7 +142,7 @@ disk:x:6:
 lp:x:7:
 mem:x:8:
 kmem:x:9:
-wheel:x:10:
+wheel:x:10:$JINX_USER
 cdrom:x:11:
 dialout:x:12:
 tape:x:13:

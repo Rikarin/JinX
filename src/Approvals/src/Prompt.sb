@@ -1,0 +1,110 @@
+module ApprovalService
+
+import Approval
+import DBus
+import Sable.Concurrency
+import Sable.Net
+import Sable.Text
+import Sable.Time
+import Services
+
+/// Where someone is asked, for one question.
+public protocol Prompt: Sendable {
+    /// None is that they would not, or that there was nobody to ask.
+    fn ask(_ question: Question, isAgain: Bool) async -> Reply?
+
+    /// Takes it away, and has what waits for a reply go on without.
+    fn close()
+}
+
+/// The shell's dialog. Nobody but the shell is behind the socket: systemd made
+/// it, where only root can, and handed it to that unit.
+@immutable
+public final class DesktopPrompt: Prompt {
+    struct State {
+        var stream: UnixStream? = none
+        var isClosed = false
+    }
+
+    let socket: String
+    let state: Mutex<State> = Mutex(State())
+
+    public init(_ socket: String = Question.socket) {
+        self.socket = socket
+    }
+
+    public async fn ask(_ question: Question, isAgain: Bool) -> Reply? {
+        do {
+            let stream: UnixStream
+            if isAgain, let open = state.withLock({ $0.stream }) {
+                stream = open
+                try await stream.write("\(Question.again)\n".utf8Bytes())
+            } else {
+                let made = try await UnixStream.connect(socket)
+                let isClosed = state.withLock { state in
+                    state.stream = made
+                    return state.isClosed
+                }
+
+                if isClosed {
+                    made.close()
+                    return none
+                }
+
+                stream = made
+                try await stream.write("\(question.text())\n".utf8Bytes())
+            }
+
+            var heard: U8[] = []
+            while !heard.contains(10) {
+                let more = try await stream.read(upTo: 4096)
+                if more.isEmpty || heard.count > 65536 { return none }
+                heard.append(contentsOf: more)
+            }
+
+            return Reply.parse(.fromUtf8Lossy(heard))
+        } catch {
+            return none
+        }
+    }
+
+    public fn close() {
+        let stream = state.withLock { state in
+            state.isClosed = true
+            return state.stream
+        }
+
+        stream?.close()
+    }
+}
+
+/// The terminal that `sudo` runs in.
+@immutable
+public final class TerminalPrompt: Prompt {
+    let terminal: ApprovalTerminalClient
+    let closed: Promise<Bool, Never> = Promise()
+
+    public init(_ name: String, on connection: Connection) {
+        terminal = ApprovalTerminalClient(connection, service: name, patience: .minutes(5))
+    }
+
+    public async fn ask(_ question: Question, isAgain: Bool) -> Reply? {
+        let (terminal, closed) = (terminal, closed)
+        let answer = Promise<TerminalReply?, Never>()
+        let asking = Task.detached { answer.succeed(try? await terminal.ask(question.message, question.people.map { $0.name }, isAgain)) }
+        let closing = Task.detached {
+            _ = await closed.value()
+            answer.succeed(none)
+        }
+
+        let given = await answer.value()
+        asking.cancel()
+        closing.cancel()
+        guard let said = given, !said.isRefused else { return none }
+        return Reply(said.name, said.password)
+    }
+
+    public fn close() {
+        closed.succeed(true)
+    }
+}

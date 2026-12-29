@@ -24,8 +24,8 @@ public union Asker: Sendable {
     }
 }
 
-/// Answers the contract. One question after another: each looks at the files and
-/// changes them.
+/// Answers the contract. Each looks at the files and changes them only once it may,
+/// and in one go: others are answered while a password is asked for.
 public actor Keeper: Accounts {
     let records: Records
     let password: Password
@@ -39,6 +39,9 @@ public actor Keeper: Accounts {
     let isBusy: @Sendable (Int) -> Bool
     let asker: @Sendable async () throws -> Asker
 
+    /// Whether who asks may do this to the accounts, which may take a password.
+    let allows: @Sendable async (String) throws -> Bool
+
     /// Who gave a wrong password just now.
     var waiting: Set<Int> = Set()
 
@@ -46,7 +49,8 @@ public actor Keeper: Accounts {
         _ records: Records, _ logger: Logger, password: Password = .system, clock: HostClock = .system,
         give: @escaping @Sendable (String, Int) -> Bool = { path, id in AccountsService.give(path, to: id) },
         isBusy: @escaping @Sendable (Int) -> Bool = { id in runs(as: id) },
-        asker: @escaping @Sendable async () throws -> Asker = { try await Asker.current() }) {
+        asker: @escaping @Sendable async () throws -> Asker = { try await Asker.current() },
+        allows: @escaping @Sendable async (String) throws -> Bool = { _ in false }) {
         self.records = records
         self.password = password
         self.logger = logger
@@ -54,14 +58,15 @@ public actor Keeper: Accounts {
         self.give = give
         self.isBusy = isBusy
         self.asker = asker
+        self.allows = allows
     }
 
     public async fn list() throws -> Account[] => try records.all()
 
     public async fn create(_ name: String, _ fullName: String, _ administrator: Bool, _ password: String) throws -> Account {
-        try await onlySystem()
         guard Records.isName(name) else { throw invalid("a name is a small letter, and then small letters, digits, - and _, at most 31") }
         try check(fullName: fullName)
+        try await managing("Add \(fullName) (\(name))\(administrator ? " as an administrator" : "").")
         if try records.isTaken(name) { throw invalid("there is a \(name) already") }
         let home = "\(records.homes)/\(name)"
         // Of someone who was here before, or a link to somewhere: not theirs.
@@ -83,9 +88,10 @@ public actor Keeper: Accounts {
     }
 
     public async fn change(_ name: String, _ fullName: String, _ administrator: Bool) throws -> Account {
-        try await onlySystem()
-        var account = try person(name)
+        _ = try person(name)
         try check(fullName: fullName)
+        try await managing("Change the account of \(fullName) (\(name)), who will\(administrator ? "" : " not") be an administrator.")
+        var account = try person(name)
         account.fullName = fullName
         account.administrator = administrator
         try records.write(account, hash: try records.hash(of: name) ?? "!")
@@ -94,29 +100,29 @@ public actor Keeper: Accounts {
     }
 
     public async fn setPassword(_ name: String, _ old: String, _ new: String) throws {
-        let asker = try await asker()
-        let account = try person(name)
-        if case .User(let id) = asker {
+        if case .User(let id) = try await asker(), id == try person(name).id {
             // While one wrong answer is waited out no other is looked at, by how
             // many connections it may come: guessing is slow.
             if waiting.contains(id) { throw ServiceError(ServiceError.accessDenied, "wait a moment after a wrong password") }
-            // Someone else's name gets the answer that a wrong password gets.
-            let kept = try records.hash(of: name) ?? "!"
-            guard id == account.id && password.matches(old, kept) else {
+            guard password.matches(old, try records.hash(of: name) ?? "!") else {
                 logger.log(.Warning, "password refused", [field("account", name)])
                 waiting.insert(id)
                 try? await clock.sleep(for: .seconds(2))
                 waiting.remove(id)
                 throw ServiceError(ServiceError.accessDenied, "that is not the password of \(name)")
             }
+        } else {
+            try await managing("Give \(name) another password.")
         }
 
+        let account = try person(name)
         try records.write(account, hash: try hash(new))
         logger.log(.Info, "password changed", [field("account", name)])
     }
 
     public async fn remove(_ name: String, _ withFolder: Bool) throws {
-        try await onlySystem()
+        _ = try person(name)
+        try await managing("Remove the account of \(name)\(withFolder ? ", and all files in it" : "").")
         let account = try person(name)
         if isBusy(account.id) { throw ServiceError(ServiceError.failed, "\(name) is logged in") }
         try records.remove(account)
@@ -125,8 +131,11 @@ public actor Keeper: Accounts {
         logger.log(.Info, "account removed", [field("account", name), field("folder", withFolder ? "removed" : "kept")])
     }
 
-    async fn onlySystem() throws {
-        guard case .System = try await asker() else { throw ServiceError(ServiceError.accessDenied, "only the system changes accounts") }
+    /// Throws if who asks may not do this: root may, and an administrator says yes
+    /// for everyone else.
+    async fn managing(_ message: String) throws {
+        if case .System = try await asker() { return }
+        if try !(await allows(message)) { throw ServiceError(ServiceError.accessDenied, "nobody approved it") }
     }
 
     fn person(_ name: String) throws -> Account {

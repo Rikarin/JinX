@@ -1,4 +1,4 @@
 [
-  {"name": "asked", "promise": "A call starts what says which system this is", "run": ["dbus-send", "--system", "--print-reply", "--dest=io.jinx.System", "/io/jinx/System", "io.jinx.System.Release"], "says": "JinX"},
+  {"name": "asked", "promise": "A call starts what says which system this is", "run": ["/usr/bin/bash", "-c", "[[ $(busctl call io.jinx.System /io/jinx/System io.jinx.System Release) == *JinX* ]] && echo known"], "says": "known"},
   {"name": "sandbox", "promise": "It runs as nobody else, and cannot become more", "unit": "jinx-system-info.service", "has": {"User": "jinx-system-info", "NoNewPrivileges": "yes"}}
 ]

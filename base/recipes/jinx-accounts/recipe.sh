@@ -14,6 +14,8 @@ jinx_build() {
     install -m 644 "$RECIPE_DIR/jinx-accounts.service" "$DESTDIR/usr/lib/systemd/system/"
     install -m 644 "$RECIPE_DIR/io.jinx.Accounts.service" "$DESTDIR/usr/share/dbus-1/system-services/"
     install -m 644 "$RECIPE_DIR/io.jinx.Accounts.conf" "$DESTDIR/usr/share/dbus-1/system.d/"
+    # What an administrator says yes to (jinx-approval).
+    install -D -m 644 -t "$DESTDIR/usr/share/polkit-1/actions" "$RECIPE_DIR/io.jinx.Accounts.policy"
 }
 
 jinx_check() {

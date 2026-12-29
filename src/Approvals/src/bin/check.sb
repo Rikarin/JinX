@@ -1,0 +1,94 @@
+module Main
+
+import Sable.Interop
+import Sable.IO
+import Sable.Process
+import Sable.Text
+
+// Whether the password on its standard input is that of the account it is named
+// with: 0 if PAM's service "jinx-approval" says so. A wrong one takes its time,
+// as PAM has it.
+
+/// What PAM asks a program, and how it answers.
+struct Conversation {
+    var ask: CFunction<(CInt, RawPtr<RawPtr<PamMessage>>, RawPtr<RawPtr<PamResponse>>, RawPtr<Opaque>) -> CInt> = .null
+    var data: RawPtr<Opaque> = .null
+}
+
+struct PamMessage {
+    var style: CInt = 0
+    var text: RawPtr<CChar> = .null
+}
+
+struct PamResponse {
+    var text: RawPtr<CChar> = .null
+    var code: CInt = 0
+}
+
+@extern("c")
+unsafe fn pam_start(_ service: CStr, _ user: CStr, _ conversation: RawPtr<Conversation>, _ handle: RawPtr<RawPtr<Opaque>>) -> CInt
+
+@extern("c")
+unsafe fn pam_authenticate(_ handle: RawPtr<Opaque>, _ flags: CInt) -> CInt
+
+@extern("c")
+unsafe fn pam_acct_mgmt(_ handle: RawPtr<Opaque>, _ flags: CInt) -> CInt
+
+@extern("c")
+unsafe fn pam_end(_ handle: RawPtr<Opaque>, _ status: CInt) -> CInt
+
+@extern("c")
+unsafe fn calloc(_ count: CSize, _ size: CSize) -> RawPtr<Opaque>
+
+@extern("c")
+unsafe fn strdup(_ text: RawPtr<CChar>) -> RawPtr<CChar>
+
+/// Gives the password to each question whose answer is not to be seen, which is
+/// how it is asked for; PAM frees what it is given.
+fn answer(_ count: CInt, _ messages: RawPtr<RawPtr<PamMessage>>, _ responses: RawPtr<RawPtr<PamResponse>>, _ data: RawPtr<Opaque>) -> CInt {
+    unsafe {
+        let made = calloc(CSize(count), 16).cast(to: PamResponse.self)
+        if made.isNull { return 5 }
+        for index in 0..<(count as Int) {
+            if (messages + index).load().load().style == 1 {
+                var response = PamResponse()
+                response.text = strdup(data.cast(to: CChar.self))
+                (made + index).store(response)
+            }
+        }
+
+        responses.store(made)
+        return 0
+    }
+}
+
+/// PAM_DISALLOW_NULL_AUTHTOK: an empty password is none.
+let noEmpty: CInt = 1
+
+fn isRight(_ name: String, _ password: String) -> Bool => name.withCString { name in
+    password.withCString { password in
+        "jinx-approval".withCString { service in
+            unsafe {
+                var conversation = [Conversation()]
+                conversation[0].ask = cFunction(answer)
+                conversation[0].data = password.pointer.cast(to: Opaque.self)
+                var handle: RawPtr<Opaque>[] = [.null]
+                return conversation.withMutablePointer { conversation in
+                    handle.withMutablePointer { handle in
+                        if pam_start(service, name, conversation, handle) != 0 { return false }
+                        var status = pam_authenticate(handle.load(), noEmpty)
+                        if status == 0 { status = pam_acct_mgmt(handle.load(), noEmpty) }
+                        _ = pam_end(handle.load(), status)
+                        return status == 0
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn main() -> Int {
+    let arguments = Environment.arguments()
+    guard arguments.count == 1, let given = try? Console.standardInput.readToEnd(), let password = try? String.fromUtf8(given) else { return 2 }
+    return !password.isEmpty && isRight(arguments[0], password) ? 0 : 1
+}

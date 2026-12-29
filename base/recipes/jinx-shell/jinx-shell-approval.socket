@@ -1,0 +1,14 @@
+# Where jinx-approval has the shell ask for a password. The shell is not root, and
+# whoever has its account could take a path of its own from it: so systemd makes
+# this one, only root can connect, and the shell gets it from systemd alone.
+
+[Unit]
+Description=Questions for a password on the desktop
+Documentation=https://github.com/Rikarin/JinX
+
+[Socket]
+ListenStream=/run/jinx/approval
+SocketUser=root
+SocketGroup=root
+SocketMode=0600
+Service=jinx-shell.service

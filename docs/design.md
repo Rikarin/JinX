@@ -104,9 +104,39 @@ cannot be written. Only the image's own accounts are in `/etc/passwd`.
 `/etc/userdb` leads to the records, and glibc finds them through `nss-systemd`,
 so every program knows them without a daemon. `jinx-accounts` adds, changes and
 removes people (`io.jinx.Accounts`). The bus says who asks: root may do it all,
-and anyone else only gives themselves another password, by the old one. How an
-administrator says yes to the rest is #55. A folder stays when its owner goes,
-unless it is to go as well, and as long as it is there nobody gets its number.
+anyone gives themselves another password by the old one, and the rest takes an
+administrator's yes. A folder stays when its owner goes, unless it is to go as
+well, and as long as it is there nobody gets its number.
+
+**An administrator says yes with their own password, as on a Mac.** What asks is
+`jinx-approval` (`src/Approvals`), which is ours and answers under polkit's name
+on the bus. So systemd's own services ask it, `systemctl restart` among them, and
+neither polkit, its JavaScript nor GLib is in the system. An action is described
+in polkit's files, those of systemd and `io.jinx.*` for ours.
+
+- An administrator is a member of `wheel`, or has it in their record. Their name
+  is filled in and they type their password. Anyone else types the name and
+  password of an administrator.
+- The shell draws the dialog over a darker screen, with the keyboard. It says
+  which program asks, found out by the system, and what for. The shell does not
+  check the password. It hands it to the service, by a socket on which only root
+  connects, and a small program of its own asks PAM (`jinx-check-password`).
+- One yes is for one action, and none is remembered for some minutes, during which any
+  other program could use it. The exception is the lock of a settings pane:
+  it opens the pane's own actions for that window's connection, until it is
+  locked again or the window closes. Actions of systemd cannot be unlocked, as
+  whoever may start any unit is root.
+- After three wrong passwords, after 110 seconds, or when the program that asked
+  has gone, the answer is no. One question is open at a time.
+- A terminal asks in the terminal. `sudo` is a front for systemd's `run0`: it
+  has no more rights than who calls it, and no program in the system is setuid
+  for it. It takes `-u`, `-g`, `-D`, `-n`, `-i` and `-s`.
+- A password typed into the shell could be read by a program of the same user
+  that debugs it. The kernel has Yama, by which a program debugs only what it
+  started.
+
+A fingerprint is a module of PAM and comes once there is a reader to try it with.
+There is no Settings yet, so nothing shows a lock; the service has it.
 
 **A login asks PAM,** whose files are in `/usr/lib/pam.d`. `pam_unix` checks the
 password, for both kinds of account, and `pam_systemd` gives a session in logind
@@ -168,8 +198,8 @@ system's menu cannot do yet is disabled in it. Its menus have the look of Den's:
 glass, dark or light with the system, which lets more through where what is
 behind is blurred.
 
-**The system's menu asks, and others do.** The shell is not root and there is no
-polkit: restarting, shutting down and sleeping are each a socket on which systemd
+**The system's menu asks, and others do.** The shell is not root, and none of this
+takes a password: restarting, shutting down and sleeping are each a socket on which systemd
 starts `systemctl` (`jinx-power@`). Every window is asked to close first, so
 that nothing unsaved is lost; one that is still open after a minute calls it
 off, by name, and the user can go on anyway. Force Quit, by Command-Option-Escape

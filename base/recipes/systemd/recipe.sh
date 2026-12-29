@@ -79,6 +79,9 @@ jinx_build() {
         `# nss-systemd is what finds them there (src/Accounts).` \
         -Duserdb=true \
         -Dnss-systemd=true \
+        `# Asks over D-Bus whether someone who is not root may do it, under` \
+        `# polkit's name, and needs no library of its: jinx-approval answers.` \
+        -Dpolkit=enabled \
         \
         `# --- Declined: security frameworks the base image does not have ---` \
         -Dselinux=disabled \
@@ -86,7 +89,6 @@ jinx_build() {
         -Dsmack=false \
         -Dima=false \
         -Daudit=disabled \
-        -Dpolkit=disabled \
         \
         `# --- Declined: a second crypto library, and smart cards -----------` \
         -Dgcrypt=disabled \
@@ -183,6 +185,7 @@ jinx_check() {
     done
     # Loaded by name when a volume is unlocked, so nothing links them.
     for required in usr/lib/security/pam_systemd.so usr/lib/libnss_systemd.so.2 \
+                    usr/share/polkit-1/actions/org.freedesktop.systemd1.policy usr/bin/run0 \
                     usr/bin/systemd-cryptenroll usr/lib/systemd/systemd-cryptsetup \
                     usr/lib/cryptsetup/libcryptsetup-token-systemd-tpm2.so \
                     usr/lib/cryptsetup/libcryptsetup-token-systemd-fido2.so; do

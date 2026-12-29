@@ -50,6 +50,8 @@ PowerShell. JinX keeps its build system and its base, and does the rest again.
 | `src/Services/` | The contracts of the services, which the SDK asks for an application |
 | `src/SystemInfo/` | `jinx-system-info`, the first of them: what system this is |
 | `src/Accounts/` | `jinx-accounts`, which adds, changes and removes the people who can log in |
+| `src/Approvals/` | `jinx-approval`, by which an administrator says yes with their password, under polkit's name on the bus, and `sudo` |
+| `src/Approval/`, `src/ApprovalDialog/` | What it and the shell say to each other, and the shell's dialog |
 | `src/Settings/` | The desktop portal, over D-Bus: the user's settings, so far whether the desktop is dark, and the questions for files, which it passes to the picker |
 | `src/Compositor/` | The window server, on wlroots; tested, with the shell, without the image by `scripts/test-compositor.sh` |
 | `image/` | The disk image: partitions, boot entries, boot checks; [its design](image/README.md) |

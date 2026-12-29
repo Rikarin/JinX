@@ -1,8 +1,8 @@
 // Written by the generator 'service' for 'Sample' in sample.sb. Do not edit: it is written again on every build.
 module Sample
-import Sable.Time
 
 import DBus
+import Sable.Time
 
 /// 'Sample' as another process has it, by calls over the bus.
 @immutable
@@ -10,12 +10,14 @@ public final class SampleClient: Sample {
     let connection: Connection
     let service: String
     let path: String
+    let patience: Duration
     public let changed: Signal<Shape>
 
-    public init(_ connection: Connection, service: String = "io.jinx.Test", path: String = "/io/jinx/Sample") {
+    public init(_ connection: Connection, service: String = "io.jinx.Test", path: String = "/io/jinx/Sample", patience: Duration = Connection.patience) {
         self.connection = connection
         self.service = service
         self.path = path
+        self.patience = patience
         changed = Signal(connection, from: service, path, "io.jinx.Sample", "Changed")
     }
 
@@ -25,12 +27,12 @@ public final class SampleClient: Sample {
     }
 
     public async fn describe(_ name: String, at point: Point) throws -> Shape {
-        let answer = try await connection.ask(Message.call(service, path, "io.jinx.Sample", "Describe").with(name).with(point))
+        let answer = try await connection.ask(Message.call(service, path, "io.jinx.Sample", "Describe").with(name).with(point), within: patience)
         return try answer.value(Shape.self)
     }
 
     public async fn reset() throws {
-        _ = try await connection.ask(Message.call(service, path, "io.jinx.Sample", "Clear"))
+        _ = try await connection.ask(Message.call(service, path, "io.jinx.Sample", "Clear"), within: patience)
     }
 
     public async fn look() throws -> Look {

@@ -123,11 +123,12 @@ jinx_check() {
         CONFIG_TCG_CRB
         CONFIG_HIDRAW                           # FIDO2 keys
         CONFIG_SECURITY_LANDLOCK                # the application sandbox
+        CONFIG_SECURITY_YAMA                    # nobody debugs the shell
     )
     for option in "${required[@]}"; do
         grep -qx "$option=y" "$config" || missing="$missing $option"
     done
     grep -qx 'CONFIG_WIREGUARD=m' "$config" || missing="$missing CONFIG_WIREGUARD"
-    grep -q '^CONFIG_LSM=".*landlock' "$config" || missing="$missing CONFIG_LSM's landlock"
+    grep -q '^CONFIG_LSM=".*landlock.*yama' "$config" || missing="$missing CONFIG_LSM's landlock and yama"
     [ -z "$missing" ] || { echo "linux: kernel config lost:$missing" >&2; return 1; }
 }

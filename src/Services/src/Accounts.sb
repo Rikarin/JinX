@@ -23,9 +23,9 @@ public struct Account {
 
 /// The people who use this machine.
 ///
-/// Only the system itself, as root, may add, change and remove someone. How an
-/// administrator says yes to it is Rikarin/JinX#55. Everyone may read who there
-/// is, and give themselves another password by the one they have.
+/// Everyone may read who there is, and give themselves another password by the
+/// one they have. All else takes an administrator, whom the desktop or the
+/// terminal asks for their password meanwhile: a client needs the patience.
 @service("io.jinx.Accounts", name: "io.jinx.Accounts", path: "/io/jinx/Accounts", version: 1)
 public protocol Accounts: Sendable {
     fn list() async throws -> Account[]
@@ -35,7 +35,7 @@ public protocol Accounts: Sendable {
 
     fn change(_ name: String, _ fullName: String, _ administrator: Bool) async throws -> Account
 
-    /// The old one is asked of whoever is not root.
+    /// The old one is for one's own. Another's takes an administrator.
     fn setPassword(_ name: String, _ old: String, _ new: String) async throws
 
     /// Takes someone away who is not logged in. Their folder stays, unless it is

@@ -31,8 +31,8 @@ final class Trial {
         try File.write(records.group, "root:x:0:\nwheel:x:10:jinx\naudio:x:14:\n")
     }
 
-    fn keeper(as asker: Asker = .System, busy: Bool = false, clock: HostClock = .system) -> Keeper => Keeper(
-        records, Logger("accounts"), password: plain, clock: clock, give: { _, _ in true }, isBusy: { _ in busy }, asker: { asker })
+    fn keeper(as asker: Asker = .System, busy: Bool = false, clock: HostClock = .system, allows: @escaping @Sendable async (String) throws -> Bool = { _ in false }) -> Keeper => Keeper(
+        records, Logger("accounts"), password: plain, clock: clock, give: { _, _ in true }, isBusy: { _ in busy }, asker: { asker }, allows: allows)
 }
 
 /// One that a test can read.
@@ -79,10 +79,10 @@ fn onlyRootCanReadWhatIsKeptOfAPassword() async throws {
 }
 
 @test
-fn whoIsNotTheSystemChangesNobody() async throws {
+fn withoutAnApprovalNobodyIsChanged() async throws {
     let trial = try Trial()
     _ = try await trial.keeper().create("ada", "Ada", false, "secret")
-    // jinx is an administrator, and asks for it all the same.
+    // jinx is an administrator, and has to say so all the same.
     for id in [1000, 1001, -1] {
         let keeper = trial.keeper(as: .User(id))
         expect(await refusal { try await keeper.create("eve", "Eve", true, "x") } == ServiceError.accessDenied)
@@ -141,16 +141,48 @@ fn guessesAreWaitedOutAlsoWhenTheyComeAtOnce() async throws {
 }
 
 @test
-fn someoneElsesPasswordIsRefusedEvenWhenItIsKnown() async throws {
+fn someoneElsesPasswordTakesAnApprovalEvenWhenItIsKnown() async throws {
     let trial = try Trial()
     _ = try await trial.keeper().create("ada", "Ada", false, "secret")
-    let time = TestClock(at: UtcDateTime.unixEpoch)
-    let eve = trial.keeper(as: .User(1002), clock: HostClock(time))
-    let asked = Task.detached { await refusal { try await eve.setPassword("ada", "secret", "new") } }
-    try await time.waitForSleepers(1)
-    await time.advance(by: .seconds(2))
-    expect(await asked.value == ServiceError.accessDenied)
+    expect(await refusal { try await trial.keeper(as: .User(1002)).setPassword("ada", "secret", "new") } == ServiceError.accessDenied)
     expect(try trial.records.hash(of: "ada") == "kept secret")
+    try await trial.keeper(as: .User(1002), allows: { $0 == "Give ada another password." }).setPassword("ada", "", "new")
+    expect(try trial.records.hash(of: "ada") == "kept new")
+}
+
+@test
+fn anApprovalIsForWhatItSays() async throws {
+    let trial = try Trial()
+    let asked: Mutex<String[]> = Mutex([])
+    let keeper = trial.keeper(as: .User(1000), allows: { message in
+        asked.withLock { $0.append(message) }
+        return true
+    })
+
+    _ = try await keeper.create("ada", "Ada King", true, "secret")
+    _ = try await keeper.change("ada", "Ada", false)
+    try await keeper.remove("ada", true)
+    // What cannot be done is not asked for.
+    expect(await refusal { try await keeper.create("Eve", "Eve", true, "x") } == ServiceError.invalidArguments)
+    expect(await refusal { try await keeper.remove("eve", true) } == ServiceError.invalidArguments)
+    expect(asked.withLock { $0 } == [
+        "Add Ada King (ada) as an administrator.", "Change the account of Ada (ada), who will not be an administrator.",
+        "Remove the account of ada, and all files in it.",
+    ])
+}
+
+@test
+fn whoCameMeanwhileIsNotOverwritten() async throws {
+    let trial = try Trial()
+    let other = trial.keeper()
+    let keeper = trial.keeper(as: .User(1000), allows: { _ in
+        // While the password is typed, someone else adds the same.
+        _ = try await other.create("ada", "The first", false, "first")
+        return true
+    })
+
+    expect(await refusal { try await keeper.create("ada", "The second", true, "second") } == ServiceError.invalidArguments)
+    expect(try trial.records.hash(of: "ada") == "kept first")
 }
 
 @test

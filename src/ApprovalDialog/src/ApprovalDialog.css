@@ -1,0 +1,45 @@
+/* With the colors of src/Theme. */
+root { font-size: 13px; user-select: none; }
+approval-shade {
+    position: absolute;
+    top: 0px;
+    left: 0px;
+    width: 100%;
+    height: 100%;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    background-color: rgba(0, 0, 0, 0.38);
+}
+approval-panel {
+    width: 300px;
+    flex-direction: column;
+    align-items: center;
+    padding: 22px 20px 18px 20px;
+    border-width: 1px;
+    border-style: solid;
+    border-color: var(--glass-edge);
+    border-radius: 14px;
+    background-color: var(--glass);
+    color: var(--glass-text);
+    box-shadow: inset 0px 1px 0px var(--glass-highlight), 0px 10px 30px rgba(0, 0, 0, 0.45);
+}
+approval-panel > icon { width: 44px; height: 44px; margin-bottom: 12px; color: var(--accent); }
+approval-title { font-size: 14px; font-weight: bold; text-align: center; overflow-wrap: anywhere; }
+approval-message { margin-top: 6px; text-align: center; overflow-wrap: anywhere; }
+approval-wrong { order: 1; margin-top: 10px; font-size: 12px; text-align: center; color: var(--glass-muted); }
+approval-panel.wrong approval-wrong { color: #ff6961; }
+approval-panel > textbox { order: 2; align-self: stretch; margin-top: 22px; }
+approval-panel > secure-textbox { order: 3; align-self: stretch; margin-top: 8px; }
+/* The controls' own colors know nothing of the glass. */
+approval-panel textbox, approval-panel secure-textbox { color: var(--glass-text); caret-color: var(--glass-text); }
+approval-panel textbox:disabled { opacity: 1; color: var(--glass-text); }
+approval-panel field-placeholder { color: var(--glass-muted); }
+approval-buttons > button:not(.variant-primary) { color: var(--glass-text); }
+/* They are of glass too, where it is blurred. */
+:root.frosted approval-panel > textbox, :root.frosted approval-panel > secure-textbox { background-color: rgba(255, 255, 255, 0.45); }
+@media (prefers-color-scheme: dark) {
+    :root.frosted approval-panel > textbox, :root.frosted approval-panel > secure-textbox { background-color: rgba(0, 0, 0, 0.22); }
+}
+approval-buttons { order: 4; align-self: stretch; flex-direction: column; row-gap: 8px; margin: 22px 32px 0px 32px; }
+approval-buttons > button { align-self: stretch; height: 28px; justify-content: center; }

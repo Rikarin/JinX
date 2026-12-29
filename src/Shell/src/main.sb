@@ -13,6 +13,8 @@ fn main() -> Int {
     var applications = Bundle.folders(home: Environment.variables()["HOME"])
     var socket = OpenRequest.socket
     var power = "/run/jinx/power"
+    // systemd hands it over, but in the tests.
+    var approval: String? = none
     var arguments = Environment.arguments()
     while !arguments.isEmpty {
         let argument = arguments.remove(at: 0)
@@ -21,11 +23,12 @@ fn main() -> Int {
             case "--applications" where !arguments.isEmpty => applications = [FilePath(arguments.remove(at: 0))]
             case "--socket" where !arguments.isEmpty       => socket = arguments.remove(at: 0)
             case "--power" where !arguments.isEmpty        => power = arguments.remove(at: 0)
+            case "--approval" where !arguments.isEmpty     => approval = arguments.remove(at: 0)
             case "--wallpaper" where !arguments.isEmpty    => picture = arguments.remove(at: 0)
             // For the tests: it stays that time.
             case "--time" where !arguments.isEmpty => time = try? TimeOfDay.parse(arguments.remove(at: 0), pattern: "H:mm")
             case _ => {
-                say("usage: jinx-shell [--pictures <folder>] [--applications <folder>] [--socket <path>] [--power <folder>] [--wallpaper <name>] [--time <hour>:<minute>]")
+                say("usage: jinx-shell [--pictures <folder>] [--applications <folder>] [--socket <path>] [--power <folder>] [--approval <path>] [--wallpaper <name>] [--time <hour>:<minute>]")
                 return 2
             }
         }
@@ -42,14 +45,17 @@ fn main() -> Int {
         let platform = try WaylandPlatform(options)
         let backdrops = try Backdrops(on: platform, pictures: folder, always: picture)
         let bars = Bars(on: platform, Applications(in: applications, socket: socket), Computer(folder: power), backdrops)
+        let approvals = Approvals(on: platform, socket: approval)
         backdrops.follow()
         bars.follow()
         Systemd.notify("READY=1")
         var minute = -1
         while true {
             bars.ask()
+            approvals.ask()
             for event in platform.pumpEvents() {
                 bars.take(event)
+                approvals.take(event)
                 if let display = backdrops.display(of: event.windowId) {
                     bars.take(event, onDesktopOf: display)
                 }
@@ -77,8 +83,9 @@ fn main() -> Int {
                 now = .now()
             }
 
+            let isAsking = approvals.turn()
             backdrops.draw(on: now.date, at: time ?? now.time)
-            let wantsFrames = bars.turn(now)
+            let wantsFrames = bars.turn(now) || isAsking
             platform.waitForEvents(timeout: wantsFrames ? .milliseconds(16) : .seconds(1))
         }
     } catch let error as WaylandUnavailable {

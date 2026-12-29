@@ -31,8 +31,29 @@ to start the next from.
 - **The bus going away** is a failure, so that the unit starts it again.
 - **The watchdog** of a unit with `WatchdogSec=` is answered.
 
-Leave `stopsAfter` out for a service that has something in memory that must last,
-or work that goes on after a call was answered.
+`service.staysWhile { ... }` keeps it from stopping for as long as it holds
+something for someone, and `service.onLeft { name in ... }` tells of each that
+leaves the bus, to let go of what was theirs. Leave `stopsAfter` out for a service
+that always has something in memory that must last, or work that goes on after a
+call was answered.
+
+## What not everyone may do
+
+A service that changes the system asks for each change whether its caller may:
+
+```sable
+guard try await service.allows("io.jinx.accounts.manage", "Add Ada Lovelace.") else {
+    throw ServiceError(ServiceError.accessDenied, "nobody approved it")
+}
+```
+
+Root may. For anyone else [`jinx-approval`](../Approvals) asks an administrator
+for their password and shows the message, so say in it what will happen, with the
+names. The action is described in a file of polkit's that the service's recipe
+installs in `/usr/share/polkit-1/actions`, as `base/recipes/jinx-accounts` does.
+Look at everything again after the answer: others were served meanwhile. The
+client of such a call takes `patience: .minutes(2)`, or it gives up while someone
+types.
 
 ## The log
 

@@ -13,6 +13,41 @@ import ServiceHost
 protocol Echo: Sendable {
     fn say(_ text: String) async throws -> String
     fn waits() async throws
+    fn asks() async throws -> Bool
+}
+
+/// As polkit is asked.
+@service("org.freedesktop.PolicyKit1.Authority", name: "org.freedesktop.PolicyKit1", path: "/org/freedesktop/PolicyKit1/Authority", version: 1)
+protocol Authority: Sendable {
+    fn checkAuthorization(_ who: Who, _ action: String, _ details: [String: String], _ flags: U32, _ cancellation: String) async throws -> Answer
+}
+
+@record
+struct Who {
+    var kind: String
+    var details: [String: Variant]
+}
+
+@record
+struct Answer {
+    var isAuthorized: Bool
+    var isChallenge: Bool
+    var details: [String: String]
+}
+
+/// Says yes to one, for one action.
+@immutable
+final class Judge: Authority {
+    let friend: String
+
+    init(_ friend: String) {
+        self.friend = friend
+    }
+
+    async fn checkAuthorization(_ who: Who, _ action: String, _ details: [String: String], _ flags: U32, _ cancellation: String) throws -> Answer => Answer {
+        isAuthorized: who.kind == "system-bus-name" && who.details["name"]?.text == friend && action == "io.jinx.talk" && details["polkit.message"] == "Talk." && flags == 1,
+        isChallenge: false, details: [:],
+    }
 }
 
 @immutable
@@ -35,6 +70,8 @@ final class Parrot: Echo {
         entered.succeed(true)
         _ = await gate.value()
     }
+
+    async fn asks() throws -> Bool => try await service.allows("io.jinx.talk", "Talk.")
 }
 
 /// Keeps what is logged.
@@ -202,5 +239,56 @@ fn twoCannotServeTheSame() async throws {
             try await second.run()
             expect(false, "both serve")
         } catch let error as HostError { }
+    }
+}
+
+@test
+fn itDoesNotStopWhileItHoldsSomething() async throws {
+    try await stage { it in
+        let holds: Mutex<Bool> = Mutex(true)
+        it.parrot.service.staysWhile { holds.withLock { $0 } }
+        for _ in 0..<3 {
+            try await it.clock.waitForSleepers(1)
+            await it.clock.advance(by: .minutes(1))
+        }
+
+        try await it.clock.waitForSleepers(1)
+        expect(await it.isServed())
+        holds.withLock { $0 = false }
+        await it.clock.advance(by: .minutes(1))
+        expect(await it.running.value)
+    }
+}
+
+@test
+fn itHearsWhoLeft() async throws {
+    try await stage { it in
+        let left = Promise<String, Never>()
+        try await it.parrot.service.onLeft { left.succeed($0) }
+        let other = try await Connection.open(it.bus.address)
+        let name = other.name
+        other.close()
+        expect(await left.value() == name)
+    }
+}
+
+@test
+fn itAsksWhetherACallerMay() async throws {
+    try await stage { it in
+        // With nobody to say yes it is a no.
+        do {
+            _ = try await EchoClient(it.guest).asks()
+            expect(false, "nobody was asked")
+        } catch { }
+
+        let judge = try await Connection.open(it.bus.address)
+        judge.serve(AuthorityServer(Judge(it.guest.name)))
+        try await judge.take(name: "org.freedesktop.PolicyKit1")
+        expect(try await EchoClient(it.guest).asks())
+        // The judge asks for itself, and is not who it says yes to.
+        expect(try await !EchoClient(judge).asks())
+        // Outside of an answer there is nobody to ask for.
+        expect(try await !it.parrot.asks())
+        judge.close()
     }
 }

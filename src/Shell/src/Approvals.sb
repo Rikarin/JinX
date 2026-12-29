@@ -1,0 +1,126 @@
+module Main
+
+import ApprovalDialog
+import Approval
+import Platform
+import Platform.Ui
+import Platform.Wayland
+import Sable.Drawing
+import Sable.Math.Geometry
+import Sable.Time
+import Theme
+
+/// The questions for a password, each over all else on the first display and
+/// with the keyboard for as long as it is there.
+final class Approvals {
+    let platform: WaylandPlatform
+    var link: ApprovalLink? = none
+    var part: ApprovalPart? = none
+
+    init(on platform: WaylandPlatform, socket: String?) {
+        self.platform = platform
+        do {
+            link = try ApprovalLink(socket: socket, waker: platform.waker)
+        } catch {
+            say("nobody can be asked for a password: \(error)")
+        }
+    }
+
+    fn ask() {
+        part?.platform.asked = .now()
+    }
+
+    fn take(_ event: PlatformEvent) {
+        guard let part else { return }
+        if event.kind == .WindowCloseRequested && event.windowId == part.window.id {
+            // Its display goes, and the question with it.
+            link?.reply(none)
+            close()
+        } else if event.windowId == part.window.id || event.windowId == 0 {
+            part.platform.waiting.append(event)
+        }
+    }
+
+    /// Whether it wants another frame.
+    fn turn() -> Bool {
+        while let heard = link?.heard.tryReceive() {
+            match heard {
+                case .Question(let question) => show(question)
+                case .Again => {
+                    part?.dialog.again()
+                    say("the password was wrong")
+                }
+                case .Over => {
+                    close()
+                    say("the question is over")
+                }
+            }
+        }
+
+        return part?.turn() ?? false
+    }
+
+    fn show(_ question: Question) {
+        close()
+        do {
+            let part = try ApprovalPart(on: platform)
+            part.dialog.replied = [weak self] { reply in self?.link?.reply(reply) }
+            part.dialog.show(question)
+            self.part = part
+            say("a question of \(question.application): \(question.message)")
+        } catch {
+            say("no question: \(error)")
+            link?.reply(none)
+        }
+    }
+
+    fn close() {
+        part?.end()
+        part = none
+    }
+}
+
+final class ApprovalPart {
+    let platform: ScreenPlatform
+    let window: WaylandWindow
+    let application: UiApplication
+    let dialog: ApprovalDialog
+
+    init(on whole: WaylandPlatform) throws {
+        platform = ScreenPlatform(whole)
+        var place = WindowOptions(title: "approval")
+        place.displayIndex = 0
+        place.size = Int2(0, 0)
+        window = try whole.create(place, layer: WaylandLayer(level: .Overlay, edges: WaylandLayer.Edges.Left | .Right | .Top | .Bottom, reserved: -1, keyboard: .Always, isTransparent: true))
+        var options = UiApplicationOptions()
+        options.title = "approval"
+        options.renderer = .Software
+        options.clock = [platform] { platform.asked }
+        options.ground = Color(r: 0, g: 0, b: 0, a: 0)
+        options.styles = Look.sheets(with: ApprovalDialog.sheet)
+        application = UiApplication(options, platform: platform, window: window)
+        dialog = ApprovalDialog(in: application.document)
+        application.begin()
+        window.show()
+    }
+
+    fn turn() -> Bool {
+        application.document.update()
+        blur()
+        application.turnFrame()
+        blur()
+        return application.document.wantsFrames
+    }
+
+    fn blur() {
+        let isFrosted = window.blur(behind: dialog.glass())
+        if isFrosted != dialog.isFrosted {
+            dialog.isFrosted = isFrosted
+        }
+    }
+
+    fn end() {
+        _ = application.end()
+        window.dispose()
+    }
+}

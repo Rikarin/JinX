@@ -1,0 +1,82 @@
+module ApprovalService
+
+import Sable.IO
+import Sable.Serialize.Xml
+
+/// Who has to say yes to an action.
+public enum Rule: Sendable, Equatable {
+    No = 0
+    Yes = 1
+
+    /// Whoever asks, by their own password.
+    Own = 2
+    Administrator = 3
+
+    /// By polkit's word for it. That a yes be kept for a while ("_keep") is not
+    /// done: another program could use it. Any other word is a no.
+    static fn of(_ word: String) -> Rule => match word {
+        case "yes"                           => .Yes
+        case "auth_self", "auth_self_keep"   => .Own
+        case "auth_admin", "auth_admin_keep" => .Administrator
+        case _                               => .No
+    }
+}
+
+/// Something that is not everyone's to do, as the program that does it declares it.
+public struct Action: Sendable {
+    public let id: String
+
+    /// What the user is asked, where the program says nothing closer.
+    public let message: String
+
+    /// For who sits at the desktop, and for everyone else.
+    public let atDesktop: Rule
+    public let elsewhere: Rule
+
+    public init(_ id: String, _ message: String, atDesktop: Rule, elsewhere: Rule) {
+        self.id = id
+        self.message = message
+        self.atDesktop = atDesktop
+        self.elsewhere = elsewhere
+    }
+}
+
+/// Those that there are: polkit's files, which each program brings.
+public struct Actions: Sendable {
+    public static let folder: String = "/usr/share/polkit-1/actions"
+    let all: [String: Action]
+
+    public init(_ all: Action[]) {
+        var byId: [String: Action] = [:]
+        for action in all {
+            byId[action.id] = action
+        }
+
+        self.all = byId
+    }
+
+    subscript(_ id: String) -> Action? => all[id]
+
+    /// One that cannot be read declares nothing, and so allows nothing.
+    public static fn read(_ folder: String = Actions.folder) -> Actions {
+        var found: Action[] = []
+        for name in (try? Directory.list(folder)) ?? [] where name.hasSuffix(".policy") {
+            guard let text = try? File.read("\(folder)/\(name)") else { continue }
+            found.append(contentsOf: Actions.parse(text))
+        }
+
+        return Actions(found)
+    }
+
+    public static fn parse(_ text: String) -> Action[] {
+        guard let root = (try? Xml.parse(text))?.root else { return [] }
+        return root.elements("action").compactMap { action in
+            guard let id = action.attribute("id") else { return none }
+            let defaults = action.element("defaults")
+            fn rule(_ name: String) -> Rule => .of(defaults?.element(name)?.text.trimmed() ?? "")
+            // The one without a language is English.
+            let message = action.elements("message").first { $0.attributes.allSatisfy { !$0.name.hasSuffix("lang") } }?.text.trimmed() ?? ""
+            return Action(id, message, atDesktop: rule("allow_active"), elsewhere: rule("allow_any"))
+        }
+    }
+}

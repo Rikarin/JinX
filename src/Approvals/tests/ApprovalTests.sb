@@ -1,0 +1,326 @@
+module ApprovalTests
+
+import Approval
+import ApprovalService
+import DBus
+import DBusTesting
+import Sable.Concurrency
+import Sable.Diagnostics
+import Sable.Hosting
+import Sable.IO
+import Sable.Net
+import Sable.Testing
+import Sable.Text
+import Sable.Time
+import Services
+
+/// A dialog that a test answers.
+@immutable
+final class Dialog: Prompt {
+    let replies: Mutex<Reply?[]>
+    let asked: Mutex<Question[]> = Mutex([])
+    let shown: Promise<Bool, Never> = Promise()
+    let closed: Promise<Bool, Never> = Promise()
+
+    /// Whether it waits, once it has no more replies.
+    let waits: Bool
+
+    init(_ replies: Reply?[], waits: Bool = false) {
+        self.replies = Mutex(replies)
+        self.waits = waits
+    }
+
+    async fn ask(_ question: Question, isAgain: Bool) -> Reply? {
+        asked.withLock { $0.append(question) }
+        shown.succeed(true)
+        let next = replies.withLock { $0.isEmpty ? none : $0.remove(at: 0) }
+        if next == none && waits { _ = await closed.value() }
+        return next
+    }
+
+    fn close() {
+        closed.succeed(true)
+    }
+
+    var questions: Question[] => asked.withLock { $0 }
+}
+
+let actions = Actions([
+    Action("io.jinx.accounts.manage", "Change who can use this computer.", atDesktop: .Administrator, elsewhere: .Administrator),
+    Action("io.jinx.clock.set", "Set the clock.", atDesktop: .Administrator, elsewhere: .No),
+    Action("org.systemd.units", "Manage units.", atDesktop: .Administrator, elsewhere: .Administrator),
+    Action("org.systemd.inhibit", "Hold off sleep.", atDesktop: .Yes, elsewhere: .No),
+    Action("org.own", "Change what is yours.", atDesktop: .Own, elsewhere: .No),
+])
+
+/// ada is an administrator and at the desktop, and bob is not. ":1.<n>" is a
+/// process n of theirs.
+let people = [
+    Account { name: "ada", fullName: "Ada", id: 1000, administrator: true, fixed: false },
+    Account { name: "bob", fullName: "Bob", id: 1001, administrator: false, fixed: false },
+]
+
+let users: [String: Int] = [":1.0": 0, ":1.10": 1000, ":1.11": 1000, ":1.20": 1001, ":1.21": 1001, ":1.30": 1002]
+
+fn authority(_ dialog: Dialog, desktopUser: Int = 1000, terminal: Dialog? = none, clock: HostClock = .system) -> Authority => Authority(
+    actions, Logger("approval"), desktopUser: desktopUser, accounts: { people }, check: { $0.password == "\($0.name)'s" },
+    subject: { name in
+        guard let user = users[name] else { throw ServiceError(ServiceError.failed, "who?") }
+        return Subject(name, user: user, process: try! Int.parse(String(name.dropFirst(3))))
+    },
+    desktop: { dialog }, terminal: { _ in terminal ?? dialog },
+    // 11 was started by 10, and 21 by 20.
+    parent: { $0 == 11 ? 10 : ($0 == 21 ? 20 : 1) }, program: { _ in "Files" }, clock: clock)
+
+@test
+fn anAdministratorGivesTheirOwnPassword() async throws {
+    let dialog = Dialog([Reply("ada", "ada's")])
+    expect(try await authority(dialog).check(":1.10", "org.systemd.units", message: "Stop 'x.service'.", mayAsk: true) == .Yes)
+    expect(dialog.questions == [Question("Files", "Stop 'x.service'.", [Person("ada", "Ada")])])
+}
+
+@test
+fn whoIsNoAdministratorNeedsOnes() async throws {
+    let right = Dialog([Reply("ada", "ada's")])
+    expect(try await authority(right, desktopUser: 1001).check(":1.20", "org.systemd.units", mayAsk: true) == .Yes)
+    // Not that it is their own that is asked for, though it is only one.
+    expect(right.questions == [Question("Files", "Manage units.", [Person("ada", "Ada")], isOwn: false)])
+    // Their own does not do, though it is right.
+    let own = Dialog([Reply("bob", "bob's")])
+    expect(try await authority(own, desktopUser: 1001).check(":1.20", "org.systemd.units", mayAsk: true) == .No)
+    // It does for what is theirs.
+    let theirs = Dialog([Reply("bob", "bob's")])
+    expect(try await authority(theirs, desktopUser: 1001).check(":1.20", "org.own", mayAsk: true) == .Yes)
+}
+
+@test
+fn aYesIsForOnce() async throws {
+    let dialog = Dialog([Reply("ada", "ada's")])
+    let authority = authority(dialog)
+    expect(try await authority.check(":1.10", "org.systemd.units", mayAsk: true) == .Yes)
+    expect(try await authority.check(":1.10", "org.systemd.units", mayAsk: false) == .WouldAsk)
+    expect(try await authority.check(":1.10", "org.systemd.units", mayAsk: true) == .No)
+    expect(await !authority.isNeeded)
+}
+
+@test
+fn threeWrongPasswordsAreTheEnd() async throws {
+    let wrong = Reply("ada", "x")
+    let dialog = Dialog([wrong, wrong, wrong, Reply("ada", "ada's")])
+    expect(try await authority(dialog).check(":1.10", "org.systemd.units", mayAsk: true) == .No)
+    expect(dialog.questions.count == 3)
+    let third = Dialog([wrong, wrong, Reply("ada", "ada's")])
+    expect(try await authority(third).check(":1.10", "org.systemd.units", mayAsk: true) == .Yes)
+}
+
+@test
+fn whatNeedsNoPasswordAsksForNone() async throws {
+    let dialog = Dialog([])
+    let authority = authority(dialog)
+    expect(try await authority.check(":1.0", "org.systemd.units", mayAsk: true) == .Yes)
+    expect(try await authority.check(":1.10", "org.systemd.inhibit", mayAsk: true) == .Yes)
+    expect(try await authority.check(":1.20", "org.systemd.inhibit", mayAsk: true) == .No)
+    expect(try await authority.check(":1.10", "org.unheard.of", mayAsk: true) == .No)
+    expect(dialog.questions.isEmpty)
+}
+
+@test
+fn nobodyElseIsAskedOnTheDesktop() async throws {
+    let dialog = Dialog([Reply("ada", "ada's")])
+    expect(try await authority(dialog).check(":1.20", "org.systemd.units", mayAsk: true) == .No)
+    expect(dialog.questions.isEmpty)
+}
+
+@test
+fn aTerminalAsksForWhoStartedIt() async throws {
+    let (dialog, terminal) = (Dialog([]), Dialog([Reply("ada", "ada's")]))
+    let authority = authority(dialog, terminal: terminal)
+    try await authority.attend(":1.21")
+    expect(try await authority.check(":1.20", "org.systemd.units", mayAsk: true) == .Yes)
+    expect(terminal.questions.count == 1 && dialog.questions.isEmpty)
+    // For no other, and for nobody once it is gone.
+    expect(try await authority.check(":1.30", "org.systemd.units", mayAsk: true) == .No)
+    expect(await authority.isNeeded)
+    await authority.left(":1.21")
+    expect(await !authority.isNeeded)
+    expect(try await authority.check(":1.20", "org.systemd.units", mayAsk: true) == .No)
+    expect(await refusal { try await authority.attend(":1.30") } == ServiceError.failed)
+}
+
+@test
+fn aLockIsOpenForWhoOpenedItAlone() async throws {
+    let dialog = Dialog([Reply("ada", "ada's"), Reply("ada", "ada's")])
+    let authority = authority(dialog)
+    expect(try await authority.unlock(":1.10", ["io.jinx.accounts.manage"]))
+    expect(dialog.questions[0].message == "Unlock these settings until they are locked again: Change who can use this computer.")
+    expect(try await authority.check(":1.10", "io.jinx.accounts.manage", mayAsk: false) == .Yes)
+    // Another program of the same user, and another action.
+    expect(try await authority.check(":1.11", "io.jinx.accounts.manage", mayAsk: false) == .WouldAsk)
+    expect(try await authority.check(":1.10", "io.jinx.clock.set", mayAsk: false) == .WouldAsk)
+    await authority.lock(":1.10")
+    expect(try await authority.check(":1.10", "io.jinx.accounts.manage", mayAsk: false) == .WouldAsk)
+
+    expect(try await authority.unlock(":1.10", ["io.jinx.accounts.manage"]))
+    await authority.left(":1.10")
+    expect(try await authority.check(":1.10", "io.jinx.accounts.manage", mayAsk: false) == .WouldAsk)
+}
+
+@test
+fn onlyPanesOfOursAreUnlocked() async throws {
+    let dialog = Dialog([Reply("ada", "ada's"), Reply("ada", "ada's")])
+    let authority = authority(dialog)
+    for wanted in [String[](), ["org.systemd.units"], ["io.jinx.accounts.manage", "org.systemd.units"], ["io.jinx.unheard"]] {
+        expect(await refusal { try await authority.unlock(":1.10", wanted) } == ServiceError.invalidArguments)
+    }
+
+    expect(dialog.questions.isEmpty)
+    let refused = Dialog([none])
+    let other = ApprovalTests.authority(refused)
+    expect(try await !other.unlock(":1.10", ["io.jinx.accounts.manage"]))
+    expect(try await other.check(":1.10", "io.jinx.accounts.manage", mayAsk: false) == .WouldAsk)
+}
+
+@test
+fn aQuestionEndsWithWhoAsked() async throws {
+    let dialog = Dialog([], waits: true)
+    let authority = authority(dialog)
+    let asked = Task.detached { try? await authority.check(":1.10", "org.systemd.units", mayAsk: true, cancellation: ":1.0 a") }
+    _ = await dialog.shown.value()
+    // A second one does not cover it.
+    expect(try await authority.check(":1.11", "org.systemd.units", mayAsk: true) == .No)
+    await authority.cancel(":1.0 b")
+    expect(await authority.isNeeded)
+    await authority.left(":1.10")
+    expect(await asked.value == .No)
+    expect(await !authority.isNeeded)
+}
+
+@test
+fn aQuestionIsNotOpenForever() async throws {
+    let dialog = Dialog([], waits: true)
+    let time = TestClock(at: UtcDateTime.unixEpoch)
+    let authority = authority(dialog, clock: HostClock(time))
+    let asked = Task.detached { try? await authority.check(":1.10", "org.systemd.units", mayAsk: true) }
+    try await time.waitForSleepers(1)
+    await time.advance(by: .seconds(110))
+    expect(await asked.value == .No)
+}
+
+async fn refusal<T>(_ asked: @escaping async () throws -> T) -> String {
+    do {
+        _ = try await asked()
+        return "it was done"
+    } catch {
+        return (error as? ServiceError)?.name ?? "\(error)"
+    }
+}
+
+@test
+fn polkitsFilesAreRead() {
+    let found = Actions.parse("""
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+                "https://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+        <policyconfig>
+                <vendor>The systemd Project</vendor>
+                <action id="org.a">
+                        <message xml:lang="de">Darf es?</message>
+                        <message gettext-domain="systemd">May it?</message>
+                        <defaults><allow_any>auth_admin</allow_any><allow_inactive>no</allow_inactive><allow_active>auth_admin_keep</allow_active></defaults>
+                </action>
+                <action id="org.b"><defaults><allow_active>yes</allow_active></defaults></action>
+                <action id="org.c"><defaults><allow_active>surely</allow_active></defaults></action>
+        </policyconfig>
+        """)
+    expect(found.map { $0.id } == ["org.a", "org.b", "org.c"])
+    expect(found[0].message == "May it?" && found[0].atDesktop == .Administrator && found[0].elsewhere == .Administrator)
+    expect(found[1].atDesktop == .Yes && found[1].elsewhere == .No)
+    expect(found[2].atDesktop == .No)
+    expect(Actions.parse("<policyconfig><action id=").isEmpty)
+}
+
+@test
+fn anApplicationIsNamedByWhereItIs() {
+    expect(program(at: "/usr/lib/jinx/applications/Files.app/bin/files") == "Files")
+    expect(program(at: "/usr/bin/run0") == "run0")
+    expect(program(at: "/data/home/eve/Files.app/bin/files") == "/data/home/eve/Files.app/bin/files")
+    expect(program(at: "") == "A program")
+}
+
+/// A shell that is given a wrong password first.
+async fn answered(_ listener: UnixListener) throws -> Bool {
+    let stream = try await listener.accept()
+    let asked = Question.parse(.fromUtf8Lossy(try await stream.read(upTo: 4096)))
+    try await stream.write("\(Reply("ada", "wrong \"one\"").text())\n".utf8Bytes())
+    let again = String.fromUtf8Lossy(try await stream.read(upTo: 4096))
+    try await stream.write("\(Reply("ada", "right").text())\n".utf8Bytes())
+    let end = try await stream.read(upTo: 4096)
+    return asked == Question("Files", "Do it.", [Person("ada", "Ada")]) && again == "again\n" && end.isEmpty
+}
+
+@test
+fn theDesktopIsAskedByLines() async throws {
+    let temp = try Temp.directory()
+    let socket = "\(temp.path)/approval"
+    let listener = try UnixListener.bind(socket)
+    let shell = Task.detached { (try? await answered(listener)) ?? false }
+
+    let prompt = DesktopPrompt(socket)
+    let question = Question("Files", "Do it.", [Person("ada", "Ada")])
+    expect(await prompt.ask(question, isAgain: false)?.password == "wrong \"one\"")
+    expect(await prompt.ask(question, isAgain: true)?.password == "right")
+    prompt.close()
+    expect(await shell.value)
+    // Without a shell nobody says yes.
+    expect(await DesktopPrompt("\(temp.path)/none").ask(question, isAgain: false) == none)
+}
+
+@test
+fn overTheBusOnlyRootAsksForOthers() async throws {
+    let bus = try TestBus.start()
+    let host = try await Connection.open(bus.address)
+    let guest = try await Connection.open(bus.address)
+    let isRoot = Mutex(false)
+    let dialog = Dialog([Reply("ada", "ada's")])
+    let authority = authority(dialog)
+    host.serve(PolicyKit(authority) { name in
+        Subject(name, user: isRoot.withLock { $0 } ? 0 : 1000, process: 5)
+    })
+
+    try await host.take(name: PolicyKit.bus)
+    fn ask(_ kind: String, _ flags: U32) async throws -> Message {
+        let who = Who { kind: kind, details: ["name": .Text(":1.10")] }
+        return try await guest.ask(Message.call(PolicyKit.bus, PolicyKit.path.text, "org.freedesktop.PolicyKit1.Authority", "CheckAuthorization")
+            .with(who).with("org.systemd.units").with(["polkit.message": "Stop '$(unit)' $(other).", "unit": "x"]).with(flags).with(""))
+    }
+
+    let refused = "org.freedesktop.PolicyKit1.Error.NotAuthorized"
+    expect(await refusal { try await ask("system-bus-name", 1) } == refused)
+    isRoot.withLock { $0 = true }
+    expect(await refusal { try await ask("unix-process", 1) } == refused)
+    let would = try await ask("system-bus-name", 0)
+    expect(would.signature == "(bba{ss})" && (try would.values())[0].held[1].isTrue)
+    let done = try (try await ask("system-bus-name", 1)).values()
+    expect(done[0].held[0].isTrue && !done[0].held[1].isTrue)
+    expect(dialog.questions[0].message == "Stop 'x' .")
+    guest.close()
+    host.close()
+    await bus.stop()
+}
+
+@record
+struct Who {
+    var kind: String
+    var details: [String: Variant]
+}
+
+@test
+fn sudoIsTypedAsItIsKnown() {
+    expect(Sudo.parse(["ls", "-u", "x"])! == ["--background=", "--", "ls", "-u", "x"])
+    expect(Sudo.parse(["-u", "ada", "A=1", "env", "B=2"])! == ["--background=", "--user=ada", "--setenv=A=1", "--", "env", "B=2"])
+    expect(Sudo.parse(["-i"])! == ["--background=", "--chdir=~"])
+    expect(Sudo.parse(["--", "-x"])! == ["--background=", "--", "-x"])
+    for wrong in [String[](), ["-u"], ["--askpass", "ls"], ["A=1"]] {
+        expect(Sudo.parse(wrong) == none)
+    }
+}

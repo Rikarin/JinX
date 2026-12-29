@@ -93,6 +93,7 @@ fn service(_ declaration: Declaration, into output: inout Output) {
 
     var types = TypeWriter(in: declaration.moduleName)
     types.add("DBus")
+    types.add("Sable.Time")
     let access = declaration.isPublic ? "public " : declaration.isPackage ? "package " : ""
     let body = TextBuilder()
     client(body, contract, access, interface: interface, bus: bus, path: path, version: version, asked, told, &types)
@@ -156,15 +157,17 @@ fn client(_ body: TextBuilder, _ contract: String, _ access: String, interface: 
     body.appendLine("    let connection: Connection")
     body.appendLine("    let service: String")
     body.appendLine("    let path: String")
+    body.appendLine("    let patience: Duration")
     for its in told {
         body.appendLine("    \(access)let \(its.member.name): Signal<\(types.source(its.payload))>")
     }
 
     body.appendLine()
-    body.appendLine("    \(access)init(_ connection: Connection, service: String = \"\(bus)\", path: String = \"\(path)\") {")
+    body.appendLine("    \(access)init(_ connection: Connection, service: String = \"\(bus)\", path: String = \"\(path)\", patience: Duration = Connection.patience) {")
     body.appendLine("        self.connection = connection")
     body.appendLine("        self.service = service")
     body.appendLine("        self.path = path")
+    body.appendLine("        self.patience = patience")
     for its in told {
         body.appendLine("        \(its.member.name) = Signal(connection, from: service, path, \"\(interface)\", \"\(its.name)\")")
     }
@@ -184,7 +187,7 @@ fn client(_ body: TextBuilder, _ contract: String, _ access: String, interface: 
             body.appendLine("        return try await connection.property(\(gives ?? "").self, \"\(its.name)\", of: \"\(interface)\", service, path)")
         } else {
             let given = method.parameters.map { ".with(\($0.name))" }.joined()
-            let call = "try await connection.ask(Message.call(service, path, \"\(interface)\", \"\(its.name)\")\(given))"
+            let call = "try await connection.ask(Message.call(service, path, \"\(interface)\", \"\(its.name)\")\(given), within: patience)"
             if let gives {
                 body.appendLine("        let answer = \(call)")
                 body.appendLine("        return try answer.value(\(gives).self)")

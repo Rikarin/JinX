@@ -1,0 +1,106 @@
+module ApprovalService
+
+import DBus
+import Services
+
+/// polkit's own interface, for systemd and whoever else asks it: the part that
+/// services use. Only root may ask, as every service here that changes the system
+/// is root's; whoever wants the rights is the subject.
+@immutable
+public final class PolicyKit: ServedContract {
+    public static var bus: String => "org.freedesktop.PolicyKit1"
+    public static var path: ObjectPath => ObjectPath.from("/org/freedesktop/PolicyKit1/Authority")!
+    let authority: Authority
+    let subject: @Sendable async (String) throws -> Subject
+
+    public init(_ authority: Authority, subject: @escaping @Sendable async (String) throws -> Subject) {
+        self.authority = authority
+        self.subject = subject
+    }
+
+    public var name: String => "org.freedesktop.PolicyKit1.Authority"
+    public var properties: String[] => ["BackendName", "BackendVersion", "BackendFeatures"]
+    public var description: String => """
+          <interface name="org.freedesktop.PolicyKit1.Authority">
+            <method name="CheckAuthorization"><arg name="subject" type="(sa{sv})" direction="in"/><arg name="action_id" type="s" direction="in"/><arg name="details" type="a{ss}" direction="in"/><arg name="flags" type="u" direction="in"/><arg name="cancellation_id" type="s" direction="in"/><arg name="result" type="(bba{ss})" direction="out"/></method>
+            <method name="CancelCheckAuthorization"><arg name="cancellation_id" type="s" direction="in"/></method>
+            <property name="BackendName" type="s" access="read"/>
+            <property name="BackendVersion" type="s" access="read"/>
+            <property name="BackendFeatures" type="u" access="read"/>
+          </interface>
+
+        """
+
+    public async fn property(_ name: String) throws -> Variant? => match name {
+        case "BackendName"     => .Text("jinx")
+        case "BackendVersion"  => .Text("1")
+        case "BackendFeatures" => .Number(0)
+        case _                 => none
+    }
+
+    public async fn answer(_ call: Message) throws -> Message {
+        guard (try await subject(call.sender)).user == 0 else { throw PolicyKit.refused("only a service of the system asks for others") }
+        match call.member {
+            case "CheckAuthorization" => {
+                guard call.signature == "(sa{sv})sa{ss}us" else { throw ServiceError(ServiceError.invalidArguments, "(sa{sv})sa{ss}us") }
+                let given = try call.values()
+                // A process by its number could be another by now, and a session is
+                // no one's in particular.
+                guard given[0].held.count == 2, given[0].held[0].text == "system-bus-name", let name = given[0].held[1]["name"]?.text else {
+                    throw PolicyKit.refused("only a connection to the bus can be asked for")
+                }
+
+                let details = given[2]
+                let verdict = try await authority.check(
+                    name, given[1].text ?? "", message: PolicyKit.message(details), mayAsk: ((given[3].number ?? 0) & 1) == 1,
+                    cancellation: "\(call.sender) \(given[4].text ?? "")")
+                return call.answer().with(Result { isAuthorized: verdict == .Yes, isChallenge: verdict == .WouldAsk, details: [:] })
+            }
+            case "CancelCheckAuthorization" => {
+                await authority.cancel("\(call.sender) \(try call.value(String.self))")
+                return call.answer()
+            }
+            case _ => throw ServiceError(ServiceError.unknownMethod, "there is no \(call.member) here")
+        }
+    }
+
+    /// What the caller says of this one time, with its other details in it:
+    /// "Authentication is required to stop '$(unit)'."
+    static fn message(_ details: Variant) -> String {
+        guard var message = details["polkit.message"]?.text else { return "" }
+        for word in message.split("$(").dropFirst(1).toArray() {
+            let key = String(word.split(")")[0])
+            message = message.replacing("$(\(key))", with: details[key]?.text ?? "")
+        }
+
+        return message
+    }
+
+    static fn refused(_ why: String) -> ServiceError => ServiceError("org.freedesktop.PolicyKit1.Error.NotAuthorized", why)
+}
+
+@record
+struct Result {
+    var isAuthorized: Bool
+    var isChallenge: Bool
+    var details: [String: String]
+}
+
+/// The contract of who wants the rights: each call is for its own caller.
+@immutable
+public final class Locks: Approval {
+    let authority: Authority
+
+    public init(_ authority: Authority) {
+        self.authority = authority
+    }
+
+    public async fn unlock(_ actions: String[]) throws -> Bool => try await authority.unlock(try Locks.caller(), actions)
+    public async fn lock() throws => await authority.lock(try Locks.caller())
+    public async fn attend() throws => try await authority.attend(try Locks.caller())
+
+    static fn caller() throws -> String {
+        guard let caller = Caller.current else { throw ServiceError(ServiceError.failed, "nobody called") }
+        return caller.name
+    }
+}

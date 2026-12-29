@@ -1,0 +1,218 @@
+module ApprovalService
+
+import Approval
+import DBus
+import Sable.Collections
+import Sable.Concurrency
+import Sable.Diagnostics
+import Sable.Hosting
+import Sable.Time
+import Services
+
+/// What became of a question.
+public enum Verdict: Sendable, Equatable {
+    Yes = 0
+    No = 1
+
+    /// It takes a password, and who asked said not to ask for one.
+    WouldAsk = 2
+}
+
+/// Says who may do what.
+///
+/// A yes is for one action. It is not kept, but for what the caller unlocked, and
+/// that is theirs alone, by their connection to the bus.
+public actor Authority {
+    /// How often a password may be wrong before the question is over.
+    static let tries: Int = 3
+
+    /// As long as who asked still waits: polkit's callers give up in their own time.
+    static let patience: Duration = .seconds(110)
+
+    /// One that is open.
+    struct Open {
+        let subject: Subject
+        let prompt: any Prompt
+
+        /// What takes it back: the caller, and its word for it.
+        let cancellation: String
+
+        /// "" at the desktop, and otherwise the terminal's name on the bus.
+        let place: String
+    }
+
+    let actions: Actions
+    let logger: Logger
+    let clock: HostClock
+
+    /// Who sits at the desktop.
+    let desktopUser: Int
+
+    let accounts: @Sendable () throws -> Account[]
+    let isRight: @Sendable async (Reply) -> Bool
+    let subject: @Sendable async (String) throws -> Subject
+    let parent: @Sendable (Int) -> Int?
+    let program: @Sendable (Int) -> String
+    let desktop: @Sendable () -> any Prompt
+    let terminal: @Sendable (String) -> any Prompt
+
+    var open: [Int: Open] = [:]
+    var count = 0
+
+    /// What is unlocked, by the connection that did it.
+    var unlocked: [String: Set<String>] = [:]
+
+    /// The terminals, by the process whose questions they ask.
+    var terminals: [Int: Subject] = [:]
+
+    public init(
+        _ actions: Actions, _ logger: Logger, desktopUser: Int, accounts: @escaping @Sendable () throws -> Account[],
+        check: @escaping @Sendable async (Reply) -> Bool, subject: @escaping @Sendable async (String) throws -> Subject,
+        desktop: @escaping @Sendable () -> any Prompt, terminal: @escaping @Sendable (String) -> any Prompt,
+        parent: @escaping @Sendable (Int) -> Int? = { ApprovalService.parent(of: $0) },
+        program: @escaping @Sendable (Int) -> String = { ApprovalService.program(of: $0) }, clock: HostClock = .system) {
+        self.actions = actions
+        self.logger = logger
+        self.desktopUser = desktopUser
+        self.accounts = accounts
+        isRight = check
+        self.subject = subject
+        self.desktop = desktop
+        self.terminal = terminal
+        self.parent = parent
+        self.program = program
+        self.clock = clock
+    }
+
+    /// Whether anything is held that ends with this program.
+    public var isNeeded: Bool => !unlocked.isEmpty || !terminals.isEmpty || !open.isEmpty
+
+    /// Whether a connection may do it, asking for a password if that is what it
+    /// takes and 'mayAsk'. The message is what the action says of this one time.
+    public async fn check(_ name: String, _ action: String, message: String = "", mayAsk: Bool, cancellation: String = "") throws -> Verdict {
+        let subject = try await subject(name)
+        if subject.user == 0 { return .Yes }
+        guard let its = actions[action] else {
+            logger.log(.Warning, "unknown action", [field("action", action)])
+            return .No
+        }
+
+        if unlocked[name]?.contains(action) ?? false { return .Yes }
+        let rule = subject.user == desktopUser ? its.atDesktop : its.elsewhere
+        if rule == .Yes { return .Yes }
+        if rule == .No { return .No }
+        if !mayAsk { return .WouldAsk }
+        return try await ask(subject, rule, message.isEmpty ? its.message : message, action, cancellation) ? .Yes : .No
+    }
+
+    /// Opens the lock of a pane for its connection.
+    public async fn unlock(_ name: String, _ wanted: String[]) throws -> Bool {
+        let subject = try await subject(name)
+        // Only what panes of ours change. A program that could keep a right to all
+        // of systemd's units would be root from then on.
+        let its = wanted.compactMap { $0.hasPrefix("io.jinx.") ? actions[$0] : none }
+        guard !wanted.isEmpty && its.count == wanted.count else { throw ServiceError(ServiceError.invalidArguments, "that cannot be unlocked") }
+        if subject.user != 0 {
+            let rules = its.map { subject.user == desktopUser ? $0.atDesktop : $0.elsewhere }
+            if rules.contains(.No) { return false }
+            let message = "Unlock these settings until they are locked again: \(its.map { $0.message }.joined(separator: " "))"
+            let rule = rules.contains(.Administrator) ? Rule.Administrator : .Own
+            if rules.contains(where: { $0 != .Yes }), try !(await ask(subject, rule, message, wanted.joined(separator: " "), "")) { return false }
+        }
+
+        unlocked[name] = (unlocked[name] ?? Set()).union(Set(wanted))
+        return true
+    }
+
+    public fn lock(_ name: String) {
+        unlocked[name] = none
+    }
+
+    /// Asks the questions of who started this caller at its terminal from now on.
+    public async fn attend(_ name: String) throws {
+        let terminal = try await subject(name)
+        guard let process = parent(terminal.process), process > 1 else { throw ServiceError(ServiceError.failed, "nobody started \(name)") }
+        // A few are more than a person has, and each could try passwords.
+        if terminals.values.filter({ $0.user == terminal.user }).count >= 4 { throw ServiceError(ServiceError.accessDenied, "there are terminals enough") }
+        terminals[process] = terminal
+    }
+
+    /// Takes a question back, if it is this caller's.
+    public fn cancel(_ cancellation: String) {
+        for (id, one) in open where one.cancellation == cancellation {
+            end(id)
+        }
+    }
+
+    /// Someone left the bus: nothing is theirs any more.
+    public fn left(_ name: String) {
+        unlocked[name] = none
+        for (process, terminal) in terminals where terminal.name == name {
+            terminals[process] = none
+        }
+
+        for (id, one) in open where one.subject.name == name || one.place == name {
+            end(id)
+        }
+    }
+
+    async fn ask(_ subject: Subject, _ rule: Rule, _ message: String, _ action: String, _ cancellation: String) throws -> Bool {
+        let everyone = try accounts()
+        let own = everyone.first { $0.id == subject.user }
+        // An administrator gives their own password, and anyone else an
+        // administrator's.
+        let isOwn = rule == .Own || (own?.administrator ?? false)
+        let who = isOwn ? (own.map { [$0] } ?? []) : everyone.filter { $0.administrator }
+        // One attended by another user's process is not theirs.
+        let attending = terminals[subject.process].flatMap { $0.user == subject.user ? $0 : none }
+        let place = attending?.name ?? ""
+        if who.isEmpty || (attending == none && subject.user != desktopUser) {
+            logger.log(.Warning, "nobody to ask", [field("action", action), field("user", subject.user)])
+            return false
+        }
+
+        // One question in a place: a program cannot bury another's under its own.
+        if open.values.contains(where: { $0.place == place }) {
+            logger.log(.Warning, "another question is open", [field("action", action)])
+            return false
+        }
+
+        let prompt = attending.map { terminal($0.name) } ?? desktop()
+        count += 1
+        let id = count
+        open[id] = Open { subject: subject, prompt: prompt, cancellation: cancellation, place: place }
+        let (me, clock) = (self, clock)
+        let limit = Task.detached {
+            if (try? await clock.sleep(for: Authority.patience)) != none { await me.end(id) }
+        }
+
+        defer {
+            limit.cancel()
+            end(id)
+        }
+
+        let program = program(subject.process)
+        let question = Question(program, message, who.map { Person($0.name, $0.fullName) }, isOwn: isOwn)
+        for attempt in 0..<Authority.tries {
+            let given = await prompt.ask(question, isAgain: attempt > 0)
+            // It may have been taken back meanwhile, or who asked be gone.
+            guard let reply = given, open[id] != none else { break }
+            let isTheirs = who.contains { $0.name == reply.name } && (await isRight(reply))
+            if open[id] == none { break }
+            if isTheirs {
+                logger.log(.Info, "approved", [field("action", action), field("program", program), field("user", subject.user), field("by", reply.name)])
+                return true
+            }
+
+            logger.log(.Warning, "wrong password", [field("action", action), field("program", program), field("user", subject.user), field("name", reply.name)])
+        }
+
+        logger.log(.Info, "not approved", [field("action", action), field("program", program), field("user", subject.user)])
+        return false
+    }
+
+    fn end(_ id: Int) {
+        open[id]?.prompt.close()
+        open[id] = none
+    }
+}

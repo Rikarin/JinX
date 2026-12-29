@@ -1,0 +1,39 @@
+# Asks an administrator for their password: io.jinx.Approval, and polkit's
+# org.freedesktop.PolicyKit1, on the system's D-Bus, which starts this.
+
+[Unit]
+Description=JinX approval
+Documentation=https://github.com/Rikarin/JinX
+
+[Service]
+Type=notify
+NotifyAccess=main
+ExecStart=/usr/bin/jinx-approval
+# Who is asked on the desktop. It starts without a login until there is a
+# greeter (#25).
+Environment=JINX_DESKTOP_USER=jinx
+
+# root, for the passwords. Of its rights it keeps the one to see which program
+# asks, /proc/<pid>/exe, which the kernel has together with that to debug it: the
+# calls to do that are kept from it.
+CapabilityBoundingSet=CAP_SYS_PTRACE
+SystemCallFilter=~@debug process_vm_readv process_vm_writev
+SystemCallErrorNumber=EPERM
+
+NoNewPrivileges=yes
+MemoryDenyWriteExecute=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+
+# Not when it stops by itself, which is no failure.
+Restart=on-failure
+RestartSec=1

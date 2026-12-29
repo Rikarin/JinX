@@ -1,0 +1,48 @@
+module ApprovalService
+
+import DBus
+import Sable.IO
+
+/// Who wants something: a connection to the bus, which no other can pass for.
+public struct Subject: Sendable {
+    public let name: String
+    public let user: Int
+    public let process: Int
+
+    public init(_ name: String, user: Int, process: Int) {
+        self.name = name
+        self.user = user
+        self.process = process
+    }
+
+    public static async fn of(_ name: String, on connection: Connection) throws -> Subject {
+        let its = try await Caller.named(name, on: connection).credentials()
+        guard let user = its.user, let process = its.process else { throw ServiceError(ServiceError.failed, "nobody knows who \(name) is") }
+        return Subject(name, user: user, process: process)
+    }
+}
+
+/// What a person is told of the program of a process: an application by its name.
+/// What is not where applications are is named by its path, as anyone can call a
+/// folder of theirs "Files.app".
+public fn program(at path: String) -> String {
+    for folder in ["/usr/lib/jinx/applications/", "/Applications/", "/data/Applications/"] where path.hasPrefix(folder) {
+        let name = String(path.dropFirst(folder.count)).split("/")[0]
+        if name.hasSuffix(".app") { return String(name.dropLast(4)) }
+    }
+
+    if path.hasPrefix("/usr/bin/") { return String(path.dropFirst(9)) }
+    return path.isEmpty ? "A program" : path
+}
+
+fn program(of process: Int) -> String => program(at: (try? File.readLink("/proc/\(process)/exe")).map { "\($0)" } ?? "")
+
+/// Which process started this one; none where that is not known.
+fn parent(of process: Int) -> Int? {
+    guard let text = try? File.read("/proc/\(process)/status") else { return none }
+    for line in text.split("\n") where line.hasPrefix("PPid:") {
+        return try? Int.parse(String(line.dropFirst(5)).trimmed())
+    }
+
+    return none
+}

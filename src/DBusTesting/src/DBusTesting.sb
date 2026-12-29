@@ -60,6 +60,10 @@ public actor TestBus {
         for (name, owner) in owners where owner == guest.name {
             await give(name, to: "")
         }
+
+        // Its own is one too, of which it was the owner from the start.
+        owners[guest.name] = guest.name
+        await give(guest.name, to: "")
     }
 
     /// The rules there are of one, by its name on the bus.

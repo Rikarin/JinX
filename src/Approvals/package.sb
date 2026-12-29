@@ -1,0 +1,27 @@
+import Sable.Build
+
+// Who may change the system, and how they say so: `jinx-approval` answers for
+// polkit's interface, so that systemd and others ask it too, and has the shell or
+// a terminal ask for a password.
+
+let manifest = Package {
+    name: "approvals",
+    version: "0.1.0",
+    publish: false,
+    targets: [
+        .library(path: "src/Approvals.sb"),
+        .executable("jinx-approval", path: "src/bin/approval.sb"),
+        .executable("jinx-check-password", path: "src/bin/check.sb"),
+        .executable("pkttyagent", path: "src/bin/terminal.sb"),
+        .executable("sudo", path: "src/bin/sudo.sb"),
+    ],
+    dependencies: [
+        .path("accounts", "../Accounts"),
+        .path("approval", "../Approval"),
+        .path("dbus", "../DBus"),
+        .path("service-host", "../ServiceHost"),
+        .path("services", "../Services"),
+    ],
+    devDependencies: [.path("dbus-testing", "../DBusTesting")],
+    linkedLibraries: [.library("pam")],
+}

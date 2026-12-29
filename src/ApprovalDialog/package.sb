@@ -1,0 +1,16 @@
+import Sable.Build
+
+// The shell's dialog that asks for a password before the system is changed.
+// Nothing here knows of a screen or who asks.
+
+let manifest = Package {
+    name: "approval-dialog",
+    version: "0.1.0",
+    publish: false,
+    targets: [.library(path: "src/ApprovalDialog.sb")],
+    dependencies: [
+        .path("approval", "../Approval"),
+        .path("theme", "../Theme"),
+        .git("anbu", "https://github.com/SableLang/Anbu", rev: "8817ecc6a8a4c56019d314b5a9b74e7bf9f45e35"),
+    ],
+}

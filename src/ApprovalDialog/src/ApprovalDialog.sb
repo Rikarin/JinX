@@ -1,0 +1,152 @@
+module ApprovalDialog
+
+import Anbu
+import Anbu.Controls
+import Anbu.Input
+import Approval
+import Sable.Drawing
+import Theme
+
+/// A question in the middle of a screen that is darker meanwhile: what asks, what
+/// it wants, and a name and a password.
+public final class ApprovalDialog {
+    public static let sheet: String = #embed("ApprovalDialog.css")
+    static let corner: Int = 14
+
+    /// What the user answers; none is that they would not.
+    public var replied: ((Reply?) -> ())? = none
+
+    let document: Document
+    let shade: Element
+    let panel: Element
+    let title: Element
+    let message: Element
+    let wrong: Element
+    let name: TextBox
+    let password: SecureTextBox
+    let accept: Button
+    var question: Question? = none
+
+    public init(in document: Document) {
+        self.document = document
+        shade = Element("approval-shade")
+        panel = Element("approval-panel")
+        title = Element("approval-title")
+        message = Element("approval-message")
+        wrong = Element("approval-wrong")
+        name = TextBox(placeholder: "Administrator")
+        password = SecureTextBox(placeholder: "Password")
+        accept = Button("OK")
+        accept.addClass("variant-primary")
+        let refuse = Button("Cancel")
+        refuse.addClass("variant-secondary")
+        let lock = Icon()
+        lock.source = "M7 10V7a5 5 0 0 1 10 0v3h1a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2zM9 10h6V7a3 3 0 0 0-6 0z"
+        lock.fillRule = .EvenOdd
+        let buttons = Element("approval-buttons")
+        buttons.append(accept)
+        buttons.append(refuse)
+        for part in [lock, title, message, name, password, wrong, buttons] as Element[] {
+            panel.append(part)
+        }
+
+        shade.append(panel)
+        shade.setStyle("display", "none")
+        document.root.append(shade)
+        EventRouter.addHandler(ClickEvent.self, on: refuse, [weak self] { _, _ in self?.answer(none) })
+        EventRouter.addHandler(ClickEvent.self, on: accept, [weak self] { _, _ in self?.confirm() })
+        EventRouter.addHandler(KeyEvent.self, on: document.root, strategy: .Tunnel, [weak self] { _, event in
+            guard let self, self.isOpen, event.args.phase == .Down else { return }
+            if event.args.key == .Escape {
+                event.handled = true
+                self.answer(none)
+            } else if event.args.key == .Enter {
+                // On Cancel it is Cancel.
+                if event.source === refuse { return }
+                event.handled = true
+                self.confirm()
+            }
+        })
+    }
+
+    /// Whether what is behind the glass is blurred, which lets more of it through.
+    public var isFrosted: Bool {
+        get => document.root.hasClass("frosted")
+        set {
+            if newValue {
+                document.root.addClass("frosted")
+            } else {
+                document.root.removeClass("frosted")
+            }
+        }
+    }
+
+    public var isOpen: Bool => question != none
+
+    public fn show(_ question: Question) {
+        self.question = question
+        title.text = "“\(question.application)” wants to make changes."
+        message.text = question.message
+        wrong.text = question.isOwn ? "Enter your password to allow this." : "Enter an administrator's name and password to allow this."
+        // One's own name needs no typing. Whose else it may be is theirs to know.
+        let only = question.isOwn ? question.people.first : none
+        name.value = only?.fullName ?? ""
+        name.isDisabled = only != none
+        password.value = ""
+        panel.removeClass("wrong")
+        settle(isWaiting: false)
+        shade.removeStyle("display")
+        focus()
+    }
+
+    /// The password was not right.
+    public fn again() {
+        if !isOpen { return }
+        wrong.text = "That name and password do not match."
+        panel.addClass("wrong")
+        password.value = ""
+        settle(isWaiting: false)
+        focus()
+    }
+
+    public fn hide() {
+        question = none
+        password.value = ""
+        shade.setStyle("display", "none")
+    }
+
+    /// Where there is glass.
+    public fn glass() -> Rect[] {
+        var parts: Rect[] = []
+        if isOpen { Glass.round(Glass.cells(of: panel.bounds), corner: ApprovalDialog.corner, into: &parts) }
+        return parts
+    }
+
+    fn focus() {
+        document.focus(name.value.isEmpty ? name as Element : password)
+    }
+
+    fn settle(isWaiting: Bool) {
+        accept.isDisabled = isWaiting
+        password.isDisabled = isWaiting
+    }
+
+    fn confirm() {
+        guard let question, !accept.isDisabled else { return }
+        if name.value.isEmpty || password.value.isEmpty {
+            focus()
+            return
+        }
+
+        let who = question.isOwn ? (question.people.first?.name ?? "") : name.value
+        let given = password.value
+        password.value = ""
+        settle(isWaiting: true)
+        replied?(Reply(who, given))
+    }
+
+    fn answer(_ reply: Reply?) {
+        hide()
+        replied?(reply)
+    }
+}

@@ -1,0 +1,90 @@
+module Main
+
+import Approval
+import Platform
+import Sable.Concurrency
+import Sable.Hosting
+import Sable.IO
+import Sable.Net
+import Sable.Text
+
+/// What `jinx-approval` says.
+union AskedFor: Sendable {
+    Question(Question)
+
+    /// The password was wrong.
+    Again
+
+    /// It is settled, or was taken back.
+    Over
+}
+
+/// The shell's end of the questions for a password. systemd made the socket, to
+/// which only root can connect, and handed it to this process
+/// (`jinx-shell-approval.socket`).
+final class ApprovalLink {
+    let heard: Channel<AskedFor> = Channel()
+
+    /// Of the question that is open.
+    let stream: Mutex<UnixStream?>
+
+    init(socket path: String?, waker: PlatformWaker) throws {
+        let (heard, stream) = (self.heard, Mutex<UnixStream?>(none))
+        self.stream = stream
+        let listener: UnixListener
+        if let path {
+            listener = try UnixListener.bind(path)
+        } else if let given = Systemd.listenDescriptors.first {
+            listener = try UnixListener.adopting(descriptor: given.number)
+        } else {
+            throw IoError.NotFound("a socket of systemd's")
+        }
+
+        _ = Thread.spawn(name: "approval") {
+            Thread.blockOn {
+                // One after another: the service asks one question at a time here.
+                while let made = try? await listener.accept() {
+                    stream.withLock { $0 = made }
+                    await follow(made) { said in
+                        _ = heard.trySend(said)
+                        waker.wake()
+                    }
+
+                    stream.withLock { $0 = none }
+                    made.close()
+                }
+            }
+        }
+    }
+
+    /// Answers the open question; none is a no.
+    fn reply(_ reply: Reply?) {
+        guard let stream = stream.withLock({ $0 }) else { return }
+        let line = "\(reply?.text() ?? "")\n".utf8Bytes()
+        // If it has gone meanwhile, the reading says so.
+        Thread.blockOn { try? await stream.write(line) }
+    }
+}
+
+/// Tells of one question until its end.
+async fn follow(_ stream: UnixStream, _ tell: @Sendable (AskedFor) -> ()) {
+    var rest: U8[] = []
+    var isAsked = false
+    while let more = try? await stream.read(upTo: 4096), !more.isEmpty, rest.count < 65536 {
+        rest.append(contentsOf: more)
+        while let end = rest.firstIndex(of: 10) {
+            let line = String.fromUtf8Lossy(rest[..<end].toArray())
+            rest = rest[(end + 1)...].toArray()
+            if isAsked {
+                if line == Question.again { tell(.Again) }
+            } else if let question = Question.parse(line) {
+                isAsked = true
+                tell(.Question(question))
+            } else {
+                return
+            }
+        }
+    }
+
+    if isAsked { tell(.Over) }
+}

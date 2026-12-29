@@ -3,7 +3,7 @@
 
 RECIPE_SOURCE=""
 RECIPE_EXTRA_SOURCES="anbu platform"
-RECIPE_SABLE="Shell Bundle FileWork Folders Wallpaper Theme TopBar Dock Wire ProtocolScanner"
+RECIPE_SABLE="Shell Approval ApprovalDialog Bundle FileWork Folders Wallpaper Theme TopBar Dock Wire ProtocolScanner"
 # Platform opens the libraries it needs as it runs. The fonts are the ones
 # it looks for; DejaVu has the signs the others lack.
 RECIPE_DEPENDS="glibc-runtime llvm-runtime jinx-libraries wayland libxkbcommon \
@@ -26,6 +26,7 @@ jinx_build() {
     # Enabled by the jinx-system recipe.
     install -D -m 644 "$RECIPE_DIR/jinx-shell.service" \
                       "$DESTDIR/usr/lib/systemd/system/jinx-shell.service"
+    install -m 644 "$RECIPE_DIR/jinx-shell-approval.socket" "$DESTDIR/usr/lib/systemd/system/"
     install -m 644 "$RECIPE_DIR"/jinx-power@.{socket,service} "$DESTDIR/usr/lib/systemd/system/"
 }
 

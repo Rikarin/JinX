@@ -1,0 +1,38 @@
+module Services
+
+import DBus
+
+/// What someone answers a question with that a terminal shows.
+@record
+public struct TerminalReply {
+    public var name: String
+    public var password: String
+
+    /// Whether they would not.
+    public var isRefused: Bool
+}
+
+/// Whether someone may change the system. A service asks that by polkit's own
+/// interface, `org.freedesktop.PolicyKit1.Authority`, at the same service; this
+/// is for who wants the rights.
+@service("io.jinx.Approval", name: "io.jinx.Approval", path: "/io/jinx/Approval", version: 1)
+public protocol Approval: Sendable {
+    /// Opens the lock of a pane of settings: asks once, and these actions need no
+    /// other yes until the caller locks them again or leaves the bus. It is the
+    /// caller's connection alone that may do them.
+    fn unlock(_ actions: String[]) async throws -> Bool
+
+    fn lock() async throws
+
+    /// Has the questions of the process that started the caller asked in its
+    /// terminal, by `ApprovalTerminal`.
+    fn attend() async throws
+}
+
+/// Someone at a terminal, as `pkttyagent` has it.
+@service("io.jinx.ApprovalTerminal", name: "io.jinx.ApprovalTerminal", path: "/io/jinx/ApprovalTerminal", version: 1)
+public protocol ApprovalTerminal: Sendable {
+    /// The names are of those whose password will do; 'isAgain' is that the last
+    /// reply was not right.
+    fn ask(_ message: String, _ names: String[], _ isAgain: Bool) async throws -> TerminalReply
+}

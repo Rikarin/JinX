@@ -21,6 +21,8 @@ RUN apt-get update -qq \
       foot foot-terminfo fonts-dejavu-core grim wtype unzip \
       `# the settings, and a bus for their test` \
       libdbus-1-dev dbus-daemon dbus-bin \
+      `# what checks a password` \
+      libcrypt-dev libpam0g-dev \
  && rm -rf /var/lib/apt/lists/*
 
 COPY docker/scripts/jinx-fetch /usr/local/bin/
@@ -81,9 +83,12 @@ RUN cd /work/DBus && sable fmt --check && sable test --locked --offline
 RUN cd /work/DBusTesting && sable fmt --check && sable test --locked --offline
 RUN cd /work/ServiceHost && sable fmt --check && sable test --locked --offline
 RUN cd /work/Services && sable fmt --check && cd ../SystemInfo && sable fmt --check && sable test --locked --offline
+RUN cd /work/Accounts && sable fmt --check && sable test --locked --offline
+RUN cd /work/Approval && sable fmt --check && cd ../Approvals && sable fmt --check && sable test --locked --offline && sable build --locked --offline
+RUN cd /work/ApprovalDialog && sable fmt --check && sable test --locked --offline
 RUN cd /work/Settings && sable fmt --check && sable build --release --locked --offline && tests/settings.sh target/release/jinx-settings && tests/pick.sh target/release/jinx-settings
 RUN cd /work/Shell && ./generate.sh /protocol && sable fmt --check package.sb src/*.sb && sable build --release --locked --offline \
- && for _ in 1 2 3; do for test in shell menus desktop dock application switch system status; do \
+ && for _ in 1 2 3; do for test in shell menus desktop dock application switch system status approval; do \
       tests/$test.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Compositor/target/release/compositor-test-client || exit 1; done; done \
  && tests/dark.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Settings/target/release/jinx-settings
 # With the checks of all recipes, which are written there. Last, since any change

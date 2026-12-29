@@ -1,0 +1,65 @@
+module Main
+
+import DBus
+import Sable.Interop
+import Sable.IO
+import Services
+
+// Asks for a password in a terminal, for the program that started it: systemd's
+// programs start this one, by polkit's name for it, and end it when they are done.
+//
+//   pkttyagent [--notify-fd <number>] [--fallback]
+
+@immutable
+final class Terminal: ApprovalTerminal {
+    async fn ask(_ message: String, _ names: String[], _ isAgain: Bool) throws -> TerminalReply {
+        if isAgain {
+            Console.writeErrorLine("Sorry, try again.")
+        } else {
+            Console.writeErrorLine(message)
+        }
+
+        var name = names.first ?? ""
+        if names.count > 1 {
+            Console.writeError("Administrator (\(names.joined(separator: ", "))): ")
+            guard let typed = try? Console.readLine(echo: true) else { return refused }
+            name = typed.trimmed()
+        }
+
+        // Nothing is shown any more by the time it is asked for, however fast it
+        // is typed.
+        let typed = try? Console.withRawMode { () throws(IoError) in
+            Console.writeError("Password for \(name): ")
+            return try Console.readLine(echo: false)
+        }
+
+        guard let password = typed, !password.isEmpty else { return refused }
+        return TerminalReply { name: name, password: password, isRefused: false }
+    }
+
+    var refused: TerminalReply => TerminalReply { name: "", password: "", isRefused: true }
+}
+
+async fn main() -> Int {
+    let arguments = Environment.arguments()
+    var descriptor: Int? = none
+    if let at = arguments.firstIndex(of: "--notify-fd"), at + 1 < arguments.count { descriptor = try? Int.parse(arguments[at + 1]) }
+    do {
+        let connection = try await Connection.system()
+        connection.serve(ApprovalTerminalServer(Terminal()), at: ApprovalTerminalServer.path)
+        try await ApprovalClient(connection).attend()
+        // Who started it waits for this.
+        if let descriptor {
+            _ = unsafe { close(descriptor as CInt) }
+        }
+
+        await connection.untilClosed()
+        return 0
+    } catch {
+        Console.writeErrorLine("pkttyagent: nobody can be asked here: \(error)")
+        return 1
+    }
+}
+
+@extern("c")
+unsafe fn close(_ file: CInt) -> CInt

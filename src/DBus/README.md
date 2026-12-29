@@ -48,6 +48,8 @@ for await scheme in try await look.changed.values() { ... }
 - A method is `async throws`, since the other side may take its time or be gone.
   On the bus it is called as it is here, with a capital letter;
   `@method("Other")` gives it another name.
+- A call fails after 25 seconds without an answer. `LookClient(connection,
+  patience: .minutes(2))` waits longer, as for one that asks the user something.
 - `@property` makes a method without arguments a property of D-Bus, which
   `busctl` and others can read.
 - `Signal<T>` carries one value, a record where there is more to say. `send(value)`

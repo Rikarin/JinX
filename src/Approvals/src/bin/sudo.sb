@@ -1,0 +1,42 @@
+module Main
+
+import ApprovalService
+import Sable.Interop
+import Sable.IO
+
+// Runs a command as root, or as another user, by systemd's run0: systemd starts
+// it, once an administrator has said yes to that. Nothing here has more rights
+// than who calls it.
+//
+//   sudo [-u <user>] [-g <group>] [-D <folder>] [-n] [-i | -s | <command> ...]
+
+@extern("c")
+unsafe fn setenv(_ name: CStr, _ value: CStr, _ overwrite: CInt) -> CInt
+
+@extern("c")
+unsafe fn execv(_ program: CStr, _ arguments: RawPtr<RawPtr<CChar>>) -> CInt
+
+fn main() -> Int {
+    guard let given = Sudo.parse(Environment.arguments()) else {
+        Console.writeErrorLine("usage: sudo [-u <user>] [-g <group>] [-D <folder>] [-n] [-i | -s | <command> ...]")
+        return 1
+    }
+
+    // Someone types a password while it waits for systemd.
+    "SYSTEMD_BUS_TIMEOUT".withCString { name in
+        "2min".withCString { value in
+            _ = unsafe { setenv(name, value, 1) }
+        }
+    }
+
+    var line = ["run0"]
+    line.append(contentsOf: given)
+    line.withCStrings { arguments in
+        "/usr/bin/run0".withCString { program in
+            _ = unsafe { execv(program, arguments) }
+        }
+    }
+
+    Console.writeErrorLine("sudo: run0 did not start")
+    return 1
+}
