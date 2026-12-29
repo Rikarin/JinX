@@ -1,0 +1,199 @@
+module AccountsTests
+
+import AccountsService
+import DBus
+import DBusTesting
+import Sable.Concurrency
+import Sable.Diagnostics
+import Sable.Hosting
+import Sable.IO
+import Sable.Testing
+import Sable.Time
+import Services
+
+/// Files of a machine of its own, and a keeper of them.
+final class Trial {
+    let temp: TempDirectory
+    let records: Records
+
+    init() throws {
+        temp = try Temp.directory()
+        let root = "\(temp.path)"
+        var records = Records()
+        records.folder = "\(root)/records"
+        records.homes = "\(root)/home"
+        records.passwd = "\(root)/passwd"
+        records.group = "\(root)/group"
+        self.records = records
+        try Directory.create(records.folder)
+        try Directory.create(records.homes)
+        try File.write(records.passwd, "root:x:0:0:root:/root:/usr/bin/bash\njinx:x:1000:1000:JinX User:/home/jinx:/usr/bin/zsh\nnobody:x:65534:65534::/:/bin/false\n")
+        try File.write(records.group, "root:x:0:\nwheel:x:10:jinx\naudio:x:14:\n")
+    }
+
+    fn keeper(as asker: Asker = .System, busy: Bool = false, clock: HostClock = .system) -> Keeper => Keeper(
+        records, Logger("accounts"), password: plain, clock: clock, give: { _, _ in true }, isBusy: { _ in busy }, asker: { asker })
+}
+
+/// One that a test can read.
+let plain = Password(hash: { "kept \($0)" }, matches: { password, kept in kept == "kept \(password)" })
+
+fn refusal<T>(_ asked: @escaping async () throws -> T) async -> String {
+    do {
+        _ = try await asked()
+        return "it was done"
+    } catch {
+        return (error as? ServiceError)?.name ?? "\(error)"
+    }
+}
+
+@test
+fn someoneIsAddedChangedAndRemoved() async throws {
+    let trial = try Trial()
+    let keeper = trial.keeper()
+    let ada = try await keeper.create("ada", "Ada Lovelace", true, "secret")
+    expect(ada == Account { name: "ada", fullName: "Ada Lovelace", id: 1001, administrator: true, fixed: false })
+    expect(Directory.exists("\(trial.records.homes)/ada"))
+    expect(((try File.metadata("\(trial.records.homes)/ada")).permissions.mode & 0o777) == 0o700)
+    let changed = try await keeper.change("ada", "Ada King", false)
+    expect(changed.fullName == "Ada King" && !changed.administrator)
+    expect(try trial.records.hash(of: "ada") == "kept secret")
+    let all = try await keeper.list()
+    expect(all.map { $0.name } == ["jinx", "ada"])
+    expect(all[0].fixed && all[0].administrator && all[1] == changed)
+
+    try await keeper.remove("ada", false)
+    expect(try await keeper.list().count == 1)
+    expect(try Directory.list(trial.records.folder).isEmpty)
+    expect(Directory.exists("\(trial.records.homes)/ada"))
+}
+
+@test
+fn onlyRootCanReadWhatIsKeptOfAPassword() async throws {
+    let trial = try Trial()
+    _ = try await trial.keeper().create("ada", "Ada", false, "secret")
+    expect(((try File.metadata("\(trial.records.folder)/ada.user-privileged")).permissions.mode & 0o777) == 0o600)
+    expect(try !File.read("\(trial.records.folder)/ada.user").contains("secret"))
+    try await trial.keeper().setPassword("ada", "", "other")
+    expect(((try File.metadata("\(trial.records.folder)/ada.user-privileged")).permissions.mode & 0o777) == 0o600)
+}
+
+@test
+fn whoIsNotTheSystemChangesNobody() async throws {
+    let trial = try Trial()
+    _ = try await trial.keeper().create("ada", "Ada", false, "secret")
+    // jinx is an administrator, and asks for it all the same.
+    for id in [1000, 1001, -1] {
+        let keeper = trial.keeper(as: .User(id))
+        expect(await refusal { try await keeper.create("eve", "Eve", true, "x") } == ServiceError.accessDenied)
+        expect(await refusal { try await keeper.change("ada", "Ada", true) } == ServiceError.accessDenied)
+        expect(await refusal { try await keeper.remove("ada", true) } == ServiceError.accessDenied)
+    }
+
+    expect(try await trial.keeper().list().count == 2)
+}
+
+@test
+fn aNameCannotLeadOutOfTheFolder() async throws {
+    let trial = try Trial()
+    let keeper = trial.keeper()
+    for name in ["", "../eve", "a/b", "Ada", "1ada", "-a", "a:wheel", "a b", "ä", "a\nroot", "abcdefghijklmnopqrstuvwxyzabcdefgh"] {
+        expect(await refusal { try await keeper.create(name, "x", false, "x") } == ServiceError.invalidArguments)
+        expect(await refusal { try await keeper.remove(name, true) } == ServiceError.invalidArguments)
+    }
+
+    // The image's own, a group's, and one whose folder is there.
+    try Directory.create("\(trial.records.homes)/bob")
+    for name in ["root", "jinx", "audio", "bob"] {
+        expect(await refusal { try await keeper.create(name, "x", false, "x") } == ServiceError.invalidArguments)
+    }
+
+    expect(await refusal { try await keeper.create("ada", "Ada:0:0", false, "x") } == ServiceError.invalidArguments)
+    expect(await refusal { try await keeper.create("ada", "Ada\nroot", false, "x") } == ServiceError.invalidArguments)
+    expect(await refusal { try await keeper.create("ada", "Ada", false, "") } == ServiceError.invalidArguments)
+    expect(await refusal { try await keeper.setPassword("jinx", "", "x") } == ServiceError.invalidArguments)
+    expect(try Directory.list(trial.records.folder).isEmpty && Directory.list(trial.records.homes) == ["bob"])
+}
+
+@test
+fn onesOwnPasswordIsChangedByTheOldOne() async throws {
+    let trial = try Trial()
+    _ = try await trial.keeper().create("ada", "Ada", false, "secret")
+    try await trial.keeper(as: .User(1001)).setPassword("ada", "secret", "new")
+    expect(try trial.records.hash(of: "ada") == "kept new")
+}
+
+@test
+fn guessesAreWaitedOutAlsoWhenTheyComeAtOnce() async throws {
+    let trial = try Trial()
+    _ = try await trial.keeper().create("ada", "Ada", false, "secret")
+    let time = TestClock(at: UtcDateTime.unixEpoch)
+    let keeper = trial.keeper(as: .User(1001), clock: HostClock(time))
+    let first = Task.detached { await refusal { try await keeper.setPassword("ada", "wrong", "new") } }
+    try await time.waitForSleepers(1)
+    // The right one as well: else it would be told apart from the wrong ones.
+    expect(await refusal { try await keeper.setPassword("ada", "secret", "new") } == ServiceError.accessDenied)
+    await time.advance(by: .seconds(2))
+    expect(await first.value == ServiceError.accessDenied)
+    expect(try trial.records.hash(of: "ada") == "kept secret")
+    try await keeper.setPassword("ada", "secret", "new")
+    expect(try trial.records.hash(of: "ada") == "kept new")
+}
+
+@test
+fn someoneElsesPasswordIsRefusedEvenWhenItIsKnown() async throws {
+    let trial = try Trial()
+    _ = try await trial.keeper().create("ada", "Ada", false, "secret")
+    let time = TestClock(at: UtcDateTime.unixEpoch)
+    let eve = trial.keeper(as: .User(1002), clock: HostClock(time))
+    let asked = Task.detached { await refusal { try await eve.setPassword("ada", "secret", "new") } }
+    try await time.waitForSleepers(1)
+    await time.advance(by: .seconds(2))
+    expect(await asked.value == ServiceError.accessDenied)
+    expect(try trial.records.hash(of: "ada") == "kept secret")
+}
+
+@test
+fn whoIsLoggedInStaysAndANumberIsNotGivenAgain() async throws {
+    let trial = try Trial()
+    _ = try await trial.keeper().create("ada", "Ada", false, "secret")
+    expect(await refusal { try await trial.keeper(busy: true).remove("ada", true) } == ServiceError.failed)
+    expect(try await trial.keeper().list().count == 2)
+    try await trial.keeper().remove("ada", true)
+    expect(!Directory.exists("\(trial.records.homes)/ada"))
+}
+
+@test
+fn whoHasAProcessIsBusyAndNobodyElse() throws {
+    let own = try Temp.file()
+    expect(runs(as: (try File.metadata(own.path)).uid ?? -1))
+    expect(!runs(as: 59999))
+}
+
+@test
+fn aPasswordIsKeptAsYescrypt() {
+    let system = Password.system
+    let kept = system.hash("secret") ?? ""
+    expect(kept.hasPrefix("$y$") && kept != system.hash("secret"))
+    expect(system.matches("secret", kept) && !system.matches("Secret", kept))
+    // What stands for no password, and what is no such thing.
+    for other in ["!", "", "*", "*0", "x"] {
+        expect(!system.matches("", other) && !system.matches("secret", other))
+    }
+}
+
+@test
+fn itIsAskedOverTheBus() async throws {
+    let trial = try Trial()
+    let bus = try TestBus.start()
+    let host = try await Connection.open(bus.address)
+    host.serve(AccountsServer(trial.keeper()))
+    try await host.take(name: AccountsServer.bus)
+    let guest = try await Connection.open(bus.address)
+    let accounts = AccountsClient(guest)
+    let ada = try await accounts.create("ada", "Ada", false, "secret")
+    expect(try await accounts.list().contains(ada))
+    guest.close()
+    host.close()
+    await bus.stop()
+}

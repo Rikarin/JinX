@@ -9,14 +9,8 @@
 #                                 on a serial console, and these produce it
 #
 # Deliberately built without PAM, which has a consequence worth stating plainly:
-# util-linux's `login` has *required* PAM since 2.34, so it cannot be built here
-# and is disabled along with `su` and `runuser`. The serial console therefore
-# runs agetty with autologin rather than presenting a password prompt.
-#
-# That is a real, if temporary, reduction: the first boot lands in a root shell
-# instead of authenticating. Restoring proper login means adding linux-pam and
-# libxcrypt as recipes, which is worth doing before anything resembling a
-# release, but not before the system has booted once.
+# util-linux's `login` has *required* PAM since 2.34, so it is disabled along with
+# `su` and `runuser`. The login here is shadow's, which asks PAM.
 
 RECIPE_SOURCE="util-linux"
 RECIPE_DEPENDS="glibc-runtime zlib libcap ncurses"

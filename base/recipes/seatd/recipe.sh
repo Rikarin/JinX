@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# seatd — seat management for a system with no PAM.
+# seatd — the display and the input devices, for a compositor without a login.
 #
 # A compositor needs privileges it should not keep: open the DRM device, become
 # DRM master, open every /dev/input/event*, and hand them all back when the
@@ -7,15 +7,14 @@
 # this, and the compositor reaches it because pam_systemd registered a session
 # at login.
 #
-# JinX has no PAM stack — shadow's login authenticates against /etc/shadow
-# through crypt(3) directly — so no session is ever registered and logind has
-# nothing to attach a seat to. seatd is the daemon written for exactly this
+# A login on a console has such a session. The compositor starts without a login
+# until there is a greeter (#25), so logind has none for it. seatd is the daemon written for exactly this
 # case: it owns the devices, and libseat's seatd backend talks to it over a
 # socket. Membership of the `_seatd` group is the whole authorization model,
 # which is honest about what it is.
 #
 # Both backends are built. The logind one is dead code today and becomes live
-# the moment JinX grows a PAM stack or a session manager of its own, and
+# when the greeter starts the compositor in a session, and
 # libseat picks between them at runtime.
 
 RECIPE_SOURCE="seatd"

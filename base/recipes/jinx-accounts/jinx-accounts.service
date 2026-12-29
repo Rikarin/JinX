@@ -1,0 +1,36 @@
+# Who may log in: io.jinx.Accounts on the system's D-Bus, which starts this.
+
+[Unit]
+Description=JinX accounts
+Documentation=https://github.com/Rikarin/JinX
+
+[Service]
+# Ready once it has its name, which the call that started it waits for.
+Type=notify
+NotifyAccess=main
+ExecStart=/usr/bin/jinx-accounts
+
+# root, for what is root's alone: the passwords, and to give someone their folder
+# or take it away. No more than that is left of it.
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER
+# The records, where /etc/userdb leads.
+StateDirectory=jinx-accounts
+StateDirectoryMode=0755
+ReadWritePaths=/data/home
+
+NoNewPrivileges=yes
+MemoryDenyWriteExecute=yes
+ProtectSystem=strict
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+
+# Not when it stops by itself, which is no failure.
+Restart=on-failure
+RestartSec=1

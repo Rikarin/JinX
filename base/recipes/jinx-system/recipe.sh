@@ -54,6 +54,7 @@ jinx_build() {
 
     _identity
     _accounts
+    _logins
     _filesystems
     _console
     _session_environment
@@ -331,33 +332,53 @@ export PS1
 EOF
 }
 
+# --- Who may log in, and what a login is -----------------------------------
+_logins() {
+    # People's accounts are on /data, since /etc cannot be written: jinx-accounts
+    # keeps them, and nss-systemd finds them here.
+    ln -sfn /var/lib/jinx-accounts "$DESTDIR/etc/userdb"
+
+    install -d "$DESTDIR/usr/lib/pam.d"
+    # pam_unix asks for an account wherever nsswitch.conf says, so it does for
+    # both kinds, and refuses an empty password. pam_systemd tells logind, which
+    # makes the session, its folder in /run and the user's own systemd. It is
+    # optional, so that root can log in to repair a system where logind does not run.
+    cat > "$DESTDIR/usr/lib/pam.d/login" <<'EOF'
+auth      required  pam_unix.so
+account   required  pam_nologin.so
+account   required  pam_unix.so
+password  required  pam_deny.so
+session   required  pam_loginuid.so
+session   optional  pam_keyinit.so force revoke
+session   required  pam_unix.so
+session   optional  pam_systemd.so
+EOF
+
+    # A program without a file of its own lets nobody in.
+    cat > "$DESTDIR/usr/lib/pam.d/other" <<'EOF'
+auth      required  pam_deny.so
+account   required  pam_deny.so
+password  required  pam_deny.so
+session   required  pam_deny.so
+EOF
+}
+
 # --- The session a login inherits -------------------------------------------
 _session_environment() {
-    # Why this file exists: on a system with PAM, pam_systemd sets
-    # XDG_RUNTIME_DIR at login and the session's variables come with it. JinX
-    # has no PAM — see the shadow recipe — so the runtime directory is made by
-    # systemd for the user whose session it starts at boot, and a login shell
-    # has to go and find it.
+    # Why this file exists: a login has its runtime directory from pam_systemd,
+    # but not the display. The desktop is no login yet (#25), so its variables
+    # are not in the session of who logs in on a console.
     #
     # Without this, `open /Applications/Something.app` from a shell fails with
     # no display to connect to, on a system where the display is right there.
     #
-    # ⚠ Nothing is invented. Both variables are set only if the thing they name
-    # exists, so a text-only boot leaves them unset and an application that
+    # ⚠ Nothing is invented. The variable is set only if the thing it names
+    # exists, so a text-only boot leaves it unset and an application that
     # needs a display says so rather than hanging on a socket that was never
     # there.
     install -d "$DESTDIR/etc/profile.d"
     cat > "$DESTDIR/etc/profile.d/jinx-session.sh" <<'EOF'
 # The graphical session, for a login shell that is in one.
-
-if [ -z "${XDG_RUNTIME_DIR:-}" ]; then
-    _jinx_runtime="/run/user/$(id -u)"
-    if [ -d "$_jinx_runtime" ]; then
-        XDG_RUNTIME_DIR="$_jinx_runtime"
-        export XDG_RUNTIME_DIR
-    fi
-    unset _jinx_runtime
-fi
 
 # The socket rather than a fixed name: the compositor takes wayland-0 when it
 # is free and the next one when it is not, and a login that assumed the first
@@ -434,7 +455,8 @@ _units() {
     ln -sfn /usr/lib/systemd/system/jinx-shell.service \
             "$DESTDIR/etc/systemd/system/graphical.target.wants/jinx-shell.service"
     # The user's own systemd, which has the session's bus and its services. A
-    # login would start it, and there is none yet.
+    # login starts it, and the desktop comes without one until there is a greeter
+    # (#25).
     install -D -m 644 "$RECIPE_DIR/user@.service.conf" \
                       "$DESTDIR/usr/lib/systemd/system/user@.service.d/jinx.conf"
     ln -sfn /usr/lib/systemd/system/user@.service \
@@ -602,6 +624,13 @@ jinx_check() {
     grep -qE '^PARTLABEL=jinx-data[[:space:]]+/data[[:space:]]+btrfs[[:space:]]+[^[:space:]]*noatime' \
         "$DESTDIR/etc/fstab" \
         || { echo 'jinx-system: /data is not mounted noatime — see image/README.md § Mount options' >&2; return 1; }
+
+    # What PAM asks has to be there, or nobody gets in.
+    local module
+    while read -r _ _ module _; do
+        [ -e "$SYSROOT/usr/lib/security/$module" ] \
+            || { echo "jinx-system: a login needs $module, which is not in the sysroot" >&2; return 1; }
+    done < <(grep -hv "^#" "$DESTDIR"/usr/lib/pam.d/* "$SYSROOT/usr/lib/pam.d/systemd-user" | grep .)
 
     # Every login shell has to exist in the image, or the prompt is reached and
     # then immediately loses to "no such file or directory". Checked for every

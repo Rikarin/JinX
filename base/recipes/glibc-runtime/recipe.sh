@@ -51,11 +51,14 @@ jinx_build() {
         > "$DESTDIR/etc/ld.so.conf"
 
     # Minimal NSS configuration. Without this, getpwnam() fails and systemd
-    # cannot resolve the users its units run as.
+    # cannot resolve the users its units run as. The image's own accounts are in
+    # files, and people are systemd's user records, on /data (jinx-accounts). A
+    # group's members may be in both.
     cat > "$DESTDIR/etc/nsswitch.conf" <<'EOF'
-passwd:     files
-group:      files
-shadow:     files
+passwd:     files systemd
+group:      files [SUCCESS=merge] systemd
+shadow:     files systemd
+gshadow:    files systemd
 hosts:      files dns
 networks:   files
 protocols:  files

@@ -1,0 +1,145 @@
+module AccountsService
+
+import Sable.IO
+import Sable.Serialize.Json
+import Services
+
+/// The accounts as files: those of people as systemd's user records
+/// (systemd.user(5), "JSON User Records"), which nss-systemd finds by the links
+/// that are named after the number, and those of the image in /etc/passwd.
+public struct Records: Sendable {
+    /// /etc/userdb leads here.
+    public var folder: String = "/var/lib/jinx-accounts"
+    public var passwd: String = "/etc/passwd"
+    public var group: String = "/etc/group"
+    public var homes: String = "/home"
+    public var shell: String = "/usr/bin/zsh"
+
+    /// Who may change the system is in this group.
+    static let administrators = "wheel"
+
+    public init() { }
+
+    /// Everyone, by their number.
+    public fn all() throws -> Account[] {
+        var found = try fixed()
+        for entry in try names() {
+            if entry.hasSuffix(".user"), let one = try person(String(entry.dropLast(5))) { found.append(one) }
+        }
+
+        return found.sorted { $0.id < $1.id }
+    }
+
+    /// Someone whose account is a record.
+    public fn person(_ name: String) throws -> Account? {
+        guard Records.isName(name) && File.exists("\(folder)/\(name).user") else { return none }
+        let record = try JsonValue.parse(try File.read("\(folder)/\(name).user"))
+        guard let id = record["uid"]?.int else { return none }
+        return Account {
+            name: name, fullName: record["realName"]?.string ?? "", id: id,
+            administrator: File.exists("\(folder)/\(name):\(Records.administrators).membership"), fixed: false,
+        }
+    }
+
+    /// Writes one down whole. What says that there is one comes last, so that
+    /// one that was not finished is not there.
+    public fn write(_ account: Account, hash: String) throws {
+        let (name, id) = (account.name, account.id)
+        try File.replaceContents("\(folder)/\(name).user-privileged", try Json.encode(JsonValue.Object([
+            Member("privileged", .Object([Member("hashedPassword", .Array([.Text(hash)]))])),
+        ])), permissions: FilePermissions(mode: 0o600))
+        try save("\(name).group", [Member("groupName", .Text(name)), Member("gid", .integer(id))])
+        try link("\(id).group", to: "\(name).group")
+        try link("\(id).user", to: "\(name).user")
+        try setAdministrator(name, account.administrator)
+        try save("\(name).user", [
+            Member("userName", .Text(name)), Member("realName", .Text(account.fullName)),
+            Member("uid", .integer(id)), Member("gid", .integer(id)), Member("disposition", .Text("regular")),
+            Member("homeDirectory", .Text("\(homes)/\(name)")), Member("shell", .Text(shell)),
+        ])
+    }
+
+    /// What is kept of someone's password.
+    public fn hash(of name: String) throws -> String? {
+        let record = try JsonValue.parse(try File.read("\(folder)/\(name).user-privileged"))
+        return record["privileged"]?["hashedPassword"]?[0]?.string
+    }
+
+    /// Takes one away: first what says that there is one.
+    public fn remove(_ account: Account) throws {
+        for file in [
+            "\(account.name).user", "\(account.id).user", "\(account.name):\(Records.administrators).membership", "\(account.name).group", "\(account.id).group",
+            "\(account.name).user-privileged",
+        ] where try isThere(file) {
+            try File.remove("\(folder)/\(file)")
+        }
+    }
+
+    /// A number that nobody has, and nobody had whose folder is still there: it
+    /// would be theirs.
+    public fn freeId() throws -> Int {
+        var taken = [1000]
+        for one in try all() {
+            taken.append(one.id)
+        }
+
+        if Directory.exists(homes) {
+            for name in try Directory.list(homes) {
+                if let owner = (try File.metadata("\(homes)/\(name)", followLinks: false)).uid, owner < 60000 { taken.append(owner) }
+            }
+        }
+
+        return taken.max()! + 1
+    }
+
+    /// Whether the image has an account or a group by this name, for itself too.
+    public fn isTaken(_ name: String) throws -> Bool {
+        for file in [passwd, group] {
+            for line in try File.readLines(file) where line.hasPrefix("\(name):") {
+                return true
+            }
+        }
+
+        return try person(name) != none
+    }
+
+    /// What is a file's name here, and a user's everywhere: a letter, and then
+    /// letters, digits, - and _.
+    public static fn isName(_ name: String) -> Bool =>
+        name.count <= 31 && (name.first.map { $0 >= 'a' && $0 <= 'z' } ?? false)
+        && name.allSatisfy { ($0 >= 'a' && $0 <= 'z') || ($0 >= '0' && $0 <= '9') || $0 == '-' || $0 == '_' }
+
+    fn fixed() throws -> Account[] {
+        let members = try File.readLines(group).first { $0.hasPrefix("\(Records.administrators):") }?.split(":").last?.split(",") ?? []
+        var found: Account[] = []
+        for line in try File.readLines(passwd) {
+            let fields = line.split(separator: ':').map { "\($0)" }
+            guard fields.count > 4, let id = try? Int.parse(fields[2]), id >= 1000 && id < 60000 else { continue }
+            let name = fields[0]
+            found.append(Account { name: name, fullName: fields[4], id: id, administrator: members.contains { $0 == name }, fixed: true })
+        }
+
+        return found
+    }
+
+    fn setAdministrator(_ name: String, _ administrator: Bool) throws {
+        let file = "\(name):\(Records.administrators).membership"
+        if administrator {
+            try save(file, [Member("userName", .Text(name)), Member("groupName", .Text(Records.administrators))])
+        } else if try isThere(file) {
+            try File.remove("\(folder)/\(file)")
+        }
+    }
+
+    fn names() throws -> String[] => Directory.exists(folder) ? try Directory.list(folder) : []
+
+    fn isThere(_ file: String) throws -> Bool => try names().contains(file)
+
+    fn link(_ name: String, to target: String) throws {
+        if try !isThere(name) { try File.createSymlink(at: "\(folder)/\(name)", to: target) }
+    }
+
+    fn save(_ file: String, _ members: Member[]) throws {
+        try File.replaceContents("\(folder)/\(file)", try Json.encode(JsonValue.Object(members)), permissions: FilePermissions(mode: 0o644))
+    }
+}

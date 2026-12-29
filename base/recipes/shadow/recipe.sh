@@ -1,21 +1,14 @@
 # shellcheck shell=bash
 # shadow — login, passwd, and the user database tools.
 #
-# This is what makes the Phase 2 exit criterion an honest one. util-linux's
-# `login` has required PAM since 2.34, and PAM is not in the base image, so
-# without shadow the only way to reach a shell on the serial console is
-# autologin — which is not a login prompt, it is the absence of one.
+# Its login asks PAM who someone is (jinx-system has the files that say how), and
+# so a login on a console has a session of systemd's as one at the desktop has.
 #
-# shadow's login authenticates against /etc/shadow through crypt(3) directly,
-# which libxcrypt now provides. That is the whole dependency: no PAM stack, no
-# NSS modules beyond `files`, and yescrypt as the hashing method rather than
-# the SHA-crypt defaults that shipped when these tools were written.
-#
-# The util-linux recipe's header comment describes this gap as worth closing
-# before anything resembling a release; this closes it.
+# The tools that change /etc/passwd are here for a rescue alone, and for building
+# an image: /etc is read-only, and people's accounts are src/Accounts's.
 
 RECIPE_SOURCE="shadow"
-RECIPE_DEPENDS="glibc-runtime libxcrypt libcap"
+RECIPE_DEPENDS="glibc-runtime libxcrypt libcap linux-pam"
 
 jinx_build() {
     "$SRCDIR/configure" \
@@ -30,9 +23,9 @@ jinx_build() {
         --enable-subordinate-ids \
         --with-yescrypt \
         --with-sha-crypt \
+        --with-libpam \
         `# Declined for the same reasons systemd declines them: not in the` \
         `# base image, and each one is a dependency and an attack surface.` \
-        --without-libpam \
         --without-selinux \
         --without-audit \
         --without-acl \
@@ -64,6 +57,9 @@ jinx_build() {
     make -C man DESTDIR="$DESTDIR" install-man
 
     rm -f "$DESTDIR"/usr/lib/*.la
+
+    # Who may log in, and how, is said in /usr/lib/pam.d (jinx-system).
+    rm -rf "$DESTDIR/etc/pam.d"
 
     # shadow installs the account tools into /usr/sbin whatever --sbindir says.
     jinx_merge_usr
@@ -115,8 +111,9 @@ jinx_check() {
     done
     [ -z "$missing" ] || { echo "shadow: missing$missing" >&2; return 1; }
 
-    # Without a crypt(3) provider, `login` builds fine and then rejects every
-    # password at runtime — the worst possible place to find out.
-    "$READELF" --dynamic "$DESTDIR/usr/bin/login" | grep -q 'libcrypt.so.2' \
-        || { echo 'shadow: login is not linked against libcrypt — no password would ever verify' >&2; return 1; }
+    # Else login reads /etc/shadow by itself: it knows nobody who is on /data, and
+    # gives no session.
+    "$READELF" --dynamic "$DESTDIR/usr/bin/login" > "$BUILDDIR/needed"
+    grep -q 'libpam.so.0' "$BUILDDIR/needed" \
+        || { echo 'shadow: login does not ask PAM' >&2; return 1; }
 }

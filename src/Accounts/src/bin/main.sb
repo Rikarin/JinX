@@ -1,0 +1,12 @@
+module Main
+
+import AccountsService
+import ServiceHost
+import Services
+
+// The people who use this machine (`Keeper`). The bus starts it for a call.
+async fn main() -> Never {
+    await ServiceHost(.System, stopsAfter: .seconds(30)).run { service in
+        service.serve(AccountsServer(Keeper(Records(), service.logger("accounts"))))
+    }
+}

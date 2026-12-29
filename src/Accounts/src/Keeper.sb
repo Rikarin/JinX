@@ -1,0 +1,157 @@
+module AccountsService
+
+import DBus
+import Sable.Collections
+import Sable.Diagnostics
+import Sable.Hosting
+import Sable.IO
+import Services
+
+/// Who asks, as far as it matters here.
+public union Asker: Sendable {
+    /// root, or the service itself.
+    System
+
+    /// Someone, by their number.
+    User(Int)
+
+    /// By what the bus says of the caller, and not the caller.
+    public static async fn current() throws -> Asker {
+        guard let caller = Caller.current else { return .System }
+        // Whom the bus does not know is nobody.
+        let user = (try await caller.credentials()).user ?? -1
+        return user == 0 ? .System : .User(user)
+    }
+}
+
+/// Answers the contract. One question after another: each looks at the files and
+/// changes them.
+public actor Keeper: Accounts {
+    let records: Records
+    let password: Password
+    let logger: Logger
+    let clock: HostClock
+
+    /// Gives a new folder to its owner.
+    let give: @Sendable (String, Int) -> Bool
+
+    /// Whether anything of theirs runs.
+    let isBusy: @Sendable (Int) -> Bool
+    let asker: @Sendable async () throws -> Asker
+
+    /// Who gave a wrong password just now.
+    var waiting: Set<Int> = Set()
+
+    public init(
+        _ records: Records, _ logger: Logger, password: Password = .system, clock: HostClock = .system,
+        give: @escaping @Sendable (String, Int) -> Bool = { path, id in AccountsService.give(path, to: id) },
+        isBusy: @escaping @Sendable (Int) -> Bool = { id in runs(as: id) },
+        asker: @escaping @Sendable async () throws -> Asker = { try await Asker.current() }) {
+        self.records = records
+        self.password = password
+        self.logger = logger
+        self.clock = clock
+        self.give = give
+        self.isBusy = isBusy
+        self.asker = asker
+    }
+
+    public async fn list() throws -> Account[] => try records.all()
+
+    public async fn create(_ name: String, _ fullName: String, _ administrator: Bool, _ password: String) throws -> Account {
+        try await onlySystem()
+        guard Records.isName(name) else { throw invalid("a name is a small letter, and then small letters, digits, - and _, at most 31") }
+        try check(fullName: fullName)
+        if try records.isTaken(name) { throw invalid("there is a \(name) already") }
+        let home = "\(records.homes)/\(name)"
+        // Of someone who was here before, or a link to somewhere: not theirs.
+        if (try? File.metadata(home, followLinks: false)) != none { throw invalid("there is a folder \(home) already") }
+        let account = Account { name: name, fullName: fullName, id: try records.freeId(), administrator: administrator, fixed: false }
+        let kept = try hash(password)
+        try Directory.create(home, permissions: FilePermissions(mode: 0o700))
+        do {
+            guard give(home, account.id) else { throw ServiceError(ServiceError.failed, "\(home) could not be given to \(name)") }
+            try records.write(account, hash: kept)
+        } catch {
+            try? records.remove(account)
+            try? Directory.remove(home)
+            throw error
+        }
+
+        logger.log(.Info, "account created", [field("account", name), field("id", account.id), field("administrator", administrator)])
+        return account
+    }
+
+    public async fn change(_ name: String, _ fullName: String, _ administrator: Bool) throws -> Account {
+        try await onlySystem()
+        var account = try person(name)
+        try check(fullName: fullName)
+        account.fullName = fullName
+        account.administrator = administrator
+        try records.write(account, hash: try records.hash(of: name) ?? "!")
+        logger.log(.Info, "account changed", [field("account", name), field("administrator", administrator)])
+        return account
+    }
+
+    public async fn setPassword(_ name: String, _ old: String, _ new: String) throws {
+        let asker = try await asker()
+        let account = try person(name)
+        if case .User(let id) = asker {
+            // While one wrong answer is waited out no other is looked at, by how
+            // many connections it may come: guessing is slow.
+            if waiting.contains(id) { throw ServiceError(ServiceError.accessDenied, "wait a moment after a wrong password") }
+            // Someone else's name gets the answer that a wrong password gets.
+            let kept = try records.hash(of: name) ?? "!"
+            guard id == account.id && password.matches(old, kept) else {
+                logger.log(.Warning, "password refused", [field("account", name)])
+                waiting.insert(id)
+                try? await clock.sleep(for: .seconds(2))
+                waiting.remove(id)
+                throw ServiceError(ServiceError.accessDenied, "that is not the password of \(name)")
+            }
+        }
+
+        try records.write(account, hash: try hash(new))
+        logger.log(.Info, "password changed", [field("account", name)])
+    }
+
+    public async fn remove(_ name: String, _ withFolder: Bool) throws {
+        try await onlySystem()
+        let account = try person(name)
+        if isBusy(account.id) { throw ServiceError(ServiceError.failed, "\(name) is logged in") }
+        try records.remove(account)
+        let home = "\(records.homes)/\(name)"
+        if withFolder && Directory.exists(home) { try Directory.remove(home, recursive: true) }
+        logger.log(.Info, "account removed", [field("account", name), field("folder", withFolder ? "removed" : "kept")])
+    }
+
+    async fn onlySystem() throws {
+        guard case .System = try await asker() else { throw ServiceError(ServiceError.accessDenied, "only the system changes accounts") }
+    }
+
+    fn person(_ name: String) throws -> Account {
+        if let one = try records.person(name) { return one }
+        throw invalid(try records.isTaken(name) ? "\(name) is the image's own" : "there is no \(name)")
+    }
+
+    /// It is a field of /etc/passwd to all who ask for one, and a line.
+    fn check(fullName: String) throws {
+        if fullName.count > 200 || fullName.contains(where: { $0 == ':' || $0 < ' ' }) { throw invalid("a full name has no colon and is one line") }
+    }
+
+    fn hash(_ new: String) throws -> String {
+        if new.isEmpty { throw invalid("an empty password lets everyone in") }
+        guard let kept = password.hash(new) else { throw invalid("that cannot be a password") }
+        return kept
+    }
+
+    fn invalid(_ why: String) -> ServiceError => ServiceError(ServiceError.invalidArguments, why)
+}
+
+/// Whether they are logged in, or a process of theirs is left.
+public fn runs(as id: Int) -> Bool {
+    if Directory.exists("/run/user/\(id)") { return true }
+    guard let processes = try? Directory.list("/proc") else { return true }
+    // What is no process there is root's.
+    return processes.contains { (try? File.metadata("/proc/\($0)"))?.uid == id }
+}

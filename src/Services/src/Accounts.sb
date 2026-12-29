@@ -1,0 +1,44 @@
+module Services
+
+import DBus
+
+/// Someone who can log in.
+@record
+@derive(Equatable)
+public struct Account {
+    /// By which they log in, and their folder is called: "ada".
+    public var name: String
+
+    /// What they are called where a person reads it: "Ada Lovelace".
+    public var fullName: String
+
+    public var id: Int
+
+    /// Whether they may change the system.
+    public var administrator: Bool
+
+    /// Whether it is the image's own, which nobody can change.
+    public var fixed: Bool
+}
+
+/// The people who use this machine.
+///
+/// Only the system itself, as root, may add, change and remove someone. How an
+/// administrator says yes to it is Rikarin/JinX#55. Everyone may read who there
+/// is, and give themselves another password by the one they have.
+@service("io.jinx.Accounts", name: "io.jinx.Accounts", path: "/io/jinx/Accounts", version: 1)
+public protocol Accounts: Sendable {
+    fn list() async throws -> Account[]
+
+    /// Adds someone, with an empty folder of their own.
+    fn create(_ name: String, _ fullName: String, _ administrator: Bool, _ password: String) async throws -> Account
+
+    fn change(_ name: String, _ fullName: String, _ administrator: Bool) async throws -> Account
+
+    /// The old one is asked of whoever is not root.
+    fn setPassword(_ name: String, _ old: String, _ new: String) async throws
+
+    /// Takes someone away who is not logged in. Their folder stays, unless it is
+    /// to go as well, and that cannot be undone.
+    fn remove(_ name: String, _ withFolder: Bool) async throws
+}

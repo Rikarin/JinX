@@ -1,8 +1,8 @@
 # JinX's window server.
 #
 # Not root: seatd owns the display and the input devices, and being in its
-# group is the one privilege this has. There is no PAM here (see the seatd
-# recipe), so what a login would provide is said below.
+# group is the one privilege this has. It starts without a login until there is
+# a greeter (#25), so what a login would provide is said below.
 
 [Unit]
 Description=JinX compositor
@@ -35,7 +35,7 @@ StandardError=journal
 
 Environment=XDG_RUNTIME_DIR=/run/user/1000
 Environment=XDG_SESSION_TYPE=wayland
-# libseat would try logind first, which knows of no session without PAM.
+# libseat would try logind first, which knows of no session here without a login.
 Environment=LIBSEAT_BACKEND=seatd
 
 # Where the windows of each application were last.

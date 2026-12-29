@@ -99,10 +99,26 @@ this is 6.6 MB in the image without the kernel: 5.5 MB for eight libraries and
 their programs, and 1.1 MB in systemd. libfido2 needs libudev and systemd needs
 libfido2, so libudev is built first, by itself, from systemd's source.
 
+**Accounts of people are systemd's user records,** on `/data`, since `/etc`
+cannot be written. Only the image's own accounts are in `/etc/passwd`.
+`/etc/userdb` leads to the records, and glibc finds them through `nss-systemd`,
+so every program knows them without a daemon. `jinx-accounts` adds, changes and
+removes people (`io.jinx.Accounts`). The bus says who asks: root may do it all,
+and anyone else only gives themselves another password, by the old one. How an
+administrator says yes to the rest is #55. A folder stays when its owner goes,
+unless it is to go as well, and as long as it is there nobody gets its number.
+
+**A login asks PAM,** whose files are in `/usr/lib/pam.d`. `pam_unix` checks the
+password, for both kinds of account, and `pam_systemd` gives a session in logind
+and the user's own systemd. The second is optional, so root can log in to repair
+a system without logind. A program without a file there lets nobody in. PAM and
+what systemd has for both are 2.1 MB in the image. The desktop starts without a
+login until there is a greeter (#25), as the account `jinx`, which the image has
+until there is a setup assistant (#84).
+
 **The user has a systemd of their own,** which has the session's bus and its
-services, so a call on that bus starts one as well. There is no login yet: it is
-started at boot, and without PAM a drop-in tells it where the session's folder
-is. Units and the bus's files come from the system alone. What a program leaves
+services, so a call on that bus starts one as well. A login starts it, and for
+the desktop it is started at boot. Units and the bus's files come from the system alone. What a program leaves
 in the user's folder starts nothing, and takes no service's place.
 
 The shell, the compositor, the file picker and each application stay units of the

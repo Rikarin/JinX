@@ -13,7 +13,7 @@
 # shipped. They can be enabled later when something actually wants them.
 
 RECIPE_SOURCE="systemd"
-RECIPE_DEPENDS="glibc-runtime llvm-runtime util-linux libcap kmod libxcrypt zlib xz zstd openssl libseccomp cryptsetup libfido2 tpm2-tss"
+RECIPE_DEPENDS="glibc-runtime llvm-runtime util-linux libcap kmod libxcrypt zlib xz zstd openssl linux-pam libseccomp cryptsetup libfido2 tpm2-tss"
 
 # systemd carries its own copies of a few dozen kernel UAPI headers under
 # src/basic/linux/, so that it builds against a newer kernel's interfaces than
@@ -72,6 +72,13 @@ jinx_build() {
         -Dtpm=true \
         -Dtpm2=enabled \
         -Dlibfido2=enabled \
+        `# A login that goes through PAM has a session in logind, and with it` \
+        `# /run/user/<id> and a systemd of its own.` \
+        -Dpam=enabled \
+        `# People's accounts are records on /data, since /etc cannot change:` \
+        `# nss-systemd is what finds them there (src/Accounts).` \
+        -Duserdb=true \
+        -Dnss-systemd=true \
         \
         `# --- Declined: security frameworks the base image does not have ---` \
         -Dselinux=disabled \
@@ -79,7 +86,6 @@ jinx_build() {
         -Dsmack=false \
         -Dima=false \
         -Daudit=disabled \
-        -Dpam=disabled \
         -Dpolkit=disabled \
         \
         `# --- Declined: a second crypto library, and smart cards -----------` \
@@ -90,7 +96,6 @@ jinx_build() {
         -Dnetworkd=false \
         -Dresolve=false \
         -Dhomed=disabled \
-        -Duserdb=false \
         -Dportabled=false \
         -Dsysupdate=disabled \
         -Dmachined=false \
@@ -136,7 +141,6 @@ jinx_build() {
         -Dhtml=disabled \
         -Dtranslations=false \
         -Dinstall-tests=false \
-        -Dnss-systemd=false \
         -Dnss-mymachines=disabled \
         -Dnss-resolve=disabled \
         -Dukify=disabled \
@@ -174,11 +178,12 @@ jinx_check() {
     local said feature
     said="$(QEMU_SET_ENV="LD_LIBRARY_PATH=$DESTDIR/usr/lib/systemd:$DESTDIR/usr/lib" \
         "$QEMU" -L "$SYSROOT" "$DESTDIR/usr/bin/systemctl" --version)"
-    for feature in SECCOMP OPENSSL LIBCRYPTSETUP TPM2 FIDO2; do
+    for feature in PAM SECCOMP OPENSSL LIBCRYPTSETUP TPM2 FIDO2; do
         [[ "$said" == *"+$feature "* ]] || { echo "systemd: built without $feature" >&2; return 1; }
     done
     # Loaded by name when a volume is unlocked, so nothing links them.
-    for required in usr/bin/systemd-cryptenroll usr/lib/systemd/systemd-cryptsetup \
+    for required in usr/lib/security/pam_systemd.so usr/lib/libnss_systemd.so.2 \
+                    usr/bin/systemd-cryptenroll usr/lib/systemd/systemd-cryptsetup \
                     usr/lib/cryptsetup/libcryptsetup-token-systemd-tpm2.so \
                     usr/lib/cryptsetup/libcryptsetup-token-systemd-fido2.so; do
         [ -e "$DESTDIR/$required" ] || missing="$missing $required"

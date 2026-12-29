@@ -1,0 +1,18 @@
+import Sable.Build
+
+// Who may log in (`io.jinx.Accounts`, in src/Services). /etc is read-only, so
+// people are systemd's user records on /data, and only the image's own accounts
+// are in /etc/passwd.
+
+let manifest = Package {
+    name: "accounts",
+    version: "0.1.0",
+    publish: false,
+    targets: [
+        .library(path: "src/Accounts.sb"),
+        .executable("jinx-accounts", path: "src/bin/main.sb"),
+    ],
+    dependencies: [.path("service-host", "../ServiceHost"), .path("services", "../Services")],
+    devDependencies: [.path("dbus-testing", "../DBusTesting")],
+    linkedLibraries: [.library("crypt")],
+}

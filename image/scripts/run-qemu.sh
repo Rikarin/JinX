@@ -532,6 +532,14 @@ if [ "$check" -eq 1 ]; then
                 type_line 'm=CONFORMANCE; jinx-conformance; echo "$m-EXIT-$?"'
                 await 'CONFORMANCE-EXIT-0' 180 && await ' passed, 0 failed, 0 skipped' 10 || verdict="$verdict conformance"
 
+                # The login has a session, and adds someone, who logs in later.
+                # shellcheck disable=SC2016
+                type_line 'm=SESSION; echo "$m-OF-$(loginctl show-session "$XDG_SESSION_ID" -P Service)"'
+                await 'SESSION-OF-login' 60 || verdict="$verdict logind-session"
+                # shellcheck disable=SC2016
+                type_line 'm=ACCOUNT; busctl call io.jinx.Accounts /io/jinx/Accounts io.jinx.Accounts Create ssbs ada "Ada Lovelace" false secret; echo "$m-IS-$(id -un 1001)-$(stat -c %U-%a /home/ada)"'
+                await 'ACCOUNT-IS-ada-ada-700' 60 || verdict="$verdict account"
+
                 type_line 'exit'
             else
                 verdict="$verdict root-shell"
@@ -560,6 +568,20 @@ if [ "$check" -eq 1 ]; then
                     type_line 'm=ZSH; zmodload zsh/complist && (( $+functions[compdef] )) && echo "$m-COMPLETION-OK"'
                     if ! await 'ZSH-COMPLETION-OK' 60; then
                         verdict="$verdict zsh-completion"
+                    fi
+
+                    # An administrator, but not the system.
+                    # shellcheck disable=SC2016
+                    type_line 'm=EVE; busctl call io.jinx.Accounts /io/jinx/Accounts io.jinx.Accounts Create ssbs eve Eve true x; id eve >/dev/null 2>&1 || echo "$m-REFUSED"; exit'
+                    await 'EVE-REFUSED' 60 || verdict="$verdict account-refused"
+
+                    echo '==> logging in as who was just added'
+                    if await_count 'jinx login:' 3 300 && type_line 'ada' && await_count 'Password' 3 120 && type_line 'secret' && await 'ada@jinx' 120; then
+                        # shellcheck disable=SC2016
+                        type_line 'm=ADA; echo "$m-HAS-$(id -u)-$XDG_RUNTIME_DIR-$(systemctl --user is-active default.target)"'
+                        await 'ADA-HAS-1001-/run/user/1001-active' 60 || verdict="$verdict account-session"
+                    else
+                        verdict="$verdict account-login"
                     fi
                 else
                     verdict="$verdict user-prompt"
