@@ -157,9 +157,12 @@ scripts/live-vm.sh start                          # a window on this machine; pu
 
 ## CI
 
-`build.yml` runs `check.sh`, verifies every pin and builds the build container
-on both host architectures, on every push to `master` and every pull request.
-The `image` job builds everything and boots it, nightly at 03:00 UTC or when
-dispatched (`gh workflow run build.yml --ref <branch>`): dispatch it for a
+`build.yml` runs `check.sh`, verifies every pin, builds the build container and
+runs the tests on both host architectures, on every push to `master` and every
+pull request. `image.yml` builds everything and boots it, nightly at 03:00 UTC or
+when dispatched (`gh workflow run image.yml --ref <branch>`): dispatch it for a
 change to the toolchain, the base or the image, rather than waiting for the
-night. A failed boot leaves its console as the artifact `serial-<arch>`.
+night. It waits for no test: a program that fails one can be replaced in the VM
+(`scripts/live-vm.sh push`), so an image says nothing about the tests. A failed
+boot leaves its console as the artifact `serial-<arch>`; one that was dispatched
+has the image for arm64 as `image-arm64`, for three days.

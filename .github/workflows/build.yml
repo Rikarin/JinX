@@ -1,19 +1,17 @@
 name: build
 
+# The tests. The image is image.yml's, which waits for none of these.
+
 on:
   push:
     branches: [main, master]
   pull_request:
   workflow_dispatch:
-  schedule:
-    # Nightly, for the stages too expensive to gate a pull request on.
-    - cron: '0 3 * * *'
 
 permissions:
   contents: read
 
 concurrency:
-  # By event too, so that a push does not cancel an image build hours in.
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
@@ -62,53 +60,3 @@ jobs:
         with:
           driver: docker
       - run: ./scripts/test-compositor.sh --progress plain
-
-  # From the compiler to a login prompt. One job for each architecture, because
-  # every stage builds on the local image of the one before it. It is hours of
-  # work, and whether it fits a hosted runner's six hours is not known yet.
-  image:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    needs: [check]
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { arch: arm64, runner: ubuntu-24.04-arm }
-          - { arch: x86_64, runner: ubuntu-24.04 }
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 360
-    steps:
-      - uses: actions/checkout@v4
-      - name: Reclaim runner disk
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
-          df -h /
-      - uses: docker/setup-buildx-action@v3
-        with:
-          driver: docker
-      - run: ./scripts/build.sh all --arch ${{ matrix.arch }} --verify --progress plain
-      # For scripts/live-vm.sh, on a machine that has not built one.
-      - if: github.event_name == 'workflow_dispatch' && matrix.arch == 'arm64'
-        run: zstd -T0 -q out/jinx-arm64.img -o "$RUNNER_TEMP/jinx-arm64.img.zst"
-      - if: github.event_name == 'workflow_dispatch' && matrix.arch == 'arm64'
-        uses: actions/upload-artifact@v4
-        with:
-          name: image-arm64
-          path: ${{ runner.temp }}/jinx-arm64.img.zst
-          compression-level: 0
-          retention-days: 3
-      - run: ./scripts/run-vm.sh --arch ${{ matrix.arch }} --login-check
-      - run: ./scripts/run-vm.sh --arch ${{ matrix.arch }} --data-check
-      - run: ./scripts/run-vm.sh --arch ${{ matrix.arch }} --graphics-check
-      # The console and the screen are the only evidence of why a boot failed.
-      - if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: serial-${{ matrix.arch }}
-          path: |
-            out/serial-${{ matrix.arch }}.log
-            out/screen-${{ matrix.arch }}.ppm
-            out/app-${{ matrix.arch }}.ppm
-            out/menu-${{ matrix.arch }}.ppm
-            out/dock-${{ matrix.arch }}.ppm
-          if-no-files-found: ignore
