@@ -38,6 +38,13 @@ jinx_build() {
         [ -e "$SYSROOT/usr/bin/$prog" ] && cp -P "$SYSROOT/usr/bin/$prog" "$DESTDIR/usr/bin/"
     done
 
+    # The locale that /etc/profile names, 370 kB: without it every program falls
+    # back to ASCII, and some say so each time. Which others there are to be is
+    # still open (issue 7).
+    install -d "$DESTDIR/usr/lib/locale"
+    I18NPATH="$SYSROOT/usr/share/i18n" "$QEMU" -L "$SYSROOT" "$SYSROOT/usr/bin/localedef" \
+        --no-archive --prefix="$DESTDIR" -i C -f UTF-8 C.UTF-8
+
     # ld.so.conf exists so the loader does not warn; the merged-/usr layout
     # means there is nothing extra to add to it.
     printf '# JinX uses a merged /usr; no additional library paths.\n' \
@@ -66,4 +73,6 @@ jinx_check() {
         || { echo "glibc-runtime: no dynamic loader in the rootfs" >&2; return 1; }
     [ -e "$DESTDIR/usr/lib/libc.so.6" ] \
         || { echo "glibc-runtime: libc.so.6 missing" >&2; return 1; }
+    [ -s "$DESTDIR/usr/lib/locale/C.utf8/LC_CTYPE" ] \
+        || { echo "glibc-runtime: no C.UTF-8 locale" >&2; return 1; }
 }

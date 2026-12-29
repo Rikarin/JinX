@@ -375,6 +375,12 @@ that knows nothing of touch.
 **zsh is the shell a user gets.** root keeps bash, so that a broken zsh can be
 repaired, and `/bin/sh` is dash.
 
+**The command line tools are upstream's.** None is rewritten. Where projects
+compete, the one that macOS has is taken if it is also the smaller: Kernighan's
+awk, libarchive's tar and mandoc's `man`. grep, sed and find are GNU's, since
+that is what a script written for Linux expects. The manual is indexed as the
+image is built, for the running system could not write the index.
+
 **Platform is the way to the system.** An application does not talk Wayland or
 D-Bus itself. What Platform cannot do on JinX is added to Platform when any
 Linux would want it, and to a JinX package when only JinX does (the menu bar and

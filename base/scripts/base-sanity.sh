@@ -117,6 +117,32 @@ else
     fail "the user's shell is '$user_shell', which is not in the rootfs"
 fi
 
+# What a login shell calls: the start files (jinx-system), and zsh's completion
+# functions for the programs of the image. One that is missing is a completion
+# that stays empty, or "command not found" over the line being typed. After a
+# bump of zsh, look for new ones: `$(name ...)`, `| name`, `_call_program`.
+missing=''
+for program in awk cat chown column cut date dbus-send df findmnt getent grep \
+               head id ip locale ls lsblk man mkdir modinfo ps readlink sed \
+               sort systemctl uname xz; do
+    [ -x "$ROOTFS/usr/bin/$program" ] || missing="$missing $program"
+done
+[ -z "$missing" ] && pass "a login shell has every program it calls" \
+    || fail "a login shell or its completion calls these, which are missing:$missing"
+
+# What is typed there every day.
+missing=''
+for program in curl find less tar top uptime vi vim whatis xargs; do
+    [ -x "$ROOTFS/usr/bin/$program" ] || missing="$missing $program"
+done
+[ -z "$missing" ] && pass 'the everyday tools are installed' \
+    || fail "missing from the everyday tools:$missing"
+
+# build-base.sh makes it when all pages are there. Without it man warns at every
+# page, and apropos finds nothing.
+[ -s "$ROOTFS/usr/share/man/mandoc.db" ] && pass 'the manual has its index' \
+    || fail 'usr/share/man/mandoc.db is missing or empty'
+
 # /var, /home and /root are symlinks onto the writable partition. If one of
 # them is a real directory, some recipe installed into it and that content will
 # be shadowed the moment /data is mounted.
