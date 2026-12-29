@@ -49,7 +49,13 @@ jinx_build() {
         esac
     done
 
-    rm -rf "$DESTDIR/usr/share/man"
+    # And the pages of what is not here: those scripts, the debug GUI and the
+    # tests. Each of them is a program of that name in libexec, or `libinput`.
+    local page
+    for page in "$DESTDIR/usr/share/man/man1/libinput-"*; do
+        tool="${page##*/}"
+        [ -e "$DESTDIR/usr/libexec/libinput/${tool%.1}" ] || rm -f "$page"
+    done
 }
 
 jinx_check() {

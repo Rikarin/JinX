@@ -59,6 +59,9 @@ jinx_build() {
 
     make -j"$JOBS"
     make DESTDIR="$DESTDIR" install
+    # The release has the manual pages ready made, but goes into their folder only
+    # to make them again from DocBook.
+    make -C man DESTDIR="$DESTDIR" install-man
 
     rm -f "$DESTDIR"/usr/lib/*.la
 

@@ -41,7 +41,7 @@ jinx_build() {
         zsh_cv_sys_elf=yes
 
     make -j"$JOBS"
-    make DESTDIR="$DESTDIR" install.bin install.modules install.fns
+    make DESTDIR="$DESTDIR" install.bin install.modules install.fns install.man
 
     # The versioned second name of the same binary.
     rm -f "$DESTDIR"/usr/bin/zsh-*

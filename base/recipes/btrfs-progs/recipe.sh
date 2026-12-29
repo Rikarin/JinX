@@ -147,7 +147,15 @@ jinx_build() {
     rm -rf "$DESTDIR/usr/include/btrfs"
     rm -f "$DESTDIR"/usr/lib/*.a
 
-    rm -rf "$DESTDIR/usr/share/man" "$DESTDIR/usr/share/bash-completion"
+    rm -rf "$DESTDIR/usr/share/bash-completion"
+
+    # The release has its manual pages ready made; only `make install` insists on
+    # making them again, with Sphinx. Not the one of the btrfs-convert that is
+    # declined above, nor section 2, which is for who writes such programs.
+    install -d "$DESTDIR/usr/share/man/man5" "$DESTDIR/usr/share/man/man8"
+    install -m 644 Documentation/*.5 "$DESTDIR/usr/share/man/man5/"
+    install -m 644 Documentation/*.8 "$DESTDIR/usr/share/man/man8/"
+    rm "$DESTDIR/usr/share/man/man8/btrfs-convert.8"
 }
 
 jinx_check() {

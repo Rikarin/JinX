@@ -141,8 +141,6 @@ jinx_build() {
 
     make -j"$JOBS"
     make DESTDIR="$DESTDIR" install
-
-    rm -rf "$DESTDIR/usr/share/man"
 }
 
 # ---------------------------------------------------------------------------

@@ -618,7 +618,11 @@ done
 # ---------------------------------------------------------------------------
 # The index of the manual, which man, apropos and whatis read. It covers the
 # pages of every recipe, and the running system has nowhere to write it.
+#
+# Section 3 goes first: it is about calling C libraries, and the image has no
+# compiler. ncurses alone would bring 770 kB of it.
 # ---------------------------------------------------------------------------
+rm -rf "$ROOTFS/usr/share/man/man3"
 if [ -x "$ROOTFS/usr/bin/makewhatis" ]; then
     log 'Indexing the manual'
     "$QEMU" -L "$ROOTFS" "$ROOTFS/usr/bin/makewhatis" "$ROOTFS/usr/share/man"

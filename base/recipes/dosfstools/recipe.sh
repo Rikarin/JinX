@@ -22,7 +22,7 @@ jinx_build() {
     make -j"$JOBS"
     make DESTDIR="$DESTDIR" install
 
-    rm -rf "$DESTDIR/usr/share/man" "$DESTDIR/usr/share/doc"
+    rm -rf "$DESTDIR/usr/share/doc"
 }
 
 jinx_check() {

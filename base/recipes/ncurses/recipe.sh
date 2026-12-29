@@ -44,7 +44,13 @@ jinx_build() {
         --without-ada \
         --without-cxx-binding \
         --without-tests \
-        --without-manpages \
+        `# As they are: by default the format and the names are those of the` \
+        `# distribution that the build container is.` \
+        --with-manpages \
+        --with-manpage-format=normal \
+        --without-manpage-renames \
+        --with-manpage-symlinks \
+        --without-manpage-tbl \
         --enable-widec \
         --enable-pc-files \
         --with-pkg-config-libdir=/usr/lib/pkgconfig \

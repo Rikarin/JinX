@@ -143,6 +143,15 @@ done
 [ -s "$ROOTFS/usr/share/man/mandoc.db" ] && pass 'the manual has its index' \
     || fail 'usr/share/man/mandoc.db is missing or empty'
 
+# One page of each recipe that has to do something of its own to install them.
+missing=''
+for page in man1/openssl.1 man1/passwd.1 man1/tput.1 man1/zsh.1 man8/btrfs.8 \
+            man8/ip.8; do
+    [ -s "$ROOTFS/usr/share/man/$page" ] || missing="$missing $page"
+done
+[ -z "$missing" ] && pass 'the manual has the pages of the other tools' \
+    || fail "missing from the manual:$missing"
+
 # /var, /home and /root are symlinks onto the writable partition. If one of
 # them is a real directory, some recipe installed into it and that content will
 # be shadowed the moment /data is mounted.
