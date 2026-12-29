@@ -46,8 +46,9 @@ public struct DockFolder: Sendable {
     }
 }
 
-/// The dock at the bottom of a screen: the applications that are kept in it,
-/// those that run, folders, the windows that are minimized, and the Trash.
+/// The dock at the bottom of a screen: the applications that are kept in it;
+/// behind a line others that run and those that were opened last; and behind
+/// another folders, the windows that are minimized, and the Trash.
 ///
 /// It is in a document as wide as the screen, with room above it for what it
 /// opens. It says what is to be done, and is told what there is.
@@ -89,6 +90,9 @@ public final class Dock {
     /// Other applications are kept in it now, or in another order.
     public var kept: (String[]) -> () = { _ in }
 
+    /// Others were opened last, the last first, of those that are not kept.
+    public var keptRecent: (String[]) -> () = { _ in }
+
     /// Other folders are in it now, or in another order.
     public var keptFolders: (String[]) -> () = { _ in }
 
@@ -101,6 +105,9 @@ public final class Dock {
     static let padding: F64 = 6
     static let corner: Int = 18
     static let labelCorner: Int = 6
+
+    // How many are shown for having been opened last.
+    static let mostRecent: Int = 3
 
     // Of windows and folders together, in the menu of Files.
     static let mostLines: Int = 10
@@ -121,6 +128,11 @@ public final class Dock {
     var installed: String[] = []
     var icons: [String: String] = [:]
     var pinned: String[] = []
+
+    // Of those that are not kept, the ones opened last, the last first; and all
+    // that are shown, in their places: one that is opened again keeps its own.
+    var recent: String[] = []
+    var others: String[] = []
     var windows: DockWindow[] = []
     var hidden: U32[] = []
 
@@ -135,7 +147,10 @@ public final class Dock {
     var leaving: String? = none
 
     var tiles: Tile[] = []
-    let separator: Element
+
+    // Before those that are not kept, and before what is no application.
+    let separator: Element = Element("dock-line")
+    let end: Element = Element("dock-line")
 
     // Where the pointer is, and how much the tiles have swollen for it.
     var pointer: F64 = 0
@@ -146,12 +161,14 @@ public final class Dock {
     var dragged: Tile? = none
     var isOut = false
 
+    // Whether what is dragged was kept before.
+    var wasPinned = false
+
     /// One in a document, at its bottom.
     public init(in document: Document) {
         self.document = document
         strip = Strip()
         menu = Menu()
-        separator = Element("dock-line")
         document.root.append(strip)
         strip.frame = [weak self] { now in self?.swell(now) ?? false }
         EventRouter.addHandler(PointerEvent.self, on: strip, handledToo: true, [weak self] { _, event in
@@ -196,15 +213,49 @@ public final class Dock {
         rebuild()
     }
 
+    /// Shows those that were opened last beside what is kept, the last first.
+    public fn keep(recent applications: String[]) {
+        recent = applications.filter { installed.contains($0) && !pinned.contains($0) }.prefix(Dock.mostRecent).toArray()
+        // From the left in the order they were opened.
+        for application in recent.reversed() where !others.contains(application) {
+            others.append(application)
+        }
+
+        rebuild()
+    }
+
+    fn change(recent applications: String[]) {
+        let now = applications.prefix(Dock.mostRecent).toArray()
+        if now != recent {
+            recent = now
+            rebuild()
+            keptRecent(now)
+        }
+    }
+
+    // It has a window now, and had none.
+    fn opened(_ application: String) {
+        if !installed.contains(application) || pinned.contains(application) || Dock.unseen.contains(application) { return }
+        change(recent: [[application], recent.filter { $0 != application }].flatMap { $0 }.toArray())
+    }
+
+    fn forget(_ application: String) {
+        change(recent: recent.filter { $0 != application })
+    }
+
     /// Shows the windows there are, in the order they were active in, and which
     /// applications have something in the bar. One that has only that runs in
     /// the background: its tile says so where it is kept, and it gets none for it.
     public fn show(_ windows: DockWindow[], inBar: String[] = [], hidden: U32[] = []) {
         self.hidden = hidden
         if windows != self.windows || inBar != self.inBar {
+            let before = self.windows
             self.windows = windows
             self.inBar = inBar
             rebuild()
+            for window in windows where !before.contains(where: { $0.application == window.application }) {
+                opened(window.application)
+            }
         }
 
         if let leaving, !windows.contains(where: { $0.application == leaving }) {
@@ -324,13 +375,14 @@ public final class Dock {
 
     // The applications it shows, those that are kept first.
     fn applications() -> String[] {
-        var all = pinned
         // By the age of their windows, which does not change.
-        for window in windows.sorted(by: { $0.id < $1.id }) where !all.contains(window.application) && !Dock.unseen.contains(window.application) {
-            all.append(window.application)
+        let running = windows.sorted { $0.id < $1.id }.map { $0.application }.filter { !Dock.unseen.contains($0) }.toArray()
+        others = others.filter { !pinned.contains($0) && (running.contains($0) || recent.contains($0)) }
+        for application in running where !pinned.contains(application) && !others.contains(application) {
+            others.append(application)
         }
 
-        return all
+        return [pinned, others].flatMap { $0 }.toArray()
     }
 
     fn rebuild() {
@@ -369,8 +421,10 @@ public final class Dock {
 
             var children: Element[] = []
             for tile in tiles {
-                if (tile.window != none || tile.isTrash || tile.isFolder) && !children.isEmpty && !children.contains(where: { $0 === separator }) {
-                    children.append(separator)
+                let isOther = tile.isApplication && !pinned.contains(tile.application)
+                let line = tile.isApplication ? (isOther ? separator : none) : end
+                if let line, !children.isEmpty && !children.contains(where: { $0 === line }) {
+                    children.append(line)
                 }
 
                 children.append(tile)
@@ -495,7 +549,7 @@ public final class Dock {
 
     // Tiles, and what lies between them.
 
-    var rest: F64[] => strip.children.map { $0 === separator ? Dock.line : Dock.size }
+    var rest: F64[] => strip.children.map { $0 is Tile ? Dock.size : Dock.line }
 
     fn width(of sizes: F64[]) -> F64 {
         var all = 0.0
@@ -596,7 +650,7 @@ public final class Dock {
 
     fn arrange() {
         let made = Swell(rest, at: pointer - start, to: Dock.largest, reach: Dock.reach, strength: strength)
-        for (index, child) in strip.children.enumerated() where child !== separator {
+        for (index, child) in strip.children.enumerated() where child is Tile {
             let size = made.sizes[index]
             child.setStyle("width", "\(size)px")
             child.setStyle("height", "\(size)px")
@@ -610,6 +664,7 @@ public final class Dock {
     fn drag(_ tile: Tile, _ event: DragEvent) {
         match event.phase {
             case .Started, .Updated => {
+                if dragged !== tile { wasPinned = pinned.contains(tile.application) }
                 dragged = tile
                 menu.close()
                 point(at: event.x)
@@ -624,7 +679,13 @@ public final class Dock {
                 let wasOut = isOut
                 put(down: tile)
                 if wasOut {
-                    if let folder = folder(of: tile) { remove(folder) } else { unpin(tile.application) }
+                    if let folder = folder(of: tile) {
+                        remove(folder)
+                    } else {
+                        // One that runs is there until it ends.
+                        unpin(tile.application)
+                        forget(tile.application)
+                    }
                 }
             }
             case _ => put(down: tile)
@@ -639,31 +700,36 @@ public final class Dock {
     }
 
     /// Gives a tile the place that is under the pointer. An application that is
-    /// put somewhere is one to keep.
+    /// put among those that are kept is one of them, and one that was not is none
+    /// once it is behind the line again.
     fn move(_ tile: Tile) {
         if tile.isFolder {
             moveFolder(tile)
             return
         }
 
-        let own = tiles.filter { $0.window == none && !$0.isTrash && !$0.isFolder }
-        guard let from = own.firstIndex(where: { $0 === tile }) else { return }
-        let to = Int(((pointer - start) / Dock.size).rounded(.Down))
-        let at = to < 0 ? 0 : to >= own.count ? own.count - 1 : to
-        guard at != from, installed.contains(tile.application) else { return }
-        var order = own.map { $0.application }
-        order.remove(at: from)
-        order.insert(tile.application, at: at)
-        // What only runs is behind what is kept.
-        let last = order.lastIndex(where: { pinned.contains($0) || $0 == tile.application }) ?? 0
-        pin(order.prefix(last + 1).filter { installed.contains($0) }.toArray())
+        guard installed.contains(tile.application) else { return }
+        let to = max(0, Int(((pointer - start) / Dock.size).rounded(.Down)))
+        if !wasPinned && to >= pinned.count {
+            if pinned.contains(tile.application) {
+                // Before it is none that is kept, so that its tile stays.
+                change(recent: [[tile.application], recent].flatMap { $0 }.toArray())
+                unpin(tile.application)
+            }
+
+            return
+        }
+
+        var order = pinned.filter { $0 != tile.application }
+        order.insert(tile.application, at: min(to, order.count))
+        pin(order)
     }
 
     // Among the others, which begin behind the line.
     fn moveFolder(_ tile: Tile) {
         guard let from = shownFolders.firstIndex(where: { tile.application == "\(Dock.folder)\($0.path)" }),
             let first = tiles.firstIndex(where: { $0.isFolder }) else { return }
-        let begin = start + F64(first) * Dock.size + (first > 0 ? Dock.line : 0)
+        let begin = start + width(of: rest.prefix(strip.children.firstIndex { $0 === tiles[first] } ?? 0).toArray())
         let to = Int(((pointer - begin) / Dock.size).rounded(.Down))
         let at = max(0, min(to, shownFolders.count - 1))
         if at == from { return }
@@ -686,6 +752,7 @@ public final class Dock {
     fn pin(_ applications: String[]) {
         if applications != pinned {
             pinned = applications
+            change(recent: recent.filter { !applications.contains($0) })
             rebuild()
             kept(pinned)
         }
@@ -751,6 +818,7 @@ public final class Dock {
                 guard let self else { return }
                 if self.pinned.contains(application) {
                     self.unpin(application)
+                    if self.windows.contains(where: { $0.application == application }) { self.opened(application) }
                 } else {
                     var more = self.pinned
                     more.append(application)

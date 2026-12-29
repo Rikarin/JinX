@@ -226,6 +226,11 @@ it. The dock's window is higher than the dock, for tiles that swell and for its
 menu, and takes the pointer only where there is something. A minimized window
 has a tile of its own behind a line.
 
+**What is not kept in the dock is behind a line of its own:** what runs, and the
+three applications that were opened last, which stay when they have closed. One
+that is dragged out of the dock is kept no more, or is none of the three; while it
+runs its tile stays. One that is dragged among those that are kept is kept.
+
 **Files is the desktop, so it cannot be quit.** Its tile always says that it
 runs and cannot be taken out of the dock, Command-Q does nothing in it, and there
 is no Quit in its menus. No process waits for that: a window of it is a program

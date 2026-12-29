@@ -87,10 +87,11 @@ final class Bars {
                 let dock = try DockPart(on: platform, display.index, link, applications)
                 dock.dock.show(windows, inBar: inBar, hidden: hidden)
                 dock.dock.quit = [weak self] { application in self?.quit(application) }
-                dock.changed = [weak self] {
+                dock.changed = [weak self, weak dock] {
                     if let self {
-                        for other in self.docks.values {
+                        for other in self.docks.values where other !== dock {
                             other.dock.keep(self.applications.kept)
+                            other.dock.keep(recent: self.applications.recentInDock)
                         }
                     }
                 }

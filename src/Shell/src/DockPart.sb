@@ -51,6 +51,7 @@ final class DockPart {
         dock.install(applications.icons)
         dock.desktop = DesktopMenus.application
         dock.keep(applications.kept)
+        dock.keep(recent: applications.recentInDock)
         let art = FileArt.pictures
         fn picture(_ name: String) -> U8[] => art.first { FilePath($0.path).stem == name }!.bytes
         try dock.addFolderArt(full: picture("art-folder"), empty: picture("art-folder-empty"))
@@ -62,6 +63,13 @@ final class DockPart {
         dock.launch = { applications.open($0) }
         dock.kept = [weak self] { kept in
             applications.keep(kept)
+            if let self {
+                self.changed()
+            }
+        }
+
+        dock.keptRecent = [weak self] { recent in
+            applications.keep(recentInDock: recent)
             if let self {
                 self.changed()
             }

@@ -16,6 +16,9 @@ final class Tile: Control {
     /// Whether it is a folder, which is none either.
     var isFolder: Bool => application.hasPrefix(Dock.folder)
 
+    /// Whether it is an application, and no window of one.
+    var isApplication: Bool => window == none && !isTrash && !isFolder
+
     init(_ application: String, window: U32? = none, icon: String?) {
         self.application = application
         self.window = window

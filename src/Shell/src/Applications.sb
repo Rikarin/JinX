@@ -28,6 +28,10 @@ final class Applications {
     var order = StatusOrder()
     let orderList: String?
 
+    /// Those of the dock that are not kept in it and were opened last.
+    var recentInDock: String[] = []
+    let dockList: String?
+
     // What the user changed is in the state directory of the unit.
     let list: String?
 
@@ -37,6 +41,7 @@ final class Applications {
         self.socket = socket
         list = Environment.variables()["STATE_DIRECTORY"].map { "\($0)/dock" }
         recentList = Environment.variables()["STATE_DIRECTORY"].map { "\($0)/recent" }
+        dockList = Environment.variables()["STATE_DIRECTORY"].map { "\($0)/dock-recent" }
         orderList = Environment.variables()["STATE_DIRECTORY"].map { "\($0)/bar" }
         if let orderList, let text = try? File.read(orderList) {
             order = StatusOrder(text.split(separator: '\n').map { String($0) })
@@ -51,6 +56,10 @@ final class Applications {
         kept = icons.keys.toArray().sorted()
         if let list, let text = try? File.read(list) {
             kept = text.split(separator: '\n').map { String($0) }.filter { icons[$0] != none }
+        }
+
+        if let dockList, let text = try? File.read(dockList) {
+            recentInDock = text.split(separator: '\n').map { String($0) }.filter { icons[$0] != none }
         }
 
         if let recentList, let text = try? File.read(recentList) {
@@ -83,6 +92,17 @@ final class Applications {
                 try File.write(recentList, applications.map { "\($0)\n" }.joined())
             } catch {
                 say("the recent applications are not kept: \(error)")
+            }
+        }
+    }
+
+    fn keep(recentInDock applications: String[]) {
+        recentInDock = applications
+        if let dockList {
+            do {
+                try File.write(dockList, applications.map { "\($0)\n" }.joined())
+            } catch {
+                say("the recent applications of the dock are not kept: \(error)")
             }
         }
     }

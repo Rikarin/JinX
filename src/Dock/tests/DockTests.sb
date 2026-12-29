@@ -57,7 +57,7 @@ fn whatIsKeptAndWhatRunsIsInIt() {
     dock.show([DockWindow(id: 2, "org.Other"), DockWindow(id: 1, "io.jinx.Notes", "Shopping", isMinimized: true)])
     ui.run(.Layout)
     expect(names(ui) == ["Files", "Notes", "Paint", "Other", "Shopping"])
-    expect(ui.query("dock-tile.running").elements.count == 3 && ui.query("dock-line").elements.count == 1)
+    expect(ui.query("dock-tile.running").elements.count == 3 && ui.query("dock-line").elements.count == 2)
     // What has no icon has its letter.
     expect(ui.query("dock-letter").single().text == "O")
     dock.show([])
@@ -213,6 +213,68 @@ fn aTileIsMovedAndTakenOut() {
     ui.drag(fromX: x, fromY: y, toX: x, toY: 60)
     ui.run(.Layout)
     expect(names(ui) == ["Notes", "Files"] && said.lines.last == "kept Notes Files")
+}
+
+@test
+fn whatWasOpenedLastIsBehindALine() {
+    let (ui, dock, said) = shown()
+    let (a, b, c, d) = ("io.jinx.Ada", "io.jinx.Bea", "io.jinx.Cid", "io.jinx.Dot")
+    dock.install([a: icon.utf8.toArray(), b: icon.utf8.toArray(), c: icon.utf8.toArray(), d: icon.utf8.toArray(), "io.jinx.Files": icon.utf8.toArray(), "io.jinx.Notes": icon.utf8.toArray()])
+    dock.keptRecent = { said.lines.append("recent " + $0.map { Dock.name(of: $0) }.joined(separator: " ")) }
+    dock.keep(["io.jinx.Files", "io.jinx.Notes"])
+    dock.showTrash(isFull: false)
+    fn open(_ applications: String...) {
+        dock.show(applications.map { DockWindow(id: U32(["io.jinx.Notes", a, b, c, d].firstIndex(of: $0)! + 1), $0) }.toArray())
+        ui.run(.Layout)
+    }
+
+    fn drag(_ from: Int, to x: F32, _ y: F32) {
+        ui.pointerLeaves()
+        ui.advance(frames: 30, every: 0.016)
+        let (fromX, fromY) = middle(ui, from)
+        ui.drag(fromX: fromX, fromY: fromY, toX: x < 0 ? fromX : x, toY: y)
+        ui.run(.Layout)
+        ui.pointerLeaves()
+        ui.advance(frames: 30, every: 0.016)
+    }
+
+    // It stays when it has closed, and one that is kept is no other.
+    open(a)
+    open("io.jinx.Notes")
+    expect(names(ui) == ["Files", "Notes", "Ada", "Trash"] && ui.query("dock-line").elements.count == 2, "\(names(ui))")
+    open(b)
+    open(c)
+    // The same again is where it was, and the one of longest ago goes.
+    open(a)
+    expect(names(ui) == ["Files", "Notes", "Ada", "Bea", "Cid", "Trash"], "\(names(ui))")
+    open(d)
+    expect(names(ui) == ["Files", "Notes", "Ada", "Cid", "Dot", "Trash"] && said.lines.last == "recent Dot Ada Cid", "\(names(ui)) \(said.lines)")
+    // What runs is there, as many as they are.
+    open(a, b, c, d)
+    expect(names(ui).count == 7, "\(names(ui))")
+    open()
+    expect(names(ui).count == 6, "\(names(ui))")
+
+    // Taken out: one of these, and one that is kept.
+    let y = middle(ui, 0).1
+    dock.keep(recent: [d, c, a])
+    ui.run(.Layout)
+    let first = names(ui)[2]
+    drag(2, to: -1, 60)
+    expect(!names(ui).contains(first) && names(ui).count == 5, "\(names(ui))")
+    drag(1, to: -1, 60)
+    expect(names(ui)[0] == "Files" && !names(ui).contains("Notes") && said.lines.last == "kept Files", "\(names(ui)) \(said.lines)")
+    // One that is put among those that are kept is one of them.
+    let moved = names(ui)[1]
+    drag(1, to: middle(ui, 0).0, y)
+    expect(names(ui)[0] == moved && said.lines.last == "kept \(moved) Files", "\(names(ui)) \(said.lines)")
+    // One that runs is there until it ends.
+    open("io.jinx.Notes")
+    expect(names(ui).contains("Notes"))
+    drag(names(ui).firstIndex(of: "Notes")!, to: -1, 60)
+    expect(names(ui).contains("Notes"))
+    open()
+    expect(!names(ui).contains("Notes"), "\(names(ui))")
 }
 
 @test
