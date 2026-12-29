@@ -56,7 +56,7 @@ for time in 2 3; do
     times lazy '^closed' "$time"
 done
 wait "$lazy" || fail 'the application failed'
-says shell '^menus of nothing: 0$'
+says shell '^menus of the desktop: 0$'
 
 # The room below the bar is a window's again: a click there is not the bar's.
 "$client" window > "$work/said-window" 2>&1 &

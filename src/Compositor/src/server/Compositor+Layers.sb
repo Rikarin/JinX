@@ -270,6 +270,18 @@ extension Compositor {
         }
     }
 
+    /// The one that hears what is typed while the desktop is active.
+    var wallpaper: DesktopPart? => parts.first { $0.layer == 0 && $0.isShown && $0.state.keyboard_interactive.rawValue == 2 }
+
+    /// Whether a surface is the wallpaper's, or there is none at all.
+    fn isDesktop(_ surface: RawPtr<wlr_surface>?) -> Bool {
+        guard let surface else { return true }
+        unsafe {
+            let root = wlr_surface_get_root_surface(surface)
+            return parts.contains { $0.layer == 0 && $0.surface.load().surface == root }
+        }
+    }
+
     /// Notes which part was clicked in, if one was, for one that wants the
     /// keyboard then.
     fn clicked(_ surface: RawPtr<wlr_surface>?) {

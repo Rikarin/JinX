@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# A press on the wallpaper makes the desktop active, with the menus of Files in
+# the bar; one of the second button opens its menu there, from which another
+# wallpaper is chosen, and that is kept. (The places are those of the font.)
+# usage: desktop.sh <compositor> <shell> <folder of pictures> <compositor's test client>
+set -euo pipefail
+here=$(sed -n 's/^0:://p' /proc/self/cgroup)
+flags=(--shell-cgroup "$here")
+# shellcheck source=src/Compositor/tests/common.sh
+. "$(dirname "$0")/../../Compositor/tests/common.sh"
+client=$4
+says() { wait_for "grep -q '$2' '$work/said-$1'"; }
+last() { wait_for "[ \"\$(grep '^menus of' '$work/said-shell' | tail -n 1)\" = '$1' ]"; }
+differs() { shot now; [ "$(pixel now "$1" "$2")" != "$(pixel bare "$1" "$2")" ]; }
+same() { shot now; [ "$(pixel now "$1" "$2")" = "$(pixel bare "$1" "$2")" ]; }
+mkdir "$work/state"
+export STATE_DIRECTORY=$work/state
+
+# Its keys are the wallpaper's to hear.
+wtype -s 60000 &
+"$2" --pictures "$3" --time 12:00 > "$work/said-shell" 2>&1 & shell=$!
+says shell '^wallpaper'
+last 'menus of the desktop: 0'
+foot --app-id=one --window-size-pixels=300x200 sh -c 'read line' 2> "$work/said-one" &
+last 'menus of one: 0'
+"$client" pointer 1000,500 down up
+last 'menus of the desktop: 0'
+
+# The second button's menu is where the press was, and goes with Escape or a
+# press beside it.
+wait_for 'shot bare; [ "$(pixel bare 640 4)" != "$desktop" ]'
+for way in escape beside; do
+    "$client" pointer 700,300 down2 up2
+    wait_for 'differs 720 330'
+    # Beyond its shadow.
+    same 640 300 || fail 'the menu is not where the press was'
+    if [ $way = escape ]; then wtype -k Escape; else "$client" pointer 1000,600 down up; fi
+    wait_for 'same 720 330'
+done
+
+# From the last item to what opens beside it, and to the last wallpaper there.
+"$client" pointer 700,300 down2 up2
+wait_for 'differs 720 330'
+"$client" pointer 760,370
+wait_for 'differs 900 370'
+names=$(cd "$3" && printf '%s\n' *.svg | LC_ALL=C sort)
+name=$(tail -n 1 <<< "$names")
+"$client" pointer "900,$((386 + 22 * $(wc -l <<< "$names")))" down up
+wait_for "[ \"\$(cat '$work/state/wallpaper' 2> /dev/null)\" = '${name%.svg}' ]"
+wait_for "grep '^wallpaper' '$work/said-shell' | tail -n 1 | grep -q '^wallpaper ${name%.svg} of 12:00'"
+kill -KILL "$shell"
+"$2" --pictures "$3" --time 12:00 > "$work/said-again" 2>&1 &
+says again "^wallpaper ${name%.svg} of 12:00"
+
+stop
+echo 'desktop: active after a press on it, with its menus, and another wallpaper from there'

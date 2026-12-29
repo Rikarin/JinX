@@ -2,6 +2,7 @@ module Main
 
 import Platform
 import Platform.Wayland
+import Sable.IO
 import Sable.Math.Geometry
 import Sable.Time
 import Wallpaper
@@ -19,6 +20,12 @@ final class Backdrops {
 
     /// The picture that is shown whatever day it is.
     let always: String?
+
+    /// The one the user chose; none for another each day.
+    var chosen: String? = none
+
+    // It is in the state directory of the unit.
+    let choice: String?
     var shown: (name: String, picture: Wallpaper)? = none
     var all: [U32: Backdrop] = [:]
 
@@ -29,7 +36,27 @@ final class Backdrops {
         if pictures.names.isEmpty {
             throw NoPictures(folder: folder)
         }
+
+        choice = Environment.variables()["STATE_DIRECTORY"].map { "\($0)/wallpaper" }
+        if let choice, let text = try? File.read(choice) {
+            chosen = String(text.trimmed())
+        }
     }
+
+    /// Shows one from now on, or another each day.
+    fn choose(_ name: String?) {
+        chosen = name
+        if let choice {
+            do {
+                try File.write(choice, "\(name ?? "")\n")
+            } catch {
+                say("the wallpaper is not kept: \(error)")
+            }
+        }
+    }
+
+    /// The display whose wallpaper a window is.
+    fn display(of window: U32) -> U32? => all.keys.first { all[$0]?.window.id == window }
 
     /// Has one on each display, and none for a display that has gone.
     fn follow() {
@@ -43,7 +70,7 @@ final class Backdrops {
             var options = WindowOptions(title: "wallpaper")
             options.displayIndex = display.index
             do {
-                let window = try platform.create(options, layer: WaylandLayer(level: .Background, edges: .All, reserved: -1))
+                let window = try platform.create(options, layer: WaylandLayer(level: .Background, edges: .All, reserved: -1, keyboard: .Asked))
                 window.show()
                 all[display.id] = Backdrop(window, display.name)
             } catch {
@@ -62,7 +89,8 @@ final class Backdrops {
 
     /// Draws those that do not show what they should by now.
     fn draw(on date: Date, at time: TimeOfDay) {
-        guard let name = always ?? pictures.name(on: date) else { return }
+        let its = chosen.flatMap { pictures.names.contains($0) ? $0 : none }
+        guard let name = always ?? its ?? pictures.name(on: date) else { return }
         if shown?.name != name {
             do {
                 shown = (name, try pictures.read(name))

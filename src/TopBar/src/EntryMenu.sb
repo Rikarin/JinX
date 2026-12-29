@@ -1,0 +1,97 @@
+module TopBar
+
+import Anbu
+import Anbu.Controls
+
+/// A menu that is made from entries, with what is in it by their ids.
+final class EntryMenu {
+    let menu: Menu
+    var entries: MenuEntry[] = []
+
+    /// Its submenus, and what can be chosen.
+    var menus: [U32: Menu] = [:]
+    var items: [U32: MenuItem] = [:]
+    var chosen: (U32) -> () = { _ in }
+
+    /// Whether there is something in it to be shown.
+    var hasEntries: Bool => entries.contains { !$0.isHidden && $0.kind != .Separator }
+
+    /// It and those in it.
+    var all: Menu[] {
+        get {
+            var all = menus.values.toArray()
+            all.append(menu)
+            return all
+        }
+    }
+
+    init(_ menu: Menu) {
+        self.menu = menu
+    }
+
+    /// Makes it what these are. It stays open, and is made anew only where it
+    /// has other items than it had.
+    fn show(_ now: MenuEntry[]) {
+        let before = entries
+        entries = now
+        let isAsBefore = before.count == now.count && !(0..<now.count).contains(where: { at in
+            let (one, other) = (before[at], now[at])
+            return one.id != other.id || one.kind != other.kind || one.parent != other.parent || one.isHidden != other.isHidden
+        })
+
+        if isAsBefore {
+            for entry in now {
+                if let submenu = menus[entry.id] {
+                    submenu.label = entry.label
+                    submenu.isDisabled = !entry.isEnabled
+                } else if let its = items[entry.id] {
+                    entry.show(in: its)
+                }
+            }
+        } else {
+            build()
+        }
+    }
+
+    fn build() {
+        menu.clearItems()
+        menus = [:]
+        items = [:]
+        // A parent comes before its children.
+        for entry in entries where !entry.isHidden {
+            guard let parent = entry.parent == 0 ? menu : menus[entry.parent] else { continue }
+            match entry.kind {
+                case .Separator => parent.addSeparator()
+                case .Submenu => {
+                    let made = parent.addSubmenu(entry.label)
+                    made.isDisabled = !entry.isEnabled
+                    menus[entry.id] = made
+                }
+                case _ => {
+                    let made = parent.addItem(entry.label)
+                    made.toggle = entry.toggle
+                    entry.show(in: made)
+                    items[entry.id] = made
+                    let id = entry.id
+                    EventRouter.addHandler(ClickEvent.self, on: made, [weak self] { _, _ in self?.choose(id) })
+                }
+            }
+        }
+    }
+
+    fn choose(_ id: U32) {
+        // The menu has moved the tick, which is not its to do.
+        for entry in entries {
+            items[entry.id]?.isChecked = entry.isChecked
+        }
+
+        chosen(id)
+    }
+
+    /// Those that are open now, by their ids; 0 is the menu itself.
+    fn opened() -> U32[] {
+        var now = menus.filter { $1.isOpen }.map { $0.0 }.sorted()
+        if menu.isOpen { now.insert(0, at: 0) }
+        return now
+    }
+}

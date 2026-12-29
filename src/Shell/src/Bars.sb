@@ -28,13 +28,15 @@ final class Bars {
     var docks: [U32: DockPart] = [:]
     var status: StatusItem[] = []
     let computer: Computer
+    let backdrops: Backdrops
 
     /// What waits for the windows to close.
     var departure: Departure? = none
 
-    init(on platform: WaylandPlatform, _ applications: Applications, _ computer: Computer) {
+    init(on platform: WaylandPlatform, _ applications: Applications, _ computer: Computer, _ backdrops: Backdrops) {
         self.platform = platform
         self.computer = computer
+        self.backdrops = backdrops
         self.applications = applications
         do {
             link = try DesktopLink(waker: platform.waker)
@@ -78,8 +80,9 @@ final class Bars {
         for display in displays where all[display.id] == none {
             do {
                 let bar = try Bar(on: platform, display.index, link, applications)
-                bar.show(windows, hidden: hidden, active.application)
+                bar.show(windows, hidden: hidden, active.shown)
                 bar.show(active, isSame: false)
+                bar.top.choseContext = [weak self] { id in self?.chose(id) }
                 bar.top.show(recent: applications.recent)
                 bar.top.show(status: status)
                 bar.top.powered = [weak self] { request in self?.leave(request) }
@@ -164,6 +167,48 @@ final class Bars {
         }
     }
 
+    /// Something was done on the wallpaper of a display. Any press closes the
+    /// menus, which may be another display's; one of the second button, which one
+    /// with Control is to the compositor, opens the desktop's.
+    fn take(_ event: PlatformEvent, onDesktopOf display: U32) {
+        match event.kind {
+            case .MouseButtonDown => {
+                for bar in all.values {
+                    bar.top.close()
+                }
+
+                if event.mouseButton == .Secondary, let bar = all[display] {
+                    let entries = DesktopMenus.context(backdrops.pictures.names, chosen: backdrops.chosen)
+                    bar.top.open(entries, at: PointF(x: event.position.x, y: event.position.y))
+                }
+            }
+            case .TouchDown => {
+                for bar in all.values {
+                    bar.top.close()
+                }
+            }
+            // The wallpaper has the keyboard, and the menu is in the bar.
+            case .KeyDown, .KeyUp => {
+                for bar in all.values where bar.top.isOpen {
+                    let isDown = event.kind == .KeyDown
+                    bar.platform.waiting.append(.keyboard(event.kind, windowId: bar.window.id, at: event.timestamp, key: event.key, modifiers: event.modifiers,
+                        isRepeat: event.isRepeat, character: isDown ? event.character : "", isCanceled: event.isCanceled))
+                }
+            }
+            case _ => ()
+        }
+    }
+
+    /// Does what was chosen in the menu on the wallpaper.
+    fn chose(_ id: U32) {
+        let names = backdrops.pictures.names
+        if id == DesktopMenus.anyWallpaper {
+            backdrops.choose(none)
+        } else if id >= DesktopMenus.firstWallpaper, Int(id - DesktopMenus.firstWallpaper) < names.count {
+            backdrops.choose(names[Int(id - DesktopMenus.firstWallpaper)])
+        }
+    }
+
     /// Shows what is active now, and draws; whether any wants another frame.
     fn turn(_ now: ZonedDateTime) -> Bool {
         while let heard = link?.heard.tryReceive() {
@@ -175,7 +220,7 @@ final class Bars {
                 }
 
                 for bar in all.values {
-                    bar.show(now, hidden: hidden, active.application)
+                    bar.show(now, hidden: hidden, active.shown)
                 }
 
                 for dock in docks.values {
@@ -207,10 +252,10 @@ final class Bars {
             active = next
             for bar in all.values {
                 bar.show(next, isSame: isSame)
-                bar.show(windows, hidden: hidden, next.application)
+                bar.show(windows, hidden: hidden, next.shown)
             }
 
-            say("menus of \(next.application.isEmpty ? "nothing" : next.application): \(next.entries.count)")
+            say("menus of \(next.isDesktop ? "the desktop" : next.application.isEmpty ? "nothing" : next.application): \(next.entries.count)")
         }
 
         if let departure {
@@ -258,6 +303,10 @@ final class Bar {
     let link: DesktopLink?
     let room: Int
     var serial: U32 = 0
+
+    /// Whether the menus are the desktop's, of which the compositor knows
+    /// nothing.
+    var isDesktop = false
     var isTall = false
     var isFrosted = false
 
@@ -288,11 +337,15 @@ final class Bar {
         window.show()
 
         top.opened = [weak self] { id in
-            self?.tell { $0.openMenu(serial: $1, id: id) }
+            if let self, !self.isDesktop {
+                self.tell { $0.openMenu(serial: $1, id: id) }
+            }
         }
 
         top.chosen = [weak self] { id in
-            self?.tell { $0.choose(serial: $1, id: id) }
+            if let self, !self.isDesktop {
+                self.tell { $0.choose(serial: $1, id: id) }
+            }
         }
 
         top.install(applications.icons)
@@ -335,7 +388,11 @@ final class Bar {
             self?.tell { desktop, _ in desktop.endApplication(application: application) }
         }
 
-        top.dismissed = [weak self] { self?.tell { $0.closeMenus(serial: $1) } }
+        top.dismissed = [weak self] {
+            if let self, !self.isDesktop {
+                self.tell { $0.closeMenus(serial: $1) }
+            }
+        }
     }
 
     fn tell(_ what: (JinxDesktopV1, U32) -> ()) {
@@ -347,7 +404,8 @@ final class Bar {
 
     fn show(_ active: ActiveMenus, isSame: Bool) {
         serial = active.serial
-        top.show(active.application, active.entries, isSame: isSame)
+        isDesktop = active.isDesktop
+        top.show(active.shown, isDesktop ? DesktopMenus.bar() : active.entries, isSame: isSame, isDesktop: isDesktop)
     }
 
     fn show(_ windows: DockWindow[], hidden: U32[], _ application: String) {

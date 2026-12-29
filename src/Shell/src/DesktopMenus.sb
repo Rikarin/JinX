@@ -1,0 +1,59 @@
+module Main
+
+import Anbu.Controls
+import Anbu.Input
+import TopBar
+
+/// The menus of the desktop itself: those in the bar while no window is active,
+/// and the one that a press on the wallpaper opens. They are those of Files,
+/// which does not run for it; what it alone can do is disabled.
+struct DesktopMenus {
+    static let application = "io.jinx.Files"
+
+    /// The numbers of what works.
+    static let anyWallpaper: U32 = 100
+    static let firstWallpaper: U32 = 101
+
+    static fn bar() -> MenuEntry[] => [
+        MenuEntry(id: 1, .Submenu, "File"),
+        MenuEntry(id: 2, in: 1, .Item, "New Files Window", isEnabled: false, chord: KeyChord(.N, .Control)),
+        MenuEntry(id: 3, in: 1, .Item, "New Folder", isEnabled: false, chord: KeyChord(.N, KeyModifiers.Control | .Shift)),
+        MenuEntry(id: 4, in: 1, .Separator),
+        MenuEntry(id: 5, in: 1, .Item, "Get Info", isEnabled: false, chord: KeyChord(.I, .Control)),
+        MenuEntry(id: 10, .Submenu, "Edit"),
+        MenuEntry(id: 11, in: 10, .Item, "Undo", isEnabled: false, chord: KeyChord(.Z, .Control)),
+        MenuEntry(id: 12, in: 10, .Separator),
+        MenuEntry(id: 13, in: 10, .Item, "Copy", isEnabled: false, chord: KeyChord(.C, .Control)),
+        MenuEntry(id: 14, in: 10, .Item, "Paste", isEnabled: false, chord: KeyChord(.V, .Control)),
+        MenuEntry(id: 15, in: 10, .Item, "Select All", isEnabled: false, chord: KeyChord(.A, .Control)),
+        MenuEntry(id: 20, .Submenu, "View"),
+        MenuEntry(id: 21, in: 20, .Item, "Clean Up", isEnabled: false),
+        MenuEntry(id: 22, in: 20, .Item, "Sort By", isEnabled: false),
+        MenuEntry(id: 30, .Submenu, "Go"),
+        MenuEntry(id: 31, in: 30, .Item, "Documents", isEnabled: false, chord: KeyChord(.O, KeyModifiers.Control | .Shift)),
+        MenuEntry(id: 32, in: 30, .Item, "Home", isEnabled: false, chord: KeyChord(.H, KeyModifiers.Control | .Shift)),
+        MenuEntry(id: 33, in: 30, .Item, "Applications", isEnabled: false, chord: KeyChord(.A, KeyModifiers.Control | .Shift)),
+        MenuEntry(id: 40, .Submenu, "Window"),
+        MenuEntry(id: 41, in: 40, .Item, "Minimize", isEnabled: false, chord: KeyChord(.M, .Control)),
+        MenuEntry(id: 42, in: 40, .Item, "Zoom", isEnabled: false),
+    ]
+
+    /// The one at the pointer, with the wallpapers there are and which is chosen;
+    /// none for another each day.
+    static fn context(_ wallpapers: String[], chosen: String?) -> MenuEntry[] {
+        var all = [
+            MenuEntry(id: 50, .Item, "New Folder", isEnabled: false),
+            MenuEntry(id: 51, .Separator),
+            MenuEntry(id: 52, .Item, "Get Info", isEnabled: false),
+            MenuEntry(id: 53, .Submenu, "Change Wallpaper"),
+            MenuEntry(id: anyWallpaper, in: 53, .Radio, "Another Each Day", isChecked: chosen == none),
+            MenuEntry(id: 54, in: 53, .Separator),
+        ]
+
+        for (at, name) in wallpapers.enumerated() {
+            all.append(MenuEntry(id: firstWallpaper + U32(at), in: 53, .Radio, name.prefix(1).uppercased() + name.dropFirst(1), isChecked: name == chosen))
+        }
+
+        return all
+    }
+}

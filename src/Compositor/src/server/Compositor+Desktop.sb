@@ -16,6 +16,13 @@ struct Desktop {
     var serial: U32 = 1
     var isOpen = false
 
+    /// Whether the user made the desktop itself active, with a press on it: no
+    /// window becomes active then for another being closed.
+    var isChosen = false
+
+    /// Whether the menu bar the shell was told of last is the desktop's.
+    var isShown = true
+
     /// How high the bar is and the color of its text, once the shell has said.
     var style: (U32, U32)? = none
 
@@ -87,8 +94,14 @@ extension Compositor: JinxDesktopV1Requests {
     }
 
     /// The window whose application is the active one: a status item's panel has
-    /// the keyboard and leaves the rest as it was.
-    var active: Window? => focused?.isPanel ?? false ? windows.last { $0.isUp && !$0.isPanel } : focused
+    /// the keyboard and leaves the rest as it was. None where the desktop is
+    /// active.
+    var active: Window? {
+        get {
+            guard focused?.isPanel ?? false else { return focused }
+            return desktop.isChosen ? none : windows.last { $0.isUp && !$0.isPanel }
+        }
+    }
 
     /// Tells the shell of the menu bar where it is another than last time, or
     /// where it is the one that was committed.
@@ -96,8 +109,9 @@ extension Compositor: JinxDesktopV1Requests {
         let active = active
         let now = active.flatMap { menu(of: $0) }
         let application = active?.application ?? ""
-        if now !== desktop.menu || application != desktop.application {
+        if now !== desktop.menu || application != desktop.application || (active == none) != desktop.isShown {
             closeMenus()
+            desktop.isShown = active == none
             desktop.menu = now
             desktop.application = application
             desktop.serial = desktop.serial &+ 1
@@ -111,7 +125,7 @@ extension Compositor: JinxDesktopV1Requests {
     }
 
     fn describeMenuBar(to shell: JinxDesktopV1) {
-        shell.sendMenuBar(serial: desktop.serial, application: desktop.application)
+        shell.sendMenuBar(serial: desktop.serial, application: desktop.application, isDesktop: desktop.isShown ? 1 : 0)
         for item in desktop.menu?.shown.outline() ?? [] {
             shell.sendMenuItem(id: item.id, parent: item.parent, kind: item.kind, state: item.state, keysym: item.keysym, modifiers: item.modifiers, label: item.label)
         }

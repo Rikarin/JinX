@@ -11,7 +11,13 @@ import Wire
 struct ActiveMenus: Sendable {
     var serial: U32 = 0
     var application: String = ""
+
+    /// Whether no window is active, so that these are the desktop's.
+    var isDesktop = false
     var entries: MenuEntry[] = []
+
+    /// Whose name is in the bar.
+    var shown: String => isDesktop ? DesktopMenus.application : application
 }
 
 /// What the compositor tells the shell.
@@ -62,7 +68,7 @@ final class DesktopLink {
                     var item = StatusItem(id: 0)
                     while true {
                         match desktop.heard(try await connection.next()) {
-                            case .MenuBar(let serial, let application) => next = ActiveMenus(serial: serial, application: application)
+                            case .MenuBar(let serial, let application, let isDesktop) => next = ActiveMenus(serial: serial, application: application, isDesktop: isDesktop == 1)
                             case .MenuItem(let id, let parent, let kind, let state, let keysym, let modifiers, let label) => {
                                 next.entries.append(MenuEntry(id: id, parent: parent, kind: kind, state: state, keysym: keysym, modifiers: modifiers, label: label))
                             }

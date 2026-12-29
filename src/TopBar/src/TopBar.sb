@@ -62,6 +62,9 @@ public final class TopBar {
     /// A status item was pressed that has no menu, or one for the second button only; how far from the left it is.
     public var pressedStatus: (U32, Int) -> () = { _, _ in }
 
+    /// Something was chosen in the menu that 'open(_:at:)' opened.
+    public var choseContext: (U32) -> () = { _ in }
+
     /// There is room for what a status item draws, so far from the left.
     public var placedStatus: (U32, Int) -> () = { _, _ in }
 
@@ -76,6 +79,9 @@ public final class TopBar {
     let search = HelpSearch()
     let about = AboutPanel()
     let panel = SystemPanel()
+
+    /// The menu of what is below the bar, where it was pressed.
+    let context = EntryMenu(Menu())
     var running: String[] = []
 
     /// Its own menus beside those of the application, which come between.
@@ -121,6 +127,7 @@ public final class TopBar {
         document.root.append(about)
         document.root.append(panel)
         settle()
+        context.chosen = [weak self] { id in self?.choseContext?(id) }
         search.chosen = [weak self] { id in self?.choose(id) }
         own.chosen = [weak self] { request in
             guard let self else { return }
@@ -259,7 +266,7 @@ public final class TopBar {
     var hasRoom: Bool => strip.parent?.hasClass("roomy") ?? false
 
     /// Whether a menu is open, so that it needs the room for one.
-    public var isOpen: Bool => bar.current != none || about.isOpen || panel.isOpen
+    public var isOpen: Bool => bar.current != none || context.menu.isOpen || about.isOpen || panel.isOpen
 
     /// Whether what is behind the glass is blurred, so that it can let more of
     /// it through.
@@ -280,10 +287,10 @@ public final class TopBar {
         var parts = [Glass.cells(of: strip.bounds)]
         var open = menus.values.toArray()
         for part in status {
-            open.append(part.menu)
-            open.append(contentsOf: part.menus.values.toArray())
+            open.append(contentsOf: part.its.all)
         }
 
+        open.append(contentsOf: context.all)
         open.append(contentsOf: [system.menu, system.recent, own.menu, help])
         if hasRoom && about.isOpen {
             Glass.round(Glass.cells(of: about.bounds), corner: AboutPanel.corner, into: &parts)
@@ -309,7 +316,13 @@ public final class TopBar {
 
     /// Shows an application's name and menus. Those of the same menu bar as
     /// before (`isSame`) stay open as they are changed.
-    public fn show(_ application: String, _ entries: MenuEntry[], isSame: Bool) {
+    /// The desktop's (`isDesktop`) cannot be quit.
+    public fn show(_ application: String, _ entries: MenuEntry[], isSame: Bool, isDesktop: Bool = false) {
+        own.canQuit = !isDesktop
+        if !isDesktop {
+            context.menu.close()
+        }
+
         if !isSame {
             bar.current?.close()
             about.close()
@@ -359,7 +372,7 @@ public final class TopBar {
             bar.addMenu("")
             let part = StatusPart(item, in: bar.items.last!)
             let id = item.id
-            part.chosen = [weak self, weak part] { entry in
+            part.its.chosen = [weak self, weak part] { entry in
                 part?.open = []
                 self?.choseStatus?(id, entry)
             }
@@ -502,6 +515,7 @@ public final class TopBar {
             } else {
                 // It was fitted into the bar.
                 bar.current?.reposition()
+                context.menu.reposition()
                 strip.parent?.addClass("roomy")
             }
         }
@@ -534,7 +548,7 @@ public final class TopBar {
                 placedStatus(part.item.id, at.0)
             }
 
-            let its = part.opened()
+            let its = part.its.opened()
             for id in its where !part.open.contains(id) {
                 openedStatus(part.item.id, id)
             }
@@ -544,9 +558,19 @@ public final class TopBar {
         }
     }
 
+    /// Opens a menu at a point of the screen below the bar, in place of any
+    /// other.
+    public fn open(_ entries: MenuEntry[], at point: PointF) {
+        guard let document else { return }
+        close()
+        context.show(entries)
+        context.menu.open(at: point, in: document)
+    }
+
     /// Closes any menu, as when another application becomes active.
     public fn close() {
         bar.current?.close()
+        context.menu.close()
         about.close()
     }
 }

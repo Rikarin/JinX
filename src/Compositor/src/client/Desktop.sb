@@ -58,9 +58,9 @@ async fn desktop() throws {
         var its: U32 = 0
         while true {
             match shell.heard(try await client.next()) {
-                case .MenuBar(let serial, let application) => {
+                case .MenuBar(let serial, let application, let isDesktop) => {
                     its = serial
-                    line = "menu bar of \(application):"
+                    line = isDesktop == 1 ? "menu bar of the desktop:" : "menu bar of \(application):"
                 }
                 case .MenuItem(let id, let parent, let kind, let state, let keysym, let modifiers, let label) => {
                     line += " \(id) in \(parent) kind \(kind) state \(state) key \(modifiers)+\(keysym) \(label);"
@@ -93,6 +93,17 @@ async fn desktop() throws {
     tell("left open")
     if (try await read()) == serial {
         throw ClientError("another menu bar has the same serial")
+    }
+}
+
+/// The shell, that says whose menus are in the bar until it is stopped.
+async fn menusShown() throws {
+    let client = try await Connection.open()
+    let shell = JinxDesktopV1 { connection: client, object: try await client.bind(JinxDesktopV1.name) }
+    while true {
+        if case .MenuBar(_, let application, let isDesktop) = shell.heard(try await client.next()) {
+            tell(isDesktop == 1 ? "the desktop" : "application \(application)")
+        }
     }
 }
 

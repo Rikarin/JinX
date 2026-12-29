@@ -327,6 +327,8 @@ extension Compositor {
 
     fn focus(_ window: Window) {
         focused = window
+        // A status item's panel leaves the desktop as active as it was.
+        desktop.isChosen = desktop.isChosen && window.isPanel
         closePanels(but: window)
         // What was pressed in the dock may have opened it or brought it back.
         clickedPart = none
@@ -347,10 +349,10 @@ extension Compositor {
     }
 
     /// What is typed goes to the part of the desktop that has the keyboard, else
-    /// to the active window.
+    /// to the active window, else to the wallpaper: the desktop has keys too.
     fn giveKeyboard() {
         unsafe {
-            guard let surface = keyboardPart?.surface.load().surface ?? focused?.surface else {
+            guard let surface = keyboardPart?.surface.load().surface ?? focused?.surface ?? wallpaper?.surface.load().surface else {
                 wlr_seat_keyboard_notify_clear_focus(seat)
                 return
             }
@@ -377,11 +379,27 @@ extension Compositor {
         point()
     }
 
-    /// The window that was active last, of those shown, gets the keyboard.
+    /// Makes the desktop itself active, as a press on the wallpaper does. The
+    /// windows stay where they are.
+    fn focusDesktop() {
+        if desktop.isChosen && focused == none { return }
+        desktop.isChosen = true
+        focusLast()
+        say("desktop active")
+    }
+
+    /// The window that was active last, of those shown, gets the keyboard; none
+    /// where the desktop is what is active.
     fn focusLast() {
-        if let last = windows.last(where: { $0.isUp }) {
+        if !desktop.isChosen, let last = windows.last(where: { $0.isUp }) {
             focus(last)
         } else {
+            if let focused, focused.isShown {
+                unsafe {
+                    _ = wlr_xdg_toplevel_set_activated(focused.toplevel, false)
+                }
+            }
+
             focused = none
             giveKeyboard()
             showMenuBar()
@@ -389,9 +407,14 @@ extension Compositor {
         }
     }
 
-    /// The window that has waited longest becomes the active one.
+    /// The window that has waited longest becomes the active one, and from the
+    /// desktop the one that was active last.
     fn focusNext() {
-        if let next = windows.first(where: { $0.isUp }) {
+        if focused == none {
+            desktop.isChosen = false
+            focusLast()
+            point()
+        } else if let next = windows.first(where: { $0.isUp }) {
             focus(next)
             point()
         }

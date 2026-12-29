@@ -41,7 +41,7 @@ fn main() -> Int {
     do {
         let platform = try WaylandPlatform(options)
         let backdrops = try Backdrops(on: platform, pictures: folder, always: picture)
-        let bars = Bars(on: platform, Applications(in: applications, socket: socket), Computer(folder: power))
+        let bars = Bars(on: platform, Applications(in: applications, socket: socket), Computer(folder: power), backdrops)
         backdrops.follow()
         bars.follow()
         Systemd.notify("READY=1")
@@ -50,6 +50,10 @@ fn main() -> Int {
             bars.ask()
             for event in platform.pumpEvents() {
                 bars.take(event)
+                if let display = backdrops.display(of: event.windowId) {
+                    bars.take(event, onDesktopOf: display)
+                }
+
                 match event.kind {
                     case .Quit => {
                         // The compositor has gone; systemd starts both again.

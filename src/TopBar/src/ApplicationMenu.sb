@@ -24,6 +24,21 @@ final class ApplicationMenu {
     let hideOthers: MenuItem
     let showAll: MenuItem
     let quit: MenuItem
+    let lastLine: Separator
+
+    /// Whether Quit is in it, which the desktop has not.
+    var canQuit = true {
+        didSet {
+            if canQuit == oldValue { return }
+            if canQuit {
+                menu.append(lastLine)
+                menu.append(quit)
+            } else {
+                lastLine.removeFromParent()
+                quit.removeFromParent()
+            }
+        }
+    }
 
     // The application's own, and the line after them.
     var added: (U32, MenuItem)[] = []
@@ -37,7 +52,7 @@ final class ApplicationMenu {
         hide = menu.addItem("Hide")
         hideOthers = menu.addItem("Hide Others")
         showAll = menu.addItem("Show All")
-        menu.addSeparator()
+        lastLine = menu.addSeparator()
         quit = menu.addItem("Quit")
         // The compositor acts on these. Command is Control to Anbu.
         hide.chord = KeyChord(.H, .Control)

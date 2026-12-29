@@ -161,7 +161,13 @@ extension Compositor {
         }
 
         if symbol == 0x68, modifiers == (JinxMenuV1.Modifier.logo | JinxMenuV1.Modifier.alt) { // h
-            hideOthers(than: focused?.application ?? "")
+            // All of them, from the desktop.
+            if focused == none {
+                hide(where: { _ in true })
+            } else {
+                hideOthers(than: focused?.application ?? "")
+            }
+
             return true
         }
 

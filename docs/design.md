@@ -263,7 +263,13 @@ from a style sheet, and further sheets have those of the morning, the evening an
 the night, each with the time from which and until which it holds. Between two of
 them the colors are mixed, so the picture changes with the day as the light
 does, and it is sharp on a screen of any size. The pictures are our own. Each day
-has another, until there is a setting for it.
+has another, until one is chosen.
+
+**The desktop is a place of its own, and belongs to Files.** A press on the
+wallpaper takes the keyboard from the window that was active, which stays where
+it is, and the bar then has the menus of Files; so it does once the last window
+has closed. The shell publishes those menus itself, with what needs Files
+disabled, so the desktop is there whether Files runs or not.
 
 **A finger is the application's where it draws,** and the pointer where the
 compositor acts: on a title bar, an edge or a control, and over an application

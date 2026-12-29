@@ -68,7 +68,7 @@ async fn part(_ arguments: String[]) throws {
         match (event.object, event.opcode) {
             case (keyboard, 1) => tell("keyboard")
             case (keyboard, 2) => tell("no keyboard")
-            case (pointer, 3)  => tell(event.number(3) == 1 ? "pressed" : "released")
+            case (pointer, 3)  => tell(event.number(3) == 0 ? "released" : event.number(2) == 0x111 ? "pressed second" : "pressed")
             case _             => ()
         }
     }

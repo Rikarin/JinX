@@ -424,8 +424,9 @@ extension Compositor {
         point(event.time_msec)
     }
 
-    /// Whether Control makes a press one of the second button: in the bar, which
-    /// does not have the keyboard and so cannot tell. Windows are told of both.
+    /// Whether Control makes a press one of the second button: in the bar and on
+    /// the wallpaper, which do not have the keyboard and so cannot tell. Windows
+    /// are told of both.
     fn isForMenu() -> Bool {
         guard let found = under(), found.window == none else { return false }
         unsafe {
@@ -434,7 +435,7 @@ extension Compositor {
                 return false
             }
 
-            return screens.contains { screen in
+            return isDesktop(found.surface) || screens.contains { screen in
                 unsafe {
                     bar(on: name(of: screen.output))?.surface.load().surface == found.surface
                 }
@@ -472,11 +473,15 @@ extension Compositor {
             return true
         }
 
+        if found?.window == none && isDesktop(found?.surface) {
+            focusDesktop()
+        }
+
         guard let under = found else { return false }
         firstButton = button
 
         heldAt = (position.0 - under.x, position.1 - under.y)
-        clicked(under.window == none ? under.surface : none)
+        clicked(under.window == none && !isDesktop(under.surface) ? under.surface : none)
         guard let window = under.window else { return false }
         if focused !== window {
             focus(window)

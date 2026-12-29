@@ -346,3 +346,38 @@ fn theBarIsNoTextToSelect() {
     ui.document.selection.selectAll()
     expect(ui.document.selection.isEmpty, "\(ui.document.selection.text)")
 }
+
+@test
+fn theDesktopHasNoQuit() {
+    let (ui, top, _) = shown()
+    let bar = ui.query("menu-bar").single() as! MenuBar
+    top.show("io.jinx.Files", file(wrap: true), isSame: false, isDesktop: true)
+    ui.run(.Layout)
+    expect(bar.items[1].label == "Files" && bar.items[1].menu.items.last?.label == "Show All")
+    top.show("io.jinx.Hello", file(wrap: true), isSame: false)
+    ui.run(.Layout)
+    expect(bar.items[1].label == "Hello" && bar.items[1].menu.items.last?.label == "Quit Hello")
+}
+
+@test
+fn aMenuOpensWhereItWasAskedFor() {
+    let (ui, top, _) = shown()
+    var chosen: U32[] = []
+    top.choseContext = { chosen.append($0) }
+    let entries = [MenuEntry(id: 7, .Item, "New Folder"), MenuEntry(id: 8, .Submenu, "Wallpaper"), MenuEntry(id: 9, in: 8, .Radio, "Guitar", isChecked: true)]
+    top.show("io.jinx.Files", [], isSame: false, isDesktop: true)
+    top.open(entries, at: PointF(x: 300, y: 200))
+    top.settle()
+    ui.run(.Layout)
+    // Its corner is there, and its first item right below, as high as its
+    // margins where there is no font.
+    expect(top.isOpen && top.glass().contains { $0.y == 200 }, "\(top.glass())")
+    ui.click(x: 330, y: 208)
+    ui.run(.Layout)
+    expect(!top.isOpen && chosen == [7])
+
+    // Another window becomes active.
+    top.open(entries, at: PointF(x: 300, y: 200))
+    top.show("io.jinx.Hello", [], isSame: false)
+    expect(!top.isOpen)
+}

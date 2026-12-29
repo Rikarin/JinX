@@ -38,7 +38,7 @@ done
 # Hidden from its menu. The bar has none for it then, until it is back.
 choose 78
 logs '^window test.lazy hidden$' 1
-wait_for "[ \"\$(tail -n 1 '$work/said-shell')\" = 'menus of nothing: 0' ]"
+wait_for "[ \"\$(tail -n 1 '$work/said-shell')\" = 'menus of the desktop: 0' ]"
 "$client" ask all ''
 logs '^window test.lazy shown again$' 1
 wait_for "[ \"\$(tail -n 1 '$work/said-shell')\" = 'menus of test.lazy: 1' ]"
