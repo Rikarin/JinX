@@ -159,9 +159,19 @@ start() {
     run 'systemctl is-active jinx-compositor jinx-shell' || die 'the desktop is not up'
 }
 
+# <program>: whose systemd has its unit, the system's or the user's own.
+manager_of() { case "$1" in jinx-settings) echo user ;; *) echo system ;; esac; }
+# <program> <arguments of systemctl>: what asks that one.
+control() {
+    case "$(manager_of "$1")" in
+        user) echo "systemd-run --uid=jinx -P -q --wait -E XDG_RUNTIME_DIR=/run/user/1000 systemctl --user $2" ;;
+        *)    echo "systemctl $2" ;;
+    esac
+}
+
 # <program> <path> [<options>]: what its unit starts, until the VM stops.
 start_with() {
-    run "s=/usr/lib/systemd/system; for u in $1.service; do [ -e \$s/\$u ] || continue; d=/run/systemd/system/\$u.d; mkdir -p \$d; c=\$(while read -r l; do [[ \$l != ExecStart=* ]] || echo \"\$l\"; done < \$s/\$u); printf '[Service]\\nExecStart=\\n%s\\n' \"\${c/\\/usr\\/bin\\/$1/$2}${3:-}\" > \$d/live.conf; done; systemctl daemon-reload"
+    run "s=/usr/lib/systemd/$(manager_of "$1"); for u in $1.service; do [ -e \$s/\$u ] || continue; d=/run/systemd/$(manager_of "$1")/\$u.d; mkdir -p \$d; c=\$(while read -r l; do [[ \$l != ExecStart=* ]] || echo \"\$l\"; done < \$s/\$u); printf '[Service]\\nExecStart=\\n%s\\n' \"\${c/\\/usr\\/bin\\/$1/$2}${3:-}\" > \$d/live.conf; done; $(control "$1" daemon-reload)"
 }
 
 # <program>: whether it is an application.
@@ -190,7 +200,7 @@ push() {
         return
     fi
     start_with "$1" "/data/live/$1" "$more"
-    run "systemctl restart $1 && systemctl is-active $1"
+    run "$(control "$1" "restart $1") && $(control "$1" "is-active $1")"
 }
 
 reset() {
@@ -201,7 +211,7 @@ reset() {
             run "$(find_program "$name") && umount \"\$its\" 2> /dev/null; true"
             continue
         fi
-        run "f=/run/systemd/system/$name.service.d/live.conf; [ ! -e \$f ] || { rm -f \$f; systemctl daemon-reload; systemctl try-restart $name; }"
+        run "f=/run/systemd/$(manager_of "$name")/$name.service.d/live.conf; [ ! -e \$f ] || { rm -f \$f; $(control "$name" daemon-reload); $(control "$name" "try-restart $name"); }"
     done
 }
 

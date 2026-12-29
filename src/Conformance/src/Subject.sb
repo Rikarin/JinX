@@ -17,7 +17,8 @@ public union Subject: Sendable {
     Refuses(folder: String)
 
     /// `unit`: systemd says of it what `has` says; without it, that it is active.
-    Unit(name: String, has: (String, String)[])
+    /// With the `session` of a user it is their own systemd that is asked.
+    Unit(name: String, has: (String, String)[], session: String?)
 
     /// `bus`: someone has the name on the system's D-Bus, or on that of the
     /// `session` of a user.
@@ -66,7 +67,7 @@ public union Subject: Sendable {
         }
 
         if let name = fields.text("unit") {
-            found.append(.Unit(name: name, has: fields.pairs("has") ?? [("ActiveState", "active")]))
+            found.append(.Unit(name: name, has: fields.pairs("has") ?? [("ActiveState", "active")], session: fields.text("session")))
         }
 
         if let name = fields.text("bus") {

@@ -59,6 +59,12 @@ jinx_build() {
     cat > "$DESTDIR/usr/lib/sysusers.d/dbus.conf" <<'EOF'
 u messagebus - "System Message Bus" - -
 EOF
+
+    # What a session's bus starts is what the system has. The standard places
+    # begin with the user's own folder, where any program of theirs could leave
+    # a file that takes the place of a service.
+    sed -i 's|<standard_session_servicedirs */>|<servicedir>/usr/share/dbus-1/services</servicedir>|' \
+        "$DESTDIR/usr/share/dbus-1/session.conf"
 }
 
 jinx_check() {
@@ -70,4 +76,9 @@ jinx_check() {
 
     [ -e "$DESTDIR/usr/lib/systemd/system/dbus.socket" ] \
         || { echo 'dbus: no systemd socket unit — the bus would never be activated' >&2; return 1; }
+
+    local places
+    places="$(sed -n 's|.*\(<[a-z_]*servicedirs*\)|\1|p' "$DESTDIR/usr/share/dbus-1/session.conf")"
+    [ "$places" = '<servicedir>/usr/share/dbus-1/services</servicedir>' ] \
+        || { echo "dbus: a session's services come from: $places" >&2; return 1; }
 }

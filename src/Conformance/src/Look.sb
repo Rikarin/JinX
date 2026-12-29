@@ -11,7 +11,7 @@ extension Check {
         case .File(let path, let kind, let mode, let owner, let to) => file(machine, path, kind, mode, owner, to)
         case .Mount(let path, let type, let options)                => mount(machine, path, type, options)
         case .Refuses(let folder)                                   => refuses(machine, folder)
-        case .Unit(let name, let has)                               => await unit(machine, name, has)
+        case .Unit(let name, let has, let session)                  => await unit(machine, name, has, session)
         case .Bus(let name, let session)                            => await bus(machine, name, session)
         case .Kernel(let option, let value)                         => kernel(machine, option, value)
         case .User(let name, let id, let shell, let groups)         => account(machine, name, id, shell, groups)
@@ -93,11 +93,20 @@ fn refuses(_ machine: Machine, _ folder: String) -> Finding {
     }
 }
 
-fn unit(_ machine: Machine, _ name: String, _ has: (String, String)[]) async -> Finding {
+fn unit(_ machine: Machine, _ name: String, _ has: (String, String)[], _ session: String?) async -> Finding {
+    var (manager, user): (String[], Int?) = (["systemctl"], none)
+    if let session {
+        guard let id = id(of: session, machine) else { return Finding(.Failed, "there is no user \(session)") }
+        if machine.user != id && machine.user != 0 { return Finding(.Skipped, "only \(session) and root can ask their systemd") }
+        (manager, user) = (["env", "XDG_RUNTIME_DIR=/run/user/\(id)", "systemctl", "--user"], machine.user == id ? none : id)
+    }
+
     // One at a time, since systemd answers in an order of its own.
     var (said, wrong): (String[], String[]) = ([], [])
     for (property, wanted) in has {
-        let answer = await machine.run(["systemctl", "show", "--property=\(property)", "--", name], none)
+        var command = manager
+        command.append(contentsOf: ["show", "--property=\(property)", "--", name])
+        let answer = await machine.run(command, user)
         let line = answer.output.trimmed()
         guard answer.succeeded && line.hasPrefix("\(property)=") else {
             return Finding(.Failed, "systemd does not say the \(property) of \(name): \(line)")
@@ -110,13 +119,13 @@ fn unit(_ machine: Machine, _ name: String, _ has: (String, String)[]) async -> 
     return found("\(name) has \(said.joined(separator: ", "))", wrong: wrong)
 }
 
+fn id(of user: String, _ machine: Machine) -> Int? =>
+    machine.accounts("/etc/passwd").first { $0.count > 2 && $0[0] == user }.flatMap { try? Int.parse($0[2]) }
+
 fn bus(_ machine: Machine, _ name: String, _ session: String?) async -> Finding {
     var (place, user): (String, Int?) = ("--system", none)
     if let session {
-        guard let id = machine.accounts("/etc/passwd").first(where: { $0.count > 2 && $0[0] == session }).flatMap({ try? Int.parse($0[2]) }) else {
-            return Finding(.Failed, "there is no user \(session)")
-        }
-
+        guard let id = id(of: session, machine) else { return Finding(.Failed, "there is no user \(session)") }
         // It lets in its own user alone, and not root.
         if machine.user != id && machine.user != 0 { return Finding(.Skipped, "only \(session) and root can ask on that bus") }
         (place, user) = ("--bus=unix:path=/run/user/\(id)/bus", machine.user == id ? none : id)

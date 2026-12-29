@@ -1,7 +1,6 @@
 # shellcheck shell=bash
-# jinx-settings — the user's settings, from src/Settings, and the session's
-# D-Bus that they are asked for on. Files are asked for there too, and shown by
-# jinx-picker.
+# jinx-settings — the user's settings, from src/Settings. Files are asked for there
+# too, and shown by jinx-picker.
 
 RECIPE_SOURCE=""
 RECIPE_SABLE="Settings Folders DBus ServiceHost DBusTesting"
@@ -9,10 +8,11 @@ RECIPE_DEPENDS="glibc-runtime llvm-runtime jinx-libraries dbus"
 
 jinx_build() {
     jinx_sable_build Settings jinx-settings
-    # Both are enabled by the jinx-system recipe.
-    install -d "$DESTDIR/usr/lib/systemd/system"
-    install -m 644 "$RECIPE_DIR"/jinx-{bus,settings}.service \
-                   "$DESTDIR/usr/lib/systemd/system/"
+    # It is enabled by the jinx-system recipe.
+    install -d "$DESTDIR/usr/lib/systemd/user" "$DESTDIR/usr/share/dbus-1/services"
+    install -m 644 "$RECIPE_DIR/jinx-settings.service" "$DESTDIR/usr/lib/systemd/user/"
+    install -m 644 "$RECIPE_DIR/org.freedesktop.portal.Desktop.service" \
+                   "$DESTDIR/usr/share/dbus-1/services/"
 }
 
 jinx_check() {

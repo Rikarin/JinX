@@ -91,9 +91,16 @@ Its log goes to the journal as fields, and a line written while a call is
 answered says who asked for what. The first is `jinx-system-info`, which says
 what system this is.
 
-The session's bus cannot have systemd start anything, since the session's
-services are units of the system and not of a manager of the user's. What is
-served there, today only `jinx-settings`, stays for as long as the session.
+**The user has a systemd of their own,** which has the session's bus and its
+services, so a call on that bus starts one as well. There is no login yet: it is
+started at boot, and without PAM a drop-in tells it where the session's folder
+is. Units and the bus's files come from the system alone. What a program leaves
+in the user's folder starts nothing, and takes no service's place.
+
+The shell, the compositor, the file picker and each application stay units of the
+system. The compositor knows the shell by its control group, and in the user's
+systemd any program of theirs could start a unit by that name; and the system can
+confine an application where the user's systemd cannot.
 
 **Only the shell learns what others do.** The menus of the active application
 reach the shell through the compositor, by `jinx-desktop-v1`, and the shell says

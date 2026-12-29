@@ -143,6 +143,16 @@ fn systemdIsAskedForEachProperty() async {
 }
 
 @test
+fn aSessionsUnitIsAskedOfItsUsersSystemd() async {
+    let show = "env XDG_RUNTIME_DIR=/run/user/1000 systemctl --user show --property=ActiveState -- a.service"
+    let answers = ["1000 \(show)": Answer("ActiveState=active\n"), show: Answer("ActiveState=active\n")]
+    expect(await look("\"unit\": \"a.service\", \"session\": \"jinx\"", on: recorded(answers: answers)).outcome == .Passed)
+    expect(await look("\"unit\": \"a.service\", \"session\": \"jinx\"", on: recorded(user: 1000, answers: [show: Answer("ActiveState=active\n")])).outcome == .Passed)
+    expect(await look("\"unit\": \"a.service\", \"session\": \"jinx\"", on: recorded(user: 7, answers: answers)).outcome == .Skipped)
+    expect(await look("\"unit\": \"a.service\", \"session\": \"eve\"") == Finding(.Failed, "there is no user eve"))
+}
+
+@test
 fn aSessionsBusIsAskedAsItsUser() async {
     fn asked(_ place: String) -> String => "\(place) --print-reply=literal --reply-timeout=10000 --dest=org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus.NameHasOwner string:a.b"
     let session = asked("dbus-send --bus=unix:path=/run/user/1000/bus")

@@ -660,6 +660,19 @@ if [ "$check" -eq 1 ]; then
             await 'no wallpaper on .*no layers for this program' 120 || verdict="$verdict only-the-shell"
             type_line 'systemctl stop impostor'
 
+            # Nor is it by the shell's own name in the user's systemd, where
+            # any program of theirs can start one.
+            type_line 'systemctl stop jinx-shell; systemd-run --uid=jinx -E XDG_RUNTIME_DIR=/run/user/1000 systemd-run --user --unit=jinx-shell -p StandardOutput=journal+console -E WAYLAND_DISPLAY=wayland-0 jinx-shell'
+            await_count 'no wallpaper on .*no layers for this program' 2 120 || verdict="$verdict only-the-systems-shell"
+            type_line 'systemd-run --uid=jinx --wait -q -E XDG_RUNTIME_DIR=/run/user/1000 systemctl --user stop jinx-shell; systemctl start jinx-shell'
+
+            # What lies in the user's folders takes no service's place, neither
+            # by a unit nor by a file for the bus.
+            # shellcheck disable=SC2016
+            type_line 'cat > /data/plant <<< '\''for d in ~/.config ~/.local/share /run/user/1000; do mkdir -p $d/systemd/user $d/dbus-1/services; printf "[Service]\nExecStart=/usr/bin/sleep 7777\n" > $d/systemd/user/jinx-settings.service; printf "[D-BUS Service]\nName=planted.Name\nExec=/usr/bin/sleep 7777\n" > $d/dbus-1/services/planted.Name.service; done; systemctl --user daemon-reload; m=PLANTED; echo "$m-UNIT-$(systemctl --user show -P FragmentPath jinx-settings.service)."; dbus-send --session --print-reply --dest=org.freedesktop.DBus / org.freedesktop.DBus.ReloadConfig; dbus-send --session --print-reply --dest=org.freedesktop.DBus / org.freedesktop.DBus.StartServiceByName string:planted.Name uint32:0; true'\''; systemd-run --uid=jinx -P -q --wait -E HOME=/home/jinx -E XDG_RUNTIME_DIR=/run/user/1000 bash /data/plant'
+            await 'PLANTED-UNIT-/usr/lib/systemd/user/jinx-settings.service\.' 60 || verdict="$verdict planted-unit"
+            await 'planted.Name was not provided' 60 || verdict="$verdict planted-name"
+
             # An Anbu application: it opens, draws, and takes the pointer, the
             # keyboard, a finger and another size.
             type_line 'systemd-run --unit=jinx-hello --uid=jinx -p StandardOutput=journal+console -p StandardError=journal+console -E XDG_RUNTIME_DIR=/run/user/1000 -E WAYLAND_DISPLAY=wayland-0 /usr/lib/jinx/applications/Hello.app/Contents/Bin/hello'

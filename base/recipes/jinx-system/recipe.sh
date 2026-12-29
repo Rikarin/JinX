@@ -336,7 +336,7 @@ _session_environment() {
     # Why this file exists: on a system with PAM, pam_systemd sets
     # XDG_RUNTIME_DIR at login and the session's variables come with it. JinX
     # has no PAM — see the shadow recipe — so the runtime directory is made by
-    # the compositor's own unit (RuntimeDirectory=user/1000) and a login shell
+    # systemd for the user whose session it starts at boot, and a login shell
     # has to go and find it.
     #
     # Without this, `open /Applications/Something.app` from a shell fails with
@@ -433,10 +433,15 @@ _units() {
             "$DESTDIR/etc/systemd/system/graphical.target.wants/jinx-compositor.service"
     ln -sfn /usr/lib/systemd/system/jinx-shell.service \
             "$DESTDIR/etc/systemd/system/graphical.target.wants/jinx-shell.service"
-    for unit in jinx-bus jinx-settings; do
-        ln -sfn "/usr/lib/systemd/system/$unit.service" \
-                "$DESTDIR/etc/systemd/system/graphical.target.wants/$unit.service"
-    done
+    # The user's own systemd, which has the session's bus and its services. A
+    # login would start it, and there is none yet.
+    install -D -m 644 "$RECIPE_DIR/user@.service.conf" \
+                      "$DESTDIR/usr/lib/systemd/system/user@.service.d/jinx.conf"
+    ln -sfn /usr/lib/systemd/system/user@.service \
+            "$DESTDIR/etc/systemd/system/graphical.target.wants/user@$JINX_USER_UID.service"
+    install -d "$DESTDIR/etc/systemd/user/default.target.wants"
+    ln -sfn /usr/lib/systemd/user/jinx-settings.service \
+            "$DESTDIR/etc/systemd/user/default.target.wants/jinx-settings.service"
     # How an application is opened, and how it asks for a file.
     for unit in jinx-open jinx-picker; do
         ln -sfn "/usr/lib/systemd/system/$unit.socket" \
@@ -570,8 +575,8 @@ jinx_check() {
                     etc/systemd/system/sysinit.target.wants/jinx-splash.service \
                     etc/systemd/system/graphical.target.wants/jinx-compositor.service \
                     etc/systemd/system/graphical.target.wants/jinx-shell.service \
-                    etc/systemd/system/graphical.target.wants/jinx-bus.service \
-                    etc/systemd/system/graphical.target.wants/jinx-settings.service \
+                    etc/systemd/system/graphical.target.wants/user@1000.service \
+                    etc/systemd/user/default.target.wants/jinx-settings.service \
                     etc/systemd/system/graphical.target.wants/jinx-open.socket \
                     etc/systemd/system/graphical.target.wants/jinx-picker.socket \
                     etc/systemd/system/graphical.target.wants/jinx-power@{reboot,poweroff,suspend}.socket; do

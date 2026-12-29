@@ -64,5 +64,8 @@ The account goes into `base/recipes/jinx-system`, with a fixed number.
 
 ## On the session's bus
 
-`ServiceHost(.Session)` serves there, but nothing starts it for a call: its unit
-is enabled, and it has no `stopsAfter`.
+`ServiceHost(.Session)` serves there, and is started by a call just the same. Its
+unit is one of the user's own systemd: it goes to `/usr/lib/systemd/user`, has no
+`User=`, and has `Slice=session.slice`. The bus finds it by a file in
+`/usr/share/dbus-1/services`, without a `User=` too, and there is no policy: who
+is on that bus is the user. `base/recipes/jinx-settings` is one.

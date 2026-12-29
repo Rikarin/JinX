@@ -2,12 +2,16 @@
 #
 # The compositor lets only this unit's process be the shell, by its control
 # group. So the name must stay, and an application that the shell starts needs a
-# unit of its own, or it could do what the shell can.
+# unit of its own, or it could do what the shell can. And it is a unit of the
+# system: in the user's own systemd, whoever is the user could start one by its name.
 
 [Unit]
 Description=JinX shell
 Documentation=https://github.com/Rikarin/JinX
 After=jinx-compositor.service
+# The session's bus, by which it asks whether the desktop is dark.
+After=user@1000.service
+Wants=user@1000.service
 Requires=jinx-compositor.service
 PartOf=jinx-compositor.service
 # A desktop without its shell is no use: it is tried for as long as it takes.
