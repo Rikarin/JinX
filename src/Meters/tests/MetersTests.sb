@@ -246,7 +246,8 @@ fn theBatteryIsAsFullAsItsCharge() {
     }
 
     let (half, full) = (width(at: 0.5), width(at: 1))
-    expect(full > 15 && (half * 2 - full).abs() < 1, "\(half) \(full) \(trial.places())")
+    // To the whole pixel that each of them is drawn to.
+    expect(full > 15 && (half * 2 - full).abs() <= 1, "\(half) \(full) \(trial.places())")
     expect(trial.place(of: "battery-bolt") == none)
 
     // The bolt lies over it, in the middle, and takes no room.
