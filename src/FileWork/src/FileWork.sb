@@ -28,17 +28,29 @@ public struct FileWork {
     static fn path(_ path: FilePath, in folder: FilePath) -> FilePath => folder.appending(FilePath(bytes: path.lastComponent?.bytes ?? []))
 
     /// A name that is free in a folder: "a.txt" as "a 2.txt", or as "a copy.txt"
-    /// and "a copy 2.txt".
+    /// and "a copy (1).txt". A copy of a copy counts on.
     public static fn freeName(for name: String, in folder: FilePath, isFolder: Bool, isCopy: Bool = false) -> String {
-        let (stem, ending) = isFolder ? (name, "") : parts(of: name)
-        let first = isCopy ? "\(stem) copy\(ending)" : name
+        let (whole, ending) = isFolder ? (name, "") : parts(of: name)
+        let stem = isCopy ? "\(original(of: whole)) copy" : whole
+        let first = "\(stem)\(ending)"
         if !isThere(folder.appending(first)) { return first }
-        var number = 2
+        var number = isCopy ? 1 : 2
         while true {
-            let next = isCopy ? "\(stem) copy \(number)\(ending)" : "\(stem) \(number)\(ending)"
+            let next = isCopy ? "\(stem) (\(number))\(ending)" : "\(stem) \(number)\(ending)"
             if !isThere(folder.appending(next)) { return next }
             number += 1
         }
+    }
+
+    // "a copy" and "a copy (1)" are copies of "a".
+    static fn original(of stem: String) -> String {
+        var name = stem
+        if name.hasSuffix(")"), let open = name.lastRange(of: " (") {
+            let number = name[open.upperBound...].dropLast(1)
+            if !number.isEmpty && number.allSatisfy({ $0 >= '0' && $0 <= '9' }) { name = String(name[..<open.lowerBound]) }
+        }
+
+        return name.hasSuffix(" copy") && name.count > 5 ? String(name.dropLast(5)) : stem
     }
 
     /// "archive.tar.gz" is "archive" and ".tar.gz"; ".profile" has no ending.

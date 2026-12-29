@@ -70,7 +70,7 @@ fn copiesBesideItself() {
     }
 
     _ = bench.run(.Copy([bench.at("here/.hidden")], bench.at("here")))
-    expect(bench.names("here") == ".hidden .hidden copy a copy 2.tar.gz a copy.tar.gz a.tar.gz", bench.names("here"))
+    expect(bench.names("here") == ".hidden .hidden copy a copy (1).tar.gz a copy.tar.gz a.tar.gz", bench.names("here"))
     // Moved to where it is, it stays.
     let result = bench.run(.Move([bench.at("here/a.tar.gz")], bench.at("here")))
     expect(result.deed == none && result.problems.isEmpty)
@@ -296,4 +296,21 @@ fn aHomeOnAnotherDiskHasItsTrashThere() {
     let item = try! trash.put(file)
     expect(item.path == data.appending("Trash/files/a.txt"), "\(item.path)")
     expect(!trash.isEmpty && trash.item(at: item.path)?.original == file)
+}
+
+@test
+fn aCopyOfACopyCountsOn() {
+    let bench = Bench()
+    let folder = bench.at("here")
+    fn copy(_ name: String, isFolder: Bool = false) -> String {
+        let free = FileWork.freeName(for: name, in: folder, isFolder: isFolder, isCopy: true)
+        bench.write("here/\(free)", "")
+        return free
+    }
+
+    expect(copy("song.mp3") == "song copy.mp3" && copy("song copy.mp3") == "song copy (1).mp3")
+    expect(copy("song copy.mp3") == "song copy (2).mp3" && copy("song copy (1).mp3") == "song copy (3).mp3" && copy("song.mp3") == "song copy (4).mp3")
+    // Only what a copy is called: these are names of their own.
+    expect(copy("Report (1).txt") == "Report (1) copy.txt" && copy("copy") == "copy copy" && copy("a copy (b).txt") == "a copy (b) copy.txt")
+    expect(copy("v1.2 copy", isFolder: true) == "v1.2 copy" && copy("v1.2 copy", isFolder: true) == "v1.2 copy (1)")
 }
