@@ -151,7 +151,17 @@ start() {
     await 30 'root@' || die 'no login as root'
     # The network is this script's alone: there is nothing to give an address.
     run 'stty -echo; for d in /sys/class/net/*; do d=${d##*/}; [ $d = lo ] || { ip link set $d up; ip address add 10.0.2.15/24 dev $d; }; done; mkdir -p /data/live'
+    # As sharp and as large as on the machine the window is on.
+    [ "$scale" = 1 ] || {
+        start_with jinx-compositor /usr/bin/jinx-compositor " --size $size --scale $scale"
+        run 'systemctl restart jinx-compositor jinx-shell'
+    }
     run 'systemctl is-active jinx-compositor jinx-shell' || die 'the desktop is not up'
+}
+
+# <program> <path> [<options>]: what its unit starts, until the VM stops.
+start_with() {
+    run "s=/usr/lib/systemd/system; for u in $1.service; do [ -e \$s/\$u ] || continue; d=/run/systemd/system/\$u.d; mkdir -p \$d; c=\$(while read -r l; do [[ \$l != ExecStart=* ]] || echo \"\$l\"; done < \$s/\$u); printf '[Service]\\nExecStart=\\n%s\\n' \"\${c/\\/usr\\/bin\\/$1/$2}${3:-}\" > \$d/live.conf; done; systemctl daemon-reload"
 }
 
 push() {
@@ -174,7 +184,7 @@ push() {
         run "umount $hello 2> /dev/null; mount --bind /data/live/$1 $hello"
         return
     fi
-    run "s=/usr/lib/systemd/system; for u in $1.service; do [ -e \$s/\$u ] || continue; d=/run/systemd/system/\$u.d; mkdir -p \$d; c=\$(while read -r l; do [[ \$l != ExecStart=* ]] || echo \"\$l\"; done < \$s/\$u); printf '[Service]\\nExecStart=\\n%s\\n' \"\${c/\\/usr\\/bin\\/$1//data/live/$1}$more\" > \$d/live.conf; done; systemctl daemon-reload"
+    start_with "$1" "/data/live/$1" "$more"
     run "systemctl restart $1 && systemctl is-active $1"
 }
 
