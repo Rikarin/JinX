@@ -1,0 +1,95 @@
+module Main
+
+import Wlroots
+
+/// What of its screen a window takes up, where that is not just where it was
+/// put. The bar and the dock keep their room, but for `Full`.
+@derive(Equatable)
+enum Fit {
+    Zoomed
+    Left
+    Right
+    UpperLeft
+    UpperRight
+    LowerLeft
+    LowerRight
+
+    /// The whole screen, in a space of its own.
+    Full
+
+    static let all: Fit[] = [.Zoomed, .Left, .Right, .UpperLeft, .UpperRight, .LowerLeft, .LowerRight, .Full]
+
+    /// For the journal, and for what is kept.
+    var name: String => match self {
+        case .Zoomed     => "zoomed"
+        case .Left       => "left"
+        case .Right      => "right"
+        case .UpperLeft  => "upper-left"
+        case .UpperRight => "upper-right"
+        case .LowerLeft  => "lower-left"
+        case .LowerRight => "lower-right"
+        case .Full       => "full-screen"
+    }
+
+    static fn named(_ name: String) -> Fit? => all.first { $0.name == name }
+
+    /// The edges of the screen that it lies at, as xdg-shell has them for a
+    /// window that is one of several beside each other; 0 for one that is alone.
+    var edges: U32 => match self {
+        case .Zoomed, .Full => 0
+        case .Left          => Edges.left | Edges.top | Edges.bottom
+        case .Right         => Edges.right | Edges.top | Edges.bottom
+        case .UpperLeft     => Edges.left | Edges.top
+        case .UpperRight    => Edges.right | Edges.top
+        case .LowerLeft     => Edges.left | Edges.bottom
+        case .LowerRight    => Edges.right | Edges.bottom
+    }
+
+    fn place(on screen: Screen) -> wlr_box {
+        if self == .Full { return screen.area }
+        var made = screen.free
+        if edges == 0 { return made }
+        let (width, height) = (made.width / 2, made.height / 2)
+        if (edges & Edges.left) == 0 {
+            made.x += width
+            made.width -= width
+        } else if (edges & Edges.right) == 0 {
+            made.width = width
+        }
+
+        if (edges & Edges.top) == 0 {
+            made.y += height
+            made.height -= height
+        } else if (edges & Edges.bottom) == 0 {
+            made.height = height
+        }
+
+        return made
+    }
+
+    /// What an arrow makes of it: to a side, and from there up or down to a
+    /// quarter; up from anywhere else to all there is, and down from that to its
+    /// own place, which is none.
+    static fn next(_ now: Fit?, _ arrow: U32) -> Fit? {
+        match arrow {
+            case Key.left  => return now == .UpperRight || now == .UpperLeft ? .UpperLeft : now == .LowerRight || now == .LowerLeft ? .LowerLeft : .Left
+            case Key.right => return now == .UpperLeft || now == .UpperRight ? .UpperRight : now == .LowerLeft || now == .LowerRight ? .LowerRight : .Right
+            case Key.up    => return now == .Left ? .UpperLeft : now == .Right ? .UpperRight : now == .LowerLeft ? .Left : now == .LowerRight ? .Right : .Zoomed
+            case Key.down  => return now == .Left ? .LowerLeft : now == .Right ? .LowerRight : now == .UpperLeft ? .Left : now == .UpperRight ? .Right : none
+            case _         => return now
+        }
+    }
+}
+
+/// Keys that the compositor acts on, as xkb numbers them.
+enum Key {
+    static let tab: U32 = 0xff09
+    static let backTab: U32 = 0xfe20
+    static let escape: U32 = 0xff1b
+    static let left: U32 = 0xff51
+    static let up: U32 = 0xff52
+    static let right: U32 = 0xff53
+    static let down: U32 = 0xff54
+    static let grave: U32 = 0x60
+    static let tilde: U32 = 0x7e
+}

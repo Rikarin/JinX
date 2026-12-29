@@ -13,23 +13,22 @@ final class Tile: Control {
     init(_ application: String, window: U32? = none, icon: String?) {
         self.application = application
         self.window = window
-        let art: Element
-        if let icon {
-            art = Picture(source: icon)
-        } else {
-            // For one that has no icon, its letter.
-            art = Element("dock-letter")
-            art.text = String(Dock.name(of: application).prefix(1))
-        }
-
         super.init("dock-tile")
-        append(art)
+        append(Tile.art(of: application, icon: icon))
         append(Element("dock-label"))
         if window == none {
             append(Element("dock-light"))
         } else {
             addClass("window")
         }
+    }
+
+    /// Its icon, or its letter for one that has none.
+    static fn art(of application: String, icon: String?) -> Element {
+        if let icon { return Picture(source: icon) }
+        let letter = Element("dock-letter")
+        letter.text = String(Dock.name(of: application).prefix(1))
+        return letter
     }
 
     override var accessibleRole: AccessibleRole => .Button

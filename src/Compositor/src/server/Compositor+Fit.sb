@@ -1,0 +1,218 @@
+module Main
+
+import Sable.Interop
+import Wlroots
+
+/// Where a window that is dragged will go when it is let go of.
+struct Preview {
+    let fit: Fit
+    let output: RawPtr<wlr_output>
+    let place: wlr_box
+    let rect: RawPtr<wlr_scene_rect>
+}
+
+// Windows that fill their screen, or a half or a quarter of it.
+extension Compositor {
+    /// Whether it has one size only, and so fits nothing but itself.
+    fn isFixed(_ window: Window) -> Bool {
+        unsafe {
+            let limits = window.toplevel.load().current
+            return limits.max_width > 0 && limits.max_width == limits.min_width && limits.max_height > 0 && limits.max_height == limits.min_height
+        }
+    }
+
+    /// Fits a window to its screen or to the one that is named, or takes it back
+    /// to where it was, for none. Its client is answered in any case.
+    fn fit(_ window: Window, _ wanted: Fit?, on output: RawPtr<wlr_output>? = none) {
+        let own = screen(of: window)
+        guard window.isShown && !window.isPanel && wanted != window.fit && (wanted == none || !isFixed(window)),
+            let screen = screens.first(where: { $0.output == output }) ?? own else {
+            unsafe {
+                decline(window.toplevel.load().base)
+            }
+
+            return
+        }
+
+        forget(window)
+        let was = window.fit
+        if was == none {
+            window.before = window.box
+        }
+
+        if wanted == .Full {
+            window.beforeFull = was
+            spaces += 1
+            window.space = spaces
+        }
+
+        tell(window, wanted)
+        window.fit = wanted
+        if wanted != none {
+            window.fitOn = screen.output
+            keepOnScreen(window)
+        } else {
+            window.fitOn = none
+            if let before = window.before {
+                window.before = none
+                unsafe {
+                    _ = wlr_xdg_toplevel_set_size(window.toplevel, before.width, before.height)
+                }
+
+                window.move(x: before.x, y: before.y)
+                keepOnScreen(window)
+            }
+        }
+
+        say("window \(window.name) \(wanted?.name ?? (was == .Zoomed ? "unzoomed" : "back in its place"))")
+        castShadow(of: window)
+        if was == .Full || wanted == .Full {
+            settleSpaces()
+            if window.isUp && focused !== window {
+                focus(window)
+            } else if focused === window {
+                showSpace(of: window)
+            }
+        }
+
+        showWindows()
+        remember(window)
+        point()
+    }
+
+    /// Has a client draw its window as one that is fit so.
+    fn tell(_ window: Window, _ fit: Fit?) {
+        unsafe {
+            _ = wlr_xdg_toplevel_set_maximized(window.toplevel, fit == .Zoomed)
+            _ = wlr_xdg_toplevel_set_fullscreen(window.toplevel, fit == .Full)
+            _ = wlr_xdg_toplevel_set_tiled(window.toplevel, fit?.edges ?? 0)
+        }
+    }
+
+    /// What its client asked for: to have it fill the screen, or not to.
+    fn zoom(_ window: Window) {
+        unsafe {
+            let wanted = window.toplevel.load().requested.maximized
+            if window.fit == .Full || wanted == (window.fit == .Zoomed) {
+                decline(window.toplevel.load().base)
+                return
+            }
+
+            fit(window, wanted ? .Zoomed : none)
+        }
+    }
+
+    /// The same for the whole screen.
+    fn fill(_ window: Window) {
+        unsafe {
+            let asked = window.toplevel.load().requested
+            if asked.fullscreen == (window.fit == .Full) {
+                decline(window.toplevel.load().base)
+            } else if asked.fullscreen {
+                fit(window, .Full, on: asked.fullscreen_output.isNull ? none : asked.fullscreen_output)
+            } else {
+                fit(window, window.beforeFull)
+            }
+        }
+    }
+
+    /// Has a window fill the whole screen, or no longer.
+    fn turnFull(_ window: Window) {
+        fit(window, window.fit == .Full ? window.beforeFull : .Full)
+    }
+
+    /// It is an ordinary window from here on, of the size it has or of the one
+    /// it had.
+    fn letGo(_ window: Window, keepsSize: Bool = true) {
+        guard window.fit != none && window.fit != .Full else { return }
+        tell(window, none)
+        let size = keepsSize ? window.box : window.before ?? window.box
+        window.fit = none
+        window.fitOn = none
+        window.before = none
+        unsafe {
+            _ = wlr_xdg_toplevel_set_size(window.toplevel, size.width, size.height)
+        }
+    }
+
+    /// What a window that is dragged to where the pointer is will fit: at a side
+    /// a half, near the ends of that a quarter, and at the top all there is. An
+    /// edge beyond which there is another screen is none.
+    var fitAtPointer: (Fit, Screen)? {
+        get {
+            let (x, y) = (whole(position.0), whole(position.1))
+            guard let screen = screens.first(where: { $0.has(x, y) }) else { return none }
+            let area = screen.area
+            fn isEnd(_ x: CInt, _ y: CInt) -> Bool => !screens.contains { $0.has(x, y) }
+            if y <= area.y && isEnd(x, area.y - 1) {
+                return (.Zoomed, screen)
+            }
+
+            let isLeft = x <= area.x && isEnd(area.x - 1, y)
+            if !isLeft && !(x >= area.x + area.width - 1 && isEnd(area.x + area.width, y)) {
+                return none
+            }
+
+            let part = (y - area.y) * 4 / area.height
+            return (part == 0 ? (isLeft ? .UpperLeft : .UpperRight) : part == 3 ? (isLeft ? .LowerLeft : .LowerRight) : isLeft ? .Left : .Right, screen)
+        }
+    }
+
+    /// Shows where the window that is dragged would go.
+    fn showPreview(for window: Window) {
+        let found = isFixed(window) ? none : fitAtPointer
+        if let (fit, screen) = found, let preview, preview.fit == fit, preview.output == screen.output {
+            return
+        }
+
+        hidePreview()
+        guard let (fit, screen) = found else { return }
+        let place = fit.place(on: screen)
+        // White, a fifth of it.
+        let color: CFloat[] = [0.2, 0.2, 0.2, 0.2]
+        let rect = color.withPointer {
+            unsafe {
+                return wlr_scene_rect_create(layers.windows, place.width, place.height, $0)
+            }
+        }
+
+        unsafe {
+            let node = rect.cast(to: wlr_scene_node.self)
+            wlr_scene_node_set_position(node, place.x, place.y)
+            wlr_scene_node_place_below(node, window.node)
+        }
+
+        preview = Preview { fit: fit, output: screen.output, place: place, rect: rect }
+        say("window \(window.name) would be \(fit.name)")
+    }
+
+    fn hidePreview() {
+        if let preview {
+            unsafe {
+                wlr_scene_node_destroy(preview.rect.cast(to: wlr_scene_node.self))
+            }
+        }
+
+        preview = none
+    }
+
+    /// Lets go of a window that was dragged from where it was then.
+    fn drop(_ window: Window) {
+        let aim = preview
+        hidePreview()
+        if let aim {
+            let from = window.draggedFrom
+            fit(window, aim.fit, on: aim.output)
+            window.before = from ?? window.before
+        } else {
+            say("window \(window.name) moved to \(window.box.x),\(window.box.y)")
+        }
+
+        window.draggedFrom = none
+        remember(window)
+    }
+}
+
+extension Screen {
+    fn has(_ x: CInt, _ y: CInt) -> Bool => x >= area.x && y >= area.y && x < area.x + area.width && y < area.y + area.height
+}

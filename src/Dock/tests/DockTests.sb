@@ -214,3 +214,49 @@ fn aQuestionOfTheSystemIsNoApplication() {
     ui.run(.Layout)
     expect(names(ui) == ["Files", "Notes", "Paint", "Open"])
 }
+
+@test
+fn whatToGoToIsShownAndPressed() {
+    let ui = TestDocument(width: 800, height: F32(Switcher.height))
+    ControlTheme.install(in: ui.document)
+    for sheet in Look.sheets(with: Dock.sheet) {
+        ui.load(sheet)
+    }
+
+    ui.load(Switcher.sheet)
+    let switcher = Switcher(in: ui.document)
+    switcher.room = 800
+    let said = Said()
+    switcher.pointed = { said.lines.append("pointed \($0)") }
+    switcher.chose = { said.lines.append("chose \($0)") }
+    switcher.install(["io.jinx.Files": icon.utf8.toArray()])
+    expect(!switcher.isOpen && switcher.glass().isEmpty && switcher.touched().isEmpty)
+    switcher.show(["io.jinx.Files", "org.Other", "org.Third"], chosen: 1)
+    ui.run(.Layout)
+    expect(ui.query("switch-label").elements.map { $0.text } == ["Files", "Other", "Third"])
+    expect(ui.query("switch-tile > image").elements.count == 1 && ui.query("switch-tile > dock-letter").elements.count == 2)
+    fn chosen() -> Int? => ui.query("switch-tile").elements.firstIndex { $0.hasClass("chosen") }
+    expect(chosen() == 1)
+    let its = ui.query("app-switcher").elements[0].bounds
+    expect((its.x + its.width / 2 - 400).abs() < 1 && (its.y + its.height / 2 - F32(Switcher.height) / 2).abs() < 1)
+
+    // What it opens under is not chosen, but what the pointer goes to.
+    let tile = ui.query("switch-tile").elements[2].bounds
+    ui.movePointer(x: tile.x + 20, y: tile.y + 20)
+    expect(said.lines.isEmpty)
+    ui.movePointer(x: tile.x + 24, y: tile.y + 20)
+    expect(said.lines == ["pointed 2"])
+    switcher.show(["io.jinx.Files", "org.Other", "org.Third"], chosen: 2)
+    expect(chosen() == 2)
+    ui.click(x: tile.x + 24, y: tile.y + 20)
+    expect(said.lines.last == "chose 2")
+
+    // As many as there are fit beside each other.
+    switcher.show((0..<30).map { "org.A\($0)" }.toArray(), chosen: 0)
+    ui.run(.Layout)
+    let wide = ui.query("app-switcher").elements[0].bounds
+    expect(wide.x >= 0 && wide.x + wide.width <= 800)
+    switcher.hide()
+    ui.run(.Layout)
+    expect(!switcher.isOpen && switcher.glass().isEmpty)
+}

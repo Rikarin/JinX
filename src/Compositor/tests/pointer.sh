@@ -145,7 +145,7 @@ at=$(sed -n 's/^window ? 300x200 at //p' "$log" | tail -n 1)
 shot over
 round over "$at" "$at" 300 200
 [[ $(pixel over "$at" "$at") =~ ^[1-9a-f][0-9a-f]0000$ ]] || fail "past the corner is $(pixel over "$at" "$at"), not the first window"
-wtype -M logo -k Tab -k q -m logo
+wtype -M logo '`q' -m logo
 wait "$first" || fail 'the first window failed'
 grep -q '^asked to close' "$work/said-first" || fail 'the wrong window was asked to close'
 wtype -M logo q -m logo

@@ -26,6 +26,7 @@ final class Bars {
     /// Those of hidden applications.
     var hidden: U32[] = []
     var docks: [U32: DockPart] = [:]
+    var switchers: [U32: SwitcherPart] = [:]
     var status: StatusItem[] = []
     let computer: Computer
     let backdrops: Backdrops
@@ -56,6 +57,19 @@ final class Bars {
         for (id, dock) in docks where !displays.contains(where: { $0.id == id }) {
             dock.end()
             docks[id] = none
+        }
+
+        for (id, switcher) in switchers where !displays.contains(where: { $0.id == id }) {
+            switcher.end()
+            switchers[id] = none
+        }
+
+        for display in displays where switchers[display.id] == none {
+            do {
+                switchers[display.id] = try SwitcherPart(on: platform, display.index, link, applications)
+            } catch {
+                say("no switcher on \(display.name): \(error)")
+            }
         }
 
         for display in displays where docks[display.id] == none {
@@ -144,6 +158,10 @@ final class Bars {
         for dock in docks.values {
             dock.platform.asked = now
         }
+
+        for switcher in switchers.values {
+            switcher.platform.asked = now
+        }
     }
 
     fn take(_ event: PlatformEvent) {
@@ -163,6 +181,15 @@ final class Bars {
                 docks[id] = none
             } else if event.windowId == dock.window.id || event.windowId == 0 {
                 dock.platform.waiting.append(event)
+            }
+        }
+
+        for (id, switcher) in switchers {
+            if event.kind == .WindowCloseRequested && event.windowId == switcher.window.id {
+                switcher.end()
+                switchers[id] = none
+            } else if event.windowId == switcher.window.id || event.windowId == 0 {
+                switcher.platform.waiting.append(event)
             }
         }
     }
@@ -243,6 +270,20 @@ final class Bars {
                 say("status items: \(now.count)")
             }
 
+            if case .Switching(let applications, let output, let chosen) = heard {
+                for switcher in switchers.values where switcher.name == output {
+                    switcher.show(applications, chosen: chosen)
+                }
+
+                say("to go to \(chosen + 1) of \(applications.map { Dock.name(of: $0) }.joined(separator: ", "))")
+            }
+
+            if case .Switched = heard {
+                for switcher in switchers.values {
+                    switcher.hide()
+                }
+            }
+
             if case .EndAsked = heard {
                 first?.top.showForceQuit()
             }
@@ -280,6 +321,10 @@ final class Bars {
             wantsFrames = dock.turn() || wantsFrames
         }
 
+        for switcher in switchers.values {
+            wantsFrames = switcher.turn() || wantsFrames
+        }
+
         return wantsFrames
     }
 
@@ -303,6 +348,9 @@ final class Bar {
     let link: DesktopLink?
     let room: Int
     var serial: U32 = 0
+
+    /// The one that keys go to.
+    var activeWindow: U32? = none
 
     /// Whether the menus are the desktop's, of which the compositor knows
     /// nothing.
@@ -356,7 +404,12 @@ final class Bar {
                     case .HideOthers => desktop.hideOthers(application: application)
                     case .ShowAll    => desktop.showAll()
                     case .Quit       => desktop.quitApplication(application: application)
-                    case .About      => ()
+                    case .TurnFull => {
+                        if let id = self?.activeWindow {
+                            desktop.turnFull(id: id)
+                        }
+                    }
+                    case .About => ()
                 }
             }
         }
@@ -411,6 +464,9 @@ final class Bar {
     fn show(_ windows: DockWindow[], hidden: U32[], _ application: String) {
         top.show(hasOthers: windows.contains { $0.application != application && !hidden.contains($0.id) }, hasHidden: !hidden.isEmpty)
         top.show(running: Bars.applications(of: windows))
+        let its = windows.last { $0.isActive }
+        activeWindow = its?.id
+        top.show(isFull: its?.isFull ?? false, canBeFull: its.map { !$0.isFixed } ?? false)
     }
 
     fn turn() -> Bool {

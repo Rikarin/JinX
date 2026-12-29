@@ -228,6 +228,24 @@ its shadow, and can be dragged and resized. Either ends the zoom, and leaves the
 window the size it had. Pressing its bar alone does not, so a double click brings
 it back.
 
+**A window fits its screen, a side or a quarter of it,** by being dragged to an
+edge or a corner of the screen, where it is shown first what it would take, or
+by the arrows with Control and Option: to a side, from there up or down to a
+quarter, up to all there is and down to where it was. The green button, or
+Control-Command-F, gives it the whole screen, in a space of its own beside the
+desktop's; Control and an arrow go from one to the other, and the bar and the
+dock come as the pointer is at the edge. With Option the green button zooms.
+
+**Command-Tab goes from one application to another,** with all its windows, and
+Command-` from one of its windows to the next. The compositor sees to both, so
+neither needs the shell or an application to answer; the shell shows what there
+is to go to, for as long as Command is held down.
+
+**A window goes back to where it was,** and to the size it had, after its
+application or the compositor was started again, or its screen was unplugged and
+is back. Each arrangement of screens has places of its own. The compositor keeps
+them, by application and title, of the title only a hash.
+
 **A window is resized from 5 units on either side of its edges,** since nobody
 hits less, whatever it sees to itself; one of a fixed size from neither. The compositor draws the arrows for that, also for a
 window that sees to its own edges: an application says which cursor it wants

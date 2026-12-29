@@ -157,6 +157,8 @@ extension Compositor: JinxDesktopV1Requests {
             var state = window === active ? JinxDesktopV1.WindowState.active : 0
             state |= window.isMinimized ? JinxDesktopV1.WindowState.minimized : 0
             state |= window.isHidden ? JinxDesktopV1.WindowState.hidden : 0
+            state |= window.fit == .Full ? JinxDesktopV1.WindowState.full : 0
+            state |= isFixed(window) ? JinxDesktopV1.WindowState.fixed : 0
             let now = (window.application, window.title, state)
             if let told = window.told, told == now {
                 continue
@@ -199,6 +201,12 @@ extension Compositor: JinxDesktopV1Requests {
             unsafe {
                 PeerProcess.end(connectedTo: wl_client_get_fd(wl_resource_get_client(window.toplevel.load().resource)))
             }
+        }
+    }
+
+    fn turnFull(_ object: JinxDesktopV1, id: U32) {
+        if let window = windows.first(where: { $0.id == id }), window.isUp {
+            turnFull(window)
         }
     }
 

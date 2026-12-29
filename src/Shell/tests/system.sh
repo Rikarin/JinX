@@ -42,7 +42,7 @@ choose() {
 open one First
 says shell '^menus of one'
 wait_for 'shot bare; [ "$(pixel bare 640 4)" != "$desktop" ]'
-choose 215
+choose 226
 wait_for 'differs 700 296'
 ! grep -q asked "$work/said-reboot" || fail 'restarted without a question'
 "$client" pointer 694,302 down up
@@ -57,7 +57,7 @@ open stuck Stuck
 stuck=$!
 says shell '^menus of stuck'
 kill -STOP "$stuck"
-choose 162
+choose 169
 wait_for 'differs 772 572'
 "$client" pointer 772,579 down up
 wait_for 'same 772 572 && differs 700 296'

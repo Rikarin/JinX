@@ -47,3 +47,26 @@ compositor=$!
 wait_for 'grep -q "^socket" "$log"'
 WAYLAND_DISPLAY=$(sed -n 's/^socket //p' "$log")
 export WAYLAND_DISPLAY
+
+# <name> <arguments...>: a part of the desktop, once it is shown. Needs the
+# compositor's test client as $client.
+part() {
+    local name=$1
+    shift
+    # shellcheck disable=SC2154
+    PART_NAME=$name "$client" part "$@" > "$work/said-$name" 2>&1 &
+    wait_for "grep -q '^size' '$work/said-$name'"
+}
+# <x> <y> <color>
+shows() { shot now; [ "$(pixel now "$1" "$2")" = "$3" ]; }
+hides() { ! shows "$@"; }
+# <text>: the last line of the compositor's journal.
+last() { wait_for "[ \"\$(tail -n 1 '$log')\" = '$1' ]"; }
+# <name> <width>x<height>: the size that a red window drew last.
+drawn() { wait_for "[ \"\$(grep '^drawn' '$work/said-$1' | tail -n 1)\" = 'drawn $2' ]"; }
+# <name> <file>: a red window with that application id, which says what it
+# hears there.
+red() {
+    "$client" named "$1" > "$work/said-$2" 2>&1 &
+    wait_for "[ \"\$(grep -c '^window $1 [0-9]*x' '$log')\" = '${3:-1}' ]"
+}

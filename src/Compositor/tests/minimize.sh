@@ -42,9 +42,9 @@ wtype -M logo m -m logo
 hears 'window 1 state 2 of one: First'
 # Both are seen to go there, and one to come back.
 wait_for 'grep -q "^window two in the dock" "$log" && grep -q "^window one in the dock" "$log"'
-wtype -M logo -k Tab -m logo
 wtype 'nobody hears' -k Return
-"$client" ask activate 1
+# From one application to another brings back the one that was active last.
+wtype -M logo -k Tab -m logo
 hears 'window 1 state 1 of one: First'
 wtype 'hello'
 wait_for 'grep -q "^window one out of the dock" "$log"'

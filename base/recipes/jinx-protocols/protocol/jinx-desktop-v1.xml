@@ -194,6 +194,29 @@
       <arg name="color" type="uint" summary="as in jinx_status_item_v1.style"/>
     </request>
 
+    <request name="turn_full">
+      <description summary="give a window the whole screen, or no longer">
+        Nothing comes of it for a window that is fixed, or gone.
+      </description>
+      <arg name="id" type="uint"/>
+    </request>
+
+    <request name="point_application">
+      <description summary="the pointer is on an application to switch to">
+        One of those that switch_shown was last sent for. It is the chosen one
+        from then on, which switch_shown says.
+      </description>
+      <arg name="index" type="uint" summary="from 0, in the order they were sent"/>
+    </request>
+
+    <request name="switch_to">
+      <description summary="an application to switch to was pressed">
+        Ends the switching with that one active. Nothing comes of it once
+        switch_ended was sent.
+      </description>
+      <arg name="index" type="uint"/>
+    </request>
+
     <event name="menu_bar">
       <description summary="a menu bar follows">
         The serial stays while the menu bar is the same, whatever changes in
@@ -243,6 +266,27 @@
       <arg name="id" type="uint"/>
     </event>
 
+    <event name="switch_application">
+      <description summary="an application that can be switched to">
+        Sent for each that has windows as Command-Tab is pressed, the one that
+        was active last first, and followed by switch_shown.
+      </description>
+      <arg name="application" type="string" summary="its application id"/>
+    </event>
+
+    <event name="switch_shown">
+      <description summary="the applications to switch to are to be shown">
+        Sent again each time another is chosen. The shell shows them until
+        switch_ended.
+      </description>
+      <arg name="output" type="string" summary="the name of the screen to show them on"/>
+      <arg name="chosen" type="uint" summary="which will be active, from 0"/>
+    </event>
+
+    <event name="switch_ended">
+      <description summary="they are to be shown no longer"/>
+    </event>
+
     <event name="end_asked">
       <description summary="the user wants to end an application">
         By the keys for it, Command-Option-Escape. The shell shows those there
@@ -290,6 +334,8 @@
       <entry name="active" value="1" summary="what is typed goes to it"/>
       <entry name="minimized" value="2" summary="only the dock shows it"/>
       <entry name="hidden" value="4" summary="its application is hidden"/>
+      <entry name="full" value="8" summary="it has the whole screen, in a space of its own"/>
+      <entry name="fixed" value="16" summary="it has one size only, and can have no other"/>
     </enum>
   </interface>
 </protocol>

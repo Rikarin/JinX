@@ -1,6 +1,7 @@
 module Main
 
 import Sable.Interop
+import Sable.Math
 import Wlroots
 
 /// What the pointer is doing.
@@ -235,13 +236,7 @@ extension Compositor {
     /// that sees to its own is taken from the inside as well as by its own
     /// handles, which are outside.
     fn edges(of window: Window, at x: I32, _ y: I32) -> U32 {
-        if window.isPanel { return 0 }
-        unsafe {
-            let limits = window.toplevel.load().current
-            if limits.max_width > 0 && limits.max_width == limits.min_width && limits.max_height > 0 && limits.max_height == limits.min_height {
-                return 0
-            }
-        }
+        if window.isPanel || window.fit == .Full || isFixed(window) { return 0 }
 
         let inset = window.decoration?.current.resizeInset ?? Decoration.inset
         return Decoration.edges(at: x, y, width: window.box.width, height: window.box.height, inset: inset)
@@ -283,6 +278,7 @@ extension Compositor {
 
     fn moved(_ time: U32) {
         let (x, y) = position
+        revealParts()
         match pointer {
             case .Free => point(time)
             case .Waiting(let window, let fromX, let fromY) => {
@@ -294,9 +290,12 @@ extension Compositor {
                 startMove(window, from: (fromX, fromY))
                 moved(time)
             }
-            case .Moving(let window, let inX, let inY) => window.move(x: whole(x - inX), y: whole(y - inY))
+            case .Moving(let window, let inX, let inY) => {
+                window.move(x: whole(x - inX), y: whole(y - inY))
+                showPreview(for: window)
+            }
             case .Resizing(let window, let edges, let offX, let offY) => {
-                letGo(ofZoomed: window)
+                letGo(window)
                 resize(window, edges, x - offX, y - offY)
             }
             case .Pressing(let window, let control) => {
@@ -424,17 +423,23 @@ extension Compositor {
         point(event.time_msec)
     }
 
+    /// The keys that are held down with others.
+    var modifiers: U32 {
+        get {
+            unsafe {
+                let keyboard = wlr_seat_get_keyboard(seat)
+                return keyboard.isNull ? 0 : wlr_keyboard_get_modifiers(keyboard)
+            }
+        }
+    }
+
     /// Whether Control makes a press one of the second button: in the bar and on
     /// the wallpaper, which do not have the keyboard and so cannot tell. Windows
     /// are told of both.
     fn isForMenu() -> Bool {
         guard let found = under(), found.window == none else { return false }
+        if (modifiers & JinxMenuV1.Modifier.ctrl) == 0 { return false }
         unsafe {
-            let keyboard = wlr_seat_get_keyboard(seat)
-            if keyboard.isNull || (wlr_keyboard_get_modifiers(keyboard) & 4) == 0 { // WLR_MODIFIER_CTRL
-                return false
-            }
-
             return isDesktop(found.surface) || screens.contains { screen in
                 unsafe {
                     bar(on: name(of: screen.output))?.surface.load().surface == found.surface
@@ -516,9 +521,15 @@ extension Compositor {
         match was {
             case .Pressing(let window, let control) where isOver(window, control) => {
                 say("control \(control) of \(window.name)")
-                window.decoration?.object.sendControlActivated(control: control)
+                // The green one is for the whole screen, and with Option for
+                // what the bar and the dock leave of it.
+                if control == JinxShellSurfaceV1.Control.zoom && (modifiers & JinxMenuV1.Modifier.alt) == 0 && !isFixed(window) {
+                    turnFull(window)
+                } else {
+                    window.decoration?.object.sendControlActivated(control: control)
+                }
             }
-            case .Moving(let window, _, _) => say("window \(window.name) moved to \(window.box.x),\(window.box.y)")
+            case .Moving(let window, _, _) => drop(window)
             case .Resizing(let window, _, _, _) => {
                 window.anchor?.isHeld = false
                 unsafe {
@@ -547,14 +558,21 @@ extension Compositor {
     fn startMove(_ window: Window, from: (F64, F64)? = none) {
         // A client asks as its bar is pressed, which may be to have it as large
         // as it was: only a drag ends the zoom.
-        if window.unzoomed != none && from == none {
+        if window.fit == .Full { return }
+        if window.fit != none && from == none {
             pointer = .Waiting(window, position.0, position.1)
             return
         }
 
-        letGo(ofZoomed: window)
         let (x, y) = from ?? position
-        pointer = .Moving(window, x - F64(window.box.x), y - F64(window.box.y))
+        let its = window.box
+        window.draggedFrom = window.before ?? its
+        // One that is a part of the screen gets its own size back, and is held
+        // as far along its bar as it was.
+        let isPart = window.fit != none && window.fit != .Zoomed
+        let width = isPart ? window.before?.width ?? its.width : its.width
+        letGo(window, keepsSize: !isPart)
+        pointer = .Moving(window, (x - F64(its.x)) * F64(width) / F64(max(its.width, 1)), y - F64(its.y))
         leave("move")
     }
 

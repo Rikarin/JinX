@@ -75,6 +75,6 @@ RUN cd /work/Folders && sable fmt --check && sable test --locked --offline
 RUN cd /work/Picker && sable fmt --check && sable test --locked --offline
 RUN cd /work/Settings && sable fmt --check && sable build --release --locked --offline && tests/settings.sh target/release/jinx-settings && tests/pick.sh target/release/jinx-settings
 RUN cd /work/Shell && ./generate.sh /protocol && sable fmt --check package.sb src/*.sb && sable build --release --locked --offline \
- && for _ in 1 2 3; do for test in shell menus desktop dock application system status; do \
+ && for _ in 1 2 3; do for test in shell menus desktop dock application switch system status; do \
       tests/$test.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Compositor/target/release/compositor-test-client || exit 1; done; done \
  && tests/dark.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Settings/target/release/jinx-settings

@@ -314,7 +314,14 @@ extension Compositor {
                 }
             }
 
-            for window in windows where window.isUp {
+            if let preview {
+                var place = preview.place
+                place.x -= screen.x
+                place.y -= screen.y
+                rounding.surfaces.append((Rounding.times(place, rounding.scale), Rounding.times(place, rounding.scale)))
+            }
+
+            for window in windows where window.isUp && window.fit != .Full {
                 let inside = window.toplevel.load().base.load().geometry
                 var box = window.box
                 box.x -= screen.x

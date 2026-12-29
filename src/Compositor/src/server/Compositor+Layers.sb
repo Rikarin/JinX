@@ -1,6 +1,7 @@
 module Main
 
 import Sable.Interop
+import Sable.Math
 import Wlroots
 
 /// What lies above what. A window is raised among the windows alone.
@@ -9,12 +10,19 @@ struct Layers {
     let parts: RawPtr<wlr_scene_tree>[]
     let windows: RawPtr<wlr_scene_tree>
 
+    /// Those that have the whole screen, over the bar and the dock, and the
+    /// panels of status items, over all windows.
+    let spaces: RawPtr<wlr_scene_tree>
+    let panels: RawPtr<wlr_scene_tree>
+
     init(in root: RawPtr<wlr_scene_tree>) {
         unsafe {
             let background = wlr_scene_tree_create(root)
             let bottom = wlr_scene_tree_create(root)
             windows = wlr_scene_tree_create(root)
             let top = wlr_scene_tree_create(root)
+            spaces = wlr_scene_tree_create(root)
+            panels = wlr_scene_tree_create(root)
             parts = [background, bottom, top, wlr_scene_tree_create(root)]
         }
     }
@@ -31,6 +39,10 @@ final class DesktopPart {
     /// none once it asks for another. A part is told its size each time.
     var placed: Placed? = none
 
+    /// Whether it is over a window that has the whole screen, for the pointer
+    /// to be used on it.
+    var isRevealed = false
+
     init(_ surface: RawPtr<wlr_layer_surface_v1>, _ shown: RawPtr<wlr_scene_layer_surface_v1>, _ output: RawPtr<wlr_output>) {
         self.surface = surface
         self.shown = shown
@@ -46,6 +58,15 @@ final class DesktopPart {
     }
 
     var layer: Int => Int(state.layer.rawValue)
+
+    /// What the shell calls it.
+    var name: String {
+        get {
+            unsafe {
+                return CStr.viewing(surface.load().namespace).string
+            }
+        }
+    }
 
     var isShown: Bool {
         get {
@@ -110,7 +131,7 @@ extension Compositor {
                 }),
                 Listener(field(content, Offsets.surfaceMap, as: wl_signal.self), [weak self, weak part] { _ in
                     if let self, let part {
-                        say("part \(CStr.viewing(part.surface.load().namespace).string) on \(self.name(of: part.output))")
+                        say("part \(part.name) on \(self.name(of: part.output))")
                         self.changed()
                     }
                 }),
@@ -184,9 +205,12 @@ extension Compositor {
             screens[index] = screen
         }
 
+        rearrange()
         for window in windows where window.isShown {
             keepOnScreen(window)
         }
+
+        settleSpaces()
     }
 
     fn place(_ part: DesktopPart, in screen: inout Screen) {
@@ -214,6 +238,10 @@ extension Compositor {
 
     /// The screen that the middle of a window is on, else the one in the middle.
     fn screen(of window: Window) -> Screen? {
+        if let output = window.fitOn, let screen = screens.first(where: { $0.output == output }) {
+            return screen
+        }
+
         unsafe {
             let its = window.box
             var on = wlr_output_layout_output_at(layout, F64(its.x) + F64(its.width) / 2, F64(its.y) + F64(its.height) / 2)
@@ -228,16 +256,22 @@ extension Compositor {
     /// Fits a window that fills its screen to what is free of it now, and
     /// brings back one whose screen has gone.
     fn keepOnScreen(_ window: Window) {
-        guard let free = screen(of: window)?.free, free.width > 0 else { return }
+        guard let screen = screen(of: window), screen.free.width > 0 else { return }
+        let free = screen.free
         unsafe {
-            if window.unzoomed != none {
+            if let fit = window.fit {
+                let place = fit.place(on: screen)
                 let asked = window.toplevel.load().scheduled
-                if asked.width != free.width || asked.height != free.height {
-                    _ = wlr_xdg_toplevel_set_size(window.toplevel, free.width, free.height)
+                if asked.width != place.width || asked.height != place.height {
+                    _ = wlr_xdg_toplevel_set_size(window.toplevel, place.width, place.height)
                 }
 
-                window.move(x: free.x, y: free.y)
+                window.move(x: place.x, y: place.y)
             } else if !isOnScreen(window) {
+                if !isFixed(window) && !window.isPanel && (window.box.width > free.width || window.box.height > free.height) {
+                    _ = wlr_xdg_toplevel_set_size(window.toplevel, min(window.box.width, free.width), min(window.box.height, free.height))
+                }
+
                 window.move(x: free.x + 48, y: free.y + 48)
                 say("window \(window.name) brought back to \(window.box.x),\(window.box.y)")
             }

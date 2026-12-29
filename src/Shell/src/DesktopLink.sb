@@ -34,6 +34,11 @@ union Heard: Sendable {
     /// The keys to end an application were pressed.
     EndAsked
 
+    /// The applications to go to are to be shown on a screen, and which is
+    /// chosen; and no longer.
+    Switching(String[], String, Int)
+    Switched
+
     /// The status items there are.
     Status(StatusItem[])
 }
@@ -66,6 +71,7 @@ final class DesktopLink {
                     var hidden = Set<U32>()
                     var status: StatusItem[] = []
                     var item = StatusItem(id: 0)
+                    var candidates: String[] = []
                     while true {
                         match desktop.heard(try await connection.next()) {
                             case .MenuBar(let serial, let application, let isDesktop) => next = ActiveMenus(serial: serial, application: application, isDesktop: isDesktop == 1)
@@ -77,9 +83,11 @@ final class DesktopLink {
                                 waker.wake()
                             }
                             case .Window(let id, let application, let title, let state) => {
-                                let window = DockWindow(id: id, application, title,
+                                var window = DockWindow(id: id, application, title,
                                     isActive: (state & JinxDesktopV1.WindowState.active) != 0,
                                     isMinimized: (state & JinxDesktopV1.WindowState.minimized) != 0)
+                                window.isFull = (state & JinxDesktopV1.WindowState.full) != 0
+                                window.isFixed = (state & JinxDesktopV1.WindowState.fixed) != 0
                                 if (state & JinxDesktopV1.WindowState.hidden) != 0 {
                                     hidden.insert(id)
                                 } else {
@@ -124,6 +132,16 @@ final class DesktopLink {
                             case .StatusItemRemoved(let id) => {
                                 status.removeAll { $0.id == id }
                                 heard.trySend(.Status(status))
+                                waker.wake()
+                            }
+                            case .SwitchApplication(let application) => candidates.append(application)
+                            case .SwitchShown(let output, let chosen) => {
+                                heard.trySend(.Switching(candidates, output, Int(chosen)))
+                                waker.wake()
+                            }
+                            case .SwitchEnded => {
+                                candidates = []
+                                heard.trySend(.Switched)
                                 waker.wake()
                             }
                             case .EndAsked => {

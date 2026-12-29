@@ -58,6 +58,17 @@ final class Compositor {
 
     /// In the order they were last active, the active one last.
     var windows: Window[] = []
+
+    /// How many windows have had the whole screen.
+    var spaces: Int = 0
+
+    /// Where they were last, and what the screens are now.
+    let places = Places(in: Environment.variables()["STATE_DIRECTORY"])
+    var arrangement = ""
+
+    /// Where the one that is dragged would go.
+    var preview: Preview? = none
+    var switching: Switching? = none
     var flights: Flight[] = []
     var watches: [Int: Watch] = [:]
     var listeners: Listener[] = []

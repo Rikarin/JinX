@@ -41,7 +41,7 @@ async fn part(_ arguments: String[]) throws {
     let pointer = client.newId()
     client.send(seat, 0, Arguments().number(pointer))
 
-    let part = shell.getLayerSurface(surface: surface, output: output, layer: U32(numbers[0]), namespace: "test")
+    let part = shell.getLayerSurface(surface: surface, output: output, layer: U32(numbers[0]), namespace: Environment.variables()["PART_NAME"] ?? "test")
     part.setAnchor(anchor: U32(numbers[1]))
     part.setSize(width: U32(numbers[2]), height: U32(numbers[3]))
     part.setExclusiveZone(zone: I32(numbers[4]))

@@ -194,6 +194,12 @@ public final class TopBar {
         own.showAll.isDisabled = !hasHidden
     }
 
+    /// Whether the active window has the whole screen, and whether it can.
+    public fn show(isFull: Bool, canBeFull: Bool) {
+        own.full.label = isFull ? "Exit Full Screen" : "Enter Full Screen"
+        own.full.isDisabled = !canBeFull
+    }
+
     /// The applications that were opened last, the last first.
     public fn show(recent applications: String[]) {
         system.show(recent: applications)

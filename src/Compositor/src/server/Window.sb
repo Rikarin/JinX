@@ -53,8 +53,28 @@ final class Window {
     /// Where the dock has it, as the shell said last.
     var tile: wlr_box? = none
 
-    /// While it fills the screen: where it was before.
-    var unzoomed: wlr_box? = none
+    /// What of its screen it takes up, and on which; and where it was before.
+    var fit: Fit? = none
+    var fitOn: RawPtr<wlr_output>? = none
+    var before: wlr_box? = none
+
+    /// While it has the whole screen: how it was fit before, the number of its
+    /// space, those later being to the right. Another space may be the one that
+    /// is seen.
+    var beforeFull: Fit? = none
+    var space = 0
+    var isAway = false
+
+    /// Where it was as it began to be dragged.
+    var draggedFrom: wlr_box? = none
+
+    /// Where it was last with which screens (`arrangementNow`), and what it was
+    /// called as it was first shown.
+    var homes: [String: Place] = [:]
+    var firstTitle = ""
+
+    /// Where one like it was, until it has a picture.
+    var start: Place? = none
 
     /// Shown in place of its client's while this is the active window.
     var menu: MenuBar? = none
@@ -89,7 +109,7 @@ final class Window {
     }
 
     /// Whether it is on the screen, and so can be active.
-    var isUp: Bool => isShown && !isMinimized && !isHidden
+    var isUp: Bool => isShown && !isMinimized && !isHidden && !isAway
 
     var application: String {
         get {

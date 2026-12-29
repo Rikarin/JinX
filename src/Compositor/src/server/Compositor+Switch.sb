@@ -1,0 +1,145 @@
+module Main
+
+import Sable.Interop
+import Wlroots
+
+/// While Command is held down after Tab: the applications to choose from, the
+/// one that was active last first, and which would be active next.
+struct Switching {
+    let applications: String[]
+    var at: Int
+}
+
+// From one application to another, and between the windows of one.
+extension Compositor {
+    /// The applications that have windows, the one that was active last first.
+    var applications: String[] {
+        get {
+            var all: String[] = []
+            for window in windows.reversed() where window.isShown && !window.isPanel && !all.contains(window.application) {
+                all.append(window.application)
+            }
+
+            return all
+        }
+    }
+
+    /// Goes on by one, which starts it where it has not. From the desktop it
+    /// starts with the application that was active last.
+    fn switchApplication(back: Bool) {
+        if let its = switching {
+            let count = its.applications.count
+            switching?.at = (its.at + (back ? count - 1 : 1)) % count
+        } else {
+            let all = applications
+            if all.isEmpty { return }
+            switching = Switching { applications: all, at: back ? all.count - 1 : active == none ? 0 : 1 % all.count }
+            for shell in desktop.shells {
+                for application in all {
+                    shell.sendSwitchApplication(application: application)
+                }
+            }
+        }
+
+        showSwitching()
+    }
+
+    fn showSwitching() {
+        guard let switching, let screen = activeScreen else { return }
+        for shell in desktop.shells {
+            shell.sendSwitchShown(output: name(of: screen.output), chosen: U32(switching.at))
+        }
+    }
+
+    /// Ends it, with the application that was chosen last, or with none.
+    fn endSwitching(isMeant: Bool) {
+        guard let its = switching else { return }
+        switching = none
+        for shell in desktop.shells {
+            shell.sendSwitchEnded()
+        }
+
+        if isMeant {
+            activate(its.applications[its.at])
+        }
+    }
+
+    /// Brings all windows of an application to the front, but for those in the
+    /// dock: one of these only where it has no other.
+    fn activate(_ application: String) {
+        let its = windows.filter { $0.isShown && !$0.isPanel && $0.application == application }
+        let shown = its.filter { !$0.isMinimized }
+        guard let last = shown.last ?? its.last else { return }
+        for window in shown {
+            raise(window)
+        }
+
+        bring(last)
+        say("application \(application) active")
+    }
+
+    fn raise(_ window: Window) {
+        windows.removeAll { $0 === window }
+        windows.append(window)
+        unsafe {
+            wlr_scene_node_raise_to_top(window.node)
+        }
+    }
+
+    /// Makes another window of the active application the active one: the one
+    /// that has waited longest, or back again.
+    fn switchWindow(back: Bool) {
+        guard let active else { return }
+        let its = windows.filter { $0.isShown && !$0.isPanel && !$0.isMinimized && !$0.isHidden && $0.application == active.application }
+        if its.count < 2 { return }
+        if back {
+            // Behind all others, so that going on comes to it again.
+            windows.removeAll { $0 === active }
+            windows.insert(active, at: windows.firstIndex { $0 === its[0] } ?? 0)
+            unsafe {
+                if active.node.load().parent == its[0].node.load().parent {
+                    wlr_scene_node_place_below(active.node, its[0].node)
+                }
+            }
+
+            focus(its[its.count - 2])
+        } else {
+            focus(its[0])
+        }
+
+        point()
+    }
+
+    /// What is done with a key while an application is chosen: it is no one
+    /// else's.
+    fn switchKey(_ symbol: U32, _ modifiers: U32) {
+        match symbol {
+            case Key.tab                          => switchApplication(back: (modifiers & JinxMenuV1.Modifier.shift) != 0)
+            case Key.right                        => switchApplication(back: false)
+            case Key.backTab, Key.left, Key.grave => switchApplication(back: true)
+            case 0x71 => { // q
+                if let switching {
+                    quit(switching.applications[switching.at])
+                }
+            }
+            case Key.escape => endSwitching(isMeant: false)
+            case _          => ()
+        }
+    }
+
+    fn pointApplication(_ object: JinxDesktopV1, index: U32) {
+        let at = Int(index)
+        if let its = switching, at < its.applications.count, its.at != at {
+            switching?.at = at
+            showSwitching()
+        }
+    }
+
+    fn switchTo(_ object: JinxDesktopV1, index: U32) {
+        let at = Int(index)
+        if let its = switching, at < its.applications.count {
+            switching?.at = at
+            endSwitching(isMeant: true)
+        }
+    }
+}

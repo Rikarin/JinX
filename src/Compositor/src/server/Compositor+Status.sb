@@ -160,6 +160,12 @@ final class StatusItem: JinxStatusItemV1Requests {
         }
 
         window.isPanel = true
+        unsafe {
+            if let compositor {
+                wlr_scene_node_reparent(window.node, compositor.layers.panels)
+            }
+        }
+
         window.panelOf = self
     }
 
@@ -258,7 +264,7 @@ extension Compositor: JinxStatusManagerV1Requests {
     fn bar(on name: String) -> DesktopPart? {
         return parts.first { part in
             unsafe {
-                return part.isShown && self.name(of: part.output) == name && CStr.viewing(part.surface.load().namespace).string == "bar"
+                return part.isShown && self.name(of: part.output) == name && part.name == "bar"
             }
         }
     }

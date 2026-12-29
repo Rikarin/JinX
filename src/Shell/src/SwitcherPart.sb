@@ -1,0 +1,93 @@
+module Main
+
+import Dock
+import Platform
+import Platform.Ui
+import Platform.Wayland
+import Sable.Drawing
+import Sable.Math.Geometry
+import Theme
+
+/// One display's window for the applications to go to. It is there from the
+/// start, hidden, for it to be seen at once.
+final class SwitcherPart {
+    let platform: ScreenPlatform
+    let window: WaylandWindow
+    let application: UiApplication
+    let switcher: Switcher
+    let name: String
+    var isShown = false
+
+    init(on whole: WaylandPlatform, _ display: Int, _ link: DesktopLink?, _ applications: Applications) throws {
+        name = whole.displays.displays[display].name
+        platform = ScreenPlatform(whole)
+        var place = WindowOptions(title: "switcher")
+        place.displayIndex = display
+        place.size = Int2(0, Switcher.height as I32)
+        // Held to neither the top nor the bottom, it is in the middle.
+        window = try whole.create(place, layer: WaylandLayer(level: .Overlay, edges: WaylandLayer.Edges.Left | .Right, reserved: -1, isTransparent: true))
+        var options = UiApplicationOptions()
+        options.title = "switcher"
+        options.renderer = .Software
+        options.clock = [platform] { platform.asked }
+        options.ground = Color(r: 0, g: 0, b: 0, a: 0)
+        options.styles = Look.sheets(with: Dock.sheet)
+        options.styles.append(Switcher.sheet)
+        application = UiApplication(options, platform: platform, window: window)
+        switcher = Switcher(in: application.document)
+        switcher.install(applications.icons)
+        application.begin()
+        switcher.pointed = { at in
+            link?.desktop.pointApplication(index: U32(at))
+            link?.flush()
+        }
+
+        switcher.chose = { at in
+            link?.desktop.switchTo(index: U32(at))
+            link?.flush()
+        }
+    }
+
+    fn show(_ applications: String[], chosen: Int) {
+        if !isShown {
+            isShown = true
+            window.show()
+            // The screen may be another size than last time.
+            switcher.room = F32(window.size.x)
+        }
+
+        switcher.show(applications, chosen: chosen)
+    }
+
+    fn hide() {
+        if isShown {
+            isShown = false
+            switcher.hide()
+            window.hide()
+        }
+    }
+
+    fn turn() -> Bool {
+        if !isShown { return false }
+        // Laid out first, for what is drawn next to have its blur already.
+        application.document.update()
+        blur()
+        application.turnFrame()
+        blur()
+        return application.document.wantsFrames
+    }
+
+    fn blur() {
+        let isFrosted = window.blur(behind: switcher.glass())
+        if isFrosted != switcher.isFrosted {
+            switcher.isFrosted = isFrosted
+        }
+
+        window.pointerArea = switcher.touched()
+    }
+
+    fn end() {
+        _ = application.end()
+        window.dispose()
+    }
+}

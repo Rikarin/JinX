@@ -17,20 +17,21 @@ for profile in dev release; do
     PROTOCOLS=$1 tests/layout.sh "$program"
     # More than once: a client may ask for the keyboard late.
     for _ in 1 2 3 4 5; do
-        # Each has a compositor of its own.
-        tests/windows.sh "$program" & windows=$!
-        tests/extensions.sh "$program" "$client" "$demo" & extensions=$!
-        tests/pointer.sh "$program" "$client" & pointer=$!
-        tests/touch.sh "$program" "$client" & touch=$!
-        tests/desktop.sh "$program" "$client" & desktop=$!
-        tests/minimize.sh "$program" "$client" & minimize=$!
-        tests/focus.sh "$program" "$client" & focus=$!
-        tests/status.sh "$program" "$client" & status=$!
-        tests/layers.sh "$program" "$client" & layers=$!
-        tests/blur.sh "$program" "$client" & blur=$!
-        tests/scale.sh "$program" "$client" & scale=$!
-        failed=0
-        for test in $windows $extensions $pointer $touch $desktop $minimize $focus $status $layers $blur $scale; do wait "$test" || failed=1; done
-        [ "$failed" = 0 ]
+        # Each has a compositor of its own. Not all at once: their pictures are
+        # in /dev/shm, of which a container has 64 MB.
+        for group in 'windows pointer touch desktop minimize focus status layers' 'blur scale fit spaces switch places'; do
+            running=()
+            for test in $group; do
+                "tests/$test.sh" "$program" "$client" & running+=($!)
+            done
+
+            if [ "${group%% *}" = blur ]; then
+                tests/extensions.sh "$program" "$client" "$demo" & running+=($!)
+            fi
+
+            failed=0
+            for test in "${running[@]}"; do wait "$test" || failed=1; done
+            [ "$failed" = 0 ]
+        done
     done
 done

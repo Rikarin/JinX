@@ -43,6 +43,15 @@ wait_for "[ \"\$(tail -n 1 '$work/said-shell')\" = 'menus of the desktop: 0' ]"
 logs '^window test.lazy shown again$' 1
 wait_for "[ \"\$(tail -n 1 '$work/said-shell')\" = 'menus of test.lazy: 1' ]"
 
+# The whole screen, from its menu, and back from there with the pointer at the
+# edge for the bar to come.
+choose 153
+logs '^window test.lazy full-screen$' 1
+"$client" pointer 640,300 640,0
+logs '^part bar revealed$' 1
+choose 153
+wait_for 'same 60 100 && same 640 4'
+
 # Help asks for what is still to be filled in, and finds it. (The first key of a
 # wtype has the number that Escape has on a keyboard: the x, which is let go
 # without having been pressed.)
@@ -58,7 +67,7 @@ wait_for 'shot now; [ "$(pixel now 250 85)" != "$(pixel empty 250 85)" ]'
 says lazy '^chosen 2'
 
 # Quit asks its windows to close.
-choose 152
+choose 184
 says lazy '^asked to close'
 kill "$lazy"
 stop

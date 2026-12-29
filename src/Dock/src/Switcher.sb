@@ -1,0 +1,170 @@
+module Dock
+
+import Anbu
+import Anbu.Controls
+import Anbu.Input
+import Sable.Drawing
+import Sable.Math
+import Theme
+
+/// The applications to go to, in the middle of a screen, while Command is held
+/// down after Tab.
+public final class Switcher {
+    /// How high its document is; it is in the middle of that.
+    public static let height: Int = 200
+
+    /// Its look, for a document that has those of 'Look' and the dock.
+    public static let sheet: String = #embed("Switcher.css")
+
+    /// The pointer went to one, and one was pressed, from 0.
+    public var pointed: (Int) -> () = { _ in }
+    public var chose: (Int) -> () = { _ in }
+
+    // As in the style sheet.
+    static let corner: Int = 24
+    static let padding: F32 = 14
+    static let largest: F32 = 104
+
+    /// How wide its screen is.
+    public var room: F32 = 0
+
+    let document: Document
+    let panel: Element
+    var icons: [String: String] = [:]
+    var applications: String[] = []
+
+    // Where the pointer lay as it opened: under it something may be, which is
+    // not to be chosen for that.
+    var rest: (F32, F32)? = none
+
+    public init(in document: Document) {
+        self.document = document
+        panel = Element("app-switcher")
+        panel.setStyle("display", "none")
+        let room = Element("switcher-room")
+        room.append(panel)
+        document.root.append(room)
+    }
+
+    /// The icons that applications have, as SVG.
+    public fn install(_ applications: [String: U8[]]) {
+        for (application, icon) in applications {
+            if (try? document.images.add(encoded: icon, named: "switcher:\(application)")) != none {
+                icons[application] = "switcher:\(application)"
+            }
+        }
+    }
+
+    public var isOpen: Bool => !applications.isEmpty
+
+    /// Shows these, with one that will be gone to.
+    public fn show(_ applications: String[], chosen: Int) {
+        if applications != self.applications {
+            self.applications = applications
+            rest = none
+            build()
+        }
+
+        for (at, tile) in panel.children.enumerated() {
+            if (at == chosen) != tile.hasClass("chosen") {
+                if at == chosen {
+                    tile.addClass("chosen")
+                } else {
+                    tile.removeClass("chosen")
+                }
+            }
+        }
+    }
+
+    public fn hide() {
+        applications = []
+        clear()
+        panel.setStyle("display", "none")
+    }
+
+    fn clear() {
+        for tile in panel.children {
+            tile.removeFromParent()
+        }
+    }
+
+    fn choose(_ at: Int) {
+        chose(at)
+    }
+
+    fn build() {
+        clear()
+        if applications.isEmpty {
+            hide()
+            return
+        }
+
+        // Smaller where there are more than fit beside each other.
+        let room = self.room - 4 * Switcher.padding
+        let size = min(Switcher.largest, (room / F32(applications.count)).floor())
+        for (at, application) in applications.enumerated() {
+            let tile = SwitchTile(application, icon: icons[application])
+            tile.setStyle("width", "\(size)px")
+            tile.setStyle("height", "\(size)px")
+            EventRouter.addHandler(PointerEvent.self, on: tile, [weak self] { _, event in self?.point(at, event.args) })
+            EventRouter.addHandler(TapEvent.self, on: tile, [weak self] { _, _ in self?.choose(at) })
+            panel.append(tile)
+        }
+
+        panel.removeStyle("display")
+    }
+
+    fn point(_ at: Int, _ event: PointerEvent) {
+        guard event.phase == .Move else { return }
+        guard let (x, y) = rest else {
+            rest = (event.x, event.y)
+            return
+        }
+
+        if x != event.x || y != event.y {
+            pointed(at)
+        }
+    }
+
+    /// Whether what is behind the glass is blurred.
+    public var isFrosted: Bool {
+        get => document.root.hasClass("frosted")
+        set {
+            if newValue {
+                document.root.addClass("frosted")
+            } else {
+                document.root.removeClass("frosted")
+            }
+        }
+    }
+
+    /// Where there is glass.
+    public fn glass() -> Rect[] {
+        var parts: Rect[] = []
+        if isOpen {
+            Glass.round(Glass.cells(of: panel.bounds), corner: Switcher.corner, into: &parts)
+        }
+
+        return parts
+    }
+
+    /// What takes the pointer.
+    public fn touched() -> Rect[] => isOpen ? [Glass.cells(of: panel.bounds)] : []
+}
+
+/// An application in it.
+final class SwitchTile: Control {
+    let title: String
+
+    init(_ application: String, icon: String?) {
+        title = Dock.name(of: application)
+        super.init("switch-tile")
+        append(Tile.art(of: application, icon: icon))
+        let label = Element("switch-label")
+        label.text = title
+        append(label)
+    }
+
+    override var accessibleRole: AccessibleRole => .Button
+    override var nativeAccessibleName: String? => title
+}

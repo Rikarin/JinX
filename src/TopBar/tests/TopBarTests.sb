@@ -167,7 +167,7 @@ fn theGlassIsTheBarAndTheMenusThatAreOpen() {
     click(ui, bar.items[2])
     let menu = bar.items[2].menu.bounds
     let glass = top.glass()
-    expect(glass.count == 18 && glass[17].width == Int(menu.width.rounded()) && glass[1].width < glass[15].width)
+    expect(glass.count == 24 && glass[23].width == Int(menu.width.rounded()) && glass[1].width < glass[21].width)
     for (width, height) in [(140, 12), (3, 40), (0, 0), (1, 1)] {
         var parts: Rect[] = []
         Glass.round(Rect(x: 0, y: 0, width: width, height: height), corner: Glass.menuCorner, into: &parts)
@@ -197,7 +197,7 @@ fn aMenuIsNotSeenBeforeItHasRoom() {
     // Where it stays, from the first time that it is seen.
     let seen = bar.items[2].menu.bounds
     ui.run(.Layout)
-    expect(top.glass().count == 18 && bar.items[2].menu.bounds == seen && seen.y >= bar.items[2].bounds.y + bar.items[2].bounds.height, "\(seen) under \(bar.items[2].bounds)")
+    expect(top.glass().count == 24 && bar.items[2].menu.bounds == seen && seen.y >= bar.items[2].bounds.y + bar.items[2].bounds.height, "\(seen) under \(bar.items[2].bounds)")
 }
 
 @test
@@ -207,16 +207,20 @@ fn everyApplicationHasAMenuUnderItsName() {
     top.asked = { asked.append("\($0) \($1)") }
     let bar = ui.query("menu-bar").single() as! MenuBar
     let menu = bar.items[1].menu
-    expect(menu.items.map { $0.label } == ["About Hello", "Hide Hello", "Hide Others", "Show All", "Quit Hello"])
+    expect(menu.items.map { $0.label } == ["About Hello", "Hide Hello", "Hide Others", "Show All", "Enter Full Screen", "Quit Hello"])
     top.show(hasOthers: true, hasHidden: false)
     expect(!menu.items[2].isDisabled && menu.items[3].isDisabled)
-    for at in [1, 2, 4] {
+    top.show(isFull: false, canBeFull: false)
+    expect(menu.items[4].isDisabled)
+    top.show(isFull: true, canBeFull: true)
+    expect(menu.items[4].label == "Exit Full Screen" && !menu.items[4].isDisabled)
+    for at in [1, 2, 4, 5] {
         click(ui, bar.items[1])
         click(ui, menu.items[at])
         top.settle()
     }
 
-    expect(asked == ["Hide io.jinx.Hello", "HideOthers io.jinx.Hello", "Quit io.jinx.Hello"], "\(asked)")
+    expect(asked == ["Hide io.jinx.Hello", "HideOthers io.jinx.Hello", "TurnFull io.jinx.Hello", "Quit io.jinx.Hello"], "\(asked)")
     top.show("", [], isSame: false)
     expect(bar.items.map { $0.label } == ["JinX"])
 }
@@ -239,7 +243,7 @@ fn whatIsTheApplicationsIsUnderItsName() {
     // File is empty now, and Edit ends with no line.
     expect(bar.items.map { $0.label } == ["JinX", "Hello", "Edit", "Help"], "\(bar.items.map { $0.label })")
     expect(bar.items[2].menu.children.count == 1)
-    expect(menu.items.map { $0.label } == ["About Hello", "Settings…", "Updates…", "Hide Hello", "Hide Others", "Show All", "Quit Hello"])
+    expect(menu.items.map { $0.label } == ["About Hello", "Settings…", "Updates…", "Hide Hello", "Hide Others", "Show All", "Enter Full Screen", "Quit Hello"])
     expect(menu.items[1].isDisabled)
     let item = menu.items[1]
     top.show("io.jinx.Hello", entries(isOn: true), isSame: true)
@@ -250,7 +254,7 @@ fn whatIsTheApplicationsIsUnderItsName() {
     top.settle()
     expect(said.lines.contains("chosen 7"), "\(said.lines)")
     top.show("io.jinx.Other", file(wrap: true), isSame: false)
-    expect(menu.items.count == 5)
+    expect(menu.items.count == 6)
 }
 
 @test

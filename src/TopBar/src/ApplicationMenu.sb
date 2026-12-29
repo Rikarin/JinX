@@ -12,6 +12,9 @@ public enum ApplicationRequest: Sendable {
     Hide
     HideOthers
     ShowAll
+
+    /// Its active window is to have the whole screen, or no longer.
+    TurnFull
     Quit
 }
 
@@ -23,19 +26,23 @@ final class ApplicationMenu {
     let hide: MenuItem
     let hideOthers: MenuItem
     let showAll: MenuItem
+    let full: MenuItem
     let quit: MenuItem
-    let lastLine: Separator
 
-    /// Whether Quit is in it, which the desktop has not.
+    /// Lines above the last two.
+    let lines: Separator[]
+
+    /// Whether what is for a window and Quit are in it, which the desktop has not.
     var canQuit = true {
         didSet {
             if canQuit == oldValue { return }
-            if canQuit {
-                menu.append(lastLine)
-                menu.append(quit)
-            } else {
-                lastLine.removeFromParent()
-                quit.removeFromParent()
+            let last: Element[] = [lines[0], full, lines[1], quit]
+            for item in last {
+                if canQuit {
+                    menu.append(item)
+                } else {
+                    item.removeFromParent()
+                }
             }
         }
     }
@@ -52,13 +59,16 @@ final class ApplicationMenu {
         hide = menu.addItem("Hide")
         hideOthers = menu.addItem("Hide Others")
         showAll = menu.addItem("Show All")
-        lastLine = menu.addSeparator()
+        let above = menu.addSeparator()
+        full = menu.addItem("Enter Full Screen")
+        lines = [above, menu.addSeparator()]
         quit = menu.addItem("Quit")
         // The compositor acts on these. Command is Control to Anbu.
         hide.chord = KeyChord(.H, .Control)
         hideOthers.chord = KeyChord(.H, KeyModifiers.Control | .Alt)
+        full.chord = KeyChord(.F, KeyModifiers.Control | .Meta)
         quit.chord = KeyChord(.Q, .Control)
-        for (item, request) in [(about, ApplicationRequest.About), (hide, .Hide), (hideOthers, .HideOthers), (showAll, .ShowAll), (quit, .Quit)] {
+        for (item, request) in [(about, ApplicationRequest.About), (hide, .Hide), (hideOthers, .HideOthers), (showAll, .ShowAll), (full, .TurnFull), (quit, .Quit)] {
             EventRouter.addHandler(ClickEvent.self, on: item, [weak self] { _, _ in self?.choose(request) })
         }
     }

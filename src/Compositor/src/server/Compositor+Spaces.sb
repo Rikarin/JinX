@@ -1,0 +1,155 @@
+module Main
+
+import Sable.Interop
+import Wlroots
+
+// A window that has the whole screen has a space of its own there, beside the
+// one of the desktop and the other windows. One of them is seen at a time.
+extension Compositor {
+    /// Whose space a window is in: its own where it has one, or that of the
+    /// window it belongs to; none for the desktop's.
+    fn space(of window: Window) -> Window? {
+        var at: Window? = window
+        while let each = at {
+            if each.fit == .Full { return each }
+            at = owner(of: each)
+        }
+
+        return none
+    }
+
+    fn owner(of window: Window) -> Window? {
+        unsafe {
+            let parent = window.toplevel.load().parent
+            return parent.isNull ? none : windows.first { $0.toplevel == parent }
+        }
+    }
+
+    /// Whose space is seen on a screen, none where it is the desktop's.
+    fn space(on output: RawPtr<wlr_output>) -> Window? {
+        return windows.last { $0.fit == .Full && $0.isUp && screen(of: $0)?.output == output }
+    }
+
+    /// Shows the space that a window is in, on the screen that is on.
+    fn showSpace(of window: Window) {
+        let space = space(of: window)
+        if let screen = screen(of: space ?? window) {
+            show(space: space, on: screen.output)
+        }
+    }
+
+    fn show(space wanted: Window?, on output: RawPtr<wlr_output>) {
+        for window in windows where window.isShown && !window.isPanel {
+            let own = space(of: window)
+            lay(window, isInSpace: own != none)
+            guard let its = own else {
+                setAway(window, false)
+                continue
+            }
+
+            if screen(of: its)?.output == output {
+                setAway(window, its !== wanted)
+            }
+        }
+
+        revealParts()
+    }
+
+    fn setAway(_ window: Window, _ isAway: Bool) {
+        if window.isAway == isAway { return }
+        window.isAway = isAway
+        unsafe {
+            wlr_scene_node_set_enabled(window.node, window.isUp && !(flights.contains { $0.window === window }))
+        }
+    }
+
+    // Over the bar and the dock, or below them.
+    fn lay(_ window: Window, isInSpace: Bool) {
+        let wanted = isInSpace ? layers.spaces : layers.windows
+        unsafe {
+            if window.node.load().parent != wanted {
+                wlr_scene_node_reparent(window.node, wanted)
+            }
+        }
+    }
+
+    /// Sees to it that each screen shows one space, after windows or screens
+    /// have come or gone.
+    fn settleSpaces() {
+        for screen in screens {
+            let shown = space(on: screen.output)
+            // The active window is always seen.
+            let isOnDesktop = focused.map { !$0.isPanel && space(of: $0) == none && self.screen(of: $0)?.output == screen.output } ?? false
+            show(space: isOnDesktop ? none : shown, on: screen.output)
+        }
+    }
+
+    /// The screen that keys are for: that of the active window, else the one
+    /// that the pointer is on.
+    var activeScreen: Screen? {
+        get {
+            if let active, let its = screen(of: space(of: active) ?? active) { return its }
+            let (x, y) = (whole(position.0), whole(position.1))
+            return screens.first { $0.has(x, y) } ?? screens.first
+        }
+    }
+
+    /// Goes to the space beside the one that is seen; whether there is any but
+    /// the desktop's, so that the key is not an application's.
+    fn changeSpace(toRight: Bool) -> Bool {
+        guard let screen = activeScreen else { return false }
+        let all = windows.filter { $0.fit == .Full && $0.isShown && !$0.isHidden && self.screen(of: $0)?.output == screen.output }.sorted(by: { $0.space < $1.space })
+        if all.isEmpty { return false }
+        let shown = space(on: screen.output)
+        // 0 is the desktop's.
+        let at = (all.firstIndex { $0 === shown } ?? -1) + 1 + (toRight ? 1 : -1)
+        if at > 0 && at <= all.count {
+            // What it was left with: a window that belongs to it, perhaps.
+            let its = all[at - 1]
+            focus(windows.last { $0.isShown && !$0.isHidden && !$0.isPanel && self.space(of: $0) === its } ?? its)
+        } else if at == 0 {
+            show(space: none, on: screen.output)
+            focusLast()
+        }
+
+        say("space \(at < 0 ? 0 : at > all.count ? all.count : at) of \(all.count)")
+        point()
+        return true
+    }
+
+    /// Where a window has the whole screen, the bar comes with the pointer at the
+    /// upper edge and the dock with it at the lower, for as long as it is on them.
+    fn revealParts() {
+        // At every move of the pointer.
+        if !windows.contains(where: { $0.fit == .Full }) && !parts.contains(where: { $0.isRevealed }) { return }
+        let (x, y) = (whole(position.0), whole(position.1))
+        for screen in screens {
+            let isFull = space(on: screen.output) != none
+            for part in parts where part.output == screen.output && part.layer == 2 {
+                let wants = isFull && screen.has(x, y) && isReached(part, on: screen, y)
+                if part.isRevealed != wants {
+                    part.isRevealed = wants
+                    unsafe {
+                        wlr_scene_node_reparent(part.shown.load().tree.cast(to: wlr_scene_node.self), layers.parts[wants ? 3 : part.layer])
+                    }
+
+                    say("part \(part.name) \(wants ? "revealed" : "covered")")
+                }
+            }
+        }
+    }
+
+    fn isReached(_ part: DesktopPart, on screen: Screen, _ y: CInt) -> Bool {
+        let isAtEdge = part.name == "bar" ? y <= screen.area.y : part.name == "dock" && y >= screen.area.y + screen.area.height - 1
+        if isAtEdge { return true }
+        if !part.isRevealed { return false }
+        if part.name == "bar" && (desktop.isOpen || y < screen.free.y || windows.contains(where: { $0.isPanel && $0.isShown })) {
+            return true
+        }
+
+        guard let found = under() else { return false }
+        unsafe {
+            return wlr_surface_get_root_surface(found.surface) == part.surface.load().surface
+        }
+    }
+}

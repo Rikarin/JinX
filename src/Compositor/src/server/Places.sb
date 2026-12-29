@@ -1,0 +1,207 @@
+module Main
+
+import Sable.Interop
+import Sable.IO
+import Sable.Math
+import Wlroots
+
+/// Where a window is on which screen, and what of it it takes up.
+struct Place {
+    let output: String
+
+    /// From the corner of the screen; for one that is fit, where it goes back to.
+    let box: wlr_box
+    let fit: Fit?
+}
+
+/// Where the windows of applications were last, for each arrangement of
+/// screens, and kept in a file. A window is known by its application and title;
+/// of the title there is no more than a number in the file, for it may say what
+/// is private.
+final class Places {
+    struct Entry {
+        let application: String
+        let title: U64
+        let arrangement: U64
+        let isFixed: Bool
+        let place: Place
+
+        fn isOf(_ application: String, _ title: U64) -> Bool => self.application == application && self.title == title
+    }
+
+    static let most = 300
+
+    /// The one noted last is the last.
+    var entries: Entry[] = []
+    let file: String?
+
+    init(in folder: String?) {
+        file = folder.map { "\($0)/windows" }
+        if let file, let text = try? File.read(file) {
+            for line in text.split(separator: '\n') {
+                if let entry = Places.read(String(line)) {
+                    entries.append(entry)
+                }
+            }
+        }
+    }
+
+    /// FNV-1a.
+    static fn number(of text: String) -> U64 {
+        var made: U64 = 0xcbf2_9ce4_8422_2325
+        for byte in text.utf8 {
+            made = (made ^ U64(byte)) &* 0x100_0000_01b3
+        }
+
+        return made
+    }
+
+    static fn read(_ line: String) -> Entry? {
+        let parts = line.split(separator: '\t').map { String($0) }.toArray()
+        guard parts.count == 10, let title = try? U64.parse(parts[1]), let arrangement = try? U64.parse(parts[2]) else { return none }
+        let numbers = parts[5..<9].map { try? I32.parse($0) }.compactMap { $0 }.toArray()
+        guard numbers.count == 4, numbers[2] > 0, numbers[3] > 0 else { return none }
+        var box = wlr_box()
+        box.x = numbers[0]
+        box.y = numbers[1]
+        box.width = numbers[2]
+        box.height = numbers[3]
+        return Entry {
+            application: parts[0], title: title, arrangement: arrangement, isFixed: parts[3] == "fixed",
+            place: Place { output: parts[4], box: box, fit: Fit.named(parts[9]) }
+        }
+    }
+
+    static fn write(_ entry: Entry) -> String {
+        let (its, box) = (entry.place, entry.place.box)
+        // It is for the user to have it fill the screen again.
+        let fit = its.fit == .Full ? none : its.fit
+        return "\(entry.application)\t\(entry.title)\t\(entry.arrangement)\t\(entry.isFixed ? "fixed" : "free")\t\(its.output)\t\(box.x)\t\(box.y)\t\(box.width)\t\(box.height)\t\(fit?.name ?? "-")\n"
+    }
+
+    /// Whether an application's name can be written there.
+    static fn canKeep(_ application: String) -> Bool => !application.isEmpty && application.utf8.count <= 200 && !(application.utf8.contains { $0 < 0x20 })
+
+    /// Where one like it was: with these screens, else with others; and of a
+    /// title there was none of, where the application's last window was, if that
+    /// could have another size.
+    fn find(_ application: String, _ title: String, in arrangement: String) -> Place? {
+        let (called, screens) = (Places.number(of: title), Places.number(of: arrangement))
+        let found = entries.last { $0.isOf(application, called) && $0.arrangement == screens }
+            ?? entries.last { $0.isOf(application, called) }
+            ?? entries.last { $0.application == application && !$0.isFixed && $0.arrangement == screens }
+            ?? entries.last { $0.application == application && !$0.isFixed }
+        return found?.place
+    }
+
+    fn note(_ application: String, _ title: String, in arrangement: String, isFixed: Bool, _ place: Place) {
+        guard Places.canKeep(application) else { return }
+        let entry = Entry { application: application, title: Places.number(of: title), arrangement: Places.number(of: arrangement), isFixed: isFixed, place: place }
+        entries.removeAll { $0.isOf(application, entry.title) && $0.arrangement == entry.arrangement }
+        entries.append(entry)
+        if entries.count > Places.most {
+            entries.remove(at: 0)
+        }
+
+        guard let file else { return }
+        do {
+            try File.write(file, entries.map { Places.write($0) }.joined())
+        } catch {
+            say("the places of windows are not kept: \(error)")
+        }
+    }
+}
+
+// Windows go back to where they were.
+extension Compositor {
+    /// What a screen is known by when it is plugged in again: what it says of
+    /// itself, else where it is plugged in. One of the tests' has another name
+    /// each time.
+    fn identity(of output: RawPtr<wlr_output>) -> String {
+        if testing {
+            return "screen \(screens.firstIndex { $0.output == output } ?? 0)"
+        }
+
+        unsafe {
+            let its = output.load()
+            if its.serial.isNull { return name(of: output) }
+            let parts = [its.make, its.model, its.serial].map { part in
+                unsafe {
+                    return part.isNull ? "" : CStr.viewing(part).string
+                }
+            }
+
+            return parts.joined(separator: " ").replacing("\t", with: " ").replacing("\n", with: " ")
+        }
+    }
+
+    /// What the screens are, for another arrangement to have its own places.
+    var arrangementNow: String => screens.map { "\(identity(of: $0.output)) \($0.area.x) \($0.area.y) \($0.area.width) \($0.area.height)" }.sorted().joined(separator: ", ")
+
+    fn remember(_ window: Window) {
+        guard window.isShown && !window.isPanel, let screen = screen(of: window) else { return }
+        var box = window.fit == none ? window.box : window.before ?? window.box
+        if box.width <= 0 || box.height <= 0 { return }
+        box.x -= screen.area.x
+        box.y -= screen.area.y
+        let place = Place { output: identity(of: screen.output), box: box, fit: window.fit }
+        window.homes[arrangement] = place
+        // A dialog is beside what it belongs to, wherever that is.
+        if owner(of: window) == none {
+            places.note(window.application, window.firstTitle, in: arrangement, isFixed: isFixed(window), place)
+        }
+    }
+
+    /// Puts a window where it was. It stays where its bar can be reached.
+    fn put(_ window: Window, at place: Place) {
+        guard let screen = screens.first(where: { identity(of: $0.output) == place.output }) ?? screens.first else { return }
+        let box = reachable(place.box, on: screen)
+        if !isFixed(window) {
+            unsafe {
+                _ = wlr_xdg_toplevel_set_size(window.toplevel, box.width, box.height)
+            }
+        }
+
+        if place.fit != window.fit {
+            tell(window, place.fit)
+        }
+
+        window.fit = place.fit
+        window.before = place.fit == none ? none : box
+        window.fitOn = place.fit == none ? none : screen.output
+        window.move(x: box.x, y: box.y)
+    }
+
+    /// A place that was kept, on the screen as it is now.
+    fn reachable(_ kept: wlr_box, on screen: Screen) -> wlr_box {
+        let free = screen.free
+        var box = kept
+        box.width = min(box.width, free.width)
+        box.height = min(box.height, free.height)
+        // Some of it may be beyond the sides, but not its bar above.
+        box.x = max(free.x + 64 - box.width, min(box.x + screen.area.x, free.x + free.width - 64))
+        box.y = max(free.y, min(box.y + screen.area.y, free.y + free.height - 32))
+        return box
+    }
+
+    /// One on top of another could not be told from it.
+    fn stepAside(_ window: Window) {
+        while windows.contains(where: { $0 !== window && $0.isShown && !$0.isPanel && $0.fit == none && $0.box.x == window.box.x && $0.box.y == window.box.y }) {
+            window.move(x: window.box.x + 36, y: window.box.y + 36)
+        }
+    }
+
+    /// Other screens than there were: each window goes to where it was with
+    /// these, if it was anywhere then.
+    fn rearrange() {
+        let now = arrangementNow
+        if now == arrangement || screens.isEmpty { return }
+        arrangement = now
+        for window in windows where window.isShown && !window.isPanel {
+            if let home = window.homes[now] {
+                put(window, at: home)
+                say("window \(window.name) back at \(window.box.x),\(window.box.y)")
+            }
+        }
+    }
+}

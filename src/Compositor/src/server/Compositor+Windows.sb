@@ -86,8 +86,11 @@ extension Compositor {
                 }),
                 Listener(field(toplevel, Offsets.toplevelSetTitle, as: wl_signal.self), [weak self] { _ in self?.showWindows() }),
                 Listener(field(toplevel, Offsets.toplevelSetAppId, as: wl_signal.self), [weak self] { _ in self?.showWindows() }),
-                // Not done yet, and it has to be answered.
-                Listener(field(toplevel, Offsets.toplevelRequestFullscreen, as: wl_signal.self)) { _ in decline(base) },
+                Listener(field(toplevel, Offsets.toplevelRequestFullscreen, as: wl_signal.self), [weak self, weak window] { _ in
+                    if let self, let window {
+                        self.fill(window)
+                    }
+                }),
                 Listener(field(toplevel, Offsets.toplevelDestroy, as: wl_signal.self), [weak self] { _ in
                     self?.closed(toplevel)
                 }),
@@ -98,11 +101,16 @@ extension Compositor {
     fn committed(_ window: Window) {
         unsafe {
             if window.toplevel.load().base.load().initial_commit {
-                _ = wlr_xdg_toplevel_set_size(window.toplevel, 0, 0)
+                suggest(window)
             }
         }
 
+        let wasResized = window.anchor != none
         window.settle()
+        if wasResized && window.anchor == none {
+            remember(window)
+        }
+
         if let decoration = window.decoration, decoration.commit() {
             let now = decoration.current
             let drag = now.dragRegion.map { "\($0.count)" } ?? "all"
@@ -112,53 +120,10 @@ extension Compositor {
         castShadow(of: window)
     }
 
-    /// Has a window fill the screen it is on, or takes it back to where it
-    /// was, whichever its client asked for last.
-    fn zoom(_ window: Window) {
-        unsafe {
-            let wanted = window.toplevel.load().requested.maximized
-            guard window.isShown && !window.isPanel && wanted != (window.unzoomed != none) else {
-                decline(window.toplevel.load().base)
-                return
-            }
-
-            forget(window)
-            if let before = window.unzoomed {
-                window.unzoomed = none
-                _ = wlr_xdg_toplevel_set_maximized(window.toplevel, false)
-                _ = wlr_xdg_toplevel_set_size(window.toplevel, before.width, before.height)
-                window.move(x: before.x, y: before.y)
-            } else {
-                guard screen(of: window) != none else {
-                    decline(window.toplevel.load().base)
-                    return
-                }
-
-                window.unzoomed = window.box
-                _ = wlr_xdg_toplevel_set_maximized(window.toplevel, true)
-                keepOnScreen(window)
-            }
-        }
-
-        say("window \(window.name) \(window.unzoomed == none ? "unzoomed" : "zoomed")")
-        point()
-    }
-
-    /// Ends the zoom of a window that is dragged by its bar or an edge: it is
-    /// an ordinary one from then on, of the size it has.
-    fn letGo(ofZoomed window: Window) {
-        guard window.unzoomed != none else { return }
-        window.unzoomed = none
-        unsafe {
-            _ = wlr_xdg_toplevel_set_maximized(window.toplevel, false)
-            _ = wlr_xdg_toplevel_set_size(window.toplevel, window.box.width, window.box.height)
-        }
-    }
-
     /// Leaves a window to the dock. Its client is told nothing, but that the
     /// window is not active; and is asked for no more pictures meanwhile.
     fn minimize(_ window: Window) {
-        guard window.isUp && !window.isPanel else { return }
+        guard window.isUp && !window.isPanel && window.fit != .Full else { return }
         window.isMinimized = true
         forget(window)
         _ = fly(window, isIntoDock: true)
@@ -267,7 +232,8 @@ extension Compositor {
     /// Gives the window its shadow, of its size: what it asks for through
     /// jinx-shell-v1, and an ordinary window's where it does not speak that.
     fn castShadow(of window: Window) {
-        let style = window.decoration.map { $0.current.shadow } ?? JinxShellSurfaceV1.ShadowStyle.window
+        // Nothing is around one that has the whole screen, but another screen.
+        let style = window.fit == .Full ? 0 : window.decoration.map { $0.current.shadow } ?? JinxShellSurfaceV1.ShadowStyle.window
         if style != (window.shadow?.style ?? 0) {
             window.shadow?.remove()
             window.shadow = Shadow.cast(style: style, under: window.tree)
@@ -278,12 +244,28 @@ extension Compositor {
     }
 
     fn show(_ window: Window) {
-        // Each a step down and to the right, so that it is seen that there
-        // are several.
-        let at = CInt(48 + opened % 6 * 36)
+        var at = CInt(48 + opened % 6 * 36)
+        window.isShown = true
+        window.isMinimized = false
+        window.isHidden = false
+        window.isAway = false
         if window.isPanel {
             place(panel: window)
+        } else if let owner = owner(of: window), owner.isShown {
+            let its = owner.box
+            window.move(x: its.x + (its.width - window.box.width) / 2, y: its.y + (its.height - window.box.height) / 3)
+            at = window.box.x
+        } else if let start = window.start {
+            put(window, at: start)
+            if window.fit == none {
+                stepAside(window)
+            }
+
+            keepOnScreen(window)
+            at = window.box.x
         } else {
+            // Each a step down and to the right, so that it is seen that there
+            // are several.
             opened += 1
             window.move(x: at, y: at)
             if let free = screen(of: window)?.free {
@@ -291,21 +273,25 @@ extension Compositor {
             }
         }
 
-        window.isShown = true
-        window.isMinimized = false
-        window.isHidden = false
+        window.start = none
         unsafe {
             wlr_scene_node_set_enabled(window.node, true)
         }
 
         say("\(window.isPanel ? "panel" : "window") \(window.name) \(window.box.width)x\(window.box.height) at \(window.isPanel ? window.box.x : at)")
         focus(window)
+        remember(window)
         point()
 
         // One may ask before it has a picture.
         unsafe {
-            if window.toplevel.load().requested.maximized {
-                zoom(window)
+            let asked = window.toplevel.load().requested
+            if asked.maximized && window.fit != .Zoomed {
+                fit(window, .Zoomed)
+            }
+
+            if asked.fullscreen {
+                fill(window)
             }
         }
     }
@@ -315,14 +301,40 @@ extension Compositor {
         window.isShown = false
         window.isMinimized = false
         window.isHidden = false
-        window.unzoomed = none
+        window.isAway = false
+        window.fit = none
+        window.fitOn = none
+        window.before = none
         unsafe {
             wlr_scene_node_set_enabled(window.node, false)
         }
 
         forget(window)
+        settleSpaces()
         focusLast()
         point()
+    }
+
+    /// What a client is asked for before it has drawn anything: the size that
+    /// its window had last, or one of its own choice.
+    fn suggest(_ window: Window) {
+        window.firstTitle = window.title
+        if !window.isPanel && owner(of: window) == none {
+            window.start = places.find(window.application, window.title, in: arrangement)
+        }
+
+        var size: (I32, I32) = (0, 0)
+        if let start = window.start, !isFixed(window), let screen = screens.first(where: { identity(of: $0.output) == start.output }) ?? screens.first {
+            let box = start.fit?.place(on: screen) ?? reachable(start.box, on: screen)
+            size = (box.width, box.height)
+            if start.fit != none {
+                tell(window, start.fit)
+            }
+        }
+
+        unsafe {
+            _ = wlr_xdg_toplevel_set_size(window.toplevel, size.0, size.1)
+        }
     }
 
     fn focus(_ window: Window) {
@@ -334,6 +346,10 @@ extension Compositor {
         clickedPart = none
         windows.removeAll { $0 === window }
         windows.append(window)
+        if !window.isPanel {
+            showSpace(of: window)
+        }
+
         unsafe {
             for other in windows where other !== window && other.isShown {
                 _ = wlr_xdg_toplevel_set_activated(other.toplevel, false)
@@ -371,10 +387,12 @@ extension Compositor {
             window.isShown = false
             showWindows()
             forget(window)
+            hidePreview()
         }
 
         windows.removeAll { $0.toplevel == toplevel }
         say("window closed, \(windows.count) left")
+        settleSpaces()
         focusLast()
         point()
     }
@@ -404,19 +422,6 @@ extension Compositor {
             giveKeyboard()
             showMenuBar()
             showWindows()
-        }
-    }
-
-    /// The window that has waited longest becomes the active one, and from the
-    /// desktop the one that was active last.
-    fn focusNext() {
-        if focused == none {
-            desktop.isChosen = false
-            focusLast()
-            point()
-        } else if let next = windows.first(where: { $0.isUp }) {
-            focus(next)
-            point()
         }
     }
 

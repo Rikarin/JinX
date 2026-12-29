@@ -116,6 +116,9 @@ async fn windows() throws {
             case .Window(let id, let application, let title, let state) => tell("window \(id) state \(state) of \(application): \(title)")
             case .WindowClosed(let id)                                  => tell("closed \(id)")
             case .EndAsked                                              => tell("asked to end one")
+            case .SwitchApplication(let application)                    => tell("can switch to \(application)")
+            case .SwitchShown(let output, let chosen)                   => tell("switches to \(chosen) on \(output)")
+            case .SwitchEnded                                           => tell("switched")
             case _                                                      => ()
         }
     }
@@ -133,6 +136,10 @@ async fn ask(_ what: String, of number: String) throws {
     let id = U32(try Int.parse(number))
     if what == "close" {
         shell.closeWindow(id: id)
+    } else if what == "point" {
+        shell.pointApplication(index: id)
+    } else if what == "switch" {
+        shell.switchTo(index: id)
     } else {
         shell.activateWindow(id: id)
     }
