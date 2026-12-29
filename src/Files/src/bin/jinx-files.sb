@@ -11,7 +11,7 @@ fn main() -> Int => App.run("io.jinx.Files", .InsetWindow(Int2(920, 560)), views
     let given = app.arguments.first.map { FilePath($0) }
     let wake = app.platform.waker
     let files = Files(
-        given.flatMap { Files.start(at: $0) } ?? home,
+        given.flatMap { Files.start(at: $0, home: home) } ?? home,
         places: Folders.places(), trash: .ofUser(),
         look: app.preferences.text("look", "icons"), showsHidden: app.preferences.bool("hidden", false), favorites: .ofSide(home: home), docked: .ofDock(home: home),
         bundles: { Bundle.all(in: Bundle.folders(home: "\(home)")) },

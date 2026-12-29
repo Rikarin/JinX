@@ -571,6 +571,31 @@ fn aFolderIsPinnedByBeingDragged() {
         drag("b.txt", to: below.x + 40, below.y + 80)
         release(below.x + 40, below.y + 80)
         expect(side() == "home d Computer Trash", side())
+
+        // The folder is at the side and shown as well: what is held over one of
+        // them lights up that one, and nothing once it is let go.
+        files.springDelay = .seconds(1000)
+        fn lit() -> String {
+            let atSide = all("button", in: all("place-row", in: root)[1])[0].hasClass("dropping")
+            let shown = all("tile-face", in: root).first { FilesTests.name(in: $0) == "d" }!.hasClass("drop")
+            return "\(atSide ? "side" : "") \(shown ? "shown" : "")"
+        }
+
+        fn move(_ x: F32, _ y: F32) {
+            trial.running.document.dispatch(PointerEvent(phase: .Move, x: x, y: y))
+            trial.turn()
+        }
+
+        let pinned = all("place-row", in: root)[1].bounds
+        drag("b.txt", to: pinned.x + 40, pinned.y + 14)
+        expect(lit() == "side ", lit())
+        move(middle("d").x, middle("d").y)
+        expect(lit() == " shown", lit())
+        move(pinned.x + 40, pinned.y + 14)
+        expect(lit() == "side ", lit())
+        trial.press(.Escape, .None)
+        trial.turn()
+        expect(lit() == " ", lit())
     }
 }
 
@@ -670,4 +695,21 @@ fn aFileIsDraggedInTheList() {
         document.dispatch(PointerEvent(phase: .Up, x: to.x, y: to.y, button: .Primary))
         trial.turn(until: { names(in: folder.appending("d")) == "b.txt e.txt" })
     }
+}
+
+@test
+fn aFolderGivenByWhereItsLinkLeadsIsNamedFromTheHome() {
+    let made = try! Temp.directory()
+    let whole = try! made.path.canonical()
+    try! Directory.create(whole.appending("data/home/me/Music"), recursive: true)
+    try! Directory.create(whole.appending("data/home/meadow"), recursive: true)
+    try! File.write(whole.appending("data/home/me/a.txt"), "a")
+    try! File.createSymlink(at: whole.appending("home"), to: FilePath("data/home"))
+    let home = whole.appending("home/me")
+    fn start(_ path: String) -> FilePath? => Files.start(at: whole.appending(path), home: home)
+    expect(start("data/home/me") == home && start("home/me") == home)
+    expect(start("data/home/me/Music") == home.appending("Music"))
+    // A file is shown in its folder, and what only begins as the home does is not in it.
+    expect(start("data/home/me/a.txt") == home)
+    expect(start("data/home/meadow") == whole.appending("data/home/meadow"))
 }

@@ -103,7 +103,22 @@ public final class Files {
     /// The folder to begin in for a path that was given: itself, or the one that
     /// a file is in. The Trash is made with the first that is put in it, and is
     /// shown before.
-    public static fn start(at path: FilePath) -> FilePath? => Directory.exists(path) || path == Trash.ofUser().folder ? path : path.parent
+    ///
+    /// Who asks may give the path of what a link leads to, as "/home" is one:
+    /// what is in the user's home is then named from there, as the places are.
+    public static fn start(at path: FilePath, home: FilePath) -> FilePath? {
+        var its = path
+        if let whole = try? home.canonical(), whole != home {
+            let start = "\(whole)/"
+            if path == whole {
+                its = home
+            } else if "\(path)".hasPrefix(start) {
+                its = home.appending(String("\(path)".dropFirst(start.count)))
+            }
+        }
+
+        return Directory.exists(its) || its == Trash.ofUser().folder ? its : its.parent
+    }
 
     // What changes, and how the views hear of it.
 
@@ -373,6 +388,9 @@ public final class Files {
     /// The folder that what is dragged is over, and would go to.
     let dropping: Signal<FilePath?> = Signal(none)
 
+    /// The same of a place at the side, which may be a folder that is shown too.
+    let droppingAtSide: Signal<FilePath?> = Signal(none)
+
     fn openMenu(_ event: PointerEvent, on element: Element) {
         guard let document = element.document else { return }
         let menu = ContextMenu()
@@ -414,15 +432,15 @@ public final class Files {
         // One is not in itself: it is for what is below.
         if !takes(event.args.kind, folder) { return }
         if event.args.hasLeft {
-            if spring?.folder == folder { spring = none }
-        } else if spring?.folder != folder && folder != now.folder {
+            if let its = spring, its.folder == folder, its.asPlace == asPlace { spring = none }
+        } else if (spring?.folder != folder || spring?.asPlace != asPlace) && folder != now.folder {
             spring = (folder, .now(), asPlace)
             waits()
         }
 
         // Something is dragged to be copied or moved, and never for a link.
-        let its = hover(event.args, over: folder)
-        if its != none { dropping.value = folder }
+        let its = hover(event.args, over: folder, asPlace: asPlace)
+        if its != none { (asPlace ? droppingAtSide : dropping).value = folder }
         event.args.dropEffect = its ?? .Link
         event.handled = true
     }
@@ -440,7 +458,7 @@ public final class Files {
         }
 
         spring = none
-        dropping.value = none
+        endDropping()
         open(its.folder, asPlace: its.asPlace)
     }
 
@@ -455,19 +473,26 @@ public final class Files {
     }
 
     /// Whether it can be dropped on a folder.
-    fn hover(_ event: DragOverEvent, over folder: FilePath) -> DragEffect? {
+    fn hover(_ event: DragOverEvent, over folder: FilePath, asPlace: Bool = false) -> DragEffect? {
         let isOurs = event.kind == Files.dragged
         if event.hasLeft || !(isOurs || event.hasFiles) || (isOurs && held.contains(where: { Pane.isIn(folder, $0) })) || !canWrite(folder) {
-            if dropping.peek() == folder { dropping.value = none }
+            let lit = asPlace ? droppingAtSide : dropping
+            if lit.peek() == folder { lit.value = none }
             return none
         }
 
-        dropping.value = none
+        endDropping()
         return event.modifiers.contains(.Alt) || !isOurs ? .Copy : .Move
     }
 
+    /// Nothing is lit up any more.
+    fn endDropping() {
+        if dropping.peek() != none { dropping.value = none }
+        if droppingAtSide.peek() != none { droppingAtSide.value = none }
+    }
+
     fn drop(_ event: DropEvent, on folder: FilePath) {
-        dropping.value = none
+        endDropping()
         let isOurs = event.kind == Files.dragged
         drop(isOurs ? held : event.files, on: folder, copies: event.modifiers.contains(.Alt) || !isOurs && folder != trash.folder)
     }

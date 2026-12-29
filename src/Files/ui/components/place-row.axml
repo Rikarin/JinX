@@ -20,7 +20,7 @@
 @code {
     var look: String {
         get {
-            let its = files.dropping.value == place.path ? "dropping" : (files.isHere(place) ? "here" : "")
+            let its = files.droppingAtSide.value == place.path ? "dropping" : (files.isHere(place) ? "here" : "")
             if files.pointed.value == place { return "\(its) pointed" }
             guard let pin = files.pinning.value, let at = favorites.firstIndex(of: place) else { return its }
             return pin == at ? "\(its) pin-before" : pin == at + 1 && pin == favorites.count ? "\(its) pin-after" : its
@@ -50,7 +50,7 @@
     fn hover(_ event: RoutedEvent<DragOverEvent>) {
         // At its upper and lower edge it is between two favorites that it goes.
         if let at = gap(event.args.y, in: event.current), files.hover(event.args, before: at) {
-            if files.dropping.peek() != none { files.dropping.value = none }
+            files.endDropping()
             files.spring = none
             event.args.dropEffect = .Move
             event.handled = true
