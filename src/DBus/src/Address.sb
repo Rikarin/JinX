@@ -1,0 +1,60 @@
+module DBus
+
+import Sable.IO
+import Sable.Text
+
+/// Where a bus listens.
+public struct Address {
+    /// The user's session, as every program looks for it.
+    public static fn session() throws(BusError) -> String {
+        let variables = Environment.variables()
+        if let given = variables["DBUS_SESSION_BUS_ADDRESS"], !given.isEmpty { return given }
+        if let directory = variables["XDG_RUNTIME_DIR"], !directory.isEmpty { return "unix:path=\(directory)/bus" }
+        throw .Unreachable("neither DBUS_SESSION_BUS_ADDRESS nor XDG_RUNTIME_DIR is set")
+    }
+
+    public static fn system() -> String {
+        let given = Environment.variables()["DBUS_SYSTEM_BUS_ADDRESS"] ?? ""
+        return given.isEmpty ? "unix:path=/run/dbus/system_bus_socket" : given
+    }
+
+    /// The sockets an address names, in turn: "unix:path=/run/bus,guid=1;...".
+    /// Those that are no path of a socket are passed over.
+    static fn paths(_ address: String) -> String[] {
+        var made: String[] = []
+        for one in address.split(";") where one.hasPrefix("unix:") {
+            for part in one.dropFirst(5).toString().split(",") where part.hasPrefix("path=") {
+                if let path = plain(part.dropFirst(5).toString()) { made.append(path) }
+            }
+        }
+
+        return made
+    }
+
+    /// '%' and two digits are a byte.
+    static fn plain(_ text: String) -> String? {
+        let given = text.utf8Bytes()
+        var made: U8[] = []
+        var at = 0
+        while at < given.count {
+            if given[at] != 0x25 {
+                made.append(given[at])
+                at += 1
+                continue
+            }
+
+            guard at + 2 < given.count, let high = digit(given[at + 1]), let low = digit(given[at + 2]) else { return none }
+            made.append(high << 4 | low)
+            at += 3
+        }
+
+        return made.isEmpty ? none : try? String.fromUtf8(made)
+    }
+
+    static fn digit(_ byte: U8) -> U8? => match byte {
+        case 0x30...0x39 => byte - 0x30
+        case 0x41...0x46 => byte - 0x37
+        case 0x61...0x66 => byte - 0x57
+        case _           => none
+    }
+}

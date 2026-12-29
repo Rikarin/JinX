@@ -1,0 +1,74 @@
+// What a contract may not say, each with the reason.
+module Rules
+
+import DBus
+
+@record
+struct Fine {
+    let x: Int
+}
+
+struct Unmarked {
+    let x: Int
+}
+
+// Holds itself, through another.
+@record
+struct Tree {
+    let branches: Branch[]
+}
+
+@record
+struct Branch {
+    let tree: Tree
+}
+
+@record
+struct Nothing { }
+
+@record
+struct Wrong {
+    let maybe: String?
+    let unmarked: Unmarked
+    let table: [Fine: Int]
+    let work: () -> Void
+}
+
+@record
+struct Generic<T> {
+    let x: Int
+}
+
+@record
+class Shared { }
+
+@service("io.jinx.Wrong", name: "io.jinx.Wrong", path: "/io/jinx/Wrong")
+protocol Broken: Sendable {
+    fn atOnce() throws -> Int
+    fn neverFails() async -> Int
+    fn hasPermission(_ name: String) async throws -> Bool
+    fn takes(_ one: Unmarked) async throws
+    fn gives() async throws -> Unmarked[]
+    fn any<T>(_ one: T) async throws
+    fn changes(_ one: inout Int) async throws
+    fn twice() async throws
+    fn twice(_ one: Int) async throws
+
+    @property
+    fn asks(_ one: Int) async throws -> Int
+
+    var plain: Int { get }
+    var told: Signal<Unmarked> { get }
+    var settable: Signal<Fine> { get set }
+}
+
+@service("Settings")
+protocol Nowhere {
+    fn fine() async throws
+}
+
+@service("io.jinx.Fine", name: "io.jinx.Fine", path: "io/jinx", version: 0)
+protocol Pathless: Sendable { }
+
+@service("io.jinx.Class", name: "io.jinx.Fine", path: "/")
+class NoContract { }

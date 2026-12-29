@@ -1,0 +1,291 @@
+module DBusGenerators
+
+import Sable.Generators
+import Sable.Text
+
+/// A method, or what `@property` makes one that is read.
+struct Asked {
+    let method: Member
+    let name: String
+    let isProperty: Bool
+}
+
+/// What a signal is called, and what it carries.
+struct Told {
+    let member: Member
+    let name: String
+    let payload: TypeRef
+}
+
+// '@service' on a protocol, a contract: '<Name>Client', which is one by calling
+// another process, and '<Name>Server', which has one that is here answer calls.
+//
+//     @service("io.jinx.Settings", name: "io.jinx.Settings", path: "/io/jinx/Settings", version: 1)
+//     public protocol Settings: Sendable {
+//         fn choose(scheme: Scheme) async throws
+//         @property fn scheme() async throws -> Scheme
+//         var changed: Signal<Scheme> { get }
+//     }
+@generator("service", members: ["property", "method"])
+fn service(_ declaration: Declaration, into output: inout Output) {
+    let contract = declaration.name
+    if declaration.keyword != "protocol" {
+        output.error("'@service' is for a protocol; '\(contract)' is \(declaration.keyword.withArticle())", at: declaration.location)
+        return
+    }
+
+    var problems: (String, Location)[] = []
+    let interface = declaration.trigger.arguments.first.flatMap { $0.label.isEmpty ? $0.string : none } ?? ""
+    let bus = declaration.trigger.string(named: "name") ?? ""
+    let path = declaration.trigger.string(named: "path") ?? ""
+    let version = declaration.trigger.argument(named: "version") ?? "1"
+    if !isInterface(interface) { problems.append(("'\(contract)' needs its interface first: '@service(\"io.jinx.Name\", ...)'", declaration.location)) }
+    // Not made of the interface's: one process may serve many, by one name.
+    if !isBusName(bus) { problems.append(("'\(contract)' does not say who serves it: 'name: \"io.jinx.Name\"'", declaration.location)) }
+    if !isPath(path) { problems.append(("'\(contract)' does not say of which object it is: 'path: \"/io/jinx/Name\"'", declaration.location)) }
+    if version.isEmpty || !version.allSatisfy({ $0.isDigit }) || version == "0" { problems.append(("the version of '\(contract)' is a number from 1 on", declaration.location)) }
+    if !declaration.typeParameters.isEmpty { problems.append(("'\(contract)' is generic, and what crosses the bus is not", declaration.location)) }
+    if !declaration.allConformances.contains("Sendable") {
+        problems.append(("'\(contract)' is to be 'Sendable': calls come at once, from many", declaration.location))
+    }
+
+    var asked: Asked[] = []
+    var told: Told[] = []
+    for member in declaration.methods {
+        if let why = problem(ofMethod: member) {
+            problems.append(("'\(contract).\(member.name)' \(why)", member.location))
+        } else {
+            let mark = member.attribute(named: "property")
+            let given = (mark ?? member.attribute(named: "method"))?.arguments.first?.string
+            asked.append(Asked { method: member, name: given ?? capitalized(member.name), isProperty: mark != none })
+        }
+    }
+
+    for member in declaration.properties {
+        guard let type = member.returned, type.name == "Signal" else {
+            problems.append(("'\(contract).\(member.name)' is read at once, and what another process has is not: write '@property fn \(member.name)() async throws -> ...', or have it be a 'Signal'", member.location))
+            continue
+        }
+
+        if type.arguments.count != 1 || member.isSettable || member.isStatic {
+            problems.append(("'\(contract).\(member.name)' is a signal, so it is not static and only '{ get }'", member.location))
+        } else if let why = problem(of: type.arguments[0]) {
+            problems.append(("'\(contract).\(member.name)': \(why)", member.location))
+        } else {
+            told.append(Told { member: member, name: capitalized(member.name), payload: type.arguments[0] })
+        }
+    }
+
+    var names: String[] = []
+    var named: (String, Location)[] = asked.map { ($0.name, $0.method.location) }
+    named.append(contentsOf: told.map { ($0.name, $0.member.location) })
+    for (name, location) in named {
+        if !isWord(name) { problems.append(("'\(name)' is no name on the bus", location)) }
+        if names.contains(name) { problems.append(("'\(contract)' has two that are '\(name)' on the bus, which knows them by nothing else", location)) }
+        names.append(name)
+    }
+
+    for (what, location) in problems {
+        output.error(what, at: location)
+    }
+
+    if !problems.isEmpty { return }
+
+    var types = TypeWriter(in: declaration.moduleName)
+    types.add("DBus")
+    let access = declaration.isPublic ? "public " : declaration.isPackage ? "package " : ""
+    let body = TextBuilder()
+    client(body, contract, access, interface: interface, bus: bus, path: path, version: version, asked, told, &types)
+    body.appendLine()
+    server(body, contract, access, interface: interface, path: path, version: version, asked, told, &types)
+    output.add(file: file(declaration, "service"), types.importLines() + "\n" + body.build())
+}
+
+fn problem(ofMethod method: Member) -> String? {
+    if method.keyword != "fn" || method.isStatic || method.isMutating || !method.typeParameters.isEmpty {
+        return "is not what one can ask of another process: a method that is not static, mutating or generic is"
+    }
+
+    if !method.isAsync || !method.isThrowing || method.thrown != none {
+        return "is to be 'async throws': it waits for another process, which may be gone"
+    }
+
+    let result = method.returned
+    // Who asks has two ways to go on, and one of them is never tried.
+    if method.name.lowercased().contains("permission") && result?.name == "Bool" {
+        return "asks whether something is allowed: do it, and have the service refuse"
+    }
+
+    for parameter in method.parameters {
+        if !parameter.modifier.isEmpty || parameter.isVariadic || parameter.isAutoclosure {
+            return "has '\(parameter.name)', which is not simply given"
+        }
+
+        if let why = problem(of: parameter.resolved) { return "has '\(parameter.name)': \(why)" }
+    }
+
+    if let result, result.text != "Void", let why = problem(of: result) { return "gives what it cannot: \(why)" }
+    if method.attribute(named: "property") != none && (!method.parameters.isEmpty || result == none) {
+        return "is a property, which takes nothing and gives a value"
+    }
+
+    return none
+}
+
+/// What it gives, as code writes it; none for nothing.
+fn result(_ method: Member, _ types: inout TypeWriter) -> String? {
+    guard let type = method.returned, type.text != "Void" else { return none }
+    return types.source(type)
+}
+
+/// Its parameters as they are declared.
+fn declared(_ method: Member, _ types: inout TypeWriter) -> String {
+    var made: String[] = []
+    for parameter in method.parameters {
+        let label = parameter.label == parameter.name ? "" : parameter.label.isEmpty ? "_ " : parameter.label + " "
+        made.append("\(label)\(parameter.name): \(types.source(of: parameter))")
+    }
+
+    return made.joined(separator: ", ")
+}
+
+fn client(_ body: TextBuilder, _ contract: String, _ access: String, interface: String, bus: String, path: String, version: String, _ asked: Asked[], _ told: Told[], _ types: inout TypeWriter) {
+    body.appendLine("/// '\(contract)' as another process has it, by calls over the bus.")
+    body.appendLine("@immutable")
+    body.appendLine("\(access)final class \(contract)Client: \(contract) {")
+    body.appendLine("    let connection: Connection")
+    body.appendLine("    let service: String")
+    body.appendLine("    let path: String")
+    for its in told {
+        body.appendLine("    \(access)let \(its.member.name): Signal<\(types.source(its.payload))>")
+    }
+
+    body.appendLine()
+    body.appendLine("    \(access)init(_ connection: Connection, service: String = \"\(bus)\", path: String = \"\(path)\") {")
+    body.appendLine("        self.connection = connection")
+    body.appendLine("        self.service = service")
+    body.appendLine("        self.path = path")
+    for its in told {
+        body.appendLine("        \(its.member.name) = Signal(connection, from: service, path, \"\(interface)\", \"\(its.name)\")")
+    }
+
+    body.appendLine("    }")
+    body.appendLine()
+    body.appendLine("    /// Throws if the service is older than what this was built with.")
+    body.appendLine("    \(access)async fn requireVersion() throws {")
+    body.appendLine("        try await connection.require(version: \(version), of: \"\(interface)\", service, path)")
+    body.appendLine("    }")
+    for its in asked {
+        let method = its.method
+        let gives = result(method, &types)
+        body.appendLine()
+        body.appendLine("    \(access)async fn \(method.name)(\(declared(method, &types))) throws\(gives.map { " -> " + $0 } ?? "") {")
+        if its.isProperty {
+            body.appendLine("        return try await connection.property(\(gives ?? "").self, \"\(its.name)\", of: \"\(interface)\", service, path)")
+        } else {
+            let given = method.parameters.map { ".with(\($0.name))" }.joined()
+            let call = "try await connection.ask(Message.call(service, path, \"\(interface)\", \"\(its.name)\")\(given))"
+            if let gives {
+                body.appendLine("        let answer = \(call)")
+                body.appendLine("        return try answer.value(\(gives).self)")
+            } else {
+                body.appendLine("        _ = \(call)")
+            }
+        }
+
+        body.appendLine("    }")
+    }
+
+    body.appendLine("}")
+}
+
+fn server(_ body: TextBuilder, _ contract: String, _ access: String, interface: String, path: String, version: String, _ asked: Asked[], _ told: Told[], _ types: inout TypeWriter) {
+    body.appendLine("/// Has a '\(contract)' answer calls: 'connection.serve(\(contract)Server(it), at: \(contract)Server.path)'.")
+    body.appendLine("@immutable")
+    body.appendLine("\(access)final class \(contract)Server: ServedInterface {")
+    body.appendLine("    \(access)static var path: ObjectPath => ObjectPath.from(\"\(path)\")!")
+    body.appendLine("    let service: any \(contract)")
+    body.appendLine()
+    body.appendLine("    \(access)init(_ service: any \(contract)) {")
+    body.appendLine("        self.service = service")
+    body.appendLine("    }")
+    body.appendLine()
+    body.appendLine("    \(access)var name: String => \"\(interface)\"")
+    let properties = asked.filter { $0.isProperty }
+    let quoted = properties.map { "\"\($0.name)\", " }.joined()
+    body.appendLine("    \(access)var properties: String[] => [\(quoted)\"Version\"]")
+    body.appendLine()
+    body.appendLine("    \(access)var description: String => \"\"\"")
+    body.appendLine("          <interface name=\"\(interface)\">")
+    body.appendLine("            <annotation name=\"io.jinx.Version\" value=\"\(version)\"/>")
+    for its in asked where !its.isProperty {
+        body.appendLine("            <method name=\"\(its.name)\">")
+        for parameter in its.method.parameters {
+            body.appendLine("              <arg name=\"\(parameter.name)\" type=\"\\(busType(\(types.source(parameter.resolved)).self))\" direction=\"in\"/>")
+        }
+
+        if let gives = result(its.method, &types) {
+            body.appendLine("              <arg type=\"\\(busType(\(gives).self))\" direction=\"out\"/>")
+        }
+
+        body.appendLine("            </method>")
+    }
+
+    for its in properties {
+        body.appendLine("            <property name=\"\(its.name)\" type=\"\\(busType(\(result(its.method, &types) ?? "").self))\" access=\"read\"/>")
+    }
+
+    for its in told {
+        body.appendLine("            <signal name=\"\(its.name)\"><arg type=\"\\(busType(\(types.source(its.payload)).self))\"/></signal>")
+    }
+
+    body.appendLine("          </interface>")
+    body.appendLine("")
+    body.appendLine("        \"\"\"")
+    body.appendLine()
+    body.appendLine("    \(access)async fn answer(_ call: Message) throws -> Message {")
+    body.appendLine("        match call.member {")
+    for its in asked where !its.isProperty {
+        let method = its.method
+        body.appendLine("            case \"\(its.name)\" => {")
+        let taken = method.parameters.map { "busType(\(types.source($0.resolved)).self)" }
+        body.appendLine("                \(taken.isEmpty ? "let" : "var") body = try call.reader(of: \(taken.isEmpty ? "\"\"" : taken.joined(separator: " + ")))")
+        for (at, parameter) in method.parameters.enumerated() {
+            body.appendLine("                let value\(at) = try body.read(\(types.source(parameter.resolved)).self)")
+        }
+
+        body.appendLine("                try body.finish()")
+        let given = method.parameters.enumerated().map { ($0.1.label.isEmpty ? "" : $0.1.label + ": ") + "value\($0.0)" }.joined(separator: ", ")
+        if result(method, &types) != none {
+            body.appendLine("                return call.answer().with(try await service.\(method.name)(\(given)))")
+        } else {
+            body.appendLine("                try await service.\(method.name)(\(given))")
+            body.appendLine("                return call.answer()")
+        }
+
+        body.appendLine("            }")
+    }
+
+    body.appendLine("            case _ => throw ServiceError(ServiceError.unknownMethod, \"there is no \\(call.member) here\")")
+    body.appendLine("        }")
+    body.appendLine("    }")
+    body.appendLine()
+    body.appendLine("    \(access)async fn property(_ name: String) throws -> Variant? {")
+    body.appendLine("        match name {")
+    for its in properties {
+        body.appendLine("            case \"\(its.name)\" => return try Variant.of(try await service.\(its.method.name)())")
+    }
+
+    body.appendLine("            case \"Version\" => return .Number(\(version))")
+    body.appendLine("            case _ => return none")
+    body.appendLine("        }")
+    body.appendLine("    }")
+    body.appendLine()
+    body.appendLine("    \(access)fn attach(to connection: Connection, at path: String) {")
+    for its in told {
+        body.appendLine("        service.\(its.member.name).attach(to: connection, at: path, \"\(interface)\", \"\(its.name)\")")
+    }
+
+    body.appendLine("    }")
+    body.appendLine("}")
+}

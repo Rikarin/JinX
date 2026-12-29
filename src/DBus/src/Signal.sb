@@ -1,0 +1,86 @@
+module DBus
+
+import Sable.Concurrency
+
+/// What a service tells of, a member of its contract: the service sends, and
+/// who has the service listens, on the bus or in the same process.
+///
+///     for await look in try await settings.changed.values() { ... }
+@immutable
+public final class Signal<T: BusValue & Sendable> {
+    /// A signal as the bus knows it.
+    struct Place {
+        let connection: Connection
+        let service: String
+        let path: String
+        let interface: String
+        let member: String
+    }
+
+    struct State {
+        var listeners: Channel<T>[] = []
+        var exit: Place? = none
+    }
+
+    let state: Mutex<State>
+
+    /// How a client hears of it; none in the service itself.
+    let source: Place?
+
+    /// A service's.
+    public init() {
+        state = Mutex(State())
+        source = none
+    }
+
+    /// A client's, which hears it of the bus.
+    public init(_ connection: Connection, from service: String, _ path: String, _ interface: String, _ member: String) {
+        state = Mutex(State())
+        source = Place { connection: connection, service: service, path: path, interface: interface, member: member }
+    }
+
+    /// What is sent from now on, until the channel is closed or the connection
+    /// ends. When this returns, nothing sent is missed.
+    public fn values() async throws -> Channel<T> {
+        let made = Channel<T>()
+        guard let source else {
+            state.withLock { $0.listeners.append(made) }
+            return made
+        }
+
+        let messages = try await source.connection.signals(from: source.service, source.path, source.interface, source.member)
+        _ = Task.detached {
+            for await message in messages {
+                // Of a contract that is another by now: not for us.
+                guard let value = try? message.value(T.self) else { continue }
+                if made.trySend(value) == .Closed { break }
+            }
+
+            messages.close()
+            made.close()
+        }
+
+        return made
+    }
+
+    /// Tells all who listen; or only one, by the caller's name.
+    public fn send(_ value: T, to caller: Caller? = none) {
+        let place = state.withLock { state in
+            if caller == none {
+                state.listeners = state.listeners.filter { $0.trySend(value) != .Closed }
+            }
+
+            return state.exit
+        }
+
+        guard let exit = place else { return }
+        var message = Message.signal(exit.path, exit.interface, exit.member).with(value)
+        message.destination = caller?.name ?? ""
+        exit.connection.post(message)
+    }
+
+    /// Has it go out over a connection as well.
+    public fn attach(to connection: Connection, at path: String, _ interface: String, _ member: String) {
+        state.withLock { $0.exit = Place { connection: connection, service: "", path: path, interface: interface, member: member } }
+    }
+}

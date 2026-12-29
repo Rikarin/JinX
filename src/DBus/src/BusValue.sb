@@ -1,0 +1,186 @@
+module DBus
+
+import Sable.Time
+
+/// What can cross the bus: its type there, and how it is written and read.
+/// `@record` makes one of a struct, whose fields cross in their order.
+public protocol BusValue {
+    /// Its type, as D-Bus writes types: "s", "a(ii)".
+    static fn signature() -> String
+
+    fn write(into body: inout BodyWriter)
+    static fn read(from body: inout BodyReader) throws(BusError) -> Self
+}
+
+/// One that `@record` wrote. Only such a value can be absent (`Reply?`): D-Bus
+/// has no word for nothing, so it crosses as a list of none or one, and text
+/// that did so would be read as a list by everyone else.
+public protocol BusRecord: BusValue { }
+
+extension Bool: BusValue {
+    public static fn signature() -> String => "b"
+    public fn write(into body: inout BodyWriter) { body.number(U32(self ? 1 : 0)) }
+
+    public static fn read(from body: inout BodyReader) throws(BusError) -> Bool {
+        let number = try body.u32()
+        if number > 1 { throw .Malformed("a flag that is \(number)") }
+        return number == 1
+    }
+}
+
+extension U8: BusValue {
+    public static fn signature() -> String => "y"
+    public fn write(into body: inout BodyWriter) { body.byte(self) }
+    public static fn read(from body: inout BodyReader) throws(BusError) -> U8 => try body.byte()
+}
+
+extension I16: BusValue {
+    public static fn signature() -> String => "n"
+    public fn write(into body: inout BodyWriter) { body.integer(.truncating(self), size: 2) }
+    public static fn read(from body: inout BodyReader) throws(BusError) -> I16 => .truncating(try body.integer(size: 2))
+}
+
+extension U16: BusValue {
+    public static fn signature() -> String => "q"
+    public fn write(into body: inout BodyWriter) { body.integer(U64(self), size: 2) }
+    public static fn read(from body: inout BodyReader) throws(BusError) -> U16 => .truncating(try body.integer(size: 2))
+}
+
+extension I32: BusValue {
+    public static fn signature() -> String => "i"
+    public fn write(into body: inout BodyWriter) { body.integer(.truncating(self), size: 4) }
+    public static fn read(from body: inout BodyReader) throws(BusError) -> I32 => .truncating(try body.integer(size: 4))
+}
+
+extension U32: BusValue {
+    public static fn signature() -> String => "u"
+    public fn write(into body: inout BodyWriter) { body.number(self) }
+    public static fn read(from body: inout BodyReader) throws(BusError) -> U32 => try body.u32()
+}
+
+extension Int: BusValue {
+    public static fn signature() -> String => "x"
+    public fn write(into body: inout BodyWriter) { body.integer(.truncating(self), size: 8) }
+    public static fn read(from body: inout BodyReader) throws(BusError) -> Int => .truncating(try body.integer(size: 8))
+}
+
+extension U64: BusValue {
+    public static fn signature() -> String => "t"
+    public fn write(into body: inout BodyWriter) { body.integer(self, size: 8) }
+    public static fn read(from body: inout BodyReader) throws(BusError) -> U64 => try body.integer(size: 8)
+}
+
+extension F64: BusValue {
+    public static fn signature() -> String => "d"
+    public fn write(into body: inout BodyWriter) { body.integer(bits, size: 8) }
+    public static fn read(from body: inout BodyReader) throws(BusError) -> F64 => F64.fromBits(try body.integer(size: 8))
+}
+
+extension String: BusValue {
+    public static fn signature() -> String => "s"
+    public fn write(into body: inout BodyWriter) { body.text(self) }
+    public static fn read(from body: inout BodyReader) throws(BusError) -> String => try body.text()
+}
+
+/// The name of an object of a service: "/io/jinx/Settings".
+@derive(Hashable)
+public struct ObjectPath: BusValue {
+    public let text: String
+
+    init(checked text: String) {
+        self.text = text
+    }
+
+    /// None for what is no path.
+    public static fn from(_ text: String) -> ObjectPath? => Names.isPath(text) ? ObjectPath(checked: text) : none
+
+    public static fn signature() -> String => "o"
+    public fn write(into body: inout BodyWriter) { body.text(text) }
+
+    public static fn read(from body: inout BodyReader) throws(BusError) -> ObjectPath {
+        let text = try body.text()
+        guard let path = ObjectPath.from(text) else { throw .Malformed("'\(text)' is no object's path") }
+        return path
+    }
+}
+
+/// In milliseconds.
+extension Duration: BusValue {
+    public static fn signature() -> String => "x"
+    public fn write(into body: inout BodyWriter) { totalMilliseconds.write(into: &body) }
+
+    public static fn read(from body: inout BodyReader) throws(BusError) -> Duration {
+        let count = try Int.read(from: &body)
+        // Another's number: more than there is room for is no time.
+        guard count.magnitude <= 9_000_000_000_000 else { throw .Malformed("a time of \(count) ms") }
+        return .milliseconds(count)
+    }
+}
+
+extension<Element: BusValue> Element[]: BusValue {
+    public static fn signature() -> String => "a" + Element.signature()
+
+    public fn write(into body: inout BodyWriter) {
+        let start = body.beginArray(of: Element.signature())
+        for element in self {
+            element.write(into: &body)
+        }
+
+        body.endArray(start)
+    }
+
+    public static fn read(from body: inout BodyReader) throws(BusError) -> Element[] {
+        let end = try body.beginArray(of: Element.signature())
+        var made: Element[] = []
+        while try body.hasMore(until: end) {
+            made.append(try Element.read(from: &body))
+        }
+
+        return made
+    }
+}
+
+extension Dictionary: BusValue where Key: BusValue, Value: BusValue {
+    public static fn signature() -> String => "a{" + Key.signature() + Value.signature() + "}"
+
+    public fn write(into body: inout BodyWriter) {
+        let start = body.beginArray(of: "{")
+        for (key, value) in self {
+            body.align(8)
+            key.write(into: &body)
+            value.write(into: &body)
+        }
+
+        body.endArray(start)
+    }
+
+    public static fn read(from body: inout BodyReader) throws(BusError) -> [Key: Value] {
+        let end = try body.beginArray(of: "{")
+        var made: [Key: Value] = [:]
+        while try body.hasMore(until: end) {
+            try body.align(8)
+            let key = try Key.read(from: &body)
+            made[key] = try Value.read(from: &body)
+        }
+
+        return made
+    }
+}
+
+extension Optional: BusValue where Wrapped: BusRecord {
+    public static fn signature() -> String => "a" + Wrapped.signature()
+
+    public fn write(into body: inout BodyWriter) {
+        let start = body.beginArray(of: Wrapped.signature())
+        if let value = self { value.write(into: &body) }
+        body.endArray(start)
+    }
+
+    public static fn read(from body: inout BodyReader) throws(BusError) -> Wrapped? {
+        let end = try body.beginArray(of: Wrapped.signature())
+        guard try body.hasMore(until: end) else { return none }
+        let value = try Wrapped.read(from: &body)
+        if try body.hasMore(until: end) { throw .Malformed("two of what is one or none") }
+        return value
+    }
+}

@@ -1,0 +1,157 @@
+module DBus
+
+import Sable.Text
+
+/// Values as D-Bus writes them, each aligned to its size from the start.
+public struct BodyWriter {
+    var bytes: U8[] = []
+
+    public init() { }
+
+    public var written: U8[] => bytes
+
+    public mutating fn align(_ size: Int) {
+        while bytes.count % size != 0 {
+            bytes.append(0)
+        }
+    }
+
+    mutating fn byte(_ value: U8) {
+        bytes.append(value)
+    }
+
+    mutating fn integer(_ value: U64, size: Int) {
+        align(size)
+        for at in 0..<size {
+            bytes.append(.truncating(value >> U64(at * 8)))
+        }
+    }
+
+    mutating fn number(_ value: U32) {
+        integer(U64(value), size: 4)
+    }
+
+    mutating fn text(_ value: String) {
+        number(U32(value.utf8Count))
+        bytes.append(contentsOf: value.utf8Bytes())
+        bytes.append(0)
+    }
+
+    mutating fn signature(_ value: String) {
+        bytes.append(U8(value.utf8Count))
+        bytes.append(contentsOf: value.utf8Bytes())
+        bytes.append(0)
+    }
+
+    /// Begins a list: where its length goes, and where its first element is,
+    /// which the length does not count what aligns.
+    mutating fn beginArray(of element: String) -> (Int, Int) {
+        number(0)
+        let length = bytes.count - 4
+        align(Signature.alignment(of: element))
+        return (length, bytes.count)
+    }
+
+    mutating fn endArray(_ start: (Int, Int)) {
+        let count = bytes.count - start.1
+        for at in 0..<4 {
+            bytes[start.0 + at] = .truncating(count >> (at * 8))
+        }
+    }
+}
+
+/// Reads what another wrote, and believes none of it.
+public struct BodyReader {
+    let bytes: U8[]
+    var at = 0
+    let isBigEndian: Bool
+    var depth = 0
+
+    public init(_ bytes: U8[], isBigEndian: Bool = false) {
+        self.bytes = bytes
+        self.isBigEndian = isBigEndian
+    }
+
+    /// Whether all was read.
+    public var isAtEnd: Bool => at == bytes.count
+
+    /// The next value.
+    public mutating fn read<T: BusValue>(_ type: T.Type) throws(BusError) -> T => try T.read(from: &self)
+
+    /// Refuses what has more than was read.
+    public fn finish() throws(BusError) {
+        if !isAtEnd { throw .Malformed("more than its types say") }
+    }
+
+    mutating fn take(_ count: Int) throws(BusError) -> Int {
+        if count > bytes.count - at { throw .Malformed("a message cut short") }
+        at += count
+        return at - count
+    }
+
+    public mutating fn align(_ size: Int) throws(BusError) {
+        let start = try take((size - at % size) % size)
+        for place in start..<at where bytes[place] != 0 {
+            throw .Malformed("something between two values")
+        }
+    }
+
+    mutating fn byte() throws(BusError) -> U8 => bytes[try take(1)]
+
+    mutating fn integer(size: Int) throws(BusError) -> U64 {
+        try align(size)
+        let start = try take(size)
+        var made: U64 = 0
+        for place in 0..<size {
+            made = made << 8 | U64(bytes[isBigEndian ? start + place : start + size - 1 - place])
+        }
+
+        return made
+    }
+
+    mutating fn u32() throws(BusError) -> U32 => .truncating(try integer(size: 4))
+
+    mutating fn text() throws(BusError) -> String => try characters(Int(try u32()))
+
+    mutating fn signature() throws(BusError) -> String {
+        let text = try characters(Int(try byte()))
+        guard Signature.isWhole(text) else { throw .Malformed("'\(text)' is no signature") }
+        return text
+    }
+
+    mutating fn characters(_ count: Int) throws(BusError) -> String {
+        let start = try take(count)
+        let end = try take(1)
+        let held = bytes[start..<end].toArray()
+        guard bytes[end] == 0, !held.contains(0), let text = try? String.fromUtf8(held) else {
+            throw .Malformed("text that is none")
+        }
+
+        return text
+    }
+
+    /// Begins a list: where it ends.
+    mutating fn beginArray(of element: String) throws(BusError) -> Int {
+        let count = Int(try u32())
+        if count > Limit.array { throw .Malformed("a list too long") }
+        try align(Signature.alignment(of: element))
+        if count > bytes.count - at { throw .Malformed("a message cut short") }
+        return at + count
+    }
+
+    /// Whether there is another before the end, which none may cross.
+    mutating fn hasMore(until end: Int) throws(BusError) -> Bool {
+        if at > end { throw .Malformed("a list longer than it said") }
+        return at < end
+    }
+
+    /// Goes into what holds others, only so far: a message may not take the
+    /// stack with it.
+    mutating fn within<T>(_ body: (inout BodyReader) throws(BusError) -> T) throws(BusError) -> T {
+        if depth == Limit.depth { throw .Malformed("too much within each other") }
+        depth += 1
+        let made = try body(&self)
+        depth -= 1
+        return made
+    }
+}

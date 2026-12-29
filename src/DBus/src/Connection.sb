@@ -1,0 +1,456 @@
+module DBus
+
+import Sable.Collections
+import Sable.Concurrency
+import Sable.IO
+import Sable.Net
+import Sable.Text
+import Sable.Time
+
+/// A connection to a bus: calls, and is called. It lives until it is closed or
+/// the bus is gone.
+@immutable
+public final class Connection {
+    struct Listener {
+        let id: Int
+        let service: String
+        let path: String
+        let interface: String
+        let member: String
+        let channel: Channel<Message>
+
+        var rule: String => "type='signal',sender='\(service)',path='\(path)',interface='\(interface)',member='\(member)'"
+    }
+
+    /// A call that is not answered yet.
+    struct Asked {
+        let promise: Promise<Message, BusError>
+        let of: String
+
+        /// Whether an answer is from who was asked. Of a name that many may take
+        /// the bus alone knows who has it, and it lets only them answer.
+        fn isAnswered(by sender: String) -> Bool => of != Bus.name && !of.hasPrefix(":") || of == sender
+    }
+
+    struct State {
+        var name = ""
+        var serial: U32 = 0
+        var isClosed = false
+        var waiting: [U32: Asked] = [:]
+        var listeners: Listener[] = []
+        var nextListener = 0
+
+        /// Who has a name that is listened to: a signal says only the sender's
+        /// own.
+        var owners: [String: String] = [:]
+
+        /// The questions of who has a name, by their serial.
+        var questions: [U32: String] = [:]
+        var objects: [String: (any ServedInterface)[]] = [:]
+        var onFailure: @Sendable (String, any Error) -> () = { _, _ in () }
+    }
+
+    let stream: UnixStream
+    let state: Mutex<State>
+    let outgoing = Channel<U8[]>()
+
+    /// Completed as the connection ends.
+    let ended = Promise<Bool, Never>()
+
+    /// As long as libdbus waits, a service's start included.
+    public static let patience: Duration = .seconds(25)
+
+    init(_ stream: UnixStream) {
+        self.stream = stream
+        state = Mutex(State())
+    }
+
+    public static async fn session() throws -> Connection => try await open(try Address.session())
+    public static async fn system() throws -> Connection => try await open(Address.system())
+
+    /// To the first of an address's sockets that takes it.
+    public static async fn open(_ address: String) throws -> Connection {
+        var why = "'\(address)' names no socket"
+        for path in Address.paths(address) {
+            do {
+                let made = Connection(try await UnixStream.connect(path, timeout: patience))
+                try await made.greet()
+                return made
+            } catch {
+                why = "\(path): \(error)"
+            }
+        }
+
+        throw BusError.Unreachable(why)
+    }
+
+    /// The bus's name for it.
+    public var name: String => state.withLock { $0.name }
+
+    /// EXTERNAL: the user's number, which the bus holds against what the kernel
+    /// says of the socket.
+    async fn greet() throws {
+        let user = "\(PeerCredentials.currentUserId ?? 0)".utf8Bytes().flatMap { digit in [U8(0x33), digit] }
+        var hello = "\u{0}AUTH EXTERNAL ".utf8Bytes()
+        hello.append(contentsOf: user)
+        hello.append(contentsOf: "\r\n".utf8Bytes())
+        try await stream.write(hello)
+        var line: U8[] = []
+        while line.last != 0x0A {
+            // Byte by byte: what comes after the line is a message.
+            let next = try await stream.read(upTo: 1)
+            if next.isEmpty || line.count > 1024 { throw BusError.Unreachable("it is no bus") }
+            line.append(next[0])
+        }
+
+        if !line.starts(with: "OK ".utf8Bytes()) { throw BusError.Unreachable("it would not have this user") }
+        try await stream.write("BEGIN\r\n".utf8Bytes())
+        let me = self
+        _ = Task.detached { await me.writeAll() }
+        _ = Task.detached { await me.readAll() }
+        let given = try (try await ask(Bus.call("Hello"))).value(String.self)
+        state.withLock { $0.name = given }
+    }
+
+    // One writes, so that messages stay whole and in their order.
+    async fn writeAll() {
+        for await bytes in outgoing {
+            guard (try? await stream.write(bytes)) != none else { break }
+        }
+
+        // The bus hangs up at that, which ends the reading.
+        stream.finishWriting()
+        close()
+    }
+
+    async fn readAll() {
+        var held: U8[] = []
+        var at = 0
+        while true {
+            do {
+                if held.count - at >= 16 {
+                    let length = try Message.length(held[at..<at + 16].toArray())
+                    if held.count - at >= length {
+                        if let message = try Message.decoded(held[at..<at + length].toArray()) { take(message) }
+                        at += length
+                        continue
+                    }
+                }
+
+                held = held[at...].toArray()
+                at = 0
+                let more = try await stream.read(upTo: 65536)
+                if more.isEmpty { break }
+                held.append(contentsOf: more)
+            } catch {
+                // What follows what is no message can not be found.
+                break
+            }
+        }
+
+        close()
+    }
+
+    /// Ends it, once what was posted is sent. Who waits for an answer is told so,
+    /// and who listens hears no more. Until then the program goes on, even past
+    /// the end of its `main`.
+    public fn close() {
+        let (waiting, listeners) = state.withLock { state in
+            let held = (state.waiting, state.listeners)
+            state.isClosed = true
+            state.waiting = [:]
+            state.listeners = []
+            return held
+        }
+
+        outgoing.close()
+        for (_, asked) in waiting {
+            asked.promise.fail(.Closed)
+        }
+
+        for listener in listeners {
+            listener.channel.close()
+        }
+
+        ended.succeed(true)
+    }
+
+    /// Waits until the connection ends.
+    public async fn untilClosed() {
+        _ = await ended.value()
+    }
+
+    // The number and its place in the order go together.
+    fn queue(_ message: Message, _ noted: (inout State, U32) -> ()) -> U32 {
+        return state.withLock { state in
+            if state.isClosed { return 0 }
+            state.serial = state.serial == U32.max ? 1 : state.serial + 1
+            var numbered = message
+            numbered.serial = state.serial
+            noted(&state, state.serial)
+            outgoing.trySend(numbered.encoded())
+            return state.serial
+        }
+    }
+
+    /// Sends what no answer is waited for.
+    public fn post(_ message: Message) {
+        _ = queue(message) { _, _ in () }
+    }
+
+    /// Calls, and waits for the answer: a refusal is thrown, as the
+    /// `ServiceError` that it was.
+    public async fn ask(_ call: Message, within limit: Duration = Connection.patience) throws -> Message {
+        let promise = Promise<Message, BusError>()
+        let serial = queue(call) { state, serial in state.waiting[serial] = Asked { promise: promise, of: call.destination } }
+        if serial == 0 { throw BusError.Closed }
+        defer {
+            state.withLock { $0.waiting[serial] = none }
+        }
+
+        let answer: Message
+        do {
+            answer = try await withTimeout(limit) { try (try await promise.valueOrCanceled()).get() }
+        } catch let error as TimeoutError {
+            throw BusError.TimedOut
+        }
+
+        if answer.kind == .Refusal {
+            let said = (try? answer.values().first?.text) ?? none
+            throw ServiceError(answer.errorName, said ?? "")
+        }
+
+        return answer
+    }
+
+    /// A property of another's.
+    public async fn property<T: BusValue & Sendable>(_ type: T.Type, _ name: String, of interface: String, _ service: String, _ path: String) throws -> T {
+        let answer = try await ask(Message.call(service, path, "org.freedesktop.DBus.Properties", "Get").with(interface).with(name))
+        let value = try answer.value(Variant.self)
+        if value.type != T.signature() { throw BusError.Malformed("\(name) is '\(value.type)' where '\(T.signature())' is wanted") }
+        var writer = BodyWriter()
+        value.write(plain: &writer)
+        var reader = BodyReader(writer.written)
+        return try T.read(from: &reader)
+    }
+
+    /// Throws if a service is of an earlier version than this.
+    public async fn require(version: Int, of interface: String, _ service: String, _ path: String) throws {
+        let its = Int(try await property(U32.self, "Version", of: interface, service, path))
+        if its < version { throw BusError.Malformed("\(interface) is of version \(its) here, and \(version) is wanted: the system is older than this program") }
+    }
+
+    /// Takes a name that nobody has.
+    public async fn take(name: String) throws {
+        // DBUS_NAME_FLAG_DO_NOT_QUEUE; 1 is DBUS_REQUEST_NAME_REPLY_PRIMARY_OWNER.
+        let answer = try await ask(Bus.call("RequestName").with(name).with(U32(4)))
+        if try answer.value(U32.self) != 1 { throw BusError.Taken(name) }
+    }
+
+    /// Serves an interface of the object at a path.
+    public fn serve(_ interface: any ServedInterface, at path: ObjectPath) {
+        state.withLock { state in
+            var held = (state.objects[path.text] ?? []).filter { $0.name != interface.name }
+            held.append(interface)
+            state.objects[path.text] = held
+        }
+
+        interface.attach(to: self, at: path.text)
+    }
+
+    /// Serves nothing at a path any more.
+    public fn withdraw(_ path: ObjectPath) {
+        state.withLock { $0.objects[path.text] = none }
+    }
+
+    /// Hears of what a service did not mean to throw. The caller is told only
+    /// that it failed: why is for the log, since a caller may not be a friend.
+    public fn onFailure(_ told: @escaping @Sendable (String, any Error) -> ()) {
+        state.withLock { $0.onFailure = told }
+    }
+
+    /// A service's signals, and nobody else's: anyone can send one that says it
+    /// is, straight to this connection. Closing the channel ends it.
+    public async fn signals(from service: String, _ path: String, _ interface: String, _ member: String) throws -> Channel<Message> {
+        // They go into a rule, where a quote would end them.
+        guard Names.isBus(service), Names.isPath(path), Names.isInterface(interface), Names.isMember(member) else { throw BusError.Malformed("there is no such signal") }
+        let channel = Channel<Message>()
+        let listener = state.withLock { state in
+            state.nextListener += 1
+            let made = Listener { id: state.nextListener, service: service, path: path, interface: interface, member: member, channel: channel }
+            state.listeners.append(made)
+            return made
+        }
+
+        do {
+            if service != Bus.name && !service.hasPrefix(":") {
+                // First that it changes, then who it is, so that nothing is
+                // between them.
+                _ = try await ask(Bus.call("AddMatch").with(Connection.ownerRule(service)))
+                _ = queue(Bus.call("GetNameOwner").with(service)) { state, serial in state.questions[serial] = service }
+            }
+
+            _ = try await ask(Bus.call("AddMatch").with(listener.rule))
+            return channel
+        } catch {
+            forget(listener)
+            throw error
+        }
+    }
+
+    static fn ownerRule(_ service: String) -> String => "type='signal',sender='org.freedesktop.DBus',member='NameOwnerChanged',arg0='\(service)'"
+
+    // The bus counts the rules, so each is taken back once.
+    fn forget(_ listener: Listener) {
+        state.withLock { $0.listeners.removeAll { $0.id == listener.id } }
+        listener.channel.close()
+        post(Bus.call("RemoveMatch").with(listener.rule))
+        if listener.service != Bus.name && !listener.service.hasPrefix(":") {
+            post(Bus.call("RemoveMatch").with(Connection.ownerRule(listener.service)))
+        }
+    }
+
+    fn take(_ message: Message) {
+        match message.kind {
+            case .Answer, .Refusal => {
+                let promise = state.withLock { state -> Promise<Message, BusError>? in
+                    if message.sender == Bus.name, let service = state.questions[message.answers] {
+                        state.questions[message.answers] = none
+                        state.owners[service] = message.kind == .Answer ? (try? message.value(String.self)) ?? "" : ""
+                    }
+
+                    guard let asked = state.waiting[message.answers], asked.isAnswered(by: message.sender) else { return none }
+                    return asked.promise
+                }
+
+                promise?.succeed(message)
+            }
+            case .Signal => hear(message)
+            case .Call => {
+                let me = self
+                _ = Task.detached { await me.answer(message) }
+            }
+        }
+    }
+
+    fn hear(_ signal: Message) {
+        if signal.sender == Bus.name && signal.member == "NameOwnerChanged", let said = try? signal.values(), said.count == 3, let name = said[0].text {
+            state.withLock { state in
+                if state.owners[name] != none { state.owners[name] = said[2].text ?? "" }
+            }
+        }
+
+        let (listeners, owners) = state.withLock { ($0.listeners, $0.owners) }
+        for its in listeners where its.path == signal.path && its.interface == signal.interface && its.member == signal.member {
+            if signal.sender != its.service && (signal.sender.isEmpty || owners[its.service] != signal.sender) { continue }
+            if its.channel.trySend(signal) == .Closed { forget(its) }
+        }
+    }
+
+    async fn answer(_ call: Message) {
+        let caller = Caller { name: call.sender, connection: self }
+        var answer: Message
+        do {
+            answer = try await Caller.answered.withValue(caller) { () async throws in try await self.found(call) }
+        } catch let error as ServiceError {
+            answer = call.refusal(error)
+        } catch let error as BusError {
+            if case .Malformed(let what) = error {
+                answer = call.refusal(ServiceError(ServiceError.invalidArguments, what))
+            } else {
+                answer = failed(call, error)
+            }
+        } catch {
+            answer = failed(call, error)
+        }
+
+        if !call.isOneWay { post(answer) }
+        if answer.kind != .Answer { return }
+        for interface in state.withLock({ $0.objects[call.path] }) ?? [] where interface.name == call.interface {
+            interface.answered(call)
+        }
+    }
+
+    fn failed(_ call: Message, _ error: any Error) -> Message {
+        let told = state.withLock { $0.onFailure }
+        told("\(call.interface).\(call.member)", error)
+        return call.refusal(ServiceError(ServiceError.failed, "\(call.member) failed"))
+    }
+
+    async fn found(_ call: Message) throws -> Message {
+        let served = state.withLock { $0.objects[call.path] }
+        match (call.interface, call.member) {
+            case ("org.freedesktop.DBus.Peer", "Ping")                                     => return call.answer()
+            case ("org.freedesktop.DBus.Introspectable", "Introspect"), ("", "Introspect") => return call.answer().with(described(call.path))
+            case _                                                                         => ()
+        }
+
+        guard let interfaces = served else { throw ServiceError(ServiceError.unknownObject, "there is no \(call.path) here") }
+        if call.interface == "org.freedesktop.DBus.Properties" { return try await properties(call, interfaces) }
+        // A call need not say of which interface it is.
+        if call.interface.isEmpty {
+            for interface in interfaces {
+                do {
+                    return try await interface.answer(call)
+                } catch let error as ServiceError where error.name == ServiceError.unknownMethod { }
+            }
+
+            throw ServiceError(ServiceError.unknownMethod, "there is no \(call.member) here")
+        }
+
+        guard let interface = interfaces.first(where: { $0.name == call.interface }) else {
+            throw ServiceError(ServiceError.unknownInterface, "there is no \(call.interface) here")
+        }
+
+        return try await interface.answer(call)
+    }
+
+    async fn properties(_ call: Message, _ interfaces: (any ServedInterface)[]) throws -> Message {
+        let given = try call.values().map { $0.text ?? "" }
+        guard let name = given.first, let interface = interfaces.first(where: { $0.name == name }) else {
+            throw ServiceError(ServiceError.unknownInterface, "there is no \(given.first ?? "") here")
+        }
+
+        match (call.member, call.signature) {
+            case ("Get", "ss") => {
+                guard let value = try await interface.property(given[1]) else { throw ServiceError(ServiceError.unknownProperty, "there is no \(given[1]) here") }
+                return call.answer().with(value)
+            }
+            case ("GetAll", "s") => {
+                var all: [String: Variant] = [:]
+                for name in interface.properties {
+                    all[name] = try await interface.property(name)
+                }
+
+                return call.answer().with(all)
+            }
+            case ("Set", "ssv") => throw ServiceError("org.freedesktop.DBus.Error.PropertyReadOnly", "\(given[1]) is not set so")
+            case _              => throw ServiceError(ServiceError.unknownMethod, "there is no \(call.member) here")
+        }
+    }
+
+    /// What is at a path, and the names of what is below it.
+    fn described(_ path: String) -> String {
+        let objects = state.withLock { $0.objects }
+        let within = path == "/" ? "/" : path + "/"
+        let below = objects.keys.filter { $0.hasPrefix(within) && $0 != path }.map { $0.dropFirst(within.count).toString().split("/")[0] }
+        let made = TextBuilder()
+        made.appendLine("<!DOCTYPE node PUBLIC \"-//freedesktop//DTD D-BUS Object Introspection 1.0//EN\" \"http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd\">")
+        made.appendLine("<node>")
+        for interface in objects[path] ?? [] {
+            made.append(interface.description)
+        }
+
+        if objects[path] != none {
+            made.appendLine("  <interface name=\"org.freedesktop.DBus.Introspectable\"><method name=\"Introspect\"><arg type=\"s\" direction=\"out\"/></method></interface>")
+            made.appendLine("  <interface name=\"org.freedesktop.DBus.Properties\"><method name=\"Get\"><arg type=\"s\" direction=\"in\"/><arg type=\"s\" direction=\"in\"/><arg type=\"v\" direction=\"out\"/></method><method name=\"GetAll\"><arg type=\"s\" direction=\"in\"/><arg type=\"a{sv}\" direction=\"out\"/></method></interface>")
+        }
+
+        for name in Set(below).sorted() {
+            made.appendLine("  <node name=\"\(name)\"/>")
+        }
+
+        made.appendLine("</node>")
+        return made.build()
+    }
+}

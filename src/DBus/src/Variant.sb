@@ -1,0 +1,189 @@
+module DBus
+
+import Sable.Text
+
+/// A value that says itself what it is: D-Bus's variant, and any other whose
+/// type is not known before.
+@derive(Equatable)
+public union Variant {
+    Byte(U8)
+    Flag(Bool)
+    Short(I16)
+    UnsignedShort(U16)
+    Integer(I32)
+    Number(U32)
+    Long(Int)
+    UnsignedLong(U64)
+    Real(F64)
+    Text(String)
+    Path(String)
+    Signature(String)
+
+    /// A list, and what is in it, as D-Bus writes types: it may be empty.
+    List(String, Variant[])
+    Structure(Variant[])
+
+    /// An entry of a table, which is a list of them.
+    Entry(Variant[])
+
+    /// One within another.
+    Within(Variant[])
+
+    /// Its type, as D-Bus writes types.
+    public var type: String => match self {
+        case .Byte(_)             => "y"
+        case .Flag(_)             => "b"
+        case .Short(_)            => "n"
+        case .UnsignedShort(_)    => "q"
+        case .Integer(_)          => "i"
+        case .Number(_)           => "u"
+        case .Long(_)             => "x"
+        case .UnsignedLong(_)     => "t"
+        case .Real(_)             => "d"
+        case .Text(_)             => "s"
+        case .Path(_)             => "o"
+        case .Signature(_)        => "g"
+        case .List(let of, _)     => "a" + of
+        case .Structure(let held) => "(" + held.map { $0.type }.joined() + ")"
+        case .Entry(let held)     => "{" + held.map { $0.type }.joined() + "}"
+        case .Within(_)           => "v"
+    }
+
+    /// Text, a path among it.
+    public var text: String? => match self {
+        case .Text(let text), .Path(let text) => text
+        case .Within(let held)                => held.first?.text
+        case _                                => none
+    }
+
+    public var number: Int? => match self {
+        case .Byte(let value)          => Int(value)
+        case .Short(let value)         => Int(value)
+        case .UnsignedShort(let value) => Int(value)
+        case .Integer(let value)       => Int(value)
+        case .Number(let value)        => Int(value)
+        case .Long(let value)          => value
+        case .Within(let held)         => held.first?.number
+        case _                         => none
+    }
+
+    public var isTrue: Bool => match self {
+        case .Flag(let flag)   => flag
+        case .Within(let held) => held.first?.isTrue ?? false
+        case _                 => false
+    }
+
+    /// What it holds.
+    public var held: Variant[] => match self {
+        case .List(_, let held), .Structure(let held), .Entry(let held) => held
+        case .Within(let held)                                          => held.first?.held ?? []
+        case _                                                          => []
+    }
+
+    /// The value of a key of a table.
+    public subscript(_ key: String) -> Variant? {
+        get {
+            for entry in held {
+                if case .Entry(let pair) = entry, pair.count == 2, pair[0].text == key {
+                    if case .Within(let inner) = pair[1] { return inner.first }
+                    return pair[1]
+                }
+            }
+
+            return none
+        }
+    }
+
+    /// The value itself, with no word of what it is.
+    public fn write(plain body: inout BodyWriter) {
+        match self {
+            case .Byte(let value)          => value.write(into: &body)
+            case .Flag(let value)          => value.write(into: &body)
+            case .Short(let value)         => value.write(into: &body)
+            case .UnsignedShort(let value) => value.write(into: &body)
+            case .Integer(let value)       => value.write(into: &body)
+            case .Number(let value)        => value.write(into: &body)
+            case .Long(let value)          => value.write(into: &body)
+            case .UnsignedLong(let value)  => value.write(into: &body)
+            case .Real(let value)          => value.write(into: &body)
+            case .Text(let text)           => body.text(text)
+            case .Path(let text)           => body.text(text)
+            case .Signature(let text)      => body.signature(text)
+            case .List(let of, let held) => {
+                let start = body.beginArray(of: of)
+                for value in held {
+                    value.write(plain: &body)
+                }
+
+                body.endArray(start)
+            }
+            case .Structure(let held), .Entry(let held) => {
+                body.align(8)
+                for value in held {
+                    value.write(plain: &body)
+                }
+            }
+            case .Within(let held) => held[0].write(into: &body)
+        }
+    }
+
+    /// One of the type given.
+    public static fn read(_ type: String, from body: inout BodyReader) throws(BusError) -> Variant {
+        match type.first {
+            case 'y' => return .Byte(try U8.read(from: &body))
+            case 'b' => return .Flag(try Bool.read(from: &body))
+            case 'n' => return .Short(try I16.read(from: &body))
+            case 'q' => return .UnsignedShort(try U16.read(from: &body))
+            case 'i' => return .Integer(try I32.read(from: &body))
+            case 'u' => return .Number(try U32.read(from: &body))
+            case 'x' => return .Long(try Int.read(from: &body))
+            case 't' => return .UnsignedLong(try U64.read(from: &body))
+            case 'd' => return .Real(try F64.read(from: &body))
+            case 's' => return .Text(try body.text())
+            case 'o' => return .Path((try ObjectPath.read(from: &body)).text)
+            case 'g' => return .Signature(try body.signature())
+            case 'v' => return .Within([try Variant.read(from: &body)])
+            case 'a' => {
+                let of = type.dropFirst(1).toString()
+                return try body.within { body throws(BusError) in
+                    let end = try body.beginArray(of: of)
+                    var held: Variant[] = []
+                    while try body.hasMore(until: end) {
+                        held.append(try Variant.read(of, from: &body))
+                    }
+
+                    return .List(of, held)
+                }
+            }
+            case '(', '{' => {
+                let isEntry = type.hasPrefix("{")
+                let types = DBus.Signature.split(type.dropFirst(1).dropLast(1).toString())
+                return try body.within { body throws(BusError) in
+                    try body.align(8)
+                    var held: Variant[] = []
+                    for type in types {
+                        held.append(try Variant.read(type, from: &body))
+                    }
+
+                    return isEntry ? .Entry(held) : .Structure(held)
+                }
+            }
+            case _ => throw .Malformed("a value of the type '\(type)', which nothing here reads")
+        }
+    }
+}
+
+extension Variant: BusValue {
+    public static fn signature() -> String => "v"
+
+    public fn write(into body: inout BodyWriter) {
+        body.signature(type)
+        write(plain: &body)
+    }
+
+    public static fn read(from body: inout BodyReader) throws(BusError) -> Variant {
+        let type = try body.signature()
+        guard DBus.Signature.split(type).count == 1 else { throw .Malformed("a variant of '\(type)'") }
+        return try body.within { body throws(BusError) in try Variant.read(type, from: &body) }
+    }
+}

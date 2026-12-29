@@ -1,0 +1,43 @@
+module DBus
+
+/// One interface of an object that is served. `@service` writes it of a
+/// contract; an interface that is another's is written by hand.
+public protocol ServedInterface: Sendable {
+    var name: String { get }
+
+    /// What `Introspect` says of it: its `<interface>`.
+    var description: String { get }
+
+    /// Its properties' names.
+    var properties: String[] { get }
+
+    /// Answers a call: the call's `answer()`, with what it gives. What it throws
+    /// is what the caller is told; a call whose arguments are others is
+    /// `Malformed`.
+    fn answer(_ call: Message) async throws -> Message
+
+    /// The answer to a call is on its way: what is to be heard after it may be
+    /// sent from here on.
+    fn answered(_ call: Message)
+
+    /// The value of a property; none for one there is not.
+    fn property(_ name: String) async throws -> Variant?
+
+    /// Gives its signals a way out.
+    fn attach(to connection: Connection, at path: String)
+}
+
+extension ServedInterface {
+    nonisolated public fn answered(_ call: Message) { }
+    nonisolated public fn attach(to connection: Connection, at path: String) { }
+}
+
+extension Variant {
+    /// Of any value.
+    public static fn of<T: BusValue>(_ value: T) throws(BusError) -> Variant {
+        var writer = BodyWriter()
+        value.write(into: &writer)
+        var reader = BodyReader(writer.written)
+        return try Variant.read(T.signature(), from: &reader)
+    }
+}

@@ -1,0 +1,101 @@
+// Written by the generator 'service' for 'Sample' in sample.sb. Do not edit: it is written again on every build.
+module Sample
+import Sable.Time
+
+import DBus
+
+/// 'Sample' as another process has it, by calls over the bus.
+@immutable
+public final class SampleClient: Sample {
+    let connection: Connection
+    let service: String
+    let path: String
+    public let changed: Signal<Shape>
+
+    public init(_ connection: Connection, service: String = "io.jinx.Test", path: String = "/io/jinx/Sample") {
+        self.connection = connection
+        self.service = service
+        self.path = path
+        changed = Signal(connection, from: service, path, "io.jinx.Sample", "Changed")
+    }
+
+    /// Throws if the service is older than what this was built with.
+    public async fn requireVersion() throws {
+        try await connection.require(version: 3, of: "io.jinx.Sample", service, path)
+    }
+
+    public async fn describe(_ name: String, at point: Point) throws -> Shape {
+        let answer = try await connection.ask(Message.call(service, path, "io.jinx.Sample", "Describe").with(name).with(point))
+        return try answer.value(Shape.self)
+    }
+
+    public async fn reset() throws {
+        _ = try await connection.ask(Message.call(service, path, "io.jinx.Sample", "Clear"))
+    }
+
+    public async fn look() throws -> Look {
+        return try await connection.property(Look.self, "Look", of: "io.jinx.Sample", service, path)
+    }
+}
+
+/// Has a 'Sample' answer calls: 'connection.serve(SampleServer(it), at: SampleServer.path)'.
+@immutable
+public final class SampleServer: ServedInterface {
+    public static var path: ObjectPath => ObjectPath.from("/io/jinx/Sample")!
+    let service: any Sample
+
+    public init(_ service: any Sample) {
+        self.service = service
+    }
+
+    public var name: String => "io.jinx.Sample"
+    public var properties: String[] => ["Look", "Version"]
+
+    public var description: String => """
+          <interface name="io.jinx.Sample">
+            <annotation name="io.jinx.Version" value="3"/>
+            <method name="Describe">
+              <arg name="name" type="\(busType(String.self))" direction="in"/>
+              <arg name="point" type="\(busType(Point.self))" direction="in"/>
+              <arg type="\(busType(Shape.self))" direction="out"/>
+            </method>
+            <method name="Clear">
+            </method>
+            <property name="Look" type="\(busType(Look.self))" access="read"/>
+            <signal name="Changed"><arg type="\(busType(Shape.self))"/></signal>
+          </interface>
+
+        """
+
+    public async fn answer(_ call: Message) throws -> Message {
+        match call.member {
+            case "Describe" => {
+                var body = try call.reader(of: busType(String.self) + busType(Point.self))
+                let value0 = try body.read(String.self)
+                let value1 = try body.read(Point.self)
+                try body.finish()
+                return call.answer().with(try await service.describe(value0, at: value1))
+            }
+            case "Clear" => {
+                let body = try call.reader(of: "")
+                try body.finish()
+                try await service.reset()
+                return call.answer()
+            }
+            case _ => throw ServiceError(ServiceError.unknownMethod, "there is no \(call.member) here")
+        }
+    }
+
+    public async fn property(_ name: String) throws -> Variant? {
+        match name {
+            case "Look" => return try Variant.of(try await service.look())
+            case "Version" => return .Number(3)
+            case _ => return none
+        }
+    }
+
+    public fn attach(to connection: Connection, at path: String) {
+        service.changed.attach(to: connection, at: path, "io.jinx.Sample", "Changed")
+    }
+}
+

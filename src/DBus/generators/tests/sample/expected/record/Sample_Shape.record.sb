@@ -1,0 +1,29 @@
+// Written by the generator 'record' for 3 declaration(s). Do not edit: it is written again on every build.
+module Sample
+
+import DBus
+import Sable.Time
+
+extension Shape: BusRecord {
+    public static fn signature() -> String => "(\(busType(String.self))\(busType(Point[].self))\(busType(Point?.self))\(busType(Sable.Time.Duration.self))\(busType(Look.self)))"
+
+    public fn write(into body: inout BodyWriter) {
+        body.align(8)
+        self.name.write(into: &body)
+        self.points.write(into: &body)
+        self.origin.write(into: &body)
+        self.age.write(into: &body)
+        self.look.write(into: &body)
+    }
+
+    public static fn read(from body: inout BodyReader) throws(BusError) -> Shape {
+        try body.align(8)
+        let value0 = try body.read(String.self)
+        let value1 = try body.read(Point[].self)
+        let value2 = try body.read(Point?.self)
+        let value3 = try body.read(Sable.Time.Duration.self)
+        let value4 = try body.read(Look.self)
+        return Shape { name: value0, points: value1, origin: value2, age: value3, look: value4 }
+    }
+}
+

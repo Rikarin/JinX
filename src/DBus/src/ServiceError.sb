@@ -1,0 +1,43 @@
+module DBus
+
+/// What a service says instead of an answer: a name, for programs, and a text,
+/// for people. A service throws it, and it is what the caller catches.
+@derive(Equatable)
+public struct ServiceError: Error {
+    public let name: String
+    public let message: String
+
+    public init(_ name: String, _ message: String) {
+        self.name = Names.isInterface(name) ? name : ServiceError.failed
+        self.message = message
+    }
+
+    /// That the caller lacks a permission, and what for: "devices.camera: a video
+    /// call". It is named, so that the user can be told which.
+    public static fn denied(_ permission: String, _ why: String) -> ServiceError => ServiceError(permissionDenied, "\(permission): \(why)")
+
+    /// The permission that was lacking; none if it is another error, or does not
+    /// say. One that this program does not know is given as it is.
+    public var permission: String? {
+        get {
+            guard name == ServiceError.permissionDenied, let end = message.firstIndex(of: ':') else { return none }
+            let given = String(message[..<end])
+            return !given.isEmpty && given.allSatisfy { $0 == '.' || $0 == '-' || $0 == '_' || $0.isAscii && ($0.isLetter || $0.isDigit) } ? given : none
+        }
+    }
+
+    public static let permissionDenied = "io.jinx.Error.PermissionDenied"
+    public static let failed = "org.freedesktop.DBus.Error.Failed"
+    public static let invalidArguments = "org.freedesktop.DBus.Error.InvalidArgs"
+    public static let unknownMethod = "org.freedesktop.DBus.Error.UnknownMethod"
+    public static let unknownObject = "org.freedesktop.DBus.Error.UnknownObject"
+    public static let unknownInterface = "org.freedesktop.DBus.Error.UnknownInterface"
+    public static let unknownProperty = "org.freedesktop.DBus.Error.UnknownProperty"
+    public static let notSupported = "org.freedesktop.DBus.Error.NotSupported"
+    public static let accessDenied = "org.freedesktop.DBus.Error.AccessDenied"
+
+    /// Nobody has the name that was called, nor could be started for it.
+    public static let nobody = "org.freedesktop.DBus.Error.ServiceUnknown"
+
+    public fn description() -> String => "\(message) (\(name))"
+}

@@ -1,0 +1,27 @@
+module Main
+
+import DBus
+
+/// Whether the desktop is dark, by the portal's numbers.
+@record
+@derive(Equatable)
+enum Scheme: U32 {
+    Dark = 1
+    Light = 2
+
+    /// The word for it, on the command line and where it is kept.
+    static fn from(_ word: String) -> Scheme? => match word {
+        case "dark"  => .Dark
+        case "light" => .Light
+        case _       => none
+    }
+
+    var word: String => self == .Dark ? "dark" : "light"
+}
+
+/// What the portal has no word for: it only tells. By the portal's name, since
+/// this answers for that too.
+@service("io.jinx.Settings1", name: "org.freedesktop.portal.Desktop", path: "/org/freedesktop/portal/desktop")
+protocol Settings: Sendable {
+    fn setColorScheme(_ scheme: Scheme) async throws
+}

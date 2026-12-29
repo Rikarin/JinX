@@ -1,0 +1,87 @@
+module Main
+
+import DBus
+import Sable.IO
+
+let appearance = "org.freedesktop.appearance"
+let key = "color-scheme"
+
+/// The choice, and `org.freedesktop.portal.Settings`, by which every application
+/// asks for it as it starts and hears of a change; those that are not ours too.
+actor Appearance: Settings, ServedInterface {
+    let connection: Connection
+
+    /// Where the choice is kept; nowhere if systemd gives no place.
+    let file: String?
+    var scheme: Scheme = .Dark
+
+    init(on connection: Connection, file: String?) {
+        self.connection = connection
+        self.file = file
+        if let file, let kept = try? File.read(file).trimmed(), let scheme = Scheme.from(kept) {
+            self.scheme = scheme
+        }
+    }
+
+    fn tell() {
+        connection.post(Message.signal(SettingsServer.path.text, name, "SettingChanged").with(appearance).with(key).with(value))
+    }
+
+    var value: Variant => .Number(scheme as U32)
+
+    fn setColorScheme(_ chosen: Scheme) async throws {
+        if chosen == scheme { return }
+        scheme = chosen
+        if let file {
+            do {
+                // Whole or not at all.
+                try File.write("\(file).new", chosen.word)
+                try File.move(from: "\(file).new", to: file)
+            } catch {
+                say("not kept: \(error)")
+            }
+        }
+
+        say("the desktop is \(chosen.word)")
+        tell()
+    }
+
+    nonisolated var name: String => "org.freedesktop.portal.Settings"
+    nonisolated var properties: String[] => ["version"]
+    nonisolated var description: String => """
+          <interface name="org.freedesktop.portal.Settings">
+            <method name="ReadAll"><arg name="namespaces" type="as" direction="in"/><arg name="value" type="a{sa{sv}}" direction="out"/></method>
+            <method name="ReadOne"><arg name="namespace" type="s" direction="in"/><arg name="key" type="s" direction="in"/><arg name="value" type="v" direction="out"/></method>
+            <method name="Read"><arg name="namespace" type="s" direction="in"/><arg name="key" type="s" direction="in"/><arg name="value" type="v" direction="out"/></method>
+            <signal name="SettingChanged"><arg name="namespace" type="s"/><arg name="key" type="s"/><arg name="value" type="v"/></signal>
+            <property name="version" type="u" access="read"/>
+          </interface>
+
+        """
+
+    fn property(_ name: String) async throws -> Variant? => name == "version" ? .Number(2) : none
+
+    fn answer(_ call: Message) async throws -> Message {
+        match call.member {
+            case "ReadAll" => {
+                let all: [String: [String: Variant]] = Appearance.isAsked(by: try call.value(String[].self)) ? [appearance: [key: value]] : [:]
+                return call.answer().with(all)
+            }
+            case "ReadOne", "Read" => {
+                var body = try call.reader(of: "ss")
+                if try (body.read(String.self), body.read(String.self)) != (appearance, key) {
+                    throw ServiceError("org.freedesktop.portal.Error.NotFound", "no such setting")
+                }
+
+                // The older one, whose variant is in another.
+                return call.answer().with(call.member == "Read" ? Variant.Within([value]) : value)
+            }
+            case _ => throw ServiceError(ServiceError.unknownMethod, "there is no \(call.member) here")
+        }
+    }
+
+    /// Whether a caller that named these namespaces is told of the appearance.
+    /// None at all is all of them, and one may end in a star.
+    static fn isAsked(by names: String[]) -> Bool =>
+        names.isEmpty || names.contains { $0.isEmpty || $0 == appearance || $0.hasSuffix("*") && appearance.hasPrefix(String($0.dropLast(1))) }
+}

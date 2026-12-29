@@ -1,0 +1,111 @@
+module DBus
+
+import Sable.Text
+
+/// D-Bus's words for types.
+struct Signature {
+    static fn alignment(of signature: String) -> Int => match signature.utf8Bytes().first ?? 0x79 {
+        // y, g, v
+        case 0x79, 0x67, 0x76 => 1
+        // n, q
+        case 0x6E, 0x71 => 2
+        // x, t, d, (, {
+        case 0x78, 0x74, 0x64, 0x28, 0x7B => 8
+        case _                            => 4
+    }
+
+    static fn isWhole(_ text: String) -> Bool {
+        let bytes = text.utf8Bytes()
+        if bytes.count > 255 { return false }
+        var at = 0
+        while at < bytes.count {
+            guard let next = end(of: bytes, from: at, arrays: 0, structures: 0) else { return false }
+            at = next
+        }
+
+        return true
+    }
+
+    /// The types one after the other: "sa{sv}" is "s" and "a{sv}".
+    static fn split(_ text: String) -> String[] {
+        let bytes = text.utf8Bytes()
+        var made: String[] = []
+        var at = 0
+        while at < bytes.count, let next = end(of: bytes, from: at, arrays: 0, structures: 0) {
+            made.append(.fromUtf8Lossy(bytes[at..<next].toArray()))
+            at = next
+        }
+
+        return made
+    }
+
+    /// Where the type that begins here ends; none for one that is none.
+    static fn end(of bytes: U8[], from at: Int, arrays: Int, structures: Int) -> Int? {
+        guard at < bytes.count, arrays <= 32, structures <= 32 else { return none }
+        match bytes[at] {
+            // y b n q i u x t d s o g v h
+            case 0x79, 0x62, 0x6E, 0x71, 0x69, 0x75, 0x78, 0x74, 0x64, 0x73, 0x6F, 0x67, 0x76, 0x68 => return at + 1
+            // a
+            case 0x61 => {
+                guard at + 1 < bytes.count else { return none }
+                if bytes[at + 1] != 0x7B { return end(of: bytes, from: at + 1, arrays: arrays + 1, structures: structures) }
+                // {, whose key holds nothing, and one value
+                guard at + 2 < bytes.count, !isContainer(bytes[at + 2]),
+                    let key = end(of: bytes, from: at + 2, arrays: arrays + 1, structures: structures + 1),
+                    let value = end(of: bytes, from: key, arrays: arrays + 1, structures: structures + 1),
+                    value < bytes.count, bytes[value] == 0x7D else { return none }
+                return value + 1
+            }
+            // (
+            case 0x28 => {
+                var next = at + 1
+                while next < bytes.count && bytes[next] != 0x29 {
+                    guard let after = end(of: bytes, from: next, arrays: arrays, structures: structures + 1) else { return none }
+                    next = after
+                }
+
+                return next < bytes.count && next > at + 1 ? next + 1 : none
+            }
+            case _ => return none
+        }
+    }
+
+    static fn isContainer(_ byte: U8) -> Bool => byte == 0x61 || byte == 0x28 || byte == 0x76 || byte == 0x7B
+}
+
+/// What names on the bus may be.
+struct Names {
+    static fn isWord(_ byte: U8) -> Bool => byte == 0x5F || byte >= 0x30 && byte <= 0x39 || byte >= 0x41 && byte <= 0x5A || byte >= 0x61 && byte <= 0x7A
+    static fn isDigit(_ byte: U8) -> Bool => byte >= 0x30 && byte <= 0x39
+
+    static fn isPath(_ text: String) -> Bool {
+        if text == "/" { return true }
+        guard text.hasPrefix("/") else { return false }
+        return text.dropFirst(1).toString().split("/", omittingEmpty: false).allSatisfy { !$0.isEmpty && $0.toString().utf8Bytes().allSatisfy { isWord($0) } }
+    }
+
+    static fn isMember(_ text: String) -> Bool {
+        let bytes = text.utf8Bytes()
+        return !bytes.isEmpty && bytes.count <= 255 && !isDigit(bytes[0]) && bytes.allSatisfy { isWord($0) }
+    }
+
+    /// An interface's, or an error's: two words or more, with points between.
+    static fn isInterface(_ text: String) -> Bool {
+        let parts = text.split(".", omittingEmpty: false)
+        return text.utf8Count <= 255 && parts.count > 1 && parts.allSatisfy { isMember($0.toString()) }
+    }
+
+    /// Someone's on the bus: one they took, or the one the bus gave (":1.7").
+    static fn isBus(_ text: String) -> Bool {
+        if text.utf8Count > 255 { return false }
+        let isGiven = text.hasPrefix(":")
+        let parts = (isGiven ? text.dropFirst(1).toString() : text).split(".", omittingEmpty: false)
+        return parts.count > 1 && parts.allSatisfy { part in
+            let bytes = part.toString().utf8Bytes()
+            return !bytes.isEmpty && (isGiven || !isDigit(bytes[0])) && bytes.allSatisfy { isWord($0) || $0 == 0x2D }
+        }
+    }
+}
+
+/// A type as D-Bus writes it.
+public fn busType<T: BusValue>(_ type: T.Type) -> String => T.signature()

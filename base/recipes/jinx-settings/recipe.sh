@@ -4,7 +4,7 @@
 # jinx-picker.
 
 RECIPE_SOURCE=""
-RECIPE_SABLE="Settings Folders"
+RECIPE_SABLE="Settings Folders DBus"
 RECIPE_DEPENDS="glibc-runtime llvm-runtime jinx-libraries dbus"
 
 jinx_build() {

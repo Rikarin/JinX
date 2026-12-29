@@ -1,0 +1,39 @@
+module Sample
+
+import DBus
+import Sable.Time
+
+@record
+public struct Point {
+    public var x: I32
+    public var y: I32
+}
+
+@record
+public enum Look: U32 {
+    Unknown = 0
+    Light = 1
+    Dark = 2
+}
+
+@record
+public struct Shape {
+    public var name: String
+    public var points: Point[]
+    public var origin: Point?
+    public var age: Duration
+    public var look: Look
+}
+
+@service("io.jinx.Sample", name: "io.jinx.Test", path: "/io/jinx/Sample", version: 3)
+public protocol Sample: Sendable {
+    fn describe(_ name: String, at point: Point) async throws -> Shape
+
+    @method("Clear")
+    fn reset() async throws
+
+    @property
+    fn look() async throws -> Look
+
+    var changed: Signal<Shape> { get }
+}

@@ -1,0 +1,420 @@
+module ServiceTests
+
+import DBus
+import Helpers
+import Sable.Concurrency
+import Sable.IO
+import Sable.Testing
+import Sable.Time
+
+@record
+@derive(Equatable)
+struct Reply {
+    let placeholder: String
+    let button: String
+}
+
+@record
+@derive(Equatable)
+enum Urgency: U32 {
+    Unknown = 9
+    Low = 0
+    Normal = 1
+    Critical = 2
+}
+
+@record
+@derive(Equatable)
+enum Mood: U8 {
+    Good = 1
+}
+
+@record
+@derive(Equatable)
+struct Request {
+    let title: String
+    let urgency: Urgency
+    let actions: Reply[]
+    let reply: Reply?
+    let expiry: Duration
+}
+
+@record
+@derive(Equatable)
+struct Place {
+    let app: String
+    let number: U32
+}
+
+@service("io.jinx.Notes", name: "io.jinx.Test", path: "/io/jinx/Notes", version: 2)
+protocol Notes: Sendable {
+    fn post(_ request: Request) async throws -> Place
+    fn update(_ place: Place, with request: Request) async throws
+    fn moods(_ moods: Mood[]) async throws -> Int
+    fn table() async throws -> [String: Int[]]
+    fn asker() async throws -> String
+    fn breaks() async throws
+    fn waits() async throws
+
+    @property
+    fn title() async throws -> String
+
+    var opened: Signal<Place> { get }
+}
+
+@immutable
+final class FakeNotes: Notes {
+    let last: Mutex<(Place, Request)?> = Mutex(none)
+    let opened = Signal<Place>()
+    let gate = Promise<Bool, Never>()
+    let entered = Promise<Bool, Never>()
+
+    async fn post(_ request: Request) throws -> Place {
+        if request.urgency == .Critical { throw ServiceError.denied("notify.critical", "it pierces Focus: always") }
+        let place = Place { app: "io.jinx.notes", number: 7 }
+        last.withLock { $0 = (place, request) }
+        return place
+    }
+
+    async fn update(_ place: Place, with request: Request) throws {
+        last.withLock { $0 = (place, request) }
+    }
+
+    async fn moods(_ moods: Mood[]) throws -> Int => moods.count
+    async fn table() throws -> [String: Int[]] => ["one": [1], "none": []]
+
+    async fn asker() throws -> String {
+        guard let caller = Caller.current else { return "nobody" }
+        let its = try await caller.credentials()
+        return "\(caller.name) \(its.user ?? -1) \(its.process ?? -1)"
+    }
+
+    async fn breaks() throws { throw IoError.NotFound(path: "/secret/place") }
+
+    async fn waits() throws {
+        entered.succeed(true)
+        _ = await gate.value()
+    }
+
+    async fn title() throws -> String => "Notes"
+}
+
+/// A bus, a service on it and a client.
+struct Party {
+    let bus: TestBus
+    let host: Connection
+    let guest: Connection
+    let service: FakeNotes
+    let notes: NotesClient
+}
+
+async fn party(_ body: async (Party) throws -> ()) throws {
+    let bus = try TestBus.start()
+    let host = try await Connection.open(bus.address)
+    let service = FakeNotes()
+    host.serve(NotesServer(service), at: NotesServer.path)
+    try await host.take(name: "io.jinx.Test")
+    let guest = try await Connection.open(bus.address)
+    let given = Party { bus: bus, host: host, guest: guest, service: service, notes: NotesClient(guest) }
+    try await body(given)
+    guest.close()
+    host.close()
+    await bus.stop()
+}
+
+fn request(_ urgency: Urgency = .Low, reply: Reply? = none, actions: Reply[] = []) -> Request =>
+    Request { title: "Download finished", urgency: urgency, actions: actions, reply: reply, expiry: .seconds(30) }
+
+@test
+fn whatIsAskedArrivesWhole() async throws {
+    try await party { it in
+        let given = request(reply: Reply { placeholder: "Reply…", button: "Send" }, actions: [Reply { placeholder: "a", button: "b" }, Reply { placeholder: "", button: "" }])
+        let place = try await it.notes.post(given)
+        expect(place == Place { app: "io.jinx.notes", number: 7 })
+        expect(it.service.last.withLock { $0?.1 } == given)
+        // What is absent stays so, and nothing is no list of something.
+        _ = try await it.notes.post(request())
+        expect(it.service.last.withLock { $0?.1 } == request())
+        expect(try await it.notes.table() == ["one": [1], "none": []])
+    }
+}
+
+@test
+fn argumentsArriveInTheirOrder() async throws {
+    try await party { it in
+        let place = Place { app: "other", number: U32.max }
+        try await it.notes.update(place, with: request(.Normal))
+        let last = it.service.last.withLock { $0 }
+        expect(last?.0 == place && last?.1 == request(.Normal))
+    }
+}
+
+@test
+fn aRefusalKeepsItsNameAndText() async throws {
+    try await party { it in
+        do {
+            _ = try await it.notes.post(request(.Critical))
+            expect(false, "it was not refused")
+        } catch let error as ServiceError {
+            expect(error == ServiceError("io.jinx.Error.PermissionDenied", "notify.critical: it pierces Focus: always"))
+            expect(error.permission == "notify.critical")
+        }
+    }
+}
+
+@test
+fn aRefusalThatNamesNoPermissionIsStillOne() {
+    expect(ServiceError(ServiceError.permissionDenied, "no, and I shall not say why").permission == none)
+    expect(ServiceError(ServiceError.permissionDenied, "not now: ask later").permission == none)
+    expect(ServiceError(ServiceError.permissionDenied, ": nothing").permission == none)
+    expect(ServiceError(ServiceError.failed, "devices.camera: gone").permission == none)
+}
+
+@test
+fn whatWasNotMeantToFailSaysNothingOfItself() async throws {
+    try await party { it in
+        let told = Mutex<String>("")
+        it.host.onFailure { what, error in
+            told.withLock { $0 = "\(what): \(error)" }
+        }
+
+        do {
+            try await it.notes.breaks()
+            expect(false, "it did not fail")
+        } catch let error as ServiceError {
+            expect(error.name == ServiceError.failed)
+            expect(!error.message.contains("secret"))
+        }
+
+        expect(told.withLock { $0 }.contains("io.jinx.Notes.Breaks") && told.withLock { $0 }.contains("secret"))
+    }
+}
+
+@test
+fn whoAsksIsWhoTheBusSays() async throws {
+    try await party { it in
+        // One that says it is another: the bus writes who it is.
+        var call = Message.call("io.jinx.Test", "/io/jinx/Notes", "io.jinx.Notes", "Asker")
+        call.sender = "io.jinx.Test"
+        let said = try (try await it.guest.ask(call)).value(String.self)
+        expect(said == "\(it.guest.name) 1000 42", said)
+        // And it is nobody for one that has the service itself.
+        expect(try await it.service.asker() == "nobody")
+    }
+}
+
+@test
+fn anEnumOfALaterContract() async throws {
+    try await party { it in
+        var body = BodyWriter()
+        U32(77).write(into: &body)
+        var reader = BodyReader(body.written)
+        expect(try Urgency.read(from: &reader) == .Unknown)
+        // One with no word for that is refused, and the connection stays.
+        let call = Message.call("io.jinx.Test", "/io/jinx/Notes", "io.jinx.Notes", "Moods").with([U8(5)])
+        do {
+            _ = try await it.guest.ask(call)
+            expect(false, "it was taken")
+        } catch let error as ServiceError {
+            expect(error.name == ServiceError.invalidArguments)
+        }
+
+        expect(try await it.notes.moods([.Good, .Good]) == 2)
+    }
+}
+
+@test(arguments: [
+    ("/io/jinx/Notes", "io.jinx.Notes", "Post", ServiceError.invalidArguments),
+    ("/io/jinx/Notes", "io.jinx.Notes", "Nothing", ServiceError.unknownMethod),
+    ("/io/jinx/Notes", "", "Nothing", ServiceError.unknownMethod),
+    ("/io/jinx/Notes", "io.jinx.Other", "Post", ServiceError.unknownInterface),
+    ("/io/jinx/Other", "io.jinx.Notes", "Post", ServiceError.unknownObject),
+])
+fn whatThereIsNotIsRefused(_ path: String, _ interface: String, _ member: String, _ expected: String) async throws {
+    try await party { it in
+        do {
+            _ = try await it.guest.ask(Message.call("io.jinx.Test", path, interface, member).with("text"))
+            expect(false, "it was answered")
+        } catch let error as ServiceError {
+            expect(error.name == expected, "\(error)")
+        }
+    }
+}
+
+@test
+fn aNameNobodyHasSaysSo() async throws {
+    try await party { it in
+        do {
+            _ = try await NotesClient(it.guest, service: "io.jinx.Nobody").title()
+            expect(false, "nobody answered")
+        } catch let error as ServiceError {
+            expect(error.name == ServiceError.nobody)
+        }
+    }
+}
+
+@test
+fn propertiesAreRead() async throws {
+    try await party { it in
+        expect(try await it.notes.title() == "Notes")
+        try await it.notes.requireVersion()
+        let all = try (try await it.guest.ask(Message.call("io.jinx.Test", "/io/jinx/Notes", "org.freedesktop.DBus.Properties", "GetAll").with("io.jinx.Notes"))).value([String: Variant].self)
+        expect(all == ["Title": .Text("Notes"), "Version": .Number(2)])
+        do {
+            try await it.guest.require(version: 3, of: "io.jinx.Notes", "io.jinx.Test", "/io/jinx/Notes")
+            expect(false, "it is of no such version")
+        } catch let error as BusError { }
+    }
+}
+
+@test
+fn aSignalReachesWhoListens() async throws {
+    try await party { it in
+        let heard = try await it.notes.opened.values()
+        let here = try await it.service.opened.values()
+        let place = Place { app: "a", number: 1 }
+        it.service.opened.send(place)
+        expect(await heard.receive() == place)
+        expect(await here.receive() == place)
+        // To one alone.
+        let other = Place { app: "a", number: 2 }
+        it.service.opened.send(other, to: Caller.named(it.guest.name, on: it.host))
+        expect(await heard.receive() == other)
+        expect(here.tryReceive() == none)
+    }
+}
+
+@test
+fn nobodyElseSendsItsSignals() async throws {
+    try await party { it in
+        let heard = try await it.notes.opened.values()
+        let thief = try await Connection.open(it.bus.address)
+        // Straight to who listens, which no rule holds back.
+        var false_ = Message.signal("/io/jinx/Notes", "io.jinx.Notes", "Opened").with(Place { app: "thief", number: 6 })
+        false_.destination = it.guest.name
+        thief.post(false_)
+        // Nor does saying that the name is now its own help.
+        var claim = Message.signal("/org/freedesktop/DBus", "org.freedesktop.DBus", "NameOwnerChanged").with("io.jinx.Test").with("").with(thief.name)
+        claim.destination = it.guest.name
+        thief.post(claim)
+        thief.post(false_)
+        // Both have gone through the bus, and to the guest, once this is back.
+        _ = try? await thief.ask(Message.call(it.guest.name, "/", "org.freedesktop.DBus.Peer", "Ping"))
+        let place = Place { app: "true", number: 1 }
+        it.service.opened.send(place)
+        expect(await heard.receive() == place)
+        thief.close()
+    }
+}
+
+@test
+fn nobodyElseAnswers() async throws {
+    try await party { it in
+        let guest = it.guest
+        let host = it.host.name
+        async let waiting = guest.ask(Message.call(host, "/io/jinx/Notes", "io.jinx.Notes", "Waits"))
+        _ = await it.service.entered.value()
+        let thief = try await Connection.open(it.bus.address)
+        // Any number that the call may have.
+        for serial in 1...40 {
+            var call = Message.call("", "/", "a.b", "C")
+            call.sender = guest.name
+            call.serial = U32(serial)
+            thief.post(call.refusal(ServiceError("io.jinx.Error.Forged", "")))
+        }
+
+        _ = try await thief.ask(Message.call(guest.name, "/", "org.freedesktop.DBus.Peer", "Ping"))
+        it.service.gate.succeed(true)
+        expect(try await waiting.kind == .Answer)
+        thief.close()
+    }
+}
+
+@test
+fn whoTakesTheNameOverIsHeard() async throws {
+    try await party { it in
+        let heard = try await it.notes.opened.values()
+        let next = try await Connection.open(it.bus.address)
+        let service = FakeNotes()
+        next.serve(NotesServer(service), at: NotesServer.path)
+        await it.bus.give("io.jinx.Test", to: next.name)
+        _ = try await next.ask(Message.call(it.guest.name, "/", "org.freedesktop.DBus.Peer", "Ping"))
+        let place = Place { app: "next", number: 1 }
+        service.opened.send(place)
+        expect(await heard.receive() == place)
+        next.close()
+    }
+}
+
+@test
+fn aBusThatIsGoneIsSaid() async throws {
+    try await party { it in
+        let heard = try await it.notes.opened.values()
+        let notes = it.notes
+        async let waiting = notes.waits()
+        _ = await it.service.entered.value()
+        await it.bus.stop()
+        do {
+            try await waiting
+            expect(false, "it was answered")
+        } catch let error as BusError { }
+
+        expect(await heard.receive() == none)
+        await it.guest.untilClosed()
+        do {
+            _ = try await it.notes.title()
+            expect(false, "it was answered")
+        } catch let error as BusError { }
+
+        it.service.gate.succeed(true)
+    }
+}
+
+@test
+fn whatWasPostedIsSentBeforeItCloses() async throws {
+    try await party { it in
+        let heard = try await it.notes.opened.values()
+        for number in 0..<200 {
+            it.service.opened.send(Place { app: "last", number: U32(number) })
+        }
+
+        it.host.close()
+        for number in 0..<200 {
+            expect(await heard.receive()?.number == U32(number))
+        }
+    }
+}
+
+@test
+fn itDoesNotWaitForever() async throws {
+    try await party { it in
+        do {
+            _ = try await it.guest.ask(Message.call("io.jinx.Test", "/io/jinx/Notes", "io.jinx.Notes", "Waits"), within: .milliseconds(1))
+            expect(false, "it was answered")
+        } catch let error as BusError { }
+
+        it.service.gate.succeed(true)
+        expect(try await it.notes.title() == "Notes")
+    }
+}
+
+@test
+fn itSaysWhatItIs() async throws {
+    try await party { it in
+        let text = try (try await it.guest.ask(Message.call("io.jinx.Test", "/io/jinx/Notes", "org.freedesktop.DBus.Introspectable", "Introspect"))).value(String.self)
+        expect(text.contains("<arg name=\"request\" type=\"(sua(ss)a(ss)x)\" direction=\"in\"/>"), text)
+        expect(text.contains("<annotation name=\"io.jinx.Version\" value=\"2\"/>"))
+        let root = try (try await it.guest.ask(Message.call("io.jinx.Test", "/io", "org.freedesktop.DBus.Introspectable", "Introspect"))).value(String.self)
+        expect(root.contains("<node name=\"jinx\"/>"), root)
+    }
+}
+
+@test
+fn aNameIsOnes() async throws {
+    try await party { it in
+        do {
+            try await it.guest.take(name: "io.jinx.Test")
+            expect(false, "two have it")
+        } catch let error as BusError { }
+    }
+}

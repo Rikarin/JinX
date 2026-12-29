@@ -1,0 +1,20 @@
+// Written by the generator 'record' for 7 declaration(s). Do not edit: it is written again on every build.
+module Rules
+
+import DBus
+
+extension Fine: BusRecord {
+    static fn signature() -> String => "(\(busType(Int.self)))"
+
+    fn write(into body: inout BodyWriter) {
+        body.align(8)
+        self.x.write(into: &body)
+    }
+
+    static fn read(from body: inout BodyReader) throws(BusError) -> Fine {
+        try body.align(8)
+        let value0 = try body.read(Int.self)
+        return Fine { x: value0 }
+    }
+}
+

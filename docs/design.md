@@ -70,6 +70,16 @@ and has the pointer, so Command-Tab always takes it back. Any window may keep th
 screen on for as long as it is seen (`idle-inhibit`), but only the shell is told
 when the user does nothing (`ext-idle-notify`).
 
+**A service is a contract, written once.** It is a protocol in Sable marked
+`@service`, and [`src/DBus`](../src/DBus/README.md) writes the client and the
+server of it as it is built, so neither can drift from the other. What cannot
+work over D-Bus is an error where it is written: a method that does not wait or
+cannot fail, a value that would be read at once, a type that cannot cross, and a
+question whether something is allowed, since the only answer that holds is the
+service's refusal. Who calls is told by the bus, never by an argument. The
+library is Sable down to the socket, without libdbus, and stays in this
+repository.
+
 **Only the shell learns what others do.** The menus of the active application
 reach the shell through the compositor, by `jinx-desktop-v1`, and the shell says
 back which menu opens, what is chosen and when all are closed. An application

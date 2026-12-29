@@ -1,0 +1,54 @@
+module DBusGenerators
+
+import Sable.Generators
+import Sable.Text
+
+let numbers = ["U8", "I16", "U16", "I32", "U32", "Int", "U64"]
+
+/// Why a type cannot cross the bus; none if it can.
+fn problem(of type: TypeRef) -> String? {
+    match type.kind {
+        case "array" => return problem(of: type.arguments[0])
+        case "dictionary" => {
+            let key = type.arguments[0]
+            if key.name != "String" && key.name != "ObjectPath" && !numbers.contains(key.name) {
+                return "'\(key.text)' is no key of a table: D-Bus has text and numbers for that"
+            }
+
+            return problem(of: type.arguments[1])
+        }
+        case "optional" => {
+            let held = type.arguments[0]
+            if held.kind == "struct" && held.has(attribute: "record") { return none }
+            return "'\(type.text)' may be absent, which D-Bus has no word for: only a '@record' struct may be, as a list of none or one"
+        }
+        case "struct" => {
+            if type.has(attribute: "record") || type.conforms(to: "BusValue") { return none }
+            // What this library gives its own is not told of the library's.
+            if numbers.contains(type.name) || ["Bool", "F64", "String", "Duration"].contains(type.name) { return none }
+        }
+        case "enum", "union" => {
+            if type.has(attribute: "record") || type.conforms(to: "BusValue") { return none }
+        }
+        case _ => ()
+    }
+
+    return "'\(type.text)' cannot cross the bus: that can a number, a flag, text, a 'Duration', an 'ObjectPath', a 'Variant', a '@record' struct or enum, and lists and tables of those"
+}
+
+/// 'colorScheme' is 'ColorScheme' on the bus.
+fn capitalized(_ name: String) -> String {
+    let first = name.prefix(1).toString().uppercased()
+    return first + name.dropFirst(1).toString()
+}
+
+fn isWord(_ text: String) -> Bool => !text.isEmpty && !text.first!.isDigit && text.allSatisfy { $0 == '_' || $0.isAscii && ($0.isLetter || $0.isDigit) }
+
+fn isInterface(_ text: String) -> Bool {
+    let parts = text.split(".")
+    return parts.count > 1 && parts.allSatisfy { isWord($0) }
+}
+
+fn isBusName(_ text: String) -> Bool => isInterface(text.replacing("-", with: "_"))
+
+fn isPath(_ text: String) -> Bool => text.hasPrefix("/") && text.dropFirst(1).toString().split("/").allSatisfy { part in !part.isEmpty && isWord("_" + part) }

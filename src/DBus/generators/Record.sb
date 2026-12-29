@@ -1,0 +1,119 @@
+module DBusGenerators
+
+import Sable.Generators
+import Sable.Text
+
+// '@record' on a struct or an enum: it can cross the bus. A struct's fields
+// cross in their order, and an enum as the integer it is. All of a package at
+// once, since only that shows one that holds itself through another.
+@generator("record")
+fn records(_ package_: Package, into output: inout Output) {
+    var holds: [String: String[]] = [:]
+    for declaration in package_.declarations {
+        holds[identity(declaration)] = declaration.fields.flatMap { held(in: $0.resolved) }
+    }
+
+    for declaration in package_.declarations {
+        match declaration.keyword {
+            case "struct" => {
+                if reaches(identity(declaration), from: holds[identity(declaration)] ?? [], holds) {
+                    output.error("'\(declaration.name)' holds itself: what crosses the bus has a shape that ends", at: declaration.location)
+                } else {
+                    structure(declaration, &output)
+                }
+            }
+            case "enum" => enumeration(declaration, &output)
+            case _      => output.error("'@record' is for a struct or an enum; '\(declaration.name)' is \(declaration.keyword.withArticle())", at: declaration.location)
+        }
+    }
+}
+
+fn identity(_ declaration: Declaration) -> String => declaration.moduleName + "." + declaration.qualifiedName
+
+fn held(in type: TypeRef) -> String[] => type.kind == "struct" && type.arguments.isEmpty ? [type.moduleName + "." + type.qualifiedName] : type.arguments.flatMap { held(in: $0) }
+
+fn reaches(_ wanted: String, from first: String[], _ holds: [String: String[]]) -> Bool {
+    var seen: String[] = []
+    var left = first
+    while let next = left.popLast() {
+        if next == wanted { return true }
+        if seen.contains(next) { continue }
+        seen.append(next)
+        left.append(contentsOf: holds[next] ?? [])
+    }
+
+    return false
+}
+
+fn structure(_ declaration: Declaration, _ output: inout Output) {
+    let name = declaration.qualifiedName
+    var isWrong = false
+    if !declaration.typeParameters.isEmpty {
+        output.error("'\(name)' is generic, and a '@record' has one shape", at: declaration.location)
+        isWrong = true
+    }
+
+    if declaration.fields.isEmpty {
+        output.error("'\(name)' has no fields, and D-Bus has no structure of nothing", at: declaration.location)
+        isWrong = true
+    }
+
+    for field in declaration.fields {
+        if let why = problem(of: field.resolved) {
+            output.error("'\(name).\(field.name)': \(why)", at: field.location)
+            isWrong = true
+        }
+    }
+
+    if isWrong { return }
+    var types = TypeWriter(in: declaration.moduleName)
+    types.add("DBus")
+    let access = declaration.isPublic ? "public " : declaration.isPackage ? "package " : ""
+    let body = TextBuilder()
+    body.appendLine("extension \(name): BusRecord {")
+    let parts = declaration.fields.map { "\\(busType(\(types.source($0.resolved)).self))" }.joined()
+    body.appendLine("    \(access)static fn signature() -> String => \"(\(parts))\"")
+    body.appendLine()
+    body.appendLine("    \(access)fn write(into body: inout BodyWriter) {")
+    body.appendLine("        body.align(8)")
+    for field in declaration.fields {
+        body.appendLine("        self.\(field.name).write(into: &body)")
+    }
+
+    body.appendLine("    }")
+    body.appendLine()
+    body.appendLine("    \(access)static fn read(from body: inout BodyReader) throws(BusError) -> \(name) {")
+    body.appendLine("        try body.align(8)")
+    for (at, field) in declaration.fields.enumerated() {
+        body.appendLine("        let value\(at) = try body.read(\(types.source(field.resolved)).self)")
+    }
+
+    let given = declaration.fields.enumerated().map { "\($0.1.name): value\($0.0)" }.joined(separator: ", ")
+    body.appendLine("        return \(name) { \(given) }")
+    body.appendLine("    }")
+    body.appendLine("}")
+    output.add(file: file(declaration, "record"), types.importLines() + "\n" + body.build(), inModule: declaration.moduleName)
+}
+
+fn enumeration(_ declaration: Declaration, _ output: inout Output) {
+    let name = declaration.qualifiedName
+    let type = declaration.conformances.first { numbers.contains($0) } ?? "Int"
+    let access = declaration.isPublic ? "public " : declaration.isPackage ? "package " : ""
+    let body = TextBuilder()
+    body.appendLine("extension \(name): BusValue {")
+    body.appendLine("    \(access)static fn signature() -> String => \(type).signature()")
+    body.appendLine("    \(access)fn write(into body: inout BodyWriter) { (self as \(type)).write(into: &body) }")
+    body.appendLine()
+    body.appendLine("    \(access)static fn read(from body: inout BodyReader) throws(BusError) -> \(name) {")
+    body.appendLine("        let number = try body.read(\(type).self)")
+    // One that was built against a later contract sends what is not known here.
+    let otherwise = declaration.cases.contains { $0.name == "Unknown" } ? "return .Unknown" : "throw .Malformed(\"\\(number) is no \(name)\")"
+    body.appendLine("        guard let made = number as? \(name) else { \(otherwise) }")
+    body.appendLine("        return made")
+    body.appendLine("    }")
+    body.appendLine("}")
+    output.add(file: file(declaration, "record"), "import DBus\n\n" + body.build(), inModule: declaration.moduleName)
+}
+
+fn file(_ declaration: Declaration, _ what: String) -> String =>
+    declaration.moduleName.replacing(".", with: "_") + "_" + declaration.qualifiedName.replacing(".", with: "_") + ".\(what).sb"

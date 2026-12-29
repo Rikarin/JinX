@@ -1,0 +1,28 @@
+error S3232 rules.sb:17:8: record: 'Tree' holds itself: what crosses the bus has a shape that ends
+error S3232 rules.sb:22:8: record: 'Branch' holds itself: what crosses the bus has a shape that ends
+error S3232 rules.sb:27:8: record: 'Nothing' has no fields, and D-Bus has no structure of nothing
+error S3232 rules.sb:31:9: record: 'Wrong.maybe': 'String?' may be absent, which D-Bus has no word for: only a '@record' struct may be, as a list of none or one
+error S3232 rules.sb:32:9: record: 'Wrong.unmarked': 'Unmarked' cannot cross the bus: that can a number, a flag, text, a 'Duration', an 'ObjectPath', a 'Variant', a '@record' struct or enum, and lists and tables of those
+error S3232 rules.sb:33:9: record: 'Wrong.table': 'Fine' is no key of a table: D-Bus has text and numbers for that
+error S3232 rules.sb:34:9: record: 'Wrong.work': '() -> Void' cannot cross the bus: that can a number, a flag, text, a 'Duration', an 'ObjectPath', a 'Variant', a '@record' struct or enum, and lists and tables of those
+error S3232 rules.sb:38:8: record: 'Generic' is generic, and a '@record' has one shape
+error S3232 rules.sb:43:7: record: '@record' is for a struct or an enum; 'Shared' is a class
+error S3232 rules.sb:47:8: service: 'Broken.atOnce' is to be 'async throws': it waits for another process, which may be gone
+error S3232 rules.sb:48:8: service: 'Broken.neverFails' is to be 'async throws': it waits for another process, which may be gone
+error S3232 rules.sb:49:8: service: 'Broken.hasPermission' asks whether something is allowed: do it, and have the service refuse
+error S3232 rules.sb:50:8: service: 'Broken.takes' has 'one': 'Unmarked' cannot cross the bus: that can a number, a flag, text, a 'Duration', an 'ObjectPath', a 'Variant', a '@record' struct or enum, and lists and tables of those
+error S3232 rules.sb:51:8: service: 'Broken.gives' gives what it cannot: 'Unmarked' cannot cross the bus: that can a number, a flag, text, a 'Duration', an 'ObjectPath', a 'Variant', a '@record' struct or enum, and lists and tables of those
+error S3232 rules.sb:52:8: service: 'Broken.any' is not what one can ask of another process: a method that is not static, mutating or generic is
+error S3232 rules.sb:53:8: service: 'Broken.changes' has 'one', which is not simply given
+error S3232 rules.sb:58:8: service: 'Broken.asks' is a property, which takes nothing and gives a value
+error S3232 rules.sb:60:5: service: 'Broken.plain' is read at once, and what another process has is not: write '@property fn plain() async throws -> ...', or have it be a 'Signal'
+error S3232 rules.sb:61:5: service: 'Broken.told': 'Unmarked' cannot cross the bus: that can a number, a flag, text, a 'Duration', an 'ObjectPath', a 'Variant', a '@record' struct or enum, and lists and tables of those
+error S3232 rules.sb:62:5: service: 'Broken.settable' is a signal, so it is not static and only '{ get }'
+error S3232 rules.sb:55:8: service: 'Broken' has two that are 'Twice' on the bus, which knows them by nothing else
+error S3232 rules.sb:66:10: service: 'Nowhere' needs its interface first: '@service("io.jinx.Name", ...)'
+error S3232 rules.sb:66:10: service: 'Nowhere' does not say who serves it: 'name: "io.jinx.Name"'
+error S3232 rules.sb:66:10: service: 'Nowhere' does not say of which object it is: 'path: "/io/jinx/Name"'
+error S3232 rules.sb:66:10: service: 'Nowhere' is to be 'Sendable': calls come at once, from many
+error S3232 rules.sb:71:10: service: 'Pathless' does not say of which object it is: 'path: "/io/jinx/Name"'
+error S3232 rules.sb:71:10: service: the version of 'Pathless' is a number from 1 on
+error S3232 rules.sb:74:7: service: '@service' is for a protocol; 'NoContract' is a class

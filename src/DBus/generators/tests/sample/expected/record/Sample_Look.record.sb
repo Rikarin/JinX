@@ -1,0 +1,17 @@
+// Written by the generator 'record' for 3 declaration(s). Do not edit: it is written again on every build.
+module Sample
+import Sable.Time
+
+import DBus
+
+extension Look: BusValue {
+    public static fn signature() -> String => U32.signature()
+    public fn write(into body: inout BodyWriter) { (self as U32).write(into: &body) }
+
+    public static fn read(from body: inout BodyReader) throws(BusError) -> Look {
+        let number = try body.read(U32.self)
+        guard let made = number as? Look else { return .Unknown }
+        return made
+    }
+}
+

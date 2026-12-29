@@ -1,0 +1,34 @@
+module DBus
+
+/// Why the bus, or who is at its other end, gave nothing.
+public union BusError: Error {
+    /// There is no bus here, or it would not have this user.
+    Unreachable(String)
+
+    /// The connection has ended.
+    Closed
+
+    /// What came is not D-Bus, or not what the contract says.
+    Malformed(String)
+
+    /// Nobody answered in time.
+    TimedOut
+
+    /// The name on the bus is another's.
+    Taken(String)
+
+    public fn description() -> String => match self {
+        case .Unreachable(let why) => "there is no bus: \(why)"
+        case .Closed               => "the connection to the bus has ended"
+        case .Malformed(let what)  => what
+        case .TimedOut             => "it did not answer in time"
+        case .Taken(let name)      => "\(name) is taken"
+    }
+}
+
+/// The most the bus lets through: its specification's limits.
+struct Limit {
+    static let message: Int = 1 << 27
+    static let array: Int = 1 << 26
+    static let depth = 64
+}

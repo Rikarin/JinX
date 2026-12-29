@@ -1,0 +1,149 @@
+module WireTests
+
+import DBus
+import Sable.Testing
+import Sable.Time
+
+fn bytes<T: BusValue>(_ value: T) -> U8[] {
+    var body = BodyWriter()
+    value.write(into: &body)
+    return body.written
+}
+
+fn back<T: BusValue>(_ value: T) throws -> T {
+    var body = BodyReader(bytes(value))
+    let made = try T.read(from: &body)
+    expect(body.isAtEnd)
+    return made
+}
+
+@test
+fn valuesAreAlignedToTheirSize() {
+    expect(bytes("foo") == [3, 0, 0, 0, 0x66, 0x6F, 0x6F, 0])
+    expect(bytes(true) == [1, 0, 0, 0])
+    expect(bytes([U8(1), 2]) == [2, 0, 0, 0, 1, 2])
+    // The specification's own: an x is 8 from the start, which the length
+    // does not count.
+    expect(bytes([5 as Int]) == [8, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0])
+    expect(bytes([] as Int[]) == [0, 0, 0, 0, 0, 0, 0, 0])
+}
+
+@test
+fn valuesComeBack() throws {
+    expect(try back(I16(-2)) == -2)
+    expect(try back(U16(65535)) == 65535)
+    expect(try back(I32(-70000)) == -70000)
+    expect(try back(U64.max) == U64.max)
+    expect(try back(Int.min) == Int.min)
+    expect(try back(-0.1) == -0.1)
+    expect(try back("čaj 茶") == "čaj 茶")
+    expect(try back(["a": [1, 2], "b": []] as [String: Int[]]) == ["a": [1, 2], "b": []])
+    expect(try back(Duration.seconds(30)) == .seconds(30))
+}
+
+@test
+fn aVariantSaysWhatItIs() throws {
+    let table = Variant.List("{sv}", [.Entry([.Text("version"), .Within([.Number(2)])])])
+    expect(table.type == "a{sv}")
+    expect(try back(table) == table)
+    expect(table["version"]?.number == 2)
+    expect(table["other"] == none)
+    let nothing = Variant.List("(ii)", [])
+    expect(try back(nothing) == nothing)
+}
+
+@test(arguments: [
+    // A flag of 2, text cut short, with no end, with an end within, and none.
+    ("b", [2, 0, 0, 0]),
+    ("s", [9, 0, 0, 0, 0x66, 0]),
+    ("s", [1, 0, 0, 0, 0x66, 1]),
+    ("s", [2, 0, 0, 0, 0x66, 0, 0]),
+    ("s", [1, 0, 0, 0, 0xFF, 0]),
+    // Something between two values; a list past the message, and past its own.
+    ("(yu)", [1, 9, 0, 0, 1, 0, 0, 0]),
+    ("ay", [255, 255, 255, 255]),
+    ("au", [3, 0, 0, 0, 1, 0, 0, 0]),
+    ("o", [2, 0, 0, 0, 0x2F, 0x2F, 0]),
+    // A variant of two, of none, and of what is no type.
+    ("v", [2, 0x79, 0x79, 0, 1, 1]),
+    ("v", [0, 0]),
+    ("v", [1, 0x7A, 0, 1]),
+    ("v", [2, 0x61, 0x28, 0]),
+] as (String, U8[])[])
+fn whatIsBrokenIsRefused(_ type: String, _ given: U8[]) {
+    var body = BodyReader(given)
+    expect((try? Variant.read(type, from: &body)) == none)
+}
+
+@test
+fn oneWithinAnotherWithinAnotherEnds() {
+    // Variants all the way down: each is the four bytes "v" is written in.
+    var given: U8[] = []
+    for _ in 0..<100_000 {
+        given.append(contentsOf: [1, 0x76, 0])
+    }
+
+    var body = BodyReader(given)
+    expect((try? Variant.read(from: &body)) == none)
+}
+
+fn sample() -> Message {
+    var call = Message.call("io.jinx.Test", "/io/jinx/Test", "io.jinx.Test", "Describe").with("name").with(U32(7))
+    call.serial = 3
+    call.sender = ":1.4"
+    return call
+}
+
+@test
+fn aMessageComesBack() throws {
+    let given = sample()
+    let encoded = given.encoded()
+    expect(try Message.length(encoded[..<16].toArray()) == encoded.count)
+    let made = try Message.decoded(encoded)!
+    expect(made.kind == .Call && made.serial == 3)
+    expect(made.destination == "io.jinx.Test" && made.path == "/io/jinx/Test")
+    expect(made.interface == "io.jinx.Test" && made.member == "Describe" && made.sender == ":1.4")
+    expect(made.signature == "su")
+    expect(try made.values() == [.Text("name"), .Number(7)])
+}
+
+@test
+fn theOtherByteOrderIsReadToo() throws {
+    // A signal of path /, interface a.b, member C with one u, big-endian.
+    var given: U8[] = [0x42, 4, 0, 1, 0, 0, 0, 4, 0, 0, 0, 9, 0, 0, 0, 55]
+    given.append(contentsOf: [1, 1, 0x6F, 0, 0, 0, 0, 1, 0x2F, 0, 0, 0, 0, 0, 0, 0])
+    given.append(contentsOf: [2, 1, 0x73, 0, 0, 0, 0, 3, 0x61, 0x2E, 0x62, 0, 0, 0, 0, 0])
+    given.append(contentsOf: [3, 1, 0x73, 0, 0, 0, 0, 1, 0x43, 0, 0, 0, 0, 0, 0, 0])
+    given.append(contentsOf: [8, 1, 0x67, 0, 1, 0x75, 0, 0])
+    given.append(contentsOf: [0, 0, 1, 2])
+    let made = try Message.decoded(given)!
+    expect(made.member == "C" && made.serial == 9)
+    expect(try made.value(U32.self) == 258)
+}
+
+@test
+fn anyByteChangedIsReadOrRefused() {
+    // None of it may trap, whatever comes.
+    let given = sample().encoded()
+    for at in 0..<given.count {
+        for byte in [U8(0), 1, 0x61, 0x7F, 0x80, 0xFF] {
+            var changed = given
+            changed[at] = byte
+            if let made = try? Message.decoded(changed) { _ = try? made?.values() }
+        }
+
+        _ = try? Message.decoded(given[..<at].toArray())
+    }
+}
+
+@test
+fn namesAreWhatTheSpecificationHas() {
+    expect(ObjectPath.from("/") != none && ObjectPath.from("/a/b_1") != none)
+    for wrong in ["", "a", "//", "/a/", "/a-b"] {
+        expect(ObjectPath.from(wrong) == none, wrong)
+    }
+
+    // A name that is none would end the connection of who sends it.
+    expect(ServiceError("no name", "x").name == ServiceError.failed)
+    expect(ServiceError("io.jinx.Error.Gone", "x").name == "io.jinx.Error.Gone")
+}

@@ -50,7 +50,12 @@ wait_for 'grep -q NameLost "$work/said-monitor" || grep -q NameAcquired "$work/s
 [[ "$(scheme)" == *'uint32 2'* ]] || fail 'it did not change'
 wait_for 'grep -q "uint32 2" "$work/said-monitor"'
 "$program" pink > /dev/null && fail 'pink was taken'
-said=$(dbus-send --session --print-reply --dest=org.freedesktop.portal.Desktop /org/freedesktop/portal/desktop io.jinx.Settings1.SetColorScheme string:pink 2>&1) && fail "pink: $said"
+said=$(dbus-send --session --print-reply --dest=org.freedesktop.portal.Desktop /org/freedesktop/portal/desktop io.jinx.Settings1.SetColorScheme uint32:7 2>&1) && fail "a scheme there is not: $said"
+[[ "$said" == *InvalidArgs* ]] || fail "a scheme there is not: $said"
+said=$(dbus-send --session --print-reply=literal --dest=org.freedesktop.portal.Desktop /org/freedesktop/portal/desktop org.freedesktop.DBus.Introspectable.Introspect)
+for name in org.freedesktop.portal.Settings org.freedesktop.portal.FileChooser io.jinx.Settings1; do
+    [[ "$said" == *"<interface name=\"$name\">"* ]] || fail "it does not say that it has $name"
+done
 # Only one answers at a time.
 "$program" > "$work/said-second" && fail 'two of them'
 kill "$served"; wait "$served" || true

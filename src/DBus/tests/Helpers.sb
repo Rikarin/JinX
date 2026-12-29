@@ -1,0 +1,175 @@
+module Helpers
+
+import DBus
+import Sable.Collections
+import Sable.Concurrency
+import Sable.IO
+import Sable.Net
+import Sable.Text
+
+/// A bus, as much of one as the tests need: names, rules, who asks, and that
+/// each message says who sent it.
+public actor TestBus {
+    struct Guest {
+        let name: String
+        let stream: UnixStream
+        let writing: AsyncMutex
+    }
+
+    var guests: [String: Guest] = [:]
+    var owners: [String: String] = [:]
+    var rules: [String: String[]] = [:]
+    var count = 0
+    let listener: UnixListener
+    nonisolated public let address: String
+
+    init(_ listener: UnixListener, _ address: String) {
+        self.listener = listener
+        self.address = address
+    }
+
+    /// One of its own for each test, at an address that has all that one may.
+    public static fn start() throws -> TestBus {
+        let place = "\(Environment.temporaryDirectory)/jinx-bus-\(U64.random(in: 0...U64.max))"
+        let made = TestBus(try UnixListener.bind(place), "tcp:host=nowhere;unix:guid=1,path=" + place.replacing("jinx", with: "j%69nx"))
+        _ = Task.detached { await made.welcome() }
+        return made
+    }
+
+    async fn welcome() {
+        while let stream = try? await listener.accept() {
+            count += 1
+            let guest = Guest { name: ":1.\(count)", stream: stream, writing: AsyncMutex() }
+            let me = self
+            _ = Task.detached {
+                _ = try? await me.serve(guest)
+                await me.left(guest)
+            }
+        }
+    }
+
+    public fn stop() {
+        listener.close()
+        for (_, guest) in guests {
+            guest.stream.close()
+        }
+    }
+
+    fn left(_ guest: Guest) async {
+        guests[guest.name] = none
+        for (name, owner) in owners where owner == guest.name {
+            await give(name, to: "")
+        }
+    }
+
+    /// The rules there are of one, by its name on the bus.
+    public fn rules(of name: String) -> String[] => rules[name] ?? []
+
+    /// Gives a name to another, or to nobody, and says so.
+    public fn give(_ name: String, to owner: String) async {
+        let before = owners[name] ?? ""
+        owners[name] = owner.isEmpty ? none : owner
+        await tell(Message.signal("/org/freedesktop/DBus", "org.freedesktop.DBus", "NameOwnerChanged").with(name).with(before).with(owner), from: "org.freedesktop.DBus")
+    }
+
+    fn tell(_ signal: Message, from sender: String) async {
+        for (name, guest) in guests where (rules[name] ?? []).contains(where: { $0.contains("member='\(signal.member)'") }) {
+            await send(signal, from: sender, to: guest)
+        }
+    }
+
+    nonisolated fn send(_ message: Message, from sender: String, to guest: Guest) async {
+        var made = message
+        made.sender = sender
+        if made.serial == 0 { made.serial = 1 }
+        let bytes = made.encoded()
+        _ = try? await guest.writing.withLock { () async throws in try await guest.stream.write(bytes) }
+    }
+
+    fn serve(_ guest: Guest) async throws {
+        let stream = guest.stream
+        var held: U8[] = []
+        async fn need(_ count: Int) throws -> U8[] {
+            while held.count < count {
+                let more = try await stream.read(upTo: 4096)
+                if more.isEmpty { throw BusError.Closed }
+                held.append(contentsOf: more)
+            }
+
+            let made = held[..<count].toArray()
+            held = held[count...].toArray()
+            return made
+        }
+
+        async fn line() throws -> String {
+            var made: U8[] = []
+            while made.last != 0x0A {
+                made.append((try await need(1))[0])
+            }
+
+            return .fromUtf8Lossy(made)
+        }
+
+        let hello = try await line()
+        guard hello.contains("AUTH EXTERNAL 3") else { return }
+        try await stream.write("OK 0123\r\n".utf8Bytes())
+        guard try await line() == "BEGIN\r\n" else { return }
+        guests[guest.name] = guest
+        while true {
+            let start = try await need(16)
+            var whole = start
+            whole.append(contentsOf: try await need(try Message.length(start) - 16))
+            guard let message = try Message.decoded(whole) else { continue }
+            if message.kind == .Call && message.destination == "org.freedesktop.DBus" {
+                let answer = try own(message, of: guest)
+                await send(answer, from: "org.freedesktop.DBus", to: guest)
+            } else if message.kind == .Signal && message.destination.isEmpty {
+                await tell(message, from: guest.name)
+            } else if let to = guests[owners[message.destination] ?? message.destination] {
+                await send(message, from: guest.name, to: to)
+            } else {
+                await send(message.refusal(ServiceError(ServiceError.nobody, "nobody is \(message.destination)")), from: "org.freedesktop.DBus", to: guest)
+            }
+        }
+    }
+
+    fn own(_ call: Message, of guest: Guest) throws -> Message {
+        match call.member {
+            case "Hello" => return call.answer().with(guest.name)
+            case "RequestName" => {
+                let name = (try call.values())[0].text ?? ""
+                if owners[name] != none { return call.answer().with(U32(3)) }
+                owners[name] = guest.name
+                return call.answer().with(U32(1))
+            }
+            case "GetNameOwner" => {
+                guard let owner = owners[try call.value(String.self)] else { return call.refusal(ServiceError("org.freedesktop.DBus.Error.NameHasNoOwner", "")) }
+                return call.answer().with(owner)
+            }
+            case "AddMatch" => {
+                rules[guest.name] = (rules[guest.name] ?? []).appending(try call.value(String.self))
+                return call.answer()
+            }
+            case "RemoveMatch" => {
+                let rule = try call.value(String.self)
+                var held = rules[guest.name] ?? []
+                if let at = held.firstIndex(of: rule) { held.remove(at: at) }
+                rules[guest.name] = held
+                return call.answer()
+            }
+            case "GetConnectionCredentials" => {
+                let said: [String: Variant] = ["UnixUserID": .Number(1000), "ProcessID": .Number(U32(42)), "Other": .Text("?")]
+                return call.answer().with(said)
+            }
+            case _ => return call.refusal(ServiceError(ServiceError.unknownMethod, call.member))
+        }
+    }
+}
+
+extension String[] {
+    fn appending(_ one: String) -> String[] {
+        var made = self
+        made.append(one)
+        return made
+    }
+}

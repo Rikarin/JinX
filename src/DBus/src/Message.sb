@@ -1,0 +1,208 @@
+module DBus
+
+/// What crosses the bus: a call, its answer, or a signal.
+public struct Message {
+    public enum Kind: U8 {
+        Call = 1
+        Answer = 2
+        Refusal = 3
+        Signal = 4
+    }
+
+    public var kind: Kind
+    public var serial: U32 = 0
+    public var path: String = ""
+    public var interface: String = ""
+    public var member: String = ""
+    public var errorName: String = ""
+
+    /// Of the call this answers.
+    public var answers: U32 = 0
+    public var destination: String = ""
+
+    /// Who sent it. The bus itself writes it, so that no one can say they are
+    /// another.
+    public var sender: String = ""
+
+    /// The types of its body.
+    public var signature: String = ""
+
+    /// Whether the caller wants no answer.
+    public var isOneWay: Bool = false
+    var body: U8[] = []
+    var isBigEndian: Bool = false
+
+    public init(_ kind: Kind) {
+        self.kind = kind
+    }
+
+    public static fn call(_ to: String, _ path: String, _ interface: String, _ member: String) -> Message {
+        var made = Message(.Call)
+        made.destination = to
+        made.path = path
+        made.interface = interface
+        made.member = member
+        return made
+    }
+
+    public static fn signal(_ path: String, _ interface: String, _ member: String) -> Message {
+        var made = Message(.Signal)
+        made.path = path
+        made.interface = interface
+        made.member = member
+        return made
+    }
+
+    /// The answer to it.
+    public fn answer() -> Message {
+        var made = Message(.Answer)
+        made.answers = serial
+        made.destination = sender
+        return made
+    }
+
+    public fn refusal(_ error: ServiceError) -> Message {
+        var made = answer()
+        made.kind = .Refusal
+        made.errorName = error.name
+        return made.with(error.message)
+    }
+
+    /// With one more value.
+    public fn with<T: BusValue>(_ value: T) -> Message {
+        var made = self
+        made.append(value)
+        return made
+    }
+
+    public mutating fn append<T: BusValue>(_ value: T) {
+        var writer = BodyWriter()
+        writer.bytes = body
+        value.write(into: &writer)
+        body = writer.bytes
+        signature += T.signature()
+    }
+
+    /// Reads its values, if they are of these types.
+    public fn reader(of types: String) throws(BusError) -> BodyReader {
+        if signature != types { throw .Malformed("'\(signature)' where '\(types)' is wanted") }
+        return BodyReader(body, isBigEndian: isBigEndian)
+    }
+
+    /// Its one value.
+    public fn value<T: BusValue>(_ type: T.Type) throws(BusError) -> T {
+        var body = try reader(of: T.signature())
+        let made = try T.read(from: &body)
+        if !body.isAtEnd { throw .Malformed("more than its types say") }
+        return made
+    }
+
+    /// All of its values, whatever they are.
+    public fn values() throws(BusError) -> Variant[] {
+        var body = BodyReader(self.body, isBigEndian: isBigEndian)
+        var made: Variant[] = []
+        for type in DBus.Signature.split(signature) {
+            made.append(try Variant.read(type, from: &body))
+        }
+
+        if !body.isAtEnd { throw .Malformed("more than its types say") }
+        return made
+    }
+
+    /// As it goes over the bus.
+    public fn encoded() -> U8[] {
+        var made = BodyWriter()
+        made.bytes = [0x6C, kind as U8, isOneWay ? 1 : 0, 1]
+        made.number(U32(body.count))
+        made.number(serial)
+        let fields = made.beginArray(of: "(")
+        for (code, type, text) in [(U8(1), "o", path), (2, "s", interface), (3, "s", member), (4, "s", errorName), (6, "s", destination), (7, "s", sender)] where !text.isEmpty {
+            made.align(8)
+            made.byte(code)
+            made.signature(type)
+            made.text(text)
+        }
+
+        if answers != 0 {
+            made.align(8)
+            made.byte(5)
+            made.signature("u")
+            made.number(answers)
+        }
+
+        if !signature.isEmpty {
+            made.align(8)
+            made.byte(8)
+            made.signature("g")
+            made.signature(signature)
+        }
+
+        made.endArray(fields)
+        made.align(8)
+        made.bytes.append(contentsOf: body)
+        return made.bytes
+    }
+
+    /// How long a message is, from its first 16 bytes.
+    public static fn length(_ start: U8[]) throws(BusError) -> Int {
+        guard start.count >= 16, start[0] == 0x6C || start[0] == 0x42, start[3] == 1 else { throw .Malformed("this is no message") }
+        var reader = BodyReader(start, isBigEndian: start[0] == 0x42)
+        reader.at = 4
+        let body = Int(try reader.u32())
+        _ = try reader.u32()
+        let fields = Int(try reader.u32())
+        let whole = (16 + fields + 7) / 8 * 8 + body
+        if fields > Limit.array || whole > Limit.message { throw .Malformed("a message too long") }
+        return whole
+    }
+
+    /// Of one whole message; none of a kind nobody knows yet, which is to be
+    /// passed over.
+    public static fn decoded(_ bytes: U8[]) throws(BusError) -> Message? {
+        if try length(bytes) != bytes.count { throw .Malformed("a message cut short") }
+        var reader = BodyReader(bytes, isBigEndian: bytes[0] == 0x42)
+        reader.at = 4
+        let bodyCount = Int(try reader.u32())
+        var made = Message(bytes[1] as? Kind ?? .Call)
+        made.isOneWay = (bytes[2] & 1) != 0
+        made.isBigEndian = reader.isBigEndian
+        made.serial = try reader.u32()
+        let end = try reader.beginArray(of: "(")
+        while try reader.hasMore(until: end) {
+            try reader.align(8)
+            let code = try reader.byte()
+            let value = try Variant.read(from: &reader)
+            match (code, value) {
+                case (1, .Path(let text))      => made.path = text
+                case (2, .Text(let text))      => made.interface = text
+                case (3, .Text(let text))      => made.member = text
+                case (4, .Text(let text))      => made.errorName = text
+                case (5, .Number(let number))  => made.answers = number
+                case (6, .Text(let text))      => made.destination = text
+                case (7, .Text(let text))      => made.sender = text
+                case (8, .Signature(let text)) => made.signature = text
+                case (1...8, _)                => throw .Malformed("a message whose field \(code) is '\(value.type)'")
+                // The specification has those that are not known passed over.
+                case _ => ()
+            }
+        }
+
+        try reader.align(8)
+        made.body = bytes[reader.at...].toArray()
+        guard made.body.count == bodyCount, made.serial != 0 else { throw .Malformed("this is no message") }
+        guard (bytes[1] as? Kind) != none else {
+            if bytes[1] == 0 { throw .Malformed("a message of no kind") }
+            return none
+        }
+
+        let isWhole = match made.kind {
+            case .Call    => !made.path.isEmpty && Names.isMember(made.member)
+            case .Signal  => !made.path.isEmpty && Names.isMember(made.member) && Names.isInterface(made.interface)
+            case .Answer  => made.answers != 0
+            case .Refusal => made.answers != 0 && Names.isInterface(made.errorName)
+        }
+
+        if !isWhole { throw .Malformed("a message that does not say what it is of") }
+        return made
+    }
+}

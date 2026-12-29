@@ -1,0 +1,55 @@
+module DBus
+
+import Sable.Concurrency
+
+/// Who a service is asked by. The bus says it, not the caller, so it holds
+/// against one that would be another.
+public struct Caller: Sendable {
+    /// The caller of what is being answered; none outside of an answer, as when
+    /// a service calls itself.
+    public static var current: Caller? => answered.value
+
+    static let answered = TaskLocal<Caller?>(none)
+
+    /// The connection's name (":1.7"), which no other gets as long as the bus
+    /// lives.
+    public let name: String
+
+    let connection: Connection
+
+    /// One whose name is known, as of a call before.
+    public static fn named(_ name: String, on connection: Connection) -> Caller => Caller { name: name, connection: connection }
+
+    /// Its process and user, as the bus learned them of the kernel.
+    public fn credentials() async throws -> Credentials {
+        let answer = try await connection.ask(Bus.call("GetConnectionCredentials").with(name))
+        var user: Int? = none
+        var process: Int? = none
+        for (key, value) in try answer.value([String: Variant].self) {
+            match key {
+                case "UnixUserID" => user = value.number
+                case "ProcessID"  => process = value.number
+                case _            => ()
+            }
+        }
+
+        return Credentials { user: user, process: process }
+    }
+}
+
+/// Either is none where the bus does not know. Two that are none are not the
+/// same user.
+public struct Credentials: Sendable {
+    public let user: Int?
+
+    /// A number that is another process's once this one has ended: good for
+    /// what is said of it, not for what it may do.
+    public let process: Int?
+}
+
+/// The bus itself, as one that is called.
+struct Bus {
+    static let name = "org.freedesktop.DBus"
+    static let path = "/org/freedesktop/DBus"
+    static fn call(_ member: String) -> Message => Message.call(name, path, name, member)
+}

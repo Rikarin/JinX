@@ -1,195 +1,68 @@
 module Main
 
-import Sable.Hosting
+import DBus
 import Folders
+import Sable.Hosting
 import Sable.IO
 
 // The user's settings: today whether the desktop is dark, which it is until
-// told otherwise. Every application asks for it as it starts and hears of a
-// change, by `org.freedesktop.portal.Settings`; so do those that are not ours.
+// told otherwise (`Appearance`).
 //
 // The same name on the bus answers for files (`Pickers`), so this one does.
 //
 //   jinx-settings                answers, for as long as the session lasts
 //   jinx-settings dark | light   changes it
 
-let service = "org.freedesktop.portal.Desktop"
-let place = "/org/freedesktop/portal/desktop"
-let portal = "org.freedesktop.portal.Settings"
-let own = "io.jinx.Settings1"
-let appearance = "org.freedesktop.appearance"
-let key = "color-scheme"
-let properties = "org.freedesktop.DBus.Properties"
-let versions: [String: U32] = [portal: 2, chooser: 4]
-
-/// The portal's numbers: 1 is dark and 2 is light.
-fn number(of scheme: String) -> U32? => match scheme {
-    case "dark"  => 1
-    case "light" => 2
-    case _       => none
-}
-
-/// Whether a caller that named these namespaces is told of the appearance. None
-/// at all is all of them, and one may end in a star.
-fn wants(_ names: String[]) -> Bool =>
-    names.isEmpty || names.contains { $0.isEmpty || $0 == appearance || $0.hasSuffix("*") && appearance.hasPrefix(String($0.dropLast(1))) }
-
-final class Settings {
-    let bus: Bus
-
-    /// Where the choice is kept; nowhere if systemd gives no place.
-    let file: String?
-    var scheme = "dark"
-
-    let pickers: Pickers
-
-    init(on bus: Bus, file: String?, pickers: Pickers) {
-        self.bus = bus
-        self.pickers = pickers
-        self.file = file
-        if let file, let kept = try? File.read(file).trimmed(), number(of: kept) != none {
-            scheme = kept
-        }
-    }
-
-    var value: U32 => number(of: scheme) ?? 0
-
-    fn tell() {
-        let value = value
-        bus.send(Message.signal(place, portal, "SettingChanged").write { writer in
-            writer.text(appearance)
-            writer.text(key)
-            writer.number(value)
-        })
-    }
-
-    fn choose(_ chosen: String) {
-        if chosen == scheme { return }
-        scheme = chosen
-        if let file {
-            do {
-                // Whole or not at all.
-                try File.write("\(file).new", chosen)
-                try File.move(from: "\(file).new", to: file)
-            } catch {
-                say("not kept: \(error)")
-            }
-        }
-
-        say("the desktop is \(chosen)")
-        tell()
-    }
-
-    fn answer(_ call: Message) -> Message {
-        let given = call.texts()
-        let value = value
-        if call.interface == own && call.member == "SetColorScheme" {
-            guard let chosen = given.first, number(of: chosen) != none else {
-                return call.refusal("org.freedesktop.DBus.Error.InvalidArgs", "dark or light")
-            }
-
-            choose(chosen)
-            return call.answer()
-        }
-
-        match (call.interface, call.member) {
-            case (chooser, "OpenFile"), (chooser, "SaveFile") => return pickers.ask(call)
-            case (request, "Close")                           => return pickers.close(call) ?? call.refusal("org.freedesktop.DBus.Error.UnknownObject", "no such question of yours")
-            case (properties, "Get") => {
-                guard given.count == 2, given[1] == "version", let version = versions[given[0]] else {
-                    return call.refusal("org.freedesktop.DBus.Error.UnknownProperty", "no such property")
-                }
-
-                return call.answer().write { $0.number(version) }
-            }
-            case (properties, "GetAll") => {
-                let version = given.first.flatMap { versions[$0] }
-                return call.answer().write { writer in
-                    writer.within(97, "{sv}") { all in
-                        guard let version else { return }
-                        all.within(101, none) { entry in
-                            entry.text("version")
-                            entry.number(version)
-                        }
-                    }
-                }
-            }
-            case (portal, "ReadAll") => {
-                return call.answer().write { writer in
-                    writer.within(97, "{sa{sv}}") { namespaces in
-                        if !wants(given) { return }
-                        namespaces.within(101, none) { entry in
-                            entry.text(appearance)
-                            entry.within(97, "{sv}") { keys in
-                                keys.within(101, none) { entry in
-                                    entry.text(key)
-                                    entry.number(value)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            case (portal, "ReadOne") where given == [appearance, key] => return call.answer().write { $0.number(value) }
-            // The older one, whose variant is in another.
-            case (portal, "Read") where given == [appearance, key] => return call.answer().write { $0.within(118, "v") { $0.number(value) } }
-            case (portal, "ReadOne")                               => return call.refusal("org.freedesktop.portal.Error.NotFound", "no such setting")
-            case (portal, "Read")                                  => return call.refusal("org.freedesktop.portal.Error.NotFound", "no such setting")
-            case _                                                 => return call.refusal("org.freedesktop.DBus.Error.UnknownMethod", "no such method")
-        }
-    }
-
-    fn serve() {
-        while true {
-            while let message = bus.next() {
-                // DBUS_MESSAGE_TYPE_METHOD_CALL
-                if message.type == 1 {
-                    bus.send(answer(message))
-                } else if message.member == "NameOwnerChanged", let who = message.texts().first {
-                    pickers.left(who)
-                }
-            }
-
-            pickers.tell()
-            // The bus wakes for no one else: a user who chooses is looked for.
-            if !bus.wait(milliseconds: pickers.isBusy ? 50 : -1) { return }
-        }
-    }
-}
-
-fn main() -> Int {
+async fn main() -> Int {
     let arguments = Environment.arguments()
     let variables = Environment.variables()
-    let isChange = arguments.count == 1 && number(of: arguments[0]) != none
-    if !arguments.isEmpty && !isChange {
+    let chosen = arguments.count == 1 ? Scheme.from(arguments[0]) : none
+    if !arguments.isEmpty && chosen == none {
         say("usage: jinx-settings [dark | light]")
         return 2
     }
 
-    guard let address = variables["DBUS_SESSION_BUS_ADDRESS"] ?? variables["XDG_RUNTIME_DIR"].map({ "unix:path=\($0)/bus" }) else {
-        say("no session: neither DBUS_SESSION_BUS_ADDRESS nor XDG_RUNTIME_DIR is set")
-        return 1
-    }
-
+    let connection: Connection
     do {
-        let bus = try Bus(at: address)
-        if isChange {
-            if bus.ask(Message.call(service, place, own, "SetColorScheme").write { $0.text(arguments[0]) }) { return 0 }
-            say("jinx-settings does not answer")
-            return 1
-        }
-
-        let settings = Settings(on: bus, file: variables["STATE_DIRECTORY"].map { "\($0)/color-scheme" }, pickers: Pickers(on: bus, socket: variables["JINX_PICK"] ?? PickRequest.socket))
-        try bus.take(name: service)
-        say("the desktop is \(settings.scheme)")
-        // For those that were there before.
-        settings.tell()
-        Systemd.notify("READY=1")
-        settings.serve()
-        say("the session has ended")
-        return 1
+        connection = try await Connection.session()
     } catch {
         say("no session: \(error)")
         return 1
     }
+
+    defer {
+        connection.close()
+    }
+
+    if let chosen {
+        do {
+            try await SettingsClient(connection).setColorScheme(chosen)
+            return 0
+        } catch {
+            say("not changed: \(error)")
+            return 1
+        }
+    }
+
+    connection.onFailure { what, error in say("\(what): \(error)") }
+    let settings = Appearance(on: connection, file: variables["STATE_DIRECTORY"].map { "\($0)/color-scheme" })
+    let pickers = Pickers(on: connection, socket: variables["JINX_PICK"] ?? PickRequest.socket)
+    connection.serve(settings, at: SettingsServer.path)
+    connection.serve(SettingsServer(settings), at: SettingsServer.path)
+    connection.serve(pickers, at: SettingsServer.path)
+    do {
+        try await pickers.watch()
+        try await connection.take(name: "org.freedesktop.portal.Desktop")
+    } catch {
+        say("not served: \(error)")
+        return 1
+    }
+
+    say("the desktop is \(await settings.scheme.word)")
+    // For those that were there before.
+    await settings.tell()
+    Systemd.notify("READY=1")
+    await connection.untilClosed()
+    say("the session has ended")
+    return 1
 }
