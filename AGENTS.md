@@ -83,8 +83,10 @@ scripts/live-vm.sh start                          # a window on this machine; pu
 - **Everything is built in Docker.** Install nothing on the host for a build.
   The host scripts run under macOS's bash 3.2; those inside the containers may
   use a newer one.
-- **A stage does not notice that an earlier one is stale.** After a change to
-  `docker/host-tools.Dockerfile` or `toolchain/`, name the later stages too.
+- **`build.sh` stops where an earlier stage is stale,** and says which to name:
+  each stage's image carries a hash of what it was made of. What a new stage is
+  made of goes into `inputs` there; `scripts/test-build.sh` tries it, without a
+  build.
 - **Run the smallest thing that proves the change.** `check.sh` for metadata
   and scripts, the `base` stage for a recipe, a boot for units, `/etc`, the
   kernel's configuration or the image. A recipe can also be tried alone in a
