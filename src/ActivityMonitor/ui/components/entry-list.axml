@@ -10,11 +10,11 @@
     entry-text { @apply min-w-0 overflow-hidden whitespace-nowrap; text-overflow: ellipsis; }
     entry-more { @apply shrink-0 text-muted; }
     icon { @apply shrink-0 text-muted; }
-    .application icon { @apply text-accent; }
+    .application icon { @apply text-tint; }
     number { @apply grow text-right; }
 </style>
 <DataGrid ref="@grid" class="entries grow min-h-0" on:selectionchanged="@select" on:rowactivated="@open">
-    <DataGridColumn id="name" header="@heading" width="280">
+    <DataGridColumn id="name" header="@heading" width="280" minimumWidth="200">
         <template slot="item" let:index>
             <entry-name class="@(lookOf(index))"><Icon name="@(iconOf(index))"/><entry-text>@(entry(index)?.name ?? "")</entry-text><entry-more>@(moreOf(index))</entry-more></entry-name>
         </template>
@@ -63,6 +63,7 @@
             }
         }
 
+        grid.fill(by: "name")
         let menu = ContextMenu()
         EventRouter.addHandler(ClickEvent.self, on: menu.addItem("Inspect")) { _, _ in activity.inform() }
         menu.addSeparator()
