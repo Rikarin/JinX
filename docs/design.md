@@ -170,8 +170,8 @@ not unseen.
 **There is one look, in `src/Theme`.** The colors, buttons, menus, dialogs and
 glass are three style sheets there, which the shell loads for the bar and the
 dock and the SDK for every application, each with its own small sheet after them.
-A color is written in one place. Once the packages are shared libraries, a new
-look reaches every program by one file.
+A color is written in one place, and a new look reaches every program by one
+file, the shared library of that package.
 
 **What applications share is in it:** a File and an Edit menu
 that are the same everywhere, commands that run by menu and by shortcut alike,
@@ -337,12 +337,14 @@ can be spoken where the windows are made. It opens `libwayland-client`,
 needs as well. Where there is no GPU, Anbu draws in software and Platform hands
 the compositor the pixels in shared memory.
 
-**Sable's library, Anbu and Platform become shared libraries of the system,** once
-[Sable can make them](https://github.com/Rikarin/Sable/issues/6554): one copy on
-the disk and in memory, and a fix in Anbu reaches every program with the next
-image. Sable promises no stable binary interface, and the image needs none,
-since all of it is built together by one compiler. Until then they are compiled
-into each program, and only C libraries are shared.
+**Sable's library, Anbu, Platform and the SDK are shared libraries of the system,**
+in `/usr/lib`, from the recipe `jinx-libraries`: one copy on the disk and in
+memory, and a fix in Anbu reaches every program with the next image. Sable
+promises no stable binary interface, and the image needs none, since all of it is
+built together by one compiler. A key in the file's name says what a library was
+made of, and a program asks for that name, so what does not go together is not
+run. A package of ours that two programs use is made there as well; one that is
+a single application's own lies beside it, in its folder.
 What is installed apart from the image is not built together with it, so an
 update of the image would break it. Whether such an application carries its own
 copies, or the image keeps the libraries of earlier releases, is still open.
@@ -412,6 +414,6 @@ A recipe does that with `RECIPE_SABLE` and `jinx_sable_build`; see
 The `*-jinx-linux-gnu` triples are for the C and C++ of the base system, where
 Clang picks its sysroot and flags by them.
 
-A Sable program (0.28.0) needs `libc`, `libm` and `libgcc_s` at run time. The
+Sable's library (0.29.0) needs `libc`, `libm` and `libgcc_s` at run time. The
 base image has all three; the last is why the toolchain still builds GCC's
 runtime libraries.

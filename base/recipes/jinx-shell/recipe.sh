@@ -6,7 +6,7 @@ RECIPE_EXTRA_SOURCES="anbu platform"
 RECIPE_SABLE="Shell Bundle Wallpaper Theme TopBar Dock Wire ProtocolScanner"
 # Platform opens the libraries it needs as it runs. The fonts are the ones
 # it looks for; DejaVu has the signs the others lack.
-RECIPE_DEPENDS="glibc-runtime llvm-runtime wayland libxkbcommon \
+RECIPE_DEPENDS="glibc-runtime llvm-runtime jinx-libraries wayland libxkbcommon \
                 jinx-protocols inter jetbrains-mono dejavu-fonts"
 
 jinx_build() {
@@ -38,7 +38,7 @@ jinx_check() {
 
     needed="$(llvm-readelf --needed-libs "$binary" | grep '\.so')"
     for lib in $needed; do
-        [ -e "$SYSROOT/usr/lib/$lib" ] \
+        [ -e "$SYSROOT/usr/lib/$lib" ] || [ -e "$DESTDIR/usr/lib/$lib" ] \
             || { echo "jinx-shell: needs $lib, which is not there" >&2; return 1; }
     done
 

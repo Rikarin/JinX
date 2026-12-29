@@ -243,6 +243,9 @@ prepare_sable() {
     local compiler
     compiler="$(jinx-extract "$SABLE_SOURCE" "$srcroot")"
     export PATH="$compiler:$PATH"
+    # Kept between the recipes and the builds, as the staging trees are: what
+    # they share is compiled by the first that needs it, and found by its key.
+    export SABLE_HOME="$JINX_BUILD/sable/$JINX_ARCH"
     # What it links with is up to Sable: $CC is set up for our triple.
     unset CC CXX
     mkdir -p "$SYSROOT/usr/lib/gcc"
@@ -255,40 +258,78 @@ prepare_sable() {
 # URL's sha256. The pin's version is that commit, and a program whose package.sb
 # names another does not build.
 jinx_sable_packages() {
-    export SABLE_HOME="$BUILDDIR/sable-home"
-    local package url name dir
+    local package url name dir commit
     for package in "$@"; do
         url="${package#*=}"
         name="${url##*/}-$(printf '%s' "$url" | sha256sum | cut -c1-16)"
         dir="$SABLE_HOME/cache/git/checkouts/$name"
+        commit="$(jinx-fetch --version "${package%%=*}")"
+        [ ! -d "$dir/$commit" ] || continue
         mkdir -p "$dir"
-        cp -R "$(jinx-extract "${package%%=*}" "$srcroot")" \
-              "$dir/$(jinx-fetch --version "${package%%=*}")"
+        # Under its name only once it is whole.
+        rm -rf "${dir:?}/.$commit"
+        cp -R "$(jinx-extract "${package%%=*}" "$srcroot")" "$dir/.$commit"
+        mv "$dir/.$commit" "$dir/$commit"
+    done
+}
+
+# Builds a package for the target, linked to shared libraries, and says in which
+# folder the result is. <package> [<option of sable build> ...]
+sable_build() {
+    local package="$1"; shift
+    ( cd "$BUILDDIR/$package" && sable build --release --locked --offline --shared-libraries \
+        --target "$SABLE_TRIPLE" --sysroot "$SYSROOT" "$@" ) >&2 || return 1
+    local built="$BUILDDIR/$package/target/$SABLE_TRIPLE/release"
+    # The directory has no triple where that is the build machine's own.
+    [ -d "$built" ] || built="$BUILDDIR/$package/target/release"
+    printf '%s\n' "$built"
+}
+
+# jinx_sable_libraries <package> <folder> — builds a package's library and those
+# of all it depends on, and installs in the folder what the system does not have.
+jinx_sable_libraries() {
+    local built
+    built="$(sable_build "$1")"
+    install_sable_libraries "$built" "$2"
+}
+
+# <folder with a build> <folder>: the libraries of it that jinx-libraries does
+# not have. One of another recipe's is used by two programs, and so is to be made
+# by jinx-libraries: else it would depend on the order which of them has it.
+install_sable_libraries() {
+    local library name
+    for library in "$1"/lib*.so; do
+        name="${library##*/}"
+        [ -e "$library" ] || continue
+        if [ -e "$SYSROOT/usr/lib/$name" ]; then
+            grep -qx "/usr/lib/$name" "$stampdir/jinx-libraries.files" \
+                || die "$name is another recipe's too: add its package to jinx-libraries"
+        else
+            install -D -m 755 "$library" "$2/$name"
+        fi
     done
 }
 
 # jinx_sable_build <package> <program> — builds a program for the target and
-# installs it in /usr/bin.
+# installs it in /usr/bin, and in /usr/lib the libraries that are its alone.
 jinx_sable_build() {
-    local built="$BUILDDIR/$1/target/$SABLE_TRIPLE/release/$2"
-    ( cd "$BUILDDIR/$1" && sable build --release --locked --offline \
-        --target "$SABLE_TRIPLE" --sysroot "$SYSROOT" --bin "$2" )
-    # The directory has no triple where that is the build machine's own.
-    [ -e "$built" ] || built="$BUILDDIR/$1/target/release/$2"
-    install -D -m 755 "$built" "$DESTDIR/usr/bin/$2"
+    local built
+    built="$(sable_build "$1" --bin "$2")"
+    install -D -m 755 "$built/$2" "$DESTDIR/usr/bin/$2"
+    install_sable_libraries "$built" "$DESTDIR/usr/lib"
 }
 
 # <package> <binary> [<resource> ...]: the same, as
-# an application of the system's, from the package's Info.json. The recipe
-# depends on jinx-open, which has the program that packs it.
+# an application of the system's, from the package's Info.json, with its own
+# libraries beside the program, where it looks first. The recipe depends on
+# jinx-open, which has the program that packs it.
 jinx_sable_application() {
-    local package="$1" binary="$2" staged="$BUILDDIR/packed"; shift 2
-    jinx_sable_build "$package" "$binary"
-    install -d "$DESTDIR/usr/lib/jinx/applications" "$staged"
-    mv "$DESTDIR/usr/bin/$binary" "$staged/$binary"
-    rmdir "$DESTDIR/usr/bin"
-    "$QEMU" -L "$SYSROOT" "$SYSROOT/usr/bin/jinx-bundle" pack "$package/Info.json" \
-        "$staged/$binary" "$DESTDIR/usr/lib/jinx/applications" "$@"
+    local package="$1" binary="$2" built folder; shift 2
+    built="$(sable_build "$package" --bin "$binary")"
+    install -d "$DESTDIR/usr/lib/jinx/applications"
+    folder="$("$QEMU" -L "$SYSROOT" "$SYSROOT/usr/bin/jinx-bundle" pack "$package/Info.json" \
+        "$built/$binary" "$DESTDIR/usr/lib/jinx/applications" "$@")"
+    install_sable_libraries "$built" "$folder/Contents/Bin"
 }
 
 # What every program with a window is checked for: its machine, that the
@@ -303,7 +344,7 @@ jinx_check_application() {
 
     needed="$(llvm-readelf --needed-libs "$binary" | grep '\.so')"
     for lib in $needed; do
-        [ -e "$SYSROOT/usr/lib/$lib" ] \
+        [ -e "$SYSROOT/usr/lib/$lib" ] || [ -e "$DESTDIR/usr/lib/$lib" ] || [ -e "${binary%/*}/$lib" ] \
             || { echo "$identifier: needs $lib, which is not there" >&2; return 1; }
     done
 
@@ -441,6 +482,8 @@ build_recipe() {
 
         if declare -F jinx_check >/dev/null; then
             step 'running recipe checks'
+            # A program's own libraries are not in the sysroot yet.
+            if [ -n "$programs" ]; then export QEMU_SET_ENV="LD_LIBRARY_PATH=$DESTDIR/usr/lib"; fi
             jinx_check
         fi
     )

@@ -5,7 +5,7 @@
 
 RECIPE_SOURCE=""
 RECIPE_SABLE="Settings Folders"
-RECIPE_DEPENDS="glibc-runtime llvm-runtime dbus"
+RECIPE_DEPENDS="glibc-runtime llvm-runtime jinx-libraries dbus"
 
 jinx_build() {
     jinx_sable_build Settings jinx-settings
@@ -24,7 +24,7 @@ jinx_check() {
 
     needed="$(llvm-readelf --needed-libs "$binary" | grep '\.so')"
     for lib in $needed; do
-        [ -e "$SYSROOT/usr/lib/$lib" ] \
+        [ -e "$SYSROOT/usr/lib/$lib" ] || [ -e "$DESTDIR/usr/lib/$lib" ] \
             || { echo "jinx-settings: needs $lib, which is not there" >&2; return 1; }
     done
 

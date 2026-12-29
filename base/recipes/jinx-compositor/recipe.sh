@@ -6,7 +6,7 @@
 
 RECIPE_SOURCE=""
 RECIPE_SABLE="Compositor ProtocolScanner Wire"
-RECIPE_DEPENDS="glibc-runtime llvm-runtime wlroots wayland wayland-protocols \
+RECIPE_DEPENDS="glibc-runtime llvm-runtime jinx-libraries wlroots wayland wayland-protocols \
                 wayland-scanner jinx-protocols libxkbcommon pixman \
                 xkeyboard-config seatd"
 
@@ -32,7 +32,7 @@ jinx_check() {
     [[ "$needed" == *libwlroots-0.19.so* ]] \
         || { echo 'jinx-compositor: not linked to wlroots' >&2; return 1; }
     for lib in $needed; do
-        [ -e "$SYSROOT/usr/lib/$lib" ] \
+        [ -e "$SYSROOT/usr/lib/$lib" ] || [ -e "$DESTDIR/usr/lib/$lib" ] \
             || { echo "jinx-compositor: needs $lib, which is not there" >&2; return 1; }
     done
 

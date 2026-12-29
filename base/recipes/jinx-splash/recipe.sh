@@ -4,7 +4,7 @@
 
 RECIPE_SOURCE=""
 RECIPE_SABLE="Splash"
-RECIPE_DEPENDS="glibc-runtime llvm-runtime"
+RECIPE_DEPENDS="glibc-runtime llvm-runtime jinx-libraries"
 
 jinx_build() {
     jinx_sable_build Splash jinx-splash
