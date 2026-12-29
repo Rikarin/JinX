@@ -12,8 +12,9 @@
 # attached to it otherwise.
 #   --check           boot unattended and assert that a login prompt appeared.
 #   --login-check     everything --check does, then log in twice: as root, to
-#                     see that no unit failed, and as the user, to see that
-#                     they land in a working zsh.
+#                     see that no unit failed and that jinx-conformance finds
+#                     every promise kept, and as the user, to see that they land
+#                     in a working zsh.
 #   --data-check      read the /data layout back off a running system —
 #                     filesystem type, subvolumes, mount options, the
 #                     ~/Library/Containers symlink — and then take a snapshot,
@@ -524,6 +525,12 @@ if [ "$check" -eq 1 ]; then
                 # shellcheck disable=SC2016
                 type_line 'm=ZONE; timedatectl set-timezone Asia/Kathmandu; echo "$m-IS-$(date +%z)-$(timedatectl show -P Timezone)"; timedatectl set-timezone UTC; echo "$m-THEN-$(date +%z)"'
                 await 'ZONE-IS-+0545-Asia/Kathmandu' 60 && await 'ZONE-THEN-+0000' 60 || verdict="$verdict time-zone"
+
+                # What each component promises of a running system. As root
+                # nothing is skipped, and a check that is has seen nothing.
+                # shellcheck disable=SC2016
+                type_line 'm=CONFORMANCE; jinx-conformance; echo "$m-EXIT-$?"'
+                await 'CONFORMANCE-EXIT-0' 180 && await ' passed, 0 failed, 0 skipped' 10 || verdict="$verdict conformance"
 
                 type_line 'exit'
             else

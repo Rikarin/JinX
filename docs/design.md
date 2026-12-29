@@ -419,6 +419,33 @@ Anbu can draw in software, so an image for a machine without a GPU needs neither
 lavapipe nor the LLVM library it brings. `scripts/build.sh --with-lavapipe` adds
 them. Drivers for real GPUs are a separate matter.
 
+## Conformance
+
+`jinx-conformance` says whether a running system is what this page promises:
+files and who may use them, mounts, units, the kernel's options, accounts, names
+on D-Bus, and that nothing can write to the system. Each check has passed, failed
+or was skipped, with what was found, as text or with `--json`; the program ends
+with 0 where none failed, 1 where one did, and 2 where it was called wrongly.
+
+**A check is data, next to the component it is about,** in
+`base/recipes/<name>/promises.json`, and the program knows only the
+[few ways to look](../base/recipes/README.md#promises). So whoever changes a
+component has what it promises before them, a component that is not in an image
+is not checked there, and a new check compiles nothing. The other way, code from
+each component in one program, would have had every component's package in it.
+What none of the ways can see is asked of a program that can.
+
+**What cannot be looked at is not taken for good.** A check is skipped only where
+the one who asks may not look, which root always may. One that is written wrong
+fails, and so does a system without any checks. The login check in a VM runs the
+program as root and allows for nothing skipped.
+
+The proof of concept's `Trinix.Conformance` was about something else, whether an
+application's bundle is fit to be signed and installed. From it come the reasons
+and the skipped checks; what looked at the running system was a self-test of
+its own. Checks of bundles belong to `src/Bundle`, with
+[signatures](https://github.com/Rikarin/JinX/issues/35).
+
 ## Sable on JinX
 
 JinX is an ordinary glibc Linux to Sable, so it has no target of its own: Sable
