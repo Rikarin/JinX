@@ -1,0 +1,100 @@
+module Conformance
+
+import Sable.IO
+
+/// What a check looks at, and what it has to find there. In `promises.json` the
+/// first name of each is the key that says which it is.
+public union Subject: Sendable {
+    /// `file`: something is there. `is` says what (`file`, `folder`, `link`,
+    /// `socket`), `mode` who may use it (`0600`), `owner` whose it is
+    /// (`jinx:jinx`), and `to` what a link says.
+    File(path: String, kind: FileKind?, mode: Int?, owner: String?, to: String?)
+
+    /// `mount`: a file system is mounted there, of a `type` and with `options`.
+    Mount(path: String, type: String?, options: String[])
+
+    /// `refuses`: a folder in which not even root can make a file.
+    Refuses(folder: String)
+
+    /// `unit`: systemd says of it what `has` says; without it, that it is active.
+    Unit(name: String, has: (String, String)[])
+
+    /// `bus`: someone has the name on the system's D-Bus, or on that of the
+    /// `session` of a user.
+    Bus(name: String, session: String?)
+
+    /// `kernel`: the running kernel has the option, or `is` says what it is,
+    /// `n` for one that is not set.
+    Kernel(option: String, value: String)
+
+    /// `user`: there is the account, with its `id`, a `shell` that is there,
+    /// and in `groups`.
+    User(name: String, id: Int?, shell: String?, groups: String[])
+
+    /// `run`: a program that succeeds and `says` just that, or something that
+    /// `lacks` a text. For what nothing above can see.
+    Run(command: String[], says: String?, lacks: String?)
+
+    /// Written wrong.
+    Broken(why: String)
+
+    static fn read(_ fields: inout Fields) -> Subject {
+        var found: Subject[] = []
+        if let path = fields.text("file") {
+            let kind = fields.text("is")
+            let known: FileKind? = match kind {
+                case "file"   => .File
+                case "folder" => .Directory
+                case "link"   => .SymbolicLink
+                case "socket" => .Socket
+                case _        => none
+            }
+
+            if let kind, known == none { fields.wrong.append("a file is no \(kind)") }
+            let mode = fields.text("mode")
+            let bits = mode.flatMap { octal($0) }
+            if let mode, bits == none { fields.wrong.append("its mode \(mode) is not one such as 0644") }
+            found.append(.File(path: path, kind: known, mode: bits, owner: fields.text("owner"), to: fields.text("to")))
+        }
+
+        if let path = fields.text("mount") {
+            found.append(.Mount(path: path, type: fields.text("type"), options: fields.texts("options") ?? []))
+        }
+
+        if let folder = fields.text("refuses") {
+            found.append(.Refuses(folder: folder))
+        }
+
+        if let name = fields.text("unit") {
+            found.append(.Unit(name: name, has: fields.pairs("has") ?? [("ActiveState", "active")]))
+        }
+
+        if let name = fields.text("bus") {
+            found.append(.Bus(name: name, session: fields.text("session")))
+        }
+
+        if let option = fields.text("kernel") {
+            found.append(.Kernel(option: option, value: fields.text("is") ?? "y"))
+        }
+
+        if let name = fields.text("user") {
+            found.append(.User(name: name, id: fields.number("id"), shell: fields.text("shell"), groups: fields.texts("groups") ?? []))
+        }
+
+        if let command = fields.texts("run") {
+            let (says, lacks) = (fields.text("says"), fields.text("lacks"))
+            if (says == none) == (lacks == none) { fields.wrong.append("it has to have either says or lacks") }
+            found.append(.Run(command: command, says: says, lacks: lacks))
+        }
+
+        if found.count == 1 { return found[0] }
+        fields.wrong.append(found.isEmpty ? "it does not say what to look at" : "it looks at more than one thing")
+        return .Broken(why: "")
+    }
+}
+
+/// A mode as `chmod` takes it.
+fn octal(_ text: String) -> Int? {
+    guard text.count == 4 && text.allSatisfy({ $0 >= '0' && $0 <= '7' }) else { return none }
+    return try? Int.parse(text, radix: 8)
+}

@@ -1,0 +1,96 @@
+module Conformance
+
+import Sable.IO
+import Sable.Process
+
+/// What there is at a path.
+public struct Entry: Sendable {
+    public let kind: FileKind
+    public let mode: Int
+    public let user: Int
+    public let group: Int
+
+    public init(_ kind: FileKind, mode: Int = 0o755, user: Int = 0, group: Int = 0) {
+        self.kind = kind
+        self.mode = mode
+        self.user = user
+        self.group = group
+    }
+}
+
+/// What a program said, and whether it succeeded.
+public struct Answer: Sendable {
+    public let output: String
+    public let succeeded: Bool
+
+    public init(_ output: String, succeeded: Bool = true) {
+        self.output = output
+        self.succeeded = succeeded
+    }
+}
+
+/// The system that is checked: this one, or a recorded one in a test.
+public struct Machine: Sendable {
+    /// Who asks; 0 is root.
+    public var user: Int
+
+    public var read: @Sendable (String) throws(IoError) -> String
+
+    /// What is at a path; of a link, what it leads to where that is asked for.
+    public var look: @Sendable (String, Bool) throws(IoError) -> Entry
+
+    /// Where a link leads.
+    public var link: @Sendable (String) throws(IoError) -> String
+
+    /// Makes a file in a folder and takes it away again.
+    public var write: @Sendable (String) throws(IoError) -> ()
+
+    /// Runs a program, as another user where one is given.
+    public var run: @Sendable async (String[], Int?) -> Answer
+
+    public init(
+        user: Int, read: @escaping @Sendable (String) throws(IoError) -> String, look: @escaping @Sendable (String, Bool) throws(IoError) -> Entry,
+        link: @escaping @Sendable (String) throws(IoError) -> String, write: @escaping @Sendable (String) throws(IoError) -> (),
+        run: @escaping @Sendable async (String[], Int?) -> Answer) {
+        self.user = user
+        self.read = read
+        self.look = look
+        self.link = link
+        self.write = write
+        self.run = run
+    }
+
+    /// This one.
+    public static var this: Machine => Machine(
+        // The folder of a process is its user's.
+        user: (try? File.metadata("/proc/self"))?.uid ?? -1,
+        read: { path throws(IoError) in try File.read(path) },
+        look: { path, follows throws(IoError) in
+            let its = try File.metadata(path, followLinks: follows)
+            return Entry(its.kind, mode: its.permissions.mode, user: its.uid ?? -1, group: its.gid ?? -1)
+        },
+        link: { path throws(IoError) in "\(try File.readLink(path))" },
+        write: { folder throws(IoError) in
+            let path = "\(folder)/.jinx-conformance"
+            try File.write(path, "")
+            try File.remove(path)
+        },
+        run: { command, user in
+            var its = Command(command[0]).arguments(command.dropFirst(1).toArray())
+            if let user { its = its.userId(user).groupId(user) }
+            do {
+                let done = try await its.output()
+                return Answer(done.succeeded ? done.output : "\(done.output)\(done.errors)", succeeded: done.succeeded)
+            } catch {
+                return Answer(error.description(), succeeded: false)
+            }
+        })
+
+    /// The lines of `/etc/passwd` or `/etc/group`, in their fields.
+    fn accounts(_ path: String) -> String[][] =>
+        ((try? read(path)) ?? "").split(separator: '\n').map { $0.split(":", omittingEmpty: false).map { String($0) } }
+
+    /// What a user or a group is called; its number where it has no name.
+    fn name(_ id: Int, in path: String) -> String =>
+        accounts(path).first { $0.count > 2 && $0[2] == "\(id)" }.map { $0[0] } ?? "\(id)"
+}

@@ -1,0 +1,17 @@
+import Sable.Build
+
+// Whether a running system is what docs/design.md promises. What is promised is
+// next to what keeps it, in base/recipes/<name>/promises.json; here is only how
+// it is looked up. Nothing but Sable's own library, so that it still runs where
+// much is broken.
+
+let manifest = Package {
+    name: "conformance",
+    version: "0.1.0",
+    publish: false,
+    targets: [
+        // Apart from the program, so that the tests can build it.
+        .library(path: "src/Conformance.sb"),
+        .executable("jinx-conformance", path: "src/bin/jinx-conformance.sb"),
+    ],
+}

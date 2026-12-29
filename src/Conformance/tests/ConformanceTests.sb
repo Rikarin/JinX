@@ -1,0 +1,224 @@
+module ConformanceTests
+
+import Conformance
+import Sable.IO
+import Sable.Serialize.Json
+import Sable.Testing
+
+let passwd = "root:x:0:0:root:/root:/usr/bin/bash\njinx:x:1000:1000:JinX User:/home/jinx:/usr/bin/zsh\n"
+let group = "root:x:0:\n_seatd:x:22:jinx\njinx:x:1000:\n"
+let mounts = """
+/dev/root / ext4 ro,relatime 0 0
+/dev/vda4 /data btrfs rw,noatime,compress=zstd:1,subvolid=5,subvol=/ 0 0
+/dev/vda1 /tmp vfat rw 0 0
+tmpfs /tmp tmpfs rw,nosuid,nodev,size=50% 0 0
+"""
+
+let files: [String: String] = [
+    "/etc/passwd": passwd, "/etc/group": group, "/proc/self/mounts": mounts,
+    "/proc/sys/kernel/osrelease": "6.12.1\n", "/usr/lib/jinx/kernel-release": "6.12.1\n",
+    "/usr/lib/jinx/kernel-config": "CONFIG_DM_VERITY=y\n# CONFIG_COMPAT is not set\nCONFIG_DM_VERITY_FEC=m\n",
+]
+
+let entries: [String: Entry] = [
+    "/usr/bin/bash": Entry(.File), "/usr/bin/zsh": Entry(.File), "/etc/shadow": Entry(.File, mode: 0o600),
+    "/run/jinx/open": Entry(.Socket, mode: 0o600, user: 1000, group: 1000),
+    "/home": Entry(.SymbolicLink, mode: 0o777), "/odd": Entry(.File, mode: 0o4, user: 7, group: 7),
+]
+
+/// A system that was written down. Programs are asked by all of their words, and
+/// one run as another user has that user's number before it.
+fn recorded(user: Int = 0, files: [String: String] = files, writing: IoError? = .Os(path: "x", code: 30), answers: [String: Answer] = [:]) -> Machine =>
+    Machine(
+        user: user,
+        read: { path throws(IoError) in
+            if let text = files[path] { return text }
+            throw .NotFound(path: path)
+        },
+        look: { path, _ throws(IoError) in
+            if path == "/secret" { throw .PermissionDenied(path: path) }
+            if let entry = entries[path] { return entry }
+            throw .NotFound(path: path)
+        },
+        link: { _ throws(IoError) in "data/home" },
+        write: { _ throws(IoError) in
+            if let writing { throw writing }
+        },
+        run: { command, user in
+            answers["\(user.map { "\($0) " } ?? "")\(command.joined(separator: " "))"] ?? Answer("no such answer", succeeded: false)
+        })
+
+fn check(_ subject: String) -> Check => Check.parse("[{\"name\": \"it\", \"promise\": \"It is so\", \(subject)}]", of: "part")[0]
+
+fn look(_ subject: String, on machine: Machine = recorded()) async -> Finding {
+    let its = check(subject)
+    expect(its.problem == none, "\(its.problem ?? "")")
+    return await its.look(at: machine)
+}
+
+@test(arguments: [
+    ("\"file\": \"/etc/shadow\", \"is\": \"file\", \"mode\": \"0600\", \"owner\": \"root:root\"", ""),
+    ("\"file\": \"/run/jinx/open\", \"is\": \"socket\", \"mode\": \"0600\", \"owner\": \"jinx:jinx\"", ""),
+    ("\"file\": \"/home\", \"to\": \"data/home\"", ""),
+    ("\"file\": \"/home\", \"to\": \"/data/home\"", "/home leads to data/home, not to /data/home"),
+    ("\"file\": \"/etc/shadow\", \"to\": \"x\"", "/etc/shadow is a file, not a link"),
+    ("\"file\": \"/etc/shadow\", \"is\": \"folder\"", "/etc/shadow is a file, not a folder"),
+    ("\"file\": \"/nothing\"", "nothing is at '/nothing'"),
+    ("\"file\": \"/odd\", \"mode\": \"0644\", \"owner\": \"root:root\"", "/odd has the mode 0004, not 0644; /odd is 7:7's, not root:root's"),
+    ("\"mount\": \"/\", \"type\": \"ext4\", \"options\": [\"ro\"]", ""),
+    ("\"mount\": \"/data\", \"options\": [\"ro\", \"noatime\", \"compress=zstd\"]",
+        "/data is mounted without ro: rw,noatime,compress=zstd:1,subvolid=5,subvol=/; /data is mounted without compress=zstd: rw,noatime,compress=zstd:1,subvolid=5,subvol=/"),
+    ("\"mount\": \"/tmp\", \"type\": \"tmpfs\"", ""),
+    ("\"mount\": \"/data\", \"type\": \"ext4\"", "/data is btrfs, not ext4"),
+    ("\"mount\": \"/boot\"", "nothing is mounted at /boot"),
+    ("\"kernel\": \"CONFIG_DM_VERITY\"", ""),
+    ("\"kernel\": \"CONFIG_COMPAT\", \"is\": \"n\"", ""),
+    ("\"kernel\": \"CONFIG_COMPAT\"", "CONFIG_COMPAT is n, not y"),
+    ("\"kernel\": \"CONFIG_DM_VERITY\", \"is\": \"n\"", "CONFIG_DM_VERITY is y, not n"),
+    ("\"user\": \"jinx\", \"id\": 1000, \"shell\": \"/usr/bin/zsh\", \"groups\": [\"jinx\", \"_seatd\"]", ""),
+    ("\"user\": \"root\", \"shell\": \"/usr/bin/zsh\", \"groups\": [\"_seatd\"]", "root's shell is /usr/bin/bash, not /usr/bin/zsh; root is not in the group _seatd"),
+    ("\"user\": \"jinx\", \"id\": 0", "jinx is user 1000, not 0"),
+    ("\"user\": \"eve\"", "there is no user eve"),
+])
+fn whatIsPromisedIsLookedUp(_ subject: String, _ wrong: String) async {
+    let finding = await look(subject)
+    if wrong.isEmpty {
+        expect(finding.outcome == .Passed && !finding.reason.isEmpty, "\(finding)")
+    } else {
+        expect(finding == Finding(.Failed, wrong), "\(finding)")
+    }
+}
+
+@test
+fn aShellHasToBeAProgram() async {
+    var files = files
+    files["/etc/passwd"] = "a:x:1:1::/:/nothing\nb:x:2:2::/:/etc/shadow\n"
+    for (name, shell) in [("a", "/nothing"), ("b", "/etc/shadow")] {
+        let finding = await look("\"user\": \"\(name)\", \"shell\": \"\(shell)\"", on: recorded(files: files))
+        expect(finding == Finding(.Failed, "\(shell) is no program"), "\(finding)")
+    }
+}
+
+@test
+fn anotherKernelsOptionsSayNothing() async {
+    var files = files
+    files["/proc/sys/kernel/osrelease"] = "6.13.0\n"
+    let finding = await look("\"kernel\": \"CONFIG_DM_VERITY\"", on: recorded(files: files))
+    expect(finding == Finding(.Failed, "6.13.0 runs, and the options are those of 6.12.1"))
+}
+
+@test
+fn aReadOnlyFolderRefusesRootForThatReason() async {
+    let its = "\"refuses\": \"/usr\""
+    expect(await look(its).outcome == .Passed)
+    expect(await look(its, on: recorded(writing: none)) == Finding(.Failed, "a file could be made in /usr"))
+    // A full disk refuses as well, and would take the file tomorrow.
+    expect(await look(its, on: recorded(writing: .Os(path: "x", code: 28))).outcome == .Failed)
+    expect(await look(its, on: recorded(writing: .NotFound(path: "x"))).outcome == .Failed)
+}
+
+@test
+fn whatOnlyRootCanSeeIsSkipped() async {
+    let other = recorded(user: 1001)
+    expect(await look("\"refuses\": \"/usr\"", on: other) == Finding(.Skipped, "only root can try"))
+    expect(await look("\"file\": \"/secret\"", on: other).outcome == .Skipped)
+    expect(await look("\"file\": \"/secret\"").outcome == .Failed, "to root it is broken")
+    expect(await look("\"bus\": \"a.b\", \"session\": \"jinx\"", on: other).outcome == .Skipped)
+}
+
+@test
+fn systemdIsAskedForEachProperty() async {
+    fn answer(_ property: String, _ said: String) -> (String, Answer) => ("systemctl show --property=\(property) -- a.service", Answer("\(property)=\(said)\n"))
+    var answers: [String: Answer] = [:]
+    for (asked, its) in [answer("ActiveState", "active"), answer("User", "jinx"), answer("Odd", "")] {
+        answers[asked] = its
+    }
+
+    let machine = recorded(answers: answers)
+    expect(await look("\"unit\": \"a.service\"", on: machine) == Finding(.Passed, "a.service has ActiveState=active"))
+    expect(await look("\"unit\": \"a.service\", \"has\": {\"ActiveState\": \"active\", \"User\": \"root\"}", on: machine) == Finding(.Failed, "a.service has User=jinx, not root"))
+    expect(await look("\"unit\": \"a.service\", \"has\": {\"Odd\": \"x\"}", on: machine).outcome == .Failed)
+    // Where systemd does not run nothing is as promised.
+    expect(await look("\"unit\": \"a.service\"").outcome == .Failed)
+}
+
+@test
+fn aSessionsBusIsAskedAsItsUser() async {
+    fn asked(_ place: String) -> String => "\(place) --print-reply=literal --reply-timeout=10000 --dest=org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus.NameHasOwner string:a.b"
+    let session = asked("dbus-send --bus=unix:path=/run/user/1000/bus")
+    let answers = [asked("dbus-send --system"): Answer("   boolean false\n"), "1000 \(session)": Answer("   boolean true\n"), session: Answer("   boolean true\n")]
+    expect(await look("\"bus\": \"a.b\"", on: recorded(answers: answers)) == Finding(.Failed, "nobody has the name a.b"))
+    expect(await look("\"bus\": \"a.b\", \"session\": \"jinx\"", on: recorded(answers: answers)).outcome == .Passed)
+    expect(await look("\"bus\": \"a.b\", \"session\": \"jinx\"", on: recorded(user: 1000, answers: [session: Answer("   boolean true\n")])).outcome == .Passed)
+    expect(await look("\"bus\": \"a.b\", \"session\": \"eve\"") == Finding(.Failed, "there is no user eve"))
+    expect(await look("\"bus\": \"a.b\"") == Finding(.Failed, "the bus does not answer: no such answer"))
+}
+
+@test
+fn aProgramSaysWhatItShouldOrLacksWhatItMustNot() async {
+    let machine = recorded(answers: ["state": Answer("running\n"), "quiet": Answer("\n"), "broken": Answer("running", succeeded: false)])
+    expect(await look("\"run\": [\"state\"], \"says\": \"running\"", on: machine).outcome == .Passed)
+    expect(await look("\"run\": [\"state\"], \"says\": \"run\"", on: machine) == Finding(.Failed, "state says running, not run"))
+    expect(await look("\"run\": [\"state\"], \"lacks\": \"testing\"", on: machine).outcome == .Passed)
+    expect(await look("\"run\": [\"state\"], \"lacks\": \"run\"", on: machine).outcome == .Failed)
+    expect(await look("\"run\": [\"quiet\"], \"lacks\": \"run\"", on: machine).outcome == .Failed, "nothing said is nothing seen")
+    expect(await look("\"run\": [\"broken\"], \"says\": \"running\"", on: machine).outcome == .Failed)
+}
+
+@test(arguments: [
+    "\"fille\": \"/x\"", "\"file\": \"\"", "\"file\": 3", "\"file\": \"/x\", \"mode\": \"600\"", "\"file\": \"/x\", \"mode\": \"0800\"", "\"file\": \"/x\", \"is\": \"disk\"",
+    "\"file\": \"/x\", \"options\": [\"ro\"]", "\"mount\": \"/\", \"options\": \"ro\"", "\"mount\": \"/\", \"options\": [1]", "\"mount\": \"/\", \"file\": \"/x\"",
+    "\"unit\": \"a\", \"has\": {}", "\"unit\": \"a\", \"has\": {\"x\": 1}", "\"user\": \"a\", \"id\": \"0\"", "\"run\": [\"a\"]", "\"run\": [\"a\"], \"says\": \"b\", \"lacks\": \"c\"",
+])
+fn aCheckThatIsWrittenWrongFails(_ subject: String) async {
+    let its = check(subject)
+    expect(its.problem != none)
+    expect(await its.look(at: recorded()).outcome == .Failed)
+}
+
+@test
+fn aFileOfPromisesIsReadWhole() {
+    expect(Check.parse("nothing", of: "part").map { $0.name } == ["part"] && Check.parse("[]", of: "part")[0].problem != none)
+    let checks = Check.parse("""
+    [{"name": "a", "promise": "A", "file": "/a"}, {"name": "a", "promise": "A", "file": "/a"}, {"file": "/a"}, 3]
+    """, of: "part")
+    expect(checks.map { $0.name } == ["part/a", "part/a", "part/3", "part/4"])
+    expect(checks.map { $0.problem == none } == [true, false, false, false])
+}
+
+@test
+fn aFolderHasAFileForEachComponent() {
+    let folder = try! Temp.directory()
+    try! File.write("\(folder.path)/b.json", "[{\"name\": \"x\", \"promise\": \"X\", \"file\": \"/x\"}]")
+    try! File.write("\(folder.path)/a.json", "{}")
+    try! File.write("\(folder.path)/README", "x")
+    expect(checks(in: "\(folder.path)").map { $0.name } == ["a", "b/x"])
+    expect(checks(in: "\(folder.path)/nowhere").isEmpty)
+}
+
+@test
+fn aReportSaysWhatCameOfEach() async {
+    let all = Check.parse("""
+    [{"name": "a", "promise": "Root has a shell", "file": "/usr/bin/bash"}, {"name": "b", "promise": "There is \\"b\\"", "file": "/b"}, {"name": "c", "promise": "C", "file": "/secret"}]
+    """, of: "part")
+    let report = await Report.of(all, on: recorded(user: 5))
+    expect(!report.isGood && report.text() == """
+    passed  part/a: Root has a shell
+            /usr/bin/bash is a file, 0755, root:root's
+    failed  part/b: There is "b"
+            nothing is at '/b'
+    skipped part/c: C
+            '/secret' may not be used so; root may
+    1 passed, 1 failed, 1 skipped
+    """, report.text())
+    let json = try! JsonValue.parse(report.json())
+    expect(json["schema"]?.string == "jinx.conformance/1" && json["passed"]?.int == 1 && json["failed"]?.int == 1 && json["skipped"]?.int == 1)
+    let second = json["checks"]![1]!
+    expect(second["name"]?.string == "part/b" && second["promise"]?.string == "There is \"b\"" && second["outcome"]?.string == "failed" && second["reason"]?.string == "nothing is at '/b'")
+}
+
+@test
+fn aSkippedCheckBreaksNoPromiseAndNoneAtAllIsNotGood() {
+    expect(Report([(check("\"file\": \"/x\""), Finding(.Skipped, "why"))]).isGood)
+    expect(!Report([]).isGood)
+}

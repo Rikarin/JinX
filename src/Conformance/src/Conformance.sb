@@ -1,0 +1,17 @@
+module Conformance
+
+import Sable.IO
+
+/// All the checks of a folder, a file for each component, in order. What cannot
+/// be read is a check that fails.
+public fn checks(in folder: String) -> Check[] {
+    let files = ((try? Directory.list(folder)) ?? []).filter { $0.hasSuffix(".json") }.sorted()
+    return files.flatMap { file -> Check[] in
+        let component = String(file.dropLast(".json".count))
+        do {
+            return Check.parse(try File.read("\(folder)/\(file)"), of: component)
+        } catch {
+            return [Check(component, "", .Broken(why: error.description()))]
+        }
+    }
+}

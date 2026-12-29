@@ -1,0 +1,28 @@
+module Conformance
+
+@derive(Equatable, Debug)
+public enum Outcome: Sendable {
+    Passed
+    Failed
+
+    /// It could not be looked at from here, which says nothing of the promise.
+    Skipped
+
+    public var word: String => match self {
+        case .Passed  => "passed"
+        case .Failed  => "failed"
+        case .Skipped => "skipped"
+    }
+}
+
+/// What came of a check, and why: what was found.
+@derive(Equatable, Debug)
+public struct Finding: Sendable {
+    public let outcome: Outcome
+    public let reason: String
+
+    public init(_ outcome: Outcome, _ reason: String) {
+        self.outcome = outcome
+        self.reason = reason
+    }
+}
