@@ -15,6 +15,8 @@ import Platform.{ Key }
 JinX/App	public final class App
 JinX/App/add	public fn add(_ command: EditorCommand, _ chord: KeyChord = .unbound, to menu: String)
 JinX/App/application	public private(set) var application: UiApplication?
+JinX/App/arguments	public internal(set) var arguments: String[]
+JinX/App/closesFirst	public var closesFirst: () -> Bool
 JinX/App/commands	public let commands: CommandRegistry
 JinX/App/dialogs	public var dialogs: DialogService { get }
 JinX/App/document	public var document: Document { get }
@@ -27,6 +29,7 @@ JinX/App/kind	public let kind: AppKind
 JinX/App/name	public static fn name(of id: String) -> String
 JinX/App/name-2	public var name: String { get }
 JinX/App/open	public fn open(_ item: StatusItem)
+JinX/App/openAnother	public fn openAnother(_ path: FilePath? = none)
 JinX/App/platform	public let platform: any Platform
 JinX/App/preferences	public let preferences: Preferences
 JinX/App/reopened	public var reopened: (() -> Void)?
@@ -74,6 +77,7 @@ JinX/FileDocument/name	public override var name: String { get }
 JinX/FileDocument/path	public private(set) var path: FilePath?
 JinX/FileDocument/read	public open fn read(_ _bytes: U8[]) throws
 JinX/FileDocument/save	public override fn save() -> Bool
+JinX/FileDocument/savesItself	public open var savesItself: Bool { get }
 JinX/FileDocument/touch	public fn touch()
 JinX/FileDocument/written	public open fn written() throws -> U8[]
 JinX/Preferences	public final class Preferences

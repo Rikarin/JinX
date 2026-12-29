@@ -77,7 +77,7 @@ dark, and ⌘= in the menu and by the keyboard.
 | `App` | The application: its views, commands, menus, settings, questions, status items |
 | `AppViews` | Its markup and style sheets, compiled with it |
 | `Preferences` | What the user chose, kept from one start to the next |
-| `FileDocument` | A document in a file: New, Open, Save, Save As, and the question before something is lost |
+| `FileDocument` | A document in a file: New, Open, Save, Save As, saving by itself, and the question before something is lost |
 | `StatusItem` | An item in the desktop's bar, drawn by a view, with a panel |
 | `AppTrial` | The application without a window, for its tests |
 

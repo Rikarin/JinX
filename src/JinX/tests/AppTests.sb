@@ -345,3 +345,43 @@ fn aQuestionHasAFocusRingOnlyAfterTab() {
     expect(answered == false)
     trial.end()
 }
+
+/// One that saves itself.
+final class Diary: FileDocument {
+    var text: String = ""
+
+    override var savesItself: Bool => true
+    override fn read(_ bytes: U8[]) throws { text = String.fromUtf8Lossy(bytes) }
+    override fn written() throws -> U8[] => text.utf8.toArray()
+
+    fn write(_ text: String) {
+        self.text = text
+        touch()
+    }
+}
+
+@test
+fn aDocumentSavesItself() {
+    let files = try! HeadlessFileSystemHost()
+    let path = files.dataDirectory.appending("one.txt")
+    try! File.write(path, "words")
+    let diary = Diary()
+    let trial = AppTrial(files: files, arguments: ["\(path)"]) { app in
+        app.savePause = .zero
+        app.hold(diary)
+    }
+
+    diary.write("more words")
+    trial.turn(until: { !diary.hasUnsavedChanges })
+    expect(try! File.read(path) == "more words")
+
+    // Not over what another program wrote, which is asked about when the user
+    // saves it.
+    try! File.write(path, "of another program")
+    diary.write("mine")
+    trial.press(.S, command)
+    expect(trial.app.dialogs.isOpen && (try! File.read(path)) == "of another program")
+    trial.click("Replace")
+    expect(try! File.read(path) == "mine" && !diary.hasUnsavedChanges)
+    trial.end()
+}

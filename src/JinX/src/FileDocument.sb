@@ -3,6 +3,7 @@ module JinX
 import Anbu
 import Anbu.Controls
 import Sable.IO
+import Sable.Time
 
 /// What an application edits and keeps in a file. One derives from it to say
 /// what is in the file, and calls `touch` with every change.
@@ -11,6 +12,11 @@ public open class FileDocument: EditableDocument {
     public private(set) var path: FilePath? = none
 
     var isTouched: Bool = false
+
+    // When it was last changed, and what the file was like as it was last read
+    // or written.
+    var touched: Instant = .origin
+    var stamp: (UtcDateTime, Int)? = none
     weak var filing: Filing? = none
 
     public override init() {
@@ -23,10 +29,16 @@ public open class FileDocument: EditableDocument {
     /// Says that it is no longer what is in the file.
     public fn touch() {
         isTouched = true
+        touched = .now()
+        filing?.wakeToSave()
     }
 
-    /// Takes what is in a file. What it throws is told to the user, and it must
-    /// be as it was then.
+    /// Whether it is saved by itself, once nothing was changed for a moment. One
+    /// that has no file yet is not, nor one whose file another program changed.
+    public open var savesItself: Bool => false
+
+    /// Takes what is in a file, which is `path` by then. What it throws is told
+    /// to the user, and it must be as it was then.
     public open fn read(_ _bytes: U8[]) throws { }
 
     /// What is to be in the file.
@@ -37,10 +49,29 @@ public open class FileDocument: EditableDocument {
     public override fn save() -> Bool => filing?.save() ?? false
 
     fn open(_ path: FilePath) throws {
-        try read(try File.readBytes(path))
+        let bytes = try File.readBytes(path)
+        let before = self.path
         self.path = path
+        do {
+            try read(bytes)
+        } catch {
+            self.path = before
+            throw error
+        }
+
         isTouched = false
+        stamp = FileDocument.stamp(of: path)
     }
+
+    /// Whether the file is another than it was, by another program.
+    var isOvertaken: Bool {
+        get {
+            guard let path, let stamp, let now = FileDocument.stamp(of: path) else { return false }
+            return now != stamp
+        }
+    }
+
+    static fn stamp(of path: FilePath) -> (UtcDateTime, Int)? => (try? File.metadata(path)).map { ($0.modified, $0.size) }
 
     // Whole or not at all: what was there stays where it cannot be written.
     fn store(in path: FilePath) throws {
@@ -48,6 +79,7 @@ public open class FileDocument: EditableDocument {
         try File.replaceBytes(path, bytes)
         self.path = path
         isTouched = false
+        stamp = FileDocument.stamp(of: path)
     }
 }
 

@@ -7,6 +7,7 @@ import Platform
 import Sable.Concurrency
 import Sable.IO
 import Sable.Process
+import Sable.Time
 
 /// What choosing a file was for.
 enum Choice: Sendable {
@@ -27,6 +28,15 @@ final class Filing {
     // The window was to be closed, and is once it is saved.
     var isClosing: Bool = false
     var title: String = ""
+
+    /// How long nothing is changed before a document saves itself.
+    var pause: Duration => app.savePause
+
+    // One wait at a time, and none after it could not be saved: that is told
+    // once, and the user saves it then.
+    var isWaiting: Bool = false
+    let isRested: Atomic<Bool> = Atomic(false)
+    var isHeldBack: Bool = false
 
     var prompt: DocumentClosePrompt? = none // sable:allow unused_internal: it listens for as long as it is kept
 
@@ -89,7 +99,37 @@ final class Filing {
             }
         }
 
+        saveItself()
         show()
+    }
+
+    /// Something was changed: wakes the loop once it is time to save it.
+    fn wakeToSave() {
+        if !document.savesItself || document.path == none || isWaiting || isHeldBack { return }
+        isWaiting = true
+        let waker = app.platform.waker
+        let (pause, isRested) = (pause, isRested)
+        _ = Task.detached {
+            try? await Task.sleep(for: pause)
+            isRested.store(true)
+            waker.wake()
+        }
+    }
+
+    fn saveItself() {
+        guard isRested.exchange(false) else { return }
+        isWaiting = false
+        if !document.isTouched { return }
+        // Changed since.
+        if Instant.now() - document.touched < pause {
+            wakeToSave()
+            return
+        }
+
+        guard let path = document.path, !document.isOvertaken, store(in: path) else {
+            isHeldBack = true
+            return
+        }
     }
 
     // The window is called by its document, with a point where that is not saved.
@@ -102,7 +142,15 @@ final class Filing {
     }
 
     fn save() -> Bool {
-        if let path = document.path { return store(in: path) }
+        if let path = document.path {
+            if !document.isOvertaken { return store(in: path) }
+            app.dialogs.confirm("“\(document.name)” was changed by another application. Do you want to replace it?", message: "What the other application wrote will be lost.", confirm: "Replace", danger: true, then: [weak self] { agreed in
+                if agreed { _ = self?.store(in: path) }
+            })
+
+            return false
+        }
+
         choose(.Save)
         return false
     }
@@ -110,6 +158,7 @@ final class Filing {
     fn store(in path: FilePath) -> Bool {
         do {
             try document.store(in: path)
+            isHeldBack = false
             return true
         } catch {
             app.dialogs.choose("“\(path.fileName ?? "")” could not be saved.", message: "\(error)", choices: ["OK"]) { _ in }

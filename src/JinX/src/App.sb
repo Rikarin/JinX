@@ -14,6 +14,7 @@ import Platform.Wayland
 import Sable.Drawing
 import Sable.IO
 import Sable.Math.Geometry
+import Sable.Time
 import Theme
 
 /// An application: one window with what is its own in it, or its items in the
@@ -69,7 +70,13 @@ public final class App {
     var another: (FilePath?) -> () = { App.start($0) }
 
     /// What it was started with that is no option: files to open.
-    var arguments: String[] = []
+    public internal(set) var arguments: String[] = []
+
+    /// How long nothing is changed before a document saves itself.
+    package var savePause: Duration = .seconds(2)
+
+    /// What Close Window closes first, such as a tab; whether it did.
+    public var closesFirst: () -> Bool = { false }
 
     public private(set) var application: UiApplication? = none
 
@@ -397,11 +404,16 @@ public final class App {
         filing = Filing(document, types, of: self)
     }
 
+    /// Opens another window of this application, with a file or without one.
+    public fn openAnother(_ path: FilePath? = none) {
+        another(path)
+    }
+
     /// Closes the window that is in front: the settings, or the application's.
     fn closeWindow() {
         if let front = document.keySurface, !front.isPrimary, let window = front.window {
             window.askToClose()
-        } else {
+        } else if !closesFirst() {
             application?.quit(.WindowClosed)
         }
     }

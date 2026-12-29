@@ -61,7 +61,8 @@ made again:
   `app.preferences`.
 - **Documents.** Derive from `FileDocument`, call `touch` with each change, and
   `app.hold(document)`. New, Open, Save, Save As and the question before
-  something is lost are then there.
+  something is lost are then there. One whose `savesItself` is true is saved
+  once nothing was changed for a moment, but not over what another program wrote.
 - **Questions.** `app.dialogs`, never a window of your own.
 
 An application never talks Wayland or D-Bus, and does not draw its title bar,

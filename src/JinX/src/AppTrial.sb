@@ -29,6 +29,7 @@ public final class AppTrial {
     public init(_ kind: AppKind = .Window(Int2(400, 300)), files: HeadlessFileSystemHost? = none, hasPickers: Bool = true, arguments: String[] = [], views: AppViews? = none, build: @escaping (App) -> ()) {
         self.files = files ?? (try! HeadlessFileSystemHost())
         var options = HeadlessPlatformOptions(fileSystem: self.files)
+        options.clipboard = MemoryClipboard()
         if hasPickers {
             options.capabilities = [.MultiWindow, .WindowPositioning, .NativeDialogs]
         }
