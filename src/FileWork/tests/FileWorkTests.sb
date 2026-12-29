@@ -283,3 +283,17 @@ fn theTrashKnowsWhetherItIsEmpty() {
     try! bench.trash.restore(item)
     expect(bench.trash.isEmpty)
 }
+
+/// Memory is a disk of its own wherever this runs, with another at "/".
+@test
+fn aHomeOnAnotherDiskHasItsTrashThere() {
+    let made = try! Temp.directory(in: FilePath("/dev/shm"))
+    let data = made.path.appending("home/.local/share")
+    try! Directory.create(data, recursive: true)
+    let file = made.path.appending("home/a.txt")
+    try! File.write(file, "a")
+    let trash = Trash(data: data, disks: { [] })
+    let item = try! trash.put(file)
+    expect(item.path == data.appending("Trash/files/a.txt"), "\(item.path)")
+    expect(!trash.isEmpty && trash.item(at: item.path)?.original == file)
+}

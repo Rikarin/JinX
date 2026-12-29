@@ -8,7 +8,7 @@ public struct FileWork {
     public static fn isName(_ name: String) -> Bool => !name.isEmpty && name != "." && name != ".." && !name.contains("/") && !name.contains("\0") && name.utf8.count <= 255
 
     /// Whether something is there, a link that leads nowhere too.
-    static fn isThere(_ path: FilePath) -> Bool => (try? File.metadata(path, followLinks: false)) != none
+    public static fn isThere(_ path: FilePath) -> Bool => (try? File.metadata(path, followLinks: false)) != none
 
     /// Whether a path is another, or in it at any depth, whatever links they are
     /// written by.

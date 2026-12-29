@@ -36,7 +36,7 @@ public struct Trash: Sendable {
     // The path, or the first of those it is in that is there.
     static fn existing(_ path: FilePath) -> FilePath {
         var at = path
-        while !File.exists(at), let parent = at.parent {
+        while !FileWork.isThere(at), let parent = at.parent {
             at = parent
         }
 
