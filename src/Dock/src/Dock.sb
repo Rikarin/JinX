@@ -47,8 +47,8 @@ public struct DockFolder: Sendable {
 }
 
 /// The dock at the bottom of a screen: the applications that are kept in it;
-/// behind a line others that run and those that were opened last; and behind
-/// another folders, the windows that are minimized, and the Trash.
+/// and behind a line others that run and those that were opened last, folders,
+/// the windows that are minimized, and the Trash.
 ///
 /// It is in a document as wide as the screen, with room above it for what it
 /// opens. It says what is to be done, and is told what there is.
@@ -148,9 +148,8 @@ public final class Dock {
 
     var tiles: Tile[] = []
 
-    // Before those that are not kept, and before what is no application.
+    // Behind those that are kept.
     let separator: Element = Element("dock-line")
-    let end: Element = Element("dock-line")
 
     // Where the pointer is, and how much the tiles have swollen for it.
     var pointer: F64 = 0
@@ -163,6 +162,15 @@ public final class Dock {
 
     // Whether what is dragged was kept before.
     var wasPinned = false
+
+    // What was in it before the drag, in its order.
+    var origin: (pinned: String[], recent: String[], others: String[], folders: DockFolder[]) = ([], [], [], [])
+
+    // What is under the pointer; the picture of what is dragged, until it has
+    // landed; and what is taken out once its place has closed.
+    var under: Tile? = none
+    var carried: Carried? = none
+    var closing: Tile? = none
 
     /// One in a document, at its bottom.
     public init(in document: Document) {
@@ -421,10 +429,9 @@ public final class Dock {
 
             var children: Element[] = []
             for tile in tiles {
-                let isOther = tile.isApplication && !pinned.contains(tile.application)
-                let line = tile.isApplication ? (isOther ? separator : none) : end
-                if let line, !children.isEmpty && !children.contains(where: { $0 === line }) {
-                    children.append(line)
+                let isKept = tile.isApplication && pinned.contains(tile.application)
+                if !isKept && !children.isEmpty && !children.contains(where: { $0 === separator }) {
+                    children.append(separator)
                 }
 
                 children.append(tile)
@@ -549,7 +556,12 @@ public final class Dock {
 
     // Tiles, and what lies between them.
 
-    var rest: F64[] => strip.children.map { $0 is Tile ? Dock.size : Dock.line }
+    var rest: F64[] => strip.children.map { child in
+        (child as? Tile).map { Dock.size * $0.share } ?? Dock.line
+    }
+
+    // What is left of a way after a time, as something that slows down.
+    static fn rest(after seconds: F64) -> F64 => F64.exp(-seconds / 0.045)
 
     fn width(of sizes: F64[]) -> F64 {
         var all = 0.0
@@ -603,6 +615,7 @@ public final class Dock {
             edge += size
         }
 
+        under = found
         name(found)
         arrange()
         if strength < 1 {
@@ -643,17 +656,87 @@ public final class Dock {
             strength -= step
         }
 
+        let isGoing = carry((before.map { now - $0 } ?? .zero).inSeconds)
         arrange()
-        before = strength == wanted ? none : now
-        return strength != wanted
+        let isDone = strength == wanted && !isGoing
+        before = isDone ? none : now
+        return !isDone
+    }
+
+    // One step of what is dragged and of what makes room for it; whether there
+    // is another.
+    fn carry(_ seconds: F64) -> Bool {
+        var isGoing = false
+        for tile in tiles {
+            let wanted: F64 = tile === closing || tile === dragged && isOut ? 0 : 1
+            if tile.share != wanted {
+                let step = seconds / 0.12
+                tile.share = wanted > tile.share ? min(wanted, tile.share + step) : max(wanted, tile.share - step)
+                isGoing = isGoing || tile.share != wanted
+            }
+
+            if tile.slide != 0 {
+                tile.slide *= Dock.rest(after: seconds)
+                if tile.slide.abs() < 0.5 { tile.slide = 0 }
+                isGoing = isGoing || tile.slide != 0
+            }
+        }
+
+        if let closing, closing.share == 0 {
+            self.closing = none
+            takeOut(closing)
+        }
+
+        if let carried {
+            if carried.step(seconds) {
+                isGoing = true
+            } else if carried.isLanding || carried.isGoing {
+                drop()
+            }
+        }
+
+        return isGoing
+    }
+
+    // What is dragged is seen no more, and its tile is.
+    fn drop() {
+        carried?.element.removeFromParent()
+        carried?.tile.mark("lifted", false)
+        carried = none
+    }
+
+    // Changes the order, and has each tile come from where it was.
+    fn glide(_ change: () -> ()) {
+        let before = begins()
+        change()
+        for (tile, now) in begins() where tile !== dragged {
+            if let old = before.first(where: { $0.0 === tile }), old.1 != now { tile.slide += old.1 - now }
+        }
+
+        document.requestFrames(for: strip)
+    }
+
+    fn begins() -> (Tile, F64)[] {
+        var place = start
+        var all: (Tile, F64)[] = []
+        for (child, size) in zip(strip.children, rest) {
+            if let tile = child as? Tile { all.append((tile, place)) }
+            place += size
+        }
+
+        return all
     }
 
     fn arrange() {
-        let made = Swell(rest, at: pointer - start, to: Dock.largest, reach: Dock.reach, strength: strength)
+        let shares: F64[] = strip.children.map { ($0 as? Tile)?.share ?? 1 }
+        let made = Swell(strip.children.map { $0 is Tile ? Dock.size : Dock.line }, shares: shares, at: pointer - start, to: Dock.largest, reach: Dock.reach, strength: strength)
         for (index, child) in strip.children.enumerated() where child is Tile {
             let size = made.sizes[index]
             child.setStyle("width", "\(size)px")
             child.setStyle("height", "\(size)px")
+            let tile = child as! Tile
+            if tile.share < 1 { child.setStyle("padding", "\(4 * tile.share)px") } else { child.removeStyle("padding") }
+            if tile.slide != 0 { child.setStyle("translate", "\(tile.slide)px 0px") } else { child.removeStyle("translate") }
         }
 
         strip.setStyle("margin-left", "\(offset + made.shift - Dock.padding)px")
@@ -664,39 +747,86 @@ public final class Dock {
     fn drag(_ tile: Tile, _ event: DragEvent) {
         match event.phase {
             case .Started, .Updated => {
-                if dragged !== tile { wasPinned = pinned.contains(tile.application) }
-                dragged = tile
+                if dragged !== tile { lift(tile, event) }
                 menu.close()
                 point(at: event.x)
                 name(none)
+                carried?.hold(at: F64(event.x), F64(event.y))
                 isOut = F64(event.y) < F64(Dock.height) - F64(Dock.reserved) - F64(Dock.away)
-                tile.mark("out", isOut)
-                if !isOut {
-                    move(tile)
-                }
+                if !isOut { move(tile) }
+                // It takes what is let go over it, and says so before.
+                trashTile?.mark("takes", isOverTrash(event) && canTakeOut(tile))
+                document.requestFrames(for: strip)
             }
             case .Completed => {
-                let wasOut = isOut
-                put(down: tile)
-                if wasOut {
-                    if let folder = folder(of: tile) {
-                        remove(folder)
-                    } else {
-                        // One that runs is there until it ends.
-                        unpin(tile.application)
-                        forget(tile.application)
-                    }
-                }
+                let isTaken = isOverTrash(event) && canTakeOut(tile)
+                // Where nothing takes it, it goes back to where it was.
+                if !isTaken && (isOut || isOverTrash(event)) { restore() }
+                put(down: tile, isTaken: isTaken)
             }
-            case _ => put(down: tile)
+            case _ => {
+                restore()
+                put(down: tile, isTaken: false)
+            }
         }
     }
 
-    fn put(down tile: Tile) {
-        tile.mark("out", false)
+    var trashTile: Tile? => tiles.last { $0.isTrash }
+
+    fn isOverTrash(_ event: DragEvent) -> Bool => trashTile.map { !isOut && under === $0 && event.y >= $0.bounds.y } ?? false
+
+    // It is at the pointer, and where it was is room for it.
+    fn lift(_ tile: Tile, _ event: DragEvent) {
+        drop()
+        dragged = tile
+        wasPinned = pinned.contains(tile.application)
+        origin = (pinned, recent, others, shownFolders)
+        let made = Carried(tile, x: F64(event.x), y: F64(event.y))
+        document.root.append(made.element)
+        carried = made
+        tile.mark("lifted", true)
+    }
+
+    fn restore() {
+        glide {
+            change(recent: origin.recent)
+            pin(origin.pinned)
+            if shownFolders != origin.folders { keep(folders: origin.folders) }
+            others = origin.others
+            rebuild()
+        }
+    }
+
+    fn put(down tile: Tile, isTaken: Bool) {
         dragged = none
         isOut = false
+        trashTile?.mark("takes", false)
+        // One that runs is there until it ends, behind the line.
+        let stays = tile.isApplication && windows.contains { $0.application == tile.application }
+        if isTaken && !stays {
+            carried?.isGoing = true
+            closing = tile
+        } else {
+            if isTaken {
+                glide { takeOut(tile) }
+            }
+
+            carried?.isLanding = true
+        }
+
         leave()
+        document.requestFrames(for: strip)
+    }
+
+    fn canTakeOut(_ tile: Tile) -> Bool => tile.isFolder || tile.application != desktop && (pinned.contains(tile.application) || recent.contains(tile.application))
+
+    fn takeOut(_ tile: Tile) {
+        if let folder = folder(of: tile) {
+            remove(folder)
+        } else {
+            unpin(tile.application)
+            forget(tile.application)
+        }
     }
 
     /// Gives a tile the place that is under the pointer. An application that is
@@ -713,8 +843,10 @@ public final class Dock {
         if !wasPinned && to >= pinned.count {
             if pinned.contains(tile.application) {
                 // Before it is none that is kept, so that its tile stays.
-                change(recent: [[tile.application], recent].flatMap { $0 }.toArray())
-                unpin(tile.application)
+                glide {
+                    change(recent: [[tile.application], recent].flatMap { $0 }.toArray())
+                    unpin(tile.application)
+                }
             }
 
             return
@@ -722,7 +854,9 @@ public final class Dock {
 
         var order = pinned.filter { $0 != tile.application }
         order.insert(tile.application, at: min(to, order.count))
-        pin(order)
+        if order != pinned {
+            glide { pin(order) }
+        }
     }
 
     // Among the others, which begin behind the line.
@@ -736,7 +870,7 @@ public final class Dock {
         var order = shownFolders
         let its = order.remove(at: from)
         order.insert(its, at: at)
-        keep(folders: order)
+        glide { keep(folders: order) }
     }
 
     fn remove(_ folder: DockFolder) {

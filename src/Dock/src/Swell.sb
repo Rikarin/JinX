@@ -15,13 +15,17 @@ public struct Swell {
 
     /// For tiles of these widths at rest, with the pointer this far from where
     /// the first begins then. The strength is from 0, at rest, to 1.
-    public init(_ rest: F64[], at pointer: F64, to largest: F64, reach: F64, strength: F64) {
+    ///
+    /// One whose place opens or closes has a share of its size, the others all.
+    public init(_ rest: F64[], shares: F64[] = [], at pointer: F64, to largest: F64, reach: F64, strength: F64) {
         var made: F64[] = []
         var before = 0.0
         var grown = 0.0
         var under: F64? = none
-        for size in rest {
-            let wanted = Swell.swollen(size, away: before + size / 2 - pointer, to: largest, reach: reach, strength: strength)
+        for (index, whole) in rest.enumerated() {
+            let share = shares.isEmpty ? 1 : shares[index]
+            let size = whole * share
+            let wanted = share * Swell.swollen(whole, away: before + size / 2 - pointer, to: largest, reach: reach, strength: strength)
             if under == none && pointer < before + size {
                 if pointer < before {
                     under = grown - before + pointer

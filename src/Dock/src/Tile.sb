@@ -19,6 +19,15 @@ final class Tile: Control {
     /// Whether it is an application, and no window of one.
     var isApplication: Bool => window == none && !isTrash && !isFolder
 
+    /// How much of its place there is, while it is taken out or comes back.
+    var share: F64 = 1
+
+    /// How far it is seen from its place, on its way there.
+    var slide: F64 = 0
+
+    /// Its picture once more.
+    var art: Element => Tile.art(of: application, icon: (children[0] as? Picture)?.source)
+
     init(_ application: String, window: U32? = none, icon: String?) {
         self.application = application
         self.window = window

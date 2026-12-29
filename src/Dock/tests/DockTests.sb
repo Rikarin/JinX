@@ -57,7 +57,7 @@ fn whatIsKeptAndWhatRunsIsInIt() {
     dock.show([DockWindow(id: 2, "org.Other"), DockWindow(id: 1, "io.jinx.Notes", "Shopping", isMinimized: true)])
     ui.run(.Layout)
     expect(names(ui) == ["Files", "Notes", "Paint", "Other", "Shopping"])
-    expect(ui.query("dock-tile.running").elements.count == 3 && ui.query("dock-line").elements.count == 2)
+    expect(ui.query("dock-tile.running").elements.count == 3 && ui.query("dock-line").elements.count == 1)
     // What has no icon has its letter.
     expect(ui.query("dock-letter").single().text == "O")
     dock.show([])
@@ -200,19 +200,22 @@ fn itIsInTheMiddleOfAnyWidth() {
 
 @test
 fn aTileIsMovedAndTakenOut() {
-    let (ui, _, said) = shown()
+    let (ui, dock, said) = shown()
+    dock.showTrash(isFull: false)
+    ui.run(.Layout)
     let (fromX, y) = middle(ui, 0)
     let (toX, _) = middle(ui, 2)
     ui.drag(fromX: fromX, fromY: y, toX: toX, toY: y)
     ui.run(.Layout)
-    expect(names(ui) == ["Notes", "Paint", "Files"])
+    expect(names(ui) == ["Notes", "Paint", "Files", "Trash"])
     expect(said.lines.last == "kept Notes Paint Files" && !said.lines.contains { $0.hasPrefix("launch") })
     ui.pointerLeaves()
     ui.advance(frames: 30, every: 0.016)
     let (x, _) = middle(ui, 1)
-    ui.drag(fromX: x, fromY: y, toX: x, toY: 60)
-    ui.run(.Layout)
-    expect(names(ui) == ["Notes", "Files"] && said.lines.last == "kept Notes Files")
+    let (trash, _) = middle(ui, 3)
+    ui.drag(fromX: x, fromY: y, toX: trash, toY: y)
+    ui.advance(frames: 30, every: 0.016)
+    expect(names(ui) == ["Notes", "Files", "Trash"] && said.lines.last == "kept Notes Files")
 }
 
 @test
@@ -228,11 +231,11 @@ fn whatWasOpenedLastIsBehindALine() {
         ui.run(.Layout)
     }
 
-    fn drag(_ from: Int, to x: F32, _ y: F32) {
+    fn drag(_ from: Int, to at: Int) {
         ui.pointerLeaves()
         ui.advance(frames: 30, every: 0.016)
         let (fromX, fromY) = middle(ui, from)
-        ui.drag(fromX: fromX, fromY: fromY, toX: x < 0 ? fromX : x, toY: y)
+        ui.drag(fromX: fromX, fromY: fromY, toX: middle(ui, at).0, toY: fromY)
         ui.run(.Layout)
         ui.pointerLeaves()
         ui.advance(frames: 30, every: 0.016)
@@ -241,7 +244,7 @@ fn whatWasOpenedLastIsBehindALine() {
     // It stays when it has closed, and one that is kept is no other.
     open(a)
     open("io.jinx.Notes")
-    expect(names(ui) == ["Files", "Notes", "Ada", "Trash"] && ui.query("dock-line").elements.count == 2, "\(names(ui))")
+    expect(names(ui) == ["Files", "Notes", "Ada", "Trash"] && ui.query("dock-line").elements.count == 1, "\(names(ui))")
     open(b)
     open(c)
     // The same again is where it was, and the one of longest ago goes.
@@ -256,25 +259,97 @@ fn whatWasOpenedLastIsBehindALine() {
     expect(names(ui).count == 6, "\(names(ui))")
 
     // Taken out: one of these, and one that is kept.
-    let y = middle(ui, 0).1
     dock.keep(recent: [d, c, a])
     ui.run(.Layout)
     let first = names(ui)[2]
-    drag(2, to: -1, 60)
+    drag(2, to: 5)
     expect(!names(ui).contains(first) && names(ui).count == 5, "\(names(ui))")
-    drag(1, to: -1, 60)
+    drag(1, to: 4)
     expect(names(ui)[0] == "Files" && !names(ui).contains("Notes") && said.lines.last == "kept Files", "\(names(ui)) \(said.lines)")
     // One that is put among those that are kept is one of them.
     let moved = names(ui)[1]
-    drag(1, to: middle(ui, 0).0, y)
+    drag(1, to: 0)
     expect(names(ui)[0] == moved && said.lines.last == "kept \(moved) Files", "\(names(ui)) \(said.lines)")
     // One that runs is there until it ends.
     open("io.jinx.Notes")
     expect(names(ui).contains("Notes"))
-    drag(names(ui).firstIndex(of: "Notes")!, to: -1, 60)
+    drag(names(ui).firstIndex(of: "Notes")!, to: names(ui).count - 1)
     expect(names(ui).contains("Notes"))
     open()
     expect(!names(ui).contains("Notes"), "\(names(ui))")
+}
+
+@test
+fn whatIsDraggedIsAtThePointerAndItsPlaceCloses() {
+    let (ui, dock, said) = shown()
+    dock.showTrash(isFull: false)
+    ui.run(.Layout)
+    fn wait() => ui.advance(frames: 30, every: 0.016)
+    fn width(_ at: Int) -> F32 => ui.query("dock-tile").elements[at].bounds.width
+    fn isAt(_ x: F32, _ y: F32) -> Bool {
+        let its = ui.query("dock-carried").single().bounds
+        return (its.x + its.width / 2 - x).abs() < 1 && (its.y + its.height / 2 - y).abs() < 1
+    }
+
+    let (x, y) = middle(ui, 1)
+    ui.movePointer(x: x, y: y)
+    ui.press()
+    ui.movePointer(x: x + 4, y: y - 40)
+    ui.movePointer(x: x + 8, y: 200)
+    wait()
+    expect(isAt(x + 8, 200) && ui.query("dock-tile.lifted").elements.count == 1)
+    expect(width(1) == 0 && names(ui).count == 4, "\(width(1))")
+    // It opens again, and the picture lands in it.
+    ui.movePointer(x: x, y: y)
+    wait()
+    expect(isAt(x, y) && width(1) > 50)
+    ui.release()
+    wait()
+    expect(ui.query("dock-carried").elements.isEmpty && ui.query("dock-tile.lifted").elements.isEmpty)
+    expect(names(ui) == ["Files", "Notes", "Paint", "Trash"] && said.lines.isEmpty, "\(said.lines)")
+
+    // Let go where nothing takes it, it is where it was, whatever moved before.
+    fn carry(from: Int, over: Int) {
+        ui.pointerLeaves()
+        wait()
+        let (fromX, _) = middle(ui, from)
+        let (toX, _) = middle(ui, over)
+        ui.movePointer(x: fromX, y: y)
+        ui.press()
+        ui.movePointer(x: fromX + 20, y: y)
+        ui.movePointer(x: toX, y: y)
+        wait()
+    }
+
+    carry(from: 0, over: 2)
+    expect(names(ui) == ["Notes", "Paint", "Files", "Trash"], "\(names(ui))")
+    ui.movePointer(x: 300, y: 200)
+    wait()
+    ui.release()
+    wait()
+    expect(names(ui) == ["Files", "Notes", "Paint", "Trash"] && said.lines.last == "kept Files Notes Paint", "\(names(ui)) \(said.lines)")
+    expect(ui.query("dock-carried").elements.isEmpty && ui.query("dock-tile.lifted").elements.isEmpty && width(0) > 50)
+
+    // Over the Trash it is still there, and is taken out as it is let go.
+    carry(from: 1, over: 3)
+    // As far to the right as it goes, and the Trash is behind it.
+    expect(names(ui) == ["Files", "Paint", "Notes", "Trash"], "\(names(ui))")
+    expect(ui.query("dock-tile.takes").elements.count == 1)
+    ui.release()
+    wait()
+    expect(names(ui) == ["Files", "Paint", "Trash"] && said.lines.last == "kept Files Paint", "\(names(ui)) \(said.lines)")
+    expect(ui.query("dock-carried").elements.isEmpty && ui.query("dock-tile.takes").elements.isEmpty)
+    // One that runs is behind the line until it ends.
+    dock.show([DockWindow(id: 3, "io.jinx.Paint")])
+    ui.run(.Layout)
+    carry(from: 1, over: 2)
+    ui.release()
+    wait()
+    expect(names(ui) == ["Files", "Paint", "Trash"] && said.lines.last == "kept Files", "\(names(ui)) \(said.lines)")
+    expect(ui.query("dock-carried").elements.isEmpty && ui.query("dock-tile.lifted").elements.isEmpty)
+    dock.show([])
+    ui.run(.Layout)
+    expect(names(ui) == ["Files", "Trash"], "\(names(ui))")
 }
 
 @test

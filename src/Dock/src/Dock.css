@@ -21,8 +21,11 @@ dock-strip.empty { display: none; }
 dock-tile { position: relative; flex-shrink: 0; padding: 4px; }
 dock-tile > image, dock-letter { width: 100%; height: 100%; }
 dock-tile.window { padding: 9px; }
-dock-tile.out { opacity: 0.4; }
-dock-tile:active > image, dock-tile:active > dock-letter { filter: brightness(0.7); }
+/* It is dragged, and what is seen of it is at the pointer. */
+dock-tile.lifted { opacity: 0; }
+dock-carried { position: absolute; }
+dock-carried > image, dock-carried > dock-letter { width: 100%; height: 100%; }
+dock-tile:active > image, dock-tile:active > dock-letter, dock-tile.takes > image { filter: brightness(0.7); }
 dock-letter {
     display: flex;
     align-items: center;

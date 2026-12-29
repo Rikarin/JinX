@@ -1,0 +1,73 @@
+module Dock
+
+import Anbu
+import Anbu.Controls
+import Sable.Math
+
+/// The picture of a tile that is dragged: under the pointer, and then on its way
+/// to the tile's place or fading out.
+final class Carried {
+    // While it is held; a tile's own swells from 48 to 84.
+    static let held: F64 = 72
+
+    let tile: Tile
+    let element: Element = Element("dock-carried")
+
+    // Its middle, how far it is still from there, and how large it is.
+    var place: (x: F64, y: F64)
+    var away: (x: F64, y: F64)
+    var size: F64
+
+    /// It is let go: to land where its tile is, or to go.
+    var isLanding = false
+    var isGoing = false
+    var opacity: F64 = 1
+
+    init(_ tile: Tile, x: F64, y: F64) {
+        self.tile = tile
+        let its = tile.children[0].bounds
+        place = (x, y)
+        size = F64(its.width)
+        away = (F64(its.x) + size / 2 - x, F64(its.y) + size / 2 - y)
+        element.append(tile.art)
+        show()
+    }
+
+    // One step; whether there is another.
+    fn step(_ seconds: F64) -> Bool {
+        let rest = Dock.rest(after: seconds)
+        if isLanding {
+            let its = tile.children[0].bounds
+            move(to: F64(its.x + its.width / 2), F64(its.y + its.height / 2))
+        }
+
+        let wanted = isLanding ? F64(tile.children[0].bounds.width) : Carried.held
+        size = wanted + (size - wanted) * rest
+        away = (away.x * rest, away.y * rest)
+        if isGoing { opacity = max(0, opacity - seconds / 0.15) }
+        show()
+        let isThere = away.x.abs() < 0.5 && away.y.abs() < 0.5
+        if isThere { away = (0, 0) }
+        return isGoing ? opacity > 0 : !isThere || (size - wanted).abs() > 0.5
+    }
+
+    /// To another place, from where it is: the pointer has it at once.
+    fn hold(at x: F64, _ y: F64) {
+        place = (x, y)
+        show()
+    }
+
+    // It is where it was, and has further to go.
+    fn move(to x: F64, _ y: F64) {
+        away = (away.x + place.x - x, away.y + place.y - y)
+        place = (x, y)
+    }
+
+    fn show() {
+        element.setStyle("left", "\(place.x + away.x - size / 2)px")
+        element.setStyle("top", "\(place.y + away.y - size / 2)px")
+        element.setStyle("width", "\(size)px")
+        element.setStyle("height", "\(size)px")
+        element.setStyle("opacity", "\(opacity)")
+    }
+}
