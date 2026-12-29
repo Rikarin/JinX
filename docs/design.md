@@ -233,6 +233,24 @@ that ends with it, and the shell and the compositor stand for the rest. Its menu
 in the dock has what works without a window too. It has the folders the user was
 in last from a list (`RecentFolders`) that Files writes and the shell reads.
 
+**Folders are in the dock behind the line,** before the minimized windows. Files
+adds them to a list of the user's (`FolderList`), which the shell reads and
+changes as one is moved or taken out; a click opens one in Files. The favorites
+at the side of Files and of the Open panel are such a list too. A folder that is
+renamed or moved in Files stays in both.
+
+**What is dragged in Files is seen,** by the picture and the name of the first and
+a number for more. Over what cannot take it, itself, a folder that the user may
+not write to, or no folder at all, the pointer has a no-entry sign (drawn by the
+compositor, for every application that asks for `not-allowed`). A folder it is
+held over opens after 0.8 seconds, at the side too, and where the files are then
+not dropped the one they are in is shown again. Between two favorites a folder
+becomes one.
+
+**A window that is not the active one is gray where it was blue.** The SDK marks
+its page (`App.markActive`), and the theme's colors follow from that, so no
+application does it itself.
+
 **A minimized window is seen to go into its tile,** and to come out of it. The
 compositor draws that, from a picture of the window it takes as it starts, so it
 is the same for every application and none has a part in it. The shell says

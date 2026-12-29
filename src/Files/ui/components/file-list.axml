@@ -3,17 +3,18 @@
 @param files: Files
 <!-- What is in the folder, a line each. A press on a heading sorts by it. -->
 <style>
-    :host { @apply flex flex-col grow min-w-0 min-h-0; }
+    :host { @apply relative flex flex-col grow min-w-0 min-h-0; }
+    empty-note { pointer-events: none; }
     .files { border-width: 0px; }
     file-name { @apply flex grow items-center min-w-0 gap-1.5; }
+    file-name.drop { @apply bg-accent text-on-accent rounded-md; }
     file-text { @apply min-w-0 overflow-hidden whitespace-nowrap; text-overflow: ellipsis; }
-    icon { @apply shrink-0 text-muted; }
-    .folder icon { @apply text-accent; }
+    image { @apply shrink-0; width: 18px; height: 18px; }
 </style>
 <DataGrid ref="@grid" class="files grow min-h-0" on:selectionchanged="@select" on:rowactivated="@open">
-    <DataGridColumn id="name" header="Name" width="300">
+    <DataGridColumn id="name" header="Name" width="300" minimumWidth="160">
         <template slot="item" let:index>
-            <file-name class="@(lookOf(index))"><Icon name="@(item(index).icon)"/>@if (isNaming(index)) {
+            <file-name class="@(lookOf(index))"><Image source="@(item(index).art)"/>@if (isNaming(index)) {
                 <TextBox class="new-name grow" label="Name" value="@(item(index).name)"/>
             } else {
                 <file-text>@(item(index).name)</file-text>
@@ -25,7 +26,7 @@
     <DataGridColumn id="kind" header="Kind" width="100"/>
 </DataGrid>
 @if (!files.note.isEmpty) {
-    <empty-note class="p-4 text-center text-muted shrink-0">@files.note</empty-note>
+    <empty-note class="absolute inset-0 flex items-center justify-center p-6 text-center text-muted"><note-text>@files.note</note-text></empty-note>
 }
 
 @code {
@@ -34,8 +35,42 @@
 
     // A template's index comes with no type.
     fn item(_ index: any Any) -> FolderItem => files.item(index as! Int)
-    fn lookOf(_ index: any Any) -> String => item(index).opens ? "folder" : ""
+    fn lookOf(_ index: any Any) -> String => (item(index).opens ? "folder" : "") + (files.dropping.value == item(index).path ? " drop" : "")
     fn isNaming(_ index: any Any) -> Bool => files.isNaming(item(index))
+
+    // Which file's line something is told of.
+    fn pointed(_ source: Element) -> FolderItem? {
+        var at: Element? = source
+        while let one = at {
+            if let row = one as? DataRow { return row.item.map { files.item($0) } }
+            at = one.parent
+        }
+
+        return none
+    }
+
+    fn drag(_ event: RoutedEvent<DragEvent>) {
+        if event.handled || event.args.phase != .Started { return }
+        guard let item = pointed(event.source), !files.isNaming(item) else { return }
+        event.handled = true
+        files.drag(item, from: event.source)
+    }
+
+    // Beside the folders it is for the one that is shown.
+    fn hover(_ event: RoutedEvent<DragOverEvent>) {
+        if let item = pointed(event.source), item.opens { files.hover(event, over: item.path) }
+        if !event.handled, files.canPut, let its = files.hover(event.args, over: files.folder) {
+            event.args.dropEffect = its
+            event.handled = true
+        }
+    }
+
+    fn drop(_ event: RoutedEvent<DropEvent>) {
+        if event.handled { return }
+        event.handled = true
+        let item = pointed(event.source)
+        files.drop(event.args, on: item != none && item!.opens && files.takes(event.args.kind, item!.path) ? item!.path : files.folder)
+    }
 
     fn appeared(_ link: MarkupCodeLink) {
         guard let grid else { return }
@@ -48,6 +83,7 @@
         grid.column("size")!.text = { items($0).sizeText }
         grid.column("size")!.compare = { a, b in items(a).size == items(b).size ? a - b : items(a).size - items(b).size }
         grid.column("kind")!.text = { items($0).kindText }
+        grid.fill(by: "name")
         let menu = ContextMenu()
         grid.contextMenu = menu
         EventRouter.addHandler(ContextMenuOpeningEvent.self, on: grid) { _, event in
@@ -55,6 +91,9 @@
             files.menus(event.args.menu)
         }
 
+        EventRouter.addHandler(DragEvent.self, on: grid) { _, event in drag(event) }
+        EventRouter.addHandler(DragOverEvent.self, on: grid) { _, event in hover(event) }
+        EventRouter.addHandler(DropEvent.self, on: grid) { _, event in drop(event) }
         files.listed = { isOther in fill(isOther) }
         fill(true)
     }

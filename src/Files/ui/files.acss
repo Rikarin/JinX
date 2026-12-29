@@ -6,8 +6,14 @@ file-tools search-box { @apply h-6 self-center bg-fill; border-width: 0px; paddi
 
 place-row > button { @apply h-7 gap-2 grow justify-start text-fg; padding: 0px 8px; }
 place-row > button.here { @apply bg-mark font-semibold; }
+/* Whose menu is open. */
+place-row > button.pointed { box-shadow: inset 0px 0px 0px 2px var(--accent); }
 place-row > button.dropping, .drop-here { @apply bg-accent text-on-accent; }
-place-row > button icon { @apply text-accent; width: 18px; height: 18px; }
+/* Where a folder that is dragged would be put. */
+place-row > button.pin-before { box-shadow: inset 0px 2px 0px var(--accent); border-radius: 0px; }
+place-row > button.pin-after { box-shadow: inset 0px -2px 0px var(--accent); border-radius: 0px; }
+list-title.pins { box-shadow: inset 0px -2px 0px var(--accent); }
+place-row icon { @apply text-tint; width: 18px; height: 18px; }
 place-row > button.dropping icon { @apply text-on-accent; }
 
 /* The columns are as high as there is room, and wider than there is where
@@ -16,4 +22,23 @@ column-view scroll-content { height: 100%; }
 
 /* A name that is being typed, where it is shown. */
 .new-name { @apply h-5 min-w-0 self-center text-[13px]; padding: 0px 4px; border-radius: 4px; }
-info-page { @apply flex flex-col grow bg-surface text-fg text-[12px]; }
+/* The sections of Get Info. */
+window-page expander-header { @apply text-[12px] font-semibold; padding: 6px 12px; gap: 6px; }
+window-page expander-content { @apply gap-1 text-[12px]; padding: 0px 16px 10px 16px; }
+window-page expander.last { border-width: 0px; }
+.info-name { @apply h-7 text-[13px]; }
+
+/* The side and the tools of a window that is not the active one. */
+.inactive side-bar, .inactive file-tools { color: var(--text-muted); --text: var(--text-muted); --color-fg: var(--text-muted); }
+.inactive list-title, .inactive file-tools icon-button.on, .inactive .pair { opacity: 0.75; }
+
+/* What is dragged, under the pointer as it was picked up. */
+drag-files { @apply flex flex-col items-center gap-0.5; margin-left: -50px; margin-top: -40px; width: 104px; }
+drag-files.refused { opacity: 0.6; }
+drag-art { @apply relative; width: 56px; height: 56px; }
+drag-art image { @apply absolute; left: 0px; top: 0px; width: 56px; height: 56px; opacity: 0.9; }
+drag-art image.behind-1 { rotate: 6deg; }
+drag-art image.behind-2 { rotate: -6deg; }
+drag-count { @apply absolute flex items-center justify-center text-[11px] font-semibold; right: -6px; top: -4px; min-width: 18px; height: 18px; padding: 0px 5px; border-radius: 9px; background-color: var(--danger); color: #ffffff; }
+drag-name { @apply block text-center text-[12px] whitespace-nowrap overflow-hidden bg-accent text-on-accent; max-width: 104px; padding: 1px 6px; border-radius: 4px; text-overflow: ellipsis; }
+root.refuses, root.refuses * { cursor: not-allowed !important; }

@@ -31,7 +31,7 @@ fn trial(_ look: String, _ body: (AppTrial, Files, FilePath, Opened) -> ()) {
         let waker = app.platform.waker
         let its = Files(
             folder, places: [Place("home", folder, isFavorite: true), Place("Computer", FilePath("/"))],
-            trash: Trash(data: whole.appending("data"), disks: { [] }), look: look,
+            trash: Trash(data: whole.appending("data"), disks: { [] }), look: look, favorites: FolderList(in: whole.appending("favorites")), docked: FolderList(in: whole.appending("docked")),
             bundles: { [] },
             launch: { application, files in
                 opened.lines.append("\(application.fileName!) \(files.count)")
@@ -344,5 +344,330 @@ fn whatIsDraggedToAFolderIsInIt() {
         trial.running.document.dispatch(PointerEvent(phase: .Up, x: to.x, y: to.y, button: .Primary))
         trial.turn(until: { names(trial) == "a.png c.txt d" })
         expect(names(in: folder.appending("d")) == "b.txt e.txt")
+    }
+}
+
+@test(arguments: ["icons", "list", "columns"])
+fn anEmptyFolderSaysSoInTheMiddle(_ look: String) {
+    trial(look) { trial, files, folder, _ in
+        let empty = folder.appending("d/none")
+        try! Directory.create(empty)
+        files.open(empty)
+        trial.turn(until: { !all("note-text", in: trial.running.document.root).isEmpty })
+        trial.turn()
+        let root = trial.running.document.root
+        let (note, view) = (trial.first("note-text"), all(look == "icons" ? "icon-view" : (look == "list" ? "file-list" : "file-column"), in: root).last!)
+        expect(text(of: note) == "This folder is empty", text(of: note))
+        let aside = note.bounds.x + note.bounds.width / 2 - view.bounds.x - view.bounds.width / 2
+        let above = note.bounds.y + note.bounds.height / 2 - view.bounds.y - view.bounds.height / 2
+        expect(aside.abs() < 1.5 && above.abs() < 1.5, "\(note.bounds) in \(view.bounds)")
+
+        // Nor is a line of the folder before still to be seen.
+        fn seen(_ element: Element) -> Element[] {
+            if trial.running.document.styleText(of: element, "display") == "none" { return [] }
+            var found = element.tag == "cell" || element.tag == "tile-face" ? [element] : []
+            for child in element.children {
+                found.append(contentsOf: seen(child))
+            }
+
+            return found
+        }
+
+        expect(seen(view).isEmpty, "\(seen(view).map { name(in: $0) })")
+    }
+}
+
+@test
+fn aFolderIsGoneToByItsPath() {
+    trial("icons") { trial, files, folder, _ in
+        fn go(_ path: String) {
+            trial.app.commands.execute("go.to", in: trial.app.document)
+            trial.turn(until: { trial.app.dialogs.isOpen })
+            let box = trial.first("textbox") as! TextField
+            box.selectAll()
+            trial.type(path, into: box)
+            trial.press(.Enter, .None)
+        }
+
+        go("d")
+        trial.turn(until: { files.folder == folder.appending("d") })
+        go("\(folder)/b.txt")
+        trial.turn(until: { files.folder == folder })
+        go("nowhere")
+        trial.turn(until: { text(of: trial.app.document.root).contains("can’t be found") })
+        expect(files.folder == folder)
+    }
+}
+
+@test
+fn getInfoSaysAndChangesWhatAFileIs() {
+    trial("icons") { trial, files, folder, _ in
+        files.informs([folder.appending("b.txt")])
+        trial.turn()
+        let page = trial.first("window-page")
+        expect(all("expander", in: page).map { ($0 as! Expander).title } == ["General", "More Info", "Name & Extension", "Preview", "Permissions"])
+        expect(text(of: page).contains("5 bytes") && text(of: page).contains("› home"), text(of: page))
+        // Its buttons are in it, and it is as high as what is in it.
+        expect(page.bounds.height == page.children.map { $0.bounds.height }.reduce(0) { $0 + $1 }, "\(page.bounds)")
+        let before = page.bounds.height
+        (all("expander", in: page)[3] as! Expander).header.activate()
+        trial.turn()
+        trial.turn()
+        expect(page.bounds.height < before, "\(page.bounds.height) of \(before)")
+
+        let rights = all("select", in: page).map { $0 as! Select }
+        expect(rights.count == 3 && rights.allSatisfy { !$0.isDisabled })
+        rights[2].value = "No access"
+        trial.turn()
+        expect(((try! File.metadata(folder.appending("b.txt"))).permissions.mode & 7) == 0)
+
+        let name = all("textbox", in: page)[0] as! TextField
+        name.selectAll()
+        trial.type("new.txt", into: name)
+        trial.press(.Enter, .None)
+        trial.turn(until: { text(of: all("info-head", in: page)[0]).contains("new.txt") })
+        expect(names(in: folder) == ".hidden a.png c.txt d new.txt", names(in: folder))
+    }
+}
+
+@test
+fn getInfoFollowsAFolderToItsNewName() {
+    trial("icons") { trial, files, folder, _ in
+        files.informs([folder.appending("d")])
+        trial.turn()
+        let page = trial.first("window-page")
+        let name = all("textbox", in: page)[0] as! TextField
+        name.selectAll()
+        trial.type("e", into: name)
+        trial.press(.Enter, .None)
+        trial.turn(until: { text(of: all("info-name", in: page)[0]) == "e" })
+        expect(Directory.exists(folder.appending("e")))
+    }
+}
+
+@test(arguments: [(0o644, 6, "Read only", false, 0o444), (0o755, 0, "No access", false, 0o750), (0o755, 3, "Read & Write", false, 0o775), (0o700, 3, "Read only", true, 0o750), (0o644, 3, "Read & Write", false, 0o664)])
+fn aRightIsOfThreeBits(_ mode: Int, _ shift: Int, _ privilege: String, _ isFolder: Bool, _ wanted: Int) {
+    expect(Right.mode(mode, shift, privilege, isFolder: isFolder) == wanted)
+}
+
+@test
+fn bytesAreInGroups() {
+    expect(Words.bytes(1) == "1 byte" && Words.bytes(999) == "999 bytes" && Words.bytes(181_396) == "181,396 bytes" && Words.bytes(1_000_000) == "1,000,000 bytes")
+}
+
+@test
+fn thePlacesAtTheSideHaveAMenu() {
+    trial("icons") { trial, files, folder, _ in
+        let root = trial.running.document.root
+        fn side() -> String => all("place-row", in: root).map { row in all("textbox", in: row).isEmpty ? text(of: row) : "[]" }.joined(separator: " ")
+        fn menu() -> MenuItem[] => all("menu-item", in: all("context-menu", in: root).last!).map { $0 as! MenuItem }
+        fn labels() -> String => menu().map { $0.label }.joined(separator: ", ")
+        fn press(_ place: Int) {
+            let its = all("place-row", in: root)[place].bounds
+            for phase in [PointerPhase.Down, .Up] {
+                trial.running.document.dispatch(PointerEvent(phase: phase, x: its.x + 30, y: its.y + its.height / 2, button: .Secondary))
+            }
+
+            trial.turn()
+        }
+
+        fn choose(_ label: String) {
+            menu().first { $0.label == label }!.activate()
+            trial.turn()
+        }
+
+        expect(side() == "home Computer Trash", side())
+        // What the system looks for by its name has none to be changed.
+        press(0)
+        expect(labels() == "Open in New Tab, Show in Enclosing Folder, Remove from Sidebar, Get Info, Add to Dock", labels())
+        expect(all("button", in: all("place-row", in: root)[0])[0].hasClass("pointed"))
+        trial.press(.Escape, .None)
+        trial.turn()
+        expect(!all("button", in: all("place-row", in: root)[0])[0].hasClass("pointed"))
+        press(1)
+        expect(labels() == "Open in New Tab, Get Info, Add to Dock", labels())
+        trial.press(.Escape, .None)
+        press(2)
+        expect(labels() == "Open in New Tab, Empty Trash…", labels())
+        trial.press(.Escape, .None)
+
+        click(trial, "d")
+        trial.app.commands.execute("file.keep", in: trial.app.document)
+        trial.turn()
+        expect(side() == "home d Computer Trash", side())
+        press(1)
+        expect(labels() == "Open in New Tab, Show in Enclosing Folder, Remove from Sidebar, Get Info, Rename “d”, Add to Dock", labels())
+        choose("Add to Dock")
+        let docked = FolderList(in: folder.parent!.appending("docked"))
+        expect(docked.all() == [folder.appending("d")])
+        press(1)
+        expect(!labels().contains("Dock"), labels())
+        choose("Open in New Tab")
+        trial.turn(until: { names(trial) == "e.txt" })
+        expect(all("file-tab", in: root).count == 2)
+
+        // Its new name is typed where it is, and the tab goes along.
+        press(1)
+        choose("Rename “d”")
+        expect(side() == "home [] Computer Trash", side())
+        trial.type("new", into: all("textbox", in: all("place-row", in: root)[1])[0] as! TextField)
+        trial.press(.Enter, .None)
+        trial.turn(until: { side() == "home new Computer Trash" })
+        expect(files.folder == folder.appending("new") && Directory.exists(folder.appending("new")) && docked.all() == [folder.appending("new")])
+        trial.app.commands.execute(UndoCommands.undo, in: trial.app.document)
+        trial.turn(until: { side() == "home d Computer Trash" })
+
+        press(1)
+        choose("Show in Enclosing Folder")
+        trial.turn(until: { names(trial).contains("[d]") })
+        press(1)
+        choose("Remove from Sidebar")
+        expect(side() == "home Computer Trash" && Directory.exists(folder.appending("d")), side())
+        press(0)
+        choose("Remove from Sidebar")
+        expect(side() == "Computer Trash", side())
+    }
+}
+
+@test
+fn aFolderIsPinnedByBeingDragged() {
+    trial("icons") { trial, files, folder, _ in
+        let root = trial.running.document.root
+        fn side() -> String => all("place-row", in: root).map { text(of: $0) }.joined(separator: " ")
+        fn middle(_ name: String) -> (x: F32, y: F32) {
+            let its = all("tile-face", in: root).first { FilesTests.name(in: $0) == name }!.bounds
+            return (its.x + its.width / 2, its.y + 20)
+        }
+
+        fn drag(_ name: String, to x: F32, _ y: F32) {
+            let from = middle(name)
+            trial.running.document.dispatch(PointerEvent(phase: .Down, x: from.x, y: from.y, button: .Primary))
+            for step in 1...4 {
+                trial.running.document.dispatch(PointerEvent(phase: .Move, x: from.x + (x - from.x) * F32(step) / 4, y: y))
+                trial.turn()
+            }
+        }
+
+        fn release(_ x: F32, _ y: F32) {
+            trial.running.document.dispatch(PointerEvent(phase: .Up, x: x, y: y, button: .Primary))
+            trial.turn()
+        }
+
+        // Before the first, by its upper edge.
+        let row = all("place-row", in: root)[0].bounds
+        drag("d", to: row.x + 40, row.y + 3)
+        expect(all("button", in: all("place-row", in: root)[0])[0].hasClass("pin-before"))
+        release(row.x + 40, row.y + 3)
+        expect(side() == "d home Computer Trash", side())
+        expect(Directory.exists(folder.appending("d")), "it was not moved")
+
+        // Behind the last where nothing is, and one that is there goes there.
+        let below = all("place-row", in: root).last!.bounds
+        drag("d", to: below.x + 40, below.y + 80)
+        release(below.x + 40, below.y + 80)
+        expect(side() == "home d Computer Trash", side())
+
+        // A file is no favorite.
+        drag("b.txt", to: below.x + 40, below.y + 80)
+        release(below.x + 40, below.y + 80)
+        expect(side() == "home d Computer Trash", side())
+    }
+}
+
+@test
+fn aFolderOpensForWhatIsHeldOverIt() {
+    trial("icons") { trial, files, folder, _ in
+        files.springDelay = .zero
+        let document = trial.running.document
+        let root = document.root
+        fn middle(_ name: String) -> (x: F32, y: F32) {
+            let its = all("tile-face", in: root).first { FilesTests.name(in: $0) == name }!.bounds
+            return (its.x + its.width / 2, its.y + 20)
+        }
+
+        fn move(_ to: (x: F32, y: F32)) {
+            document.dispatch(PointerEvent(phase: .Move, x: to.x, y: to.y))
+            trial.turn()
+        }
+
+        fn pick(_ name: String) {
+            let from = middle(name)
+            document.dispatch(PointerEvent(phase: .Down, x: from.x, y: from.y, button: .Primary))
+            move((from.x - 10, from.y + 4))
+            move((from.x - 20, from.y + 6))
+        }
+
+        // It is seen by its picture and its name.
+        pick("b.txt")
+        let shown = all("drag-files", in: root)
+        expect(shown.count == 1 && text(of: shown[0]) == "b.txt" && (all("image", in: shown[0])[0] as! Picture).source == "art-text")
+        // The tools take nothing, and the pointer says so.
+        move((400, 20))
+        expect(root.hasClass("refuses"))
+        move(middle("d"))
+        trial.turn(until: { names(trial) == "e.txt" })
+        let empty = (x: 700 as F32, y: 400 as F32)
+        move(empty)
+        expect(!root.hasClass("refuses"))
+        document.dispatch(PointerEvent(phase: .Up, x: empty.x, y: empty.y, button: .Primary))
+        trial.turn(until: { names(in: folder.appending("d")) == "b.txt e.txt" })
+        expect(files.folder == folder.appending("d") && all("drag-files", in: root).isEmpty)
+
+        // Nothing takes it: the folder that it is in is shown again.
+        trial.turn(until: { names(trial).contains("e.txt") })
+        pick("e.txt")
+        let place = all("place-row", in: root)[0].bounds
+        // On its name, just below what is between two favorites.
+        move((place.x + 40, place.y + 11))
+        trial.turn(until: { files.folder == folder })
+        trial.press(.Escape, .None)
+        trial.turn(until: { files.folder == folder.appending("d") })
+        expect(names(in: folder.appending("d")) == "b.txt e.txt")
+    }
+}
+
+@test
+fn theButtonsAtAMousesSideGoBackAndForward() {
+    trial("icons") { trial, files, folder, _ in
+        let inner = folder.appending("d")
+        files.open(inner)
+        trial.turn(until: { names(trial) == "e.txt" })
+        fn press(_ button: PointerButton) {
+            for phase in [PointerPhase.Down, .Up] {
+                trial.running.document.dispatch(PointerEvent(phase: phase, x: 600, y: 300, button: button))
+            }
+
+            trial.turn()
+        }
+
+        press(.Fourth)
+        expect(files.folder == folder)
+        press(.Fifth)
+        expect(files.folder == inner)
+        // There is nothing further.
+        press(.Fifth)
+        expect(files.folder == inner)
+    }
+}
+
+@test
+fn aFileIsDraggedInTheList() {
+    trial("list") { trial, files, folder, _ in
+        let document = trial.running.document
+        fn row(_ name: String) -> (x: F32, y: F32) {
+            let its = all("data-row", in: document.root).first { !$0.hasClass("parked") && text(of: $0).contains(name) }!.bounds
+            return (its.x + 40, its.y + its.height / 2)
+        }
+
+        let (from, to) = (row("b.txt"), row("d"))
+        document.dispatch(PointerEvent(phase: .Down, x: from.x, y: from.y, button: .Primary))
+        for at in [(from.x + 10, from.y), (to.x + 1, to.y), to] {
+            document.dispatch(PointerEvent(phase: .Move, x: at.0, y: at.1))
+            trial.turn()
+        }
+
+        expect(all("drag-files", in: document.root).count == 1)
+        document.dispatch(PointerEvent(phase: .Up, x: to.x, y: to.y, button: .Primary))
+        trial.turn(until: { names(in: folder.appending("d")) == "b.txt e.txt" })
     }
 }

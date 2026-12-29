@@ -19,6 +19,7 @@ public fn views() -> AppViews {
 
 /// The window for one question. `picker` hears when it is answered.
 public fn build(_ app: App, _ picker: Picker) {
+    app.addPictures(FileArt.pictures)
     app.show("ui/picker.axml", "picker", picker)
 
     fn add(_ id: String, _ title: String, _ key: KeyCode, _ modifiers: KeyModifiers = .Control, to menu: String, if can: @escaping () -> Bool = { true }, run: @escaping () -> ()) {
@@ -44,6 +45,15 @@ public fn build(_ app: App, _ picker: Picker) {
     let hidden = EditorCommand("view.hidden", title: "Show Hidden Files", run: { picker.toggleHidden() })
     hidden.checked = { picker.showsHidden }
     app.add(hidden, KeyChord(.Period, [.Control, .Shift]), to: "View")
+
+    // A mouse's buttons at the side, wherever it is.
+    EventRouter.addHandler(PointerEvent.self, on: app.root, strategy: .Tunnel) { _, event in
+        guard event.args.phase == .Down, event.args.button == .Fourth || event.args.button == .Fifth else { return }
+        event.handled = true
+        let isBack = event.args.button == .Fourth
+        if isBack && picker.canGoBack { picker.goBack() }
+        if !isBack && picker.canGoForward { picker.goForward() }
+    }
 
     // Wherever the focus is, where nothing there has a use for them.
     EventRouter.addHandler(Anbu.Input.KeyEvent.self, on: app.root) { _, event in

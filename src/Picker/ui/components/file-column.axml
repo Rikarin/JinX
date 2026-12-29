@@ -4,7 +4,7 @@
 @param place: Int
 <!-- One of the folders that are beside each other. -->
 <style>
-    :host { @apply flex flex-col shrink-0 min-h-0 border-r border-line; width: 245px; }
+    :host { @apply relative flex flex-col shrink-0 min-h-0 border-r border-line; width: 245px; }
     virtualizing-panel { @apply grow min-h-0 my-1.5; --row-height: 22px; }
 </style>
 <VirtualizingPanel ref="@list" itemCount="@count">
@@ -13,7 +13,7 @@
     </template>
 </VirtualizingPanel>
 @if (!note.isEmpty) {
-    <empty-note class="p-4 text-center text-muted shrink-0">@note</empty-note>
+    <empty-note class="absolute inset-0 flex items-center justify-center p-6 text-center text-muted"><note-text>@note</note-text></empty-note>
 }
 
 @code {

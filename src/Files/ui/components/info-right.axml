@@ -1,0 +1,17 @@
+@component InfoRight
+@tag info-right
+@param info: Info
+@param right: Right
+<!-- What somebody may do with a file, to be changed by its owner. -->
+<style>
+    :host { @apply flex items-center gap-2 h-8 px-2; }
+</style>
+<Icon class="shrink-0 w-4 h-4 text-muted" name="@right.icon"/>
+<right-name class="grow min-w-0">@right.name</right-name>
+<Select class="shrink-0 self-center w-32" items="@Right.privileges" value="@right.privilege" isDisabled="@(!right.canChange)" use:name="@right.name" change:value="@choose"/>
+
+@code {
+    fn choose(_ value: String) {
+        info.allow(right, value)
+    }
+}

@@ -7,14 +7,14 @@
     :host { @apply flex flex-col shrink-0 min-h-0 border-r border-line; width: 230px; }
     virtualizing-panel { @apply grow min-h-0 my-1.5; --row-height: 22px; }
 </style>
-<file-area class="flex flex-col grow min-h-0" on:pointerdown="@menu" on:dragover="@hover" on:drop="@drop">
+<file-area class="relative flex flex-col grow min-h-0" on:pointerdown="@menu" on:dragover="@hover" on:drop="@drop">
     <VirtualizingPanel itemCount="@count">
         <template slot="item" let:index>
             <FileCell files="@files" place="@place" index="@(number(index))"/>
         </template>
     </VirtualizingPanel>
     @if (!note.isEmpty) {
-        <empty-note class="p-4 grow text-center text-muted">@note</empty-note>
+        <empty-note class="absolute inset-0 flex items-center justify-center p-6 text-center text-muted"><note-text>@note</note-text></empty-note>
     }
 </file-area>
 

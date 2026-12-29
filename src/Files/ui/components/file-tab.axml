@@ -7,8 +7,11 @@
     :host { @apply flex grow basis-0 min-w-0; }
     tab-face { @apply flex grow items-center min-w-0 px-2 text-muted border-r border-line; }
     tab-face.current { @apply text-fg bg-mark; }
-    tab-title { @apply grow min-w-0 text-center overflow-hidden whitespace-nowrap text-[12px]; text-overflow: ellipsis; }
-    icon-button { @apply w-5 h-5 shrink-0; }
+    tab-title { @apply block grow min-w-0 text-center overflow-hidden whitespace-nowrap text-[12px]; text-overflow: ellipsis; }
+    /* A button is at the top of its line by itself, and has a padding that
+       leaves no room for an icon in one this small. */
+    icon-button { @apply w-4 h-4 shrink-0 self-center; padding: 0px; border-width: 0px; border-radius: 4px; }
+    icon-button icon { width: 12px; height: 12px; }
 </style>
 <tab-face class="@(files.isCurrent(tab) ? "current" : "")" on:click="@choose">
     <IconButton variant="subtle" icon="close" label="Close Tab" on:click="@close"/>

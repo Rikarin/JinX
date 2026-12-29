@@ -18,11 +18,22 @@ enum Views { }
 public fn views() -> AppViews {
     let icons = IconSet.standard()
     icons.include(SymbolLibrary.material, prefix: "mdi-")
-    return AppViews(Views.markupFiles(), code: Views.markupCode(), components: Views.markupComponents(), types: AdvancedTypes.registry(icons: icons))
+    var types = AdvancedTypes.registry(icons: icons)
+    // What a control that shows no name is called to who does not see it.
+    types.register(directive: MarkupDirective("name", String.self) { target, name in
+        let label = Element("label")
+        label.text = name
+        target.labeledBy = label
+        return MarkupAction(update: { next in label.text = next }, destroy: { target.labeledBy = none })
+    })
+
+    return AppViews(Views.markupFiles(), code: Views.markupCode(), components: Views.markupComponents(), types: types)
 }
 
-/// The window, on the files it is given.
-public fn build(_ app: App, _ files: Files) {
+/// The window, on the files it is given. What it is in is kept in `recent`, and
+/// `begins` is a command that it was opened for.
+public fn build(_ app: App, _ files: Files, recent: RecentFolders? = none, begins command: String? = none) {
+    app.addPictures(FileArt.pictures)
     app.show("ui/files.axml", "files", files)
     addCommands(app, files)
     listen(app, files)
@@ -33,13 +44,22 @@ public fn build(_ app: App, _ files: Files) {
 
     files.asks = { question in ask(app, question, files.zone) }
     files.menus = { menu in fill(menu, app, files) }
-    files.drags = { element, paths in
-        app.document.startDrag(from: element, text: paths.count == 1 ? paths[0].fileName ?? "" : "\(paths.count) Items", kind: Files.dragged, effects: [.Move, .Copy])
+    files.placeMenus = { menu, place in fill(menu, app, files, place) }
+    files.waits = { app.document.requestFrames(for: app.root) }
+    var drag: DragSession? = none
+    files.drags = { _, paths in
+        // From the page: the file's own element goes as another folder is shown.
+        drag = app.document.startDrag(from: app.root, text: paths.map { $0.fileName ?? "" }.joined(separator: "\n"), kind: Files.dragged, effects: [.Move, .Copy], preview: preview(of: paths)) { done in
+            drag = none
+            files.endDrag(wasTaken: done != none)
+        }
     }
 
     app.closesFirst = { files.close() }
     app.started = { running in running.window.title = files.title }
     var title = ""
+    var folder: FilePath? = none
+    var first = command
     var infos: (any Anbu.Window, Info)[] = []
     files.informs = { paths in
         for path in paths.prefix(10) {
@@ -49,9 +69,26 @@ public fn build(_ app: App, _ files: Files) {
 
     app.frame = { running in
         files.turn()
+        refuse(running, drag.map { $0.isRunning && !$0.isTaken } ?? false)
         if files.title != title {
             title = files.title
             running.window.title = title
+        }
+
+        if let recent, files.folder != folder {
+            folder = files.folder
+            if !files.isInTrash {
+                do {
+                    try recent.add(files.folder)
+                } catch {
+                    Console.writeErrorLine("the recent folders are not kept: \(error)")
+                }
+            }
+        }
+
+        if let command = first {
+            first = none
+            app.commands.execute(command, in: app.document)
         }
 
         for (window, info) in infos {
@@ -71,6 +108,46 @@ public fn build(_ app: App, _ files: Files) {
             files.end()
             app.application?.stop()
         }
+    }
+}
+
+/// What is seen of files that are dragged: the picture of the first, one or two
+/// behind it for more, and the name or how many there are.
+fn preview(of paths: FilePath[]) -> Element {
+    let made = Element("drag-files")
+    let art = Element("drag-art")
+    // The first is drawn last, over the others.
+    for (at, path) in paths.prefix(3).enumerated().toArray().reversed() {
+        let picture = Picture(source: Folders.item(at: path)?.art ?? "art-document")
+        picture.addClass("behind-\(at)")
+        art.append(picture)
+    }
+
+    if paths.count > 1 {
+        let count = Element("drag-count")
+        count.text = "\(paths.count)"
+        art.append(count)
+    }
+
+    let name = Element("drag-name")
+    name.text = paths.count == 1 ? paths[0].fileName ?? "" : Words.count(paths.count, "item")
+    made.append(art)
+    made.append(name)
+    return made
+}
+
+/// Has the pointer say that what is dragged cannot be dropped where it is.
+fn refuse(_ running: UiApplication, _ isRefused: Bool) {
+    let root = running.document.root
+    if isRefused != root.hasClass("refuses") {
+        if isRefused { root.addClass("refuses") } else { root.removeClass("refuses") }
+    }
+
+    // What it was picked up from is gone once another folder is shown, and with
+    // it what the pointer's look goes by.
+    if isRefused && running.document.hovered == none {
+        var window = running.window
+        window.cursorShape = .NotAllowed
     }
 }
 
@@ -102,6 +179,8 @@ fn addCommands(_ app: App, _ files: Files) {
     add("file.delete", "Delete Immediately…", KeyChord(.Backspace, option), to: "File", if: { files.hasTargets }) { askToDelete(app, files) }
     add("file.empty", "Empty Trash…", KeyChord(.Backspace, shift), to: "File") { askToEmpty(app, files) }
     app.separate(in: "File")
+    add("file.keep", "Add to Sidebar", to: "File", if: { !files.toKeep().isEmpty }) { files.keep(files.toKeep()) }
+    add("file.dock", "Add to Dock", to: "File", if: { !files.chosenFolders.isEmpty }) { files.dock(files.chosenFolders) }
     add("file.find", "Find", KeyChord(.F, .Control), to: "File") { focusSearch(app) }
 
     // Those of Edit, where no text field has them.
@@ -139,6 +218,8 @@ fn addCommands(_ app: App, _ files: Files) {
     add("go.forward", "Forward", KeyChord(.RightBracket, .Control), to: "Go", if: { files.now.canGoForward }) { files.goForward() }
     add("go.up", "Enclosing Folder", KeyChord(.Up, .Control), to: "Go", if: { files.now.canGoUp }) { files.goUp() }
     app.separate(in: "Go")
+    add("go.to", "Go to Folder…", KeyChord(.G, shift), to: "Go") { askWhereTo(app, files) }
+    app.separate(in: "Go")
     let keys: [String: KeyCode] = ["Applications": .A, "Desktop": .D, "Documents": .O, "Downloads": .L, "Computer": .C]
     for place in files.places {
         let isHome = !place.isFavorite && place.path == Environment.homeDirectory
@@ -148,10 +229,41 @@ fn addCommands(_ app: App, _ files: Files) {
     }
 }
 
+/// Asks for a folder by its path: from the root, from the home by "~", or from
+/// the folder that is shown.
+fn askWhereTo(_ app: App, _ files: Files) {
+    app.dialogs.prompt("Go to Folder", message: "Type the path of a folder.", initial: "\(files.folder)", confirm: "Go") { typed in
+        guard let typed = typed?.trimmed(), !typed.isEmpty else { return }
+        var path = files.folder.appending(typed)
+        if typed == "~" || typed.hasPrefix("~/"), let home = Environment.homeDirectory {
+            path = typed.count > 2 ? home.appending(String(typed.dropFirst(2))) : home
+        }
+
+        guard let there = try? path.canonical(), let folder = Directory.exists(there) ? there : there.parent else {
+            app.dialogs.choose("The folder can’t be found.", message: typed, choices: ["OK"]) { _ in }
+            return
+        }
+
+        files.open(folder)
+    }
+}
+
 fn listen(_ app: App, _ files: Files) {
     fn isFree() -> Bool => app.document.openOverlays.isEmpty && !(app.document.commandFocus is TextField)
 
     // Before the list has them, which opens by Return.
+    // A mouse's buttons at the side, wherever it is.
+    EventRouter.addHandler(PointerEvent.self, on: app.root, strategy: .Tunnel) { _, event in
+        guard event.args.phase == .Down, app.document.drag == none else { return }
+        if event.args.button == .Fourth {
+            event.handled = true
+            if files.now.canGoBack { files.goBack() }
+        } else if event.args.button == .Fifth {
+            event.handled = true
+            if files.now.canGoForward { files.goForward() }
+        }
+    }
+
     EventRouter.addHandler(Anbu.Input.KeyEvent.self, on: app.root, strategy: .Tunnel) { _, event in
         let pressed = event.args
         guard pressed.phase == .Down, isFree() else { return }
@@ -265,8 +377,43 @@ fn fill(_ menu: ContextMenu, _ app: App, _ files: Files) {
     add("Get Info", "file.info")
     if targets.count == 1 { add("Rename", "file.rename") }
     add("Duplicate", "file.duplicate")
+    if !files.toKeep().isEmpty { add("Add to Sidebar", "file.keep") }
+    if files.chosenFolders.contains(where: { !files.isDocked($0) }) { add("Add to Dock", "file.dock") }
     menu.addSeparator()
     add("Copy \(name)", UndoCommands.copy)
+}
+
+/// The menu of a place at the side.
+fn fill(_ menu: ContextMenu, _ app: App, _ files: Files, _ place: Place) {
+    fn add(_ title: String, _ act: @escaping () -> ()) {
+        EventRouter.addHandler(ClickEvent.self, on: menu.addItem(title)) { _, _ in act() }
+    }
+
+    add("Open in New Tab") { files.addTab(place.path) }
+    if place.path == files.trash.folder {
+        menu.addSeparator()
+        add("Empty Trash…") { app.commands.execute("file.empty", in: app.document) }
+        return
+    }
+
+    if place.path.parent != none {
+        add("Show in Enclosing Folder") { files.show(place) }
+    }
+
+    menu.addSeparator()
+    if place.isFavorite {
+        add("Remove from Sidebar") { files.remove(place) }
+        menu.addSeparator()
+    }
+
+    add("Get Info") { files.informs([place.path]) }
+    if files.isOwn(place) {
+        add("Rename “\(place.name)”") { files.rename(place) }
+    }
+
+    if !files.isDocked(place.path) {
+        add("Add to Dock") { files.dock([place.path]) }
+    }
 }
 
 fn askToDelete(_ app: App, _ files: Files) {
@@ -305,11 +452,9 @@ fn ask(_ app: App, _ question: Question, _ zone: TimeZone) {
 fn inform(_ app: App, _ path: FilePath, _ files: Files) -> (any Anbu.Window, Info)? {
     let waker = app.platform.waker
     let info = Info(path, zone: files.zone, wake: { waker.wake() })
-    let request = WindowRequest(title: "\(info.item.name) Info", bounds: RectF(x: 160, y: 140, width: 320, height: 330), owner: app.root)
-    guard let window = app.document.openWindow(request) else { return none }
-    let page = Element("info-page")
-    window.surface.root.append(page)
-    app.show("ui/info.axml", "info", info, in: page)
+    info.renames = { path, name in files.start(.Rename(path, name)) }
+    info.tells = { title, message in files.tells(title, message) }
+    guard let window = app.openWindow("\(info.item.name) Info", width: 320, "ui/info.axml", "info", info) else { return none }
     return (window, info)
 }
 

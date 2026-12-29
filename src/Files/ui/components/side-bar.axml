@@ -7,11 +7,11 @@
     list-title { @apply shrink-0 px-2 pt-3 pb-1 text-[11px] font-semibold text-muted; }
 </style>
 <window-strip class="window-bar shrink-0 h-12"/>
-<places class="window-drag flex flex-col grow min-h-0 px-2.5">
+<places class="window-drag flex flex-col grow min-h-0 px-2.5" on:dragover="@hover" on:drop="@drop">
     <ScrollView class="grow min-h-0">
-        <list-title>Favorites</list-title>
+        <list-title class="@(files.pinning.value == favorites.count && favorites.isEmpty ? "pins" : "")">Favorites</list-title>
         @for (var place in favorites) {
-            <PlaceRow key="@place.name" files="@files" place="@place"/>
+            <PlaceRow key="@place.path" files="@files" place="@place"/>
         }
         <list-title>Locations</list-title>
         @for (var place in locations) {
@@ -21,6 +21,19 @@
 </places>
 
 @code {
-    var favorites: Place[] => files.places.filter { $0.isFavorite }
-    var locations: Place[] => files.places.filter { !$0.isFavorite }
+    var favorites: Place[] => files.side.filter { $0.isFavorite }
+    var locations: Place[] => files.side.filter { !$0.isFavorite }
+
+    // What no line takes goes behind the last favorite.
+    fn hover(_ event: RoutedEvent<DragOverEvent>) {
+        if files.hover(event.args, before: favorites.count) {
+            event.args.dropEffect = .Move
+            event.handled = true
+        }
+    }
+
+    fn drop(_ event: RoutedEvent<DropEvent>) {
+        event.handled = true
+        files.drop(event.args, before: favorites.count)
+    }
 }

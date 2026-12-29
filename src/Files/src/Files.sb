@@ -13,7 +13,16 @@ import Sable.Time
 /// The window, as its views show it: the tabs, the work under way, and what a
 /// user does.
 public final class Files {
+    /// What there is by itself, which the menu Go has.
     let places: Place[]
+
+    /// What the user keeps at the side instead of the favorites among them; none
+    /// while that was never changed.
+    private(set) var kept: FilePath[]?
+    let favorites: FolderList?
+
+    /// The folders in the dock.
+    let docked: FolderList?
     let trash: Trash
     let zone: TimeZone = .system()
     private(set) var panes: Pane[]
@@ -30,6 +39,12 @@ public final class Files {
 
     /// What a name is being typed for.
     let naming: Signal<FilePath?> = Signal(none)
+
+    /// Whether that is at the side, and not in the list.
+    var namesPlace: Bool = false
+
+    /// The place whose menu is open.
+    let pointed: Signal<Place?> = Signal(none)
 
     // What had been typed when the keyboard went elsewhere, until it is taken.
     var left: String? = none
@@ -54,8 +69,9 @@ public final class Files {
     var tells: (String, String) -> () = { _, _ in }
     var asks: (Question) -> () = { _ in }
 
-    var informs: (FilePath[]) -> () = { _ in }
+    public var informs: (FilePath[]) -> () = { _ in }
     var menus: (ContextMenu) -> () = { _ in }
+    var placeMenus: (ContextMenu, Place) -> () = { _, _ in }
     var drags: (Element, FilePath[]) -> () = { _, _ in }
 
     /// Fills the list again: whether it is another list, whose selection goes.
@@ -67,10 +83,13 @@ public final class Files {
     var shownFree: (FilePath, Int?)? = none
 
     public init(
-        _ folder: FilePath, places: Place[], trash: Trash, look: String = "", showsHidden: Bool = false,
+        _ folder: FilePath, places: Place[], trash: Trash, look: String = "", showsHidden: Bool = false, favorites: FolderList? = none, docked: FolderList? = none,
         bundles: @escaping () -> Bundle[], launch: @escaping (FilePath, FilePath[]) -> String?, wake: @escaping @Sendable () -> ()
     ) {
         self.places = [places, [Place("Trash", trash.folder, icon: "trash-can-outline")]].flatMap { $0 }.toArray()
+        self.docked = docked
+        self.favorites = favorites
+        kept = favorites?.all()
         self.trash = trash
         self.bundles = bundles
         self.launch = launch
@@ -80,6 +99,11 @@ public final class Files {
         reader.read(folder)
         reader.watch(Set([folder]))
     }
+
+    /// The folder to begin in for a path that was given: itself, or the one that
+    /// a file is in. The Trash is made with the first that is put in it, and is
+    /// shown before.
+    public static fn start(at path: FilePath) -> FilePath? => Directory.exists(path) || path == Trash.ofUser().folder ? path : path.parent
 
     // What changes, and how the views hear of it.
 
@@ -100,6 +124,7 @@ public final class Files {
     /// Once in each frame: what the other threads have for it.
     public fn turn() {
         endNaming()
+        turnSpring()
         var isOther = false
         for reading in reader.take() {
             for pane in panes {
@@ -127,6 +152,7 @@ public final class Files {
 
         if let made = toName, now.selection == Set([made]) {
             toName = none
+            namesPlace = false
             naming.value = made
             change()
             begins()
@@ -333,6 +359,17 @@ public final class Files {
     static let dragged: String = "jinx-files"
     var held: FilePath[] = []
 
+    // The folder that was open as it was picked up, and since when it is held
+    // over another, which then opens for it to be dropped in there.
+    var from: FilePath? = none
+    var spring: (folder: FilePath, since: Instant, asPlace: Bool)? = none
+
+    /// How long that takes.
+    package var springDelay: Duration = .milliseconds(800)
+
+    /// Something is held over a folder, which only the next frames tell of.
+    var waits: () -> () = { }
+
     /// The folder that what is dragged is over, and would go to.
     let dropping: Signal<FilePath?> = Signal(none)
 
@@ -343,21 +380,89 @@ public final class Files {
         menu.open(at: event.point, in: document, on: document.surface(of: element))
     }
 
+    fn openMenu(_ event: PointerEvent, on element: Element, for place: Place) {
+        guard let document = element.document else { return }
+        let menu = ContextMenu()
+        placeMenus(menu, place)
+        EventRouter.addHandler(OpenChangedEvent.self, on: menu, [weak self] { _, event in
+            if !event.args.isOpen { self?.pointed.value = none }
+        })
+
+        menu.open(at: event.point, in: document, on: document.surface(of: element))
+        pointed.value = place
+    }
+
     fn drag(_ item: FolderItem, from element: Element) {
         point(at: item)
         held = now.targets
+        from = now.folder
         drags(element, held)
+    }
+
+    /// What is dragged was let go of. Where nothing took it, the folder that it
+    /// is still in is shown again.
+    fn endDrag(wasTaken: Bool) {
+        spring = none
+        held = []
+        if !wasTaken, let from, from != now.folder { open(from) }
+        from = none
+    }
+
+    /// What it is held over says so with every move; whether it is to be told no
+    /// further. What cannot be dropped there is refused.
+    fn hover(_ event: RoutedEvent<DragOverEvent>, over folder: FilePath, asPlace: Bool = false) {
+        // One is not in itself: it is for what is below.
+        if !takes(event.args.kind, folder) { return }
+        if event.args.hasLeft {
+            if spring?.folder == folder { spring = none }
+        } else if spring?.folder != folder && folder != now.folder {
+            spring = (folder, .now(), asPlace)
+            waits()
+        }
+
+        // Something is dragged to be copied or moved, and never for a link.
+        let its = hover(event.args, over: folder)
+        if its != none { dropping.value = folder }
+        event.args.dropEffect = its ?? .Link
+        event.handled = true
+    }
+
+    /// Whether what is dropped on a folder is for it, and it is not one of those
+    /// that are dragged.
+    fn takes(_ kind: String?, _ folder: FilePath) -> Bool => kind != Files.dragged || !held.contains(folder)
+
+    // Whether it is still to be waited for.
+    fn turnSpring() {
+        guard let its = spring else { return }
+        if Instant.now() - its.since < springDelay {
+            waits()
+            return
+        }
+
+        spring = none
+        dropping.value = none
+        open(its.folder, asPlace: its.asPlace)
+    }
+
+    // Asked with every move over one, so kept for the last.
+    var writable: (FilePath, Bool)? = none
+
+    fn canWrite(_ folder: FilePath) -> Bool {
+        if let (asked, answer) = writable, asked == folder { return answer }
+        let answer = folder == trash.folder || Right.canWrite(folder)
+        writable = (folder, answer)
+        return answer
     }
 
     /// Whether it can be dropped on a folder.
     fn hover(_ event: DragOverEvent, over folder: FilePath) -> DragEffect? {
         let isOurs = event.kind == Files.dragged
-        if event.hasLeft || !(isOurs || event.hasFiles) || (isOurs && held.contains(folder)) {
+        if event.hasLeft || !(isOurs || event.hasFiles) || (isOurs && held.contains(where: { Pane.isIn(folder, $0) })) || !canWrite(folder) {
             if dropping.peek() == folder { dropping.value = none }
             return none
         }
 
-        dropping.value = folder
+        dropping.value = none
         return event.modifiers.contains(.Alt) || !isOurs ? .Copy : .Move
     }
 
@@ -634,6 +739,10 @@ public final class Files {
             }
         }
 
+        for change in result.deed?.changes ?? [] {
+            if case .Moved(let from, let to) = change { follow(from, to) }
+        }
+
         shownFree = none
         if !result.made.isEmpty {
             now.wanted = result.made
@@ -737,13 +846,167 @@ public final class Files {
     /// A window about each that is selected, or about the folder.
     fn inform() => informs(now.targets.isEmpty ? [now.folder] : now.targets)
 
+    // The side.
+
+    /// The places that are shown at the side.
+    var side: Place[] {
+        get {
+            _ = version.value
+            return FolderList.places(kept, among: places)
+        }
+    }
+
+    /// Whether it is one that the user can do as they like with: the others are
+    /// where the system and the applications look for them.
+    fn isOwn(_ place: Place) -> Bool => place.isFavorite && !places.contains { $0.path == place.path }
+
+    /// The folders that are selected and not at the side, or the open one.
+    fn toKeep() -> FilePath[] {
+        let there = Set(side.map { $0.path })
+        return chosenFolders.filter { !there.contains($0) }
+    }
+
+    /// The folders that are selected, or the open one where nothing is.
+    var chosenFolders: FilePath[] {
+        get {
+            if isInTrash { return [] }
+            let folders = now.selection.isEmpty ? [now.folder] : now.items.filter { now.selection.contains($0.path) && $0.opens }.map { $0.path }.toArray()
+            return folders.filter { Files.canKeep($0) }
+        }
+    }
+
+    // A list has one to a line.
+    static fn canKeep(_ folder: FilePath) -> Bool => !"\(folder)".contains("\n")
+
+    fn isDocked(_ folder: FilePath) -> Bool => (docked?.all() ?? []).contains(folder)
+
+    /// Puts folders in the dock, which looks for them.
+    fn dock(_ folders: FilePath[]) {
+        changeDock { its in
+            its.append(contentsOf: folders.filter { !its.contains($0) })
+        }
+    }
+
+    fn changeDock(_ body: (inout FilePath[]) -> ()) {
+        guard let docked else { return }
+        var its = docked.all() ?? []
+        let before = its
+        body(&its)
+        if its == before { return }
+        do {
+            try docked.keep(its)
+        } catch {
+            tells("The folder could not be added to the Dock.", "\(error)")
+        }
+    }
+
+    /// Where among the favorites what is dragged would be put.
+    let pinning: Signal<Int?> = Signal(none)
+
+    /// The folders of what is dragged, if it is nothing else.
+    fn foldersOf(_ files: FilePath[]) -> FilePath[] => files.allSatisfy { Folders.item(at: $0)?.opens ?? false && Files.canKeep($0) } ? files : []
+
+    /// Whether it can be dropped between the favorites, before one of them.
+    fn hover(_ event: DragOverEvent, before at: Int) -> Bool {
+        let isOurs = event.kind == Files.dragged
+        // Another application may say only at the drop which files it has.
+        let can = !event.hasLeft && (isOurs ? !foldersOf(held).isEmpty && !isInTrash : event.hasFiles && (event.files.isEmpty || !foldersOf(event.files).isEmpty))
+        let place = can ? at : none
+        if pinning.peek() != place { pinning.value = place }
+        return can
+    }
+
+    /// Whether what is dropped is folders and nothing else, none in the Trash.
+    fn canPin(_ event: DropEvent) -> Bool => event.kind == Files.dragged ? !foldersOf(held).isEmpty && !isInTrash : !foldersOf(event.files).isEmpty
+
+    fn drop(_ event: DropEvent, before at: Int) {
+        pinning.value = none
+        guard canPin(event) else { return }
+        let folders = event.kind == Files.dragged ? held : event.files
+        // What is shown, among those that are not there now.
+        let next = side.filter { $0.isFavorite }.dropFirst(at).map { $0.path }.first { !folders.contains($0) }
+        changeSide { its in
+            its.removeAll { folders.contains($0) }
+            let index = next.flatMap { its.firstIndex(of: $0) } ?? its.count
+            its.insert(contentsOf: folders, at: index)
+        }
+    }
+
+    fn keep(_ folders: FilePath[]) {
+        changeSide { $0.append(contentsOf: folders) }
+    }
+
+    fn remove(_ place: Place) {
+        changeSide { $0.removeAll { $0 == place.path } }
+    }
+
+    fn changeSide(_ body: (inout FilePath[]) -> ()) {
+        // Another window may have changed it.
+        var its = favorites?.all() ?? kept ?? places.filter { $0.isFavorite }.map { $0.path }.toArray()
+        body(&its)
+        kept = its
+        if let favorites {
+            do {
+                try favorites.keep(its)
+            } catch {
+                tells("The sidebar could not be kept.", "\(error)")
+            }
+        }
+
+        change()
+    }
+
+    /// Shows a folder in the one that it is in, selected.
+    fn show(_ place: Place) {
+        guard let parent = place.path.parent else { return }
+        go { $0.open(parent, asPlace: true) }
+        now.wanted = [place.path]
+        now.settle()
+        change(isOther: true)
+    }
+
+    fn rename(_ place: Place) {
+        endNaming()
+        namesPlace = true
+        naming.value = place.path
+        change()
+        begins()
+    }
+
+    // A folder has another path now, and with it what is in it: the side and
+    // the tabs go along.
+    fn follow(_ from: FilePath, _ to: FilePath) {
+        fn after(_ path: FilePath) -> FilePath? {
+            if path == from { return to }
+            let start = "\(from)/"
+            return "\(path)".hasPrefix(start) ? to.appending(String("\(path)".dropFirst(start.count))) : none
+        }
+
+        if (kept ?? []).contains(where: { after($0) != none }) {
+            changeSide { $0 = $0.map { after($0) ?? $0 }.toArray() }
+        }
+
+        changeDock { $0 = $0.map { after($0) ?? $0 }.toArray() }
+        for (at, pane) in panes.enumerated() {
+            guard let folder = after(pane.folder), Directory.exists(folder) else { continue }
+            if at == current {
+                go { $0.open(folder, asPlace: true) }
+            } else {
+                pane.open(folder, asPlace: true)
+            }
+        }
+    }
+
     // Names.
 
-    fn isNaming(_ item: FolderItem?) -> Bool => item != none && naming.value == item?.path
+    fn isNaming(_ item: FolderItem?) -> Bool => item != none && naming.value == item?.path && !namesPlace
+    fn isNaming(_ place: Place) -> Bool => naming.value == place.path && namesPlace
 
     fn rename() {
         let targets = now.targets
         guard targets.count == 1, !isInTrash else { return }
+        endNaming()
+        namesPlace = false
         naming.value = targets[0]
         change()
         begins()

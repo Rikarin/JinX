@@ -1,0 +1,76 @@
+module FilesApp
+
+import Sable.IO
+
+/// What somebody may do with a file: its owner, its group or everyone else.
+public struct Right {
+    static let privileges: String[] = ["Read & Write", "Read only", "Write only", "No access"]
+
+    let name: String
+    let icon: String
+    let privilege: String
+
+    /// Where its three bits are in the mode.
+    let shift: Int
+
+    /// Whether it is the user's to change.
+    let canChange: Bool
+
+    static fn privilege(_ mode: Int, _ shift: Int) -> String => match (mode >> (shift + 1)) & 3 {
+        case 3 => privileges[0]
+        case 2 => privileges[1]
+        case 1 => privileges[2]
+        case _ => privileges[3]
+    }
+
+    /// A mode with one of the three changed. A folder that may be read may be
+    /// gone into, and a program stays one for whoever may read it.
+    public static fn mode(_ mode: Int, _ shift: Int, _ privilege: String, isFolder: Bool) -> Int {
+        let bits = [6, 4, 2, 0][privileges.firstIndex(of: privilege) ?? 3]
+        let runs = isFolder ? bits != 0 : (bits & 4) != 0 && (mode & 0o111) != 0
+        return mode & ~(7 << shift) | (bits | (runs ? 1 : 0)) << shift
+    }
+
+    static fn all(of its: FileMetadata) -> Right[] {
+        let mode = its.permissions.mode
+        let isMine = me?.uid != none && me?.uid == its.uid
+        let owner = its.uid.map { name($0, in: "/etc/passwd") } ?? "owner"
+        let group = its.gid.map { name($0, in: "/etc/group") } ?? "group"
+        return [
+            Right(name: isMine ? "\(owner) (Me)" : owner, icon: "mdi-account-circle-outline", privilege: privilege(mode, 6), shift: 6, canChange: isMine),
+            Right(name: group, icon: "mdi-account-multiple", privilege: privilege(mode, 3), shift: 3, canChange: isMine),
+            Right(name: "everyone", icon: "mdi-account-multiple", privilege: privilege(mode, 0), shift: 0, canChange: isMine),
+        ]
+    }
+
+    /// What the user may do.
+    static fn own(of its: FileMetadata) -> String {
+        let shift = me?.uid == its.uid ? 6 : me?.gid == its.gid ? 3 : 0
+        return match (its.permissions.mode >> (shift + 1)) & 3 {
+            case 3 => "You can read and write"
+            case 2 => "You can only read"
+            case 1 => "You can only write"
+            case _ => "You have no access"
+        }
+    }
+
+    /// Whether the user may put something in a folder.
+    static fn canWrite(_ folder: FilePath) -> Bool {
+        guard let its = try? File.metadata(folder), let me else { return false }
+        let shift = me.uid == its.uid ? 6 : me.gid == its.gid ? 3 : 0
+        return me.uid == 0 || ((its.permissions.mode >> shift) & 2) != 0
+    }
+
+    // The user is whose the home is.
+    static var me: FileMetadata? => Environment.homeDirectory.flatMap { try? File.metadata($0) }
+
+    // The number itself where it has no name.
+    static fn name(_ number: Int, in list: String) -> String {
+        for line in ((try? File.read(list)) ?? "").split(separator: '\n') {
+            let parts = line.split(separator: ':').toArray()
+            if parts.count > 2, (try? Int.parse(parts[2])) == number { return String(parts[0]) }
+        }
+
+        return "\(number)"
+    }
+}

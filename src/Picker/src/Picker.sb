@@ -143,7 +143,7 @@ public final class Picker {
     /// One of the list; what is gone meanwhile is empty.
     fn item(_ index: Int) -> FolderItem => items.indices.contains(index) ? items[index] : FolderItem(FilePath(""), name: "", isFolder: false, modified: .unixEpoch)
 
-    fn icon(_ index: Int) -> String => item(index).icon
+    fn art(_ index: Int) -> String => item(index).art
     fn lookOf(_ index: Int) -> String => seen.canChoose(item(index)) ? "" : "pale"
 
     fn dateText(_ index: Int) -> String => item(index).modified.zoned(in: zone).format(pattern: "d MMM yyyy, HH:mm")

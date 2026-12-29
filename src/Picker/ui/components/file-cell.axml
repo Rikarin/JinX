@@ -11,13 +11,13 @@
     cell.pale { opacity: 0.4; }
     cell.chosen { @apply bg-mark; }
     cell.key { @apply bg-accent text-on-accent; }
-    icon { @apply shrink-0 text-muted; width: 16px; height: 16px; }
-    cell.folder > icon.kind { @apply text-accent; }
-    cell.key > icon, cell.key.folder > icon.kind { @apply text-on-accent; }
+    icon { @apply shrink-0 text-muted; }
+    image.kind { @apply shrink-0; width: 18px; height: 18px; }
+    cell.key > icon { @apply text-on-accent; }
     icon.into { width: 12px; height: 12px; }
 </style>
 <cell class="@look" on:click="@press" on:dblclick="@pressAgain">
-    <Icon class="kind" name="@icon"/>
+    <Image class="kind" source="@art"/>
     @if (isNaming) {
         <TextBox class="new-name" value="@name"/>
     } else {
@@ -31,7 +31,7 @@
 @code {
     var item: FolderItem? => picker.item(index, of: place)
     var name: String => item?.name ?? ""
-    var icon: String => item?.icon ?? "mdi-file"
+    var art: String => item?.art ?? "art-document"
     var isNaming: Bool => picker.isNaming(index, of: place)
     var opens: Bool => item?.opens ?? false
     var look: String {

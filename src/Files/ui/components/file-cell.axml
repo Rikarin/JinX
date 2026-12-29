@@ -8,15 +8,15 @@
     :host { @apply flex px-1.5; }
     cell { @apply flex grow items-center min-w-0 gap-1.5 px-1.5 rounded-md; }
     cell-name { @apply grow min-w-0 overflow-hidden whitespace-nowrap; text-overflow: ellipsis; }
-    icon { @apply shrink-0 text-muted; width: 16px; height: 16px; }
+    icon { @apply shrink-0 text-muted; }
+    image.kind { @apply shrink-0; width: 18px; height: 18px; }
     icon.into { width: 12px; height: 12px; }
-    cell.folder > icon.kind { @apply text-accent; }
     cell.chosen { @apply bg-mark; }
     cell.key, cell.drop { @apply bg-accent text-on-accent; }
-    cell.key > icon, cell.drop > icon, cell.key.folder > icon.kind, cell.drop.folder > icon.kind { @apply text-on-accent; }
+    cell.key > icon, cell.drop > icon { @apply text-on-accent; }
 </style>
 <cell class="@look" on:click="@press" on:pointerdown="@menu" on:dragstart="@drag" on:dragover="@hover" on:drop="@drop">
-    <Icon class="kind" name="@icon"/>
+    <Image class="kind" source="@art"/>
     @if (files.isNaming(item)) {
         <TextBox class="new-name grow" label="Name" value="@name"/>
     } else {
@@ -30,7 +30,7 @@
 @code {
     var item: FolderItem? => files.item(index, of: place)
     var name: String => item?.name ?? ""
-    var icon: String => item?.icon ?? "mdi-file"
+    var art: String => item?.art ?? "art-document"
     var opens: Bool => item?.opens ?? false
     var look: String {
         get {
@@ -70,14 +70,11 @@
     }
 
     fn hover(_ event: RoutedEvent<DragOverEvent>) {
-        if let item, item.opens, let its = files.hover(event.args, over: item.path) {
-            event.args.dropEffect = its
-            event.handled = true
-        }
+        if let item, item.opens { files.hover(event, over: item.path) }
     }
 
     fn drop(_ event: RoutedEvent<DropEvent>) {
-        guard let item, item.opens else { return }
+        guard let item, item.opens, files.takes(event.args.kind, item.path) else { return }
         event.handled = true
         files.drop(event.args, on: item.path)
     }

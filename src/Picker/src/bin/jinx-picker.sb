@@ -15,7 +15,7 @@ fn main() -> Int {
         return 2
     }
 
-    let picker = Picker(request, places: Folders.places())
+    let picker = Picker(request, places: FolderList.places(Environment.homeDirectory.flatMap { FolderList.ofSide(home: $0).all() }, among: Folders.places()))
     let status = App.run("io.jinx.Picker", .Panel(Int2(880, 448)), views: views()) { app in
         build(app, picker)
         let (waker, isWithdrawn) = (app.platform.waker, picker.isWithdrawn)

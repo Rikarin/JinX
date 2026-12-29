@@ -5,26 +5,70 @@
 <!-- One of them, on which files can be dropped. -->
 <style>
     :host { @apply flex shrink-0; }
+    name-line { @apply flex items-center grow min-w-0 h-7 pl-2 gap-1; }
 </style>
-<Button variant="subtle" class="@look" label="@place.name" icon="@icon" on:click="@open" on:dragover="@hover" on:drop="@drop"/>
+@if (files.isNaming(place)) {
+    <!-- As the button is, whose place it takes. -->
+    <name-line>
+        <Icon name="@icon"/>
+        <TextBox class="new-name grow" label="Name" value="@place.name"/>
+    </name-line>
+} else {
+    <Button variant="subtle" class="@look" label="@place.name" icon="@icon" on:click="@open" on:pointerdown="@menu" on:dragover="@hover" on:drop="@drop"/>
+}
 
 @code {
-    var look: String => files.dropping.value == place.path ? "dropping" : (files.isHere(place) ? "here" : "")
+    var look: String {
+        get {
+            let its = files.dropping.value == place.path ? "dropping" : (files.isHere(place) ? "here" : "")
+            if files.pointed.value == place { return "\(its) pointed" }
+            guard let pin = files.pinning.value, let at = favorites.firstIndex(of: place) else { return its }
+            return pin == at ? "\(its) pin-before" : pin == at + 1 && pin == favorites.count ? "\(its) pin-after" : its
+        }
+    }
+
     var icon: String => "mdi-\(place.icon)"
+
+    var favorites: Place[] => files.side.filter { $0.isFavorite }
+
+    fn gap(_ y: F32, in element: Element) -> Int? {
+        guard let at = favorites.firstIndex(of: place) else { return none }
+        let into = y - element.bounds.y
+        return into < 8 ? at : into > element.bounds.height - 8 ? at + 1 : none
+    }
 
     fn open() {
         files.open(place.path)
     }
 
+    fn menu(_ event: RoutedEvent<PointerEvent>) {
+        if event.args.button != .Secondary { return }
+        event.handled = true
+        files.openMenu(event.args, on: event.source, for: place)
+    }
+
     fn hover(_ event: RoutedEvent<DragOverEvent>) {
-        if let its = files.hover(event.args, over: place.path) {
-            event.args.dropEffect = its
+        // At its upper and lower edge it is between two favorites that it goes.
+        if let at = gap(event.args.y, in: event.current), files.hover(event.args, before: at) {
+            if files.dropping.peek() != none { files.dropping.value = none }
+            files.spring = none
+            event.args.dropEffect = .Move
             event.handled = true
+            return
         }
+
+        if files.pinning.peek() != none { files.pinning.value = none }
+        files.hover(event, over: place.path, asPlace: true)
     }
 
     fn drop(_ event: RoutedEvent<DropEvent>) {
         event.handled = true
-        files.drop(event.args, on: place.path)
+        // By where it is dropped: what is dragged has left by now, and with it
+        // the line that showed the place.
+        if let at = gap(event.args.y, in: event.current), files.canPin(event.args) {
+            files.drop(event.args, before: at)
+        } else {
+            files.drop(event.args, on: place.path)
+        }
     }
 }

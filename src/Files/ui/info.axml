@@ -1,18 +1,50 @@
 @param info: Info
 <!-- What there is to know of one file. `info` is src/Info.sb. -->
-<info-head class="flex items-center gap-3 p-4 border-b border-line">
-    <Icon class="shrink-0 w-10 h-10 text-accent" name="@info.icon"/>
-    <info-name class="grow min-w-0 text-[14px] font-semibold">@info.item.name</info-name>
+<info-strip class="window-bar shrink-0 h-9"/>
+<info-head class="window-drag flex items-center gap-3 px-4 pb-3 border-b border-line">
+    <Image class="shrink-0 w-10 h-10" source="@info.item.art"/>
+    <info-title class="flex flex-col grow min-w-0 gap-0.5">
+        <info-name class="text-[14px] font-semibold">@info.item.name</info-name>
+        <info-changed class="text-[11px] text-muted whitespace-nowrap">Modified: @modified</info-changed>
+    </info-title>
+    <info-size class="shrink-0 text-[13px] font-medium">@info.shortSize</info-size>
 </info-head>
-<info-lines class="flex flex-col gap-2 p-4">
-    <info-line class="flex gap-2">
-        <info-key class="shrink-0 w-16 text-right text-muted">Size</info-key>
-        <info-value class="grow min-w-0">@info.size.value</info-value>
-    </info-line>
-    @for (var line in info.lines) {
-        <info-line key="@line.0" class="flex gap-2">
-            <info-key class="shrink-0 w-16 text-right text-muted">@line.0</info-key>
-            <info-value class="grow min-w-0">@line.1</info-value>
-        </info-line>
+<Expander title="General" isExpanded="true">
+    <InfoLine label="Kind" value="@info.item.kindText"/>
+    <InfoLine label="Size" value="@info.longSize"/>
+    @for (var line in info.read.value.lines) {
+        <InfoLine key="@line.0" label="@line.0" value="@line.1"/>
     }
-</info-lines>
+</Expander>
+<Expander title="More Info" isExpanded="true">
+    <InfoLine label="Last opened" value="@info.read.value.opened"/>
+</Expander>
+<Expander title="Name & Extension" isExpanded="true">
+    <TextBox class="info-name w-full" label="Name" value="@info.item.name" on:submit="@rename"/>
+</Expander>
+<Expander title="Preview" isExpanded="true">
+    <info-preview class="flex items-center justify-center py-2">
+        <Image class="w-28 h-28" source="@info.item.art"/>
+    </info-preview>
+</Expander>
+<Expander class="last" title="Permissions" isExpanded="true">
+    <info-own>@info.read.value.own</info-own>
+    <info-rights class="flex flex-col mt-1 rounded-md border border-line">
+        <info-heads class="flex items-center h-6 px-2 text-[11px] font-medium text-muted border-b border-line">
+            <info-who class="grow">Name</info-who>
+            <info-what class="shrink-0 w-32">Privilege</info-what>
+        </info-heads>
+        @for (var right in info.read.value.rights) {
+            <InfoRight key="@right.shift" info="@info" right="@right"/>
+        }
+    </info-rights>
+</Expander>
+
+@code {
+    var modified: String => Words.date(info.item.modified, in: info.zone)
+
+    fn rename(_ event: RoutedEvent<SubmitEvent>) {
+        event.handled = true
+        info.rename(event.args.text)
+    }
+}
