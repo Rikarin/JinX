@@ -115,7 +115,7 @@ final class DesktopLink {
                                 heard.trySend(.Windows(windows, hidden.toArray().sorted()))
                                 waker.wake()
                             }
-                            case .StatusItem(let id, let icon, let text, let description, let width, let press) => item = StatusItem(id: id, icon: icon, text: text, description: description, width: Int(width), isPressTold: press == 1)
+                            case .StatusItem(let id, let icon, let text, let description, let width, let press, let program) => item = StatusItem(id: id, icon: icon, text: text, description: description, width: Int(width), isPressTold: press == 1, program: program)
                             case .StatusMenuItem(_, let id, let parent, let kind, let state, let keysym, let modifiers, let label) => {
                                 item.entries.append(MenuEntry(id: id, parent: parent, kind: kind, state: state, keysym: keysym, modifiers: modifiers, label: label))
                             }

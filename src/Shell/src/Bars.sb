@@ -28,6 +28,10 @@ final class Bars {
     var docks: [U32: DockPart] = [:]
     var switchers: [U32: SwitcherPart] = [:]
     var status: StatusItem[] = []
+
+    /// The applications that have status items.
+    var inBar: String[] => status.compactMap { applications.application(of: $0.program) }
+
     let computer: Computer
     let backdrops: Backdrops
 
@@ -75,7 +79,8 @@ final class Bars {
         for display in displays where docks[display.id] == none {
             do {
                 let dock = try DockPart(on: platform, display.index, link, applications)
-                dock.dock.show(windows)
+                dock.dock.show(windows, inBar: inBar)
+                dock.dock.quit = [weak self] { application in self?.quit(application) }
                 dock.changed = [weak self] {
                     if let self {
                         for other in self.docks.values {
@@ -118,6 +123,15 @@ final class Bars {
     fn showRecent() {
         for bar in all.values {
             bar.top.show(recent: applications.recent)
+        }
+    }
+
+    /// Asks one that has no window to end.
+    fn quit(_ application: String) {
+        // Any of its items says which process it is.
+        if let link, let item = status.first(where: { applications.application(of: $0.program) == application }) {
+            link.desktop.quitStatus(item: item.id)
+            link.flush()
         }
     }
 
@@ -256,7 +270,7 @@ final class Bars {
                 }
 
                 for dock in docks.values {
-                    dock.dock.show(now)
+                    dock.dock.show(now, inBar: inBar)
                 }
             }
 
@@ -270,6 +284,10 @@ final class Bars {
                 status = now
                 for bar in all.values {
                     bar.top.show(status: now)
+                }
+
+                for dock in docks.values {
+                    dock.dock.show(windows, inBar: inBar)
                 }
 
                 say("status items: \(now.count)")

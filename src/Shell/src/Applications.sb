@@ -12,6 +12,9 @@ final class Applications {
     var bundles: [String: FilePath] = [:]
     var icons: [String: U8[]] = [:]
 
+    // Where each is once every link is followed, as the system names a program.
+    var places: [String: String] = [:]
+
     /// Those that are in the dock whether they run or not.
     var kept: String[] = []
 
@@ -31,6 +34,7 @@ final class Applications {
         recentList = Environment.variables()["STATE_DIRECTORY"].map { "\($0)/recent" }
         for bundle in Bundle.all(in: folders, damaged: { say($0.message) }) {
             bundles[bundle.info.identifier] = bundle.path
+            places[bundle.info.identifier] = "\((try? bundle.path.canonical()) ?? bundle.path)/"
             icons[bundle.info.identifier] = bundle.icon.flatMap { try? File.readBytes($0) } ?? Applications.plain
         }
 
@@ -43,6 +47,9 @@ final class Applications {
             recent = text.split(separator: '\n').map { String($0) }.filter { icons[$0] != none }
         }
     }
+
+    /// The one that a program belongs to, by the path of that.
+    fn application(of program: String) -> String? => places.first { program.hasPrefix($0.1) }?.0
 
     /// Takes the applications that have windows now. Those that had none are
     /// opened, by whoever it was; whether that changed the recent ones.

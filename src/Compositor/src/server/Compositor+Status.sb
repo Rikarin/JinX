@@ -12,6 +12,9 @@ final class StatusItem: JinxStatusItemV1Requests {
     /// What the shell knows it by.
     let id: U32
 
+    /// The program whose it is, for the shell to know the application by.
+    let program: String
+
     /// Its menu, whose items have 0 for a parent.
     var menu: MenuBar? = none
     var isOpen = false
@@ -40,6 +43,10 @@ final class StatusItem: JinxStatusItemV1Requests {
     init(_ object: JinxStatusItemV1, id: U32, in compositor: Compositor) {
         self.object = object
         self.id = id
+        unsafe {
+            program = PeerProcess.connected(to: wl_client_get_fd(object.client))?.program ?? ""
+        }
+
         self.compositor = compositor
     }
 
@@ -202,7 +209,7 @@ final class StatusItem: JinxStatusItemV1Requests {
 
     fn describe(to shell: JinxDesktopV1) {
         guard isShown else { return }
-        shell.sendStatusItem(item: id, icon: shown.icon, text: shown.text, description: shown.description, width: U32(size.width), press: shown.press)
+        shell.sendStatusItem(item: id, icon: shown.icon, text: shown.text, description: shown.description, width: U32(size.width), press: shown.press, program: program)
         for item in menu?.shown.outline() ?? [] {
             shell.sendStatusMenuItem(item: id, id: item.id, parent: item.parent, kind: item.kind, state: item.state, keysym: item.keysym, modifiers: item.modifiers, label: item.label)
         }
@@ -326,6 +333,14 @@ extension Compositor: JinxStatusManagerV1Requests {
         }
 
         its.close()
+    }
+
+    fn quitStatus(_ object: JinxDesktopV1, item: U32) {
+        if let its = statusItem(item) {
+            unsafe {
+                PeerProcess.signal(15, connectedTo: wl_client_get_fd(its.object.client)) // SIGTERM
+            }
+        }
     }
 
     fn closeStatusMenu(_ object: JinxDesktopV1, item: U32) {

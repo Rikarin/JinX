@@ -34,6 +34,7 @@ fn shown() -> (TestDocument, Dock, Said) {
 
     dock.activate = { said.lines.append("activate \($0)") }
     dock.close = { said.lines.append("close \($0)") }
+    dock.quit = { said.lines.append("quit \($0)") }
     dock.kept = { said.lines.append("kept " + $0.map { Dock.name(of: $0) }.joined(separator: " ")) }
     dock.install(["io.jinx.Files": icon.utf8.toArray(), "io.jinx.Notes": icon.utf8.toArray(), "io.jinx.Paint": icon.utf8.toArray()])
     dock.keep(["io.jinx.Files", "io.jinx.Notes", "io.jinx.Gone", "io.jinx.Paint"])
@@ -103,6 +104,20 @@ fn tilesSwellUnderThePointerAndStayUnderIt() {
 }
 
 @test
+fn theNameOfATileIsGlassToo() {
+    let (ui, dock, _) = shown()
+    let before = dock.glass().map { $0.y }.min()!
+    let (x, y) = middle(ui, 1)
+    ui.movePointer(x: x, y: y)
+    ui.advance(frames: 30, every: 0.016)
+    let above = dock.glass().filter { $0.y < before - 20 }
+    expect(!above.isEmpty && above.allSatisfy { $0.x < 400 && $0.x + $0.width > 400 && $0.width < 100 })
+    ui.pointerLeaves()
+    ui.advance(frames: 30, every: 0.016)
+    expect(dock.glass().map { $0.y }.min() == before)
+}
+
+@test
 fn aSwellKeepsWhatIsUnderThePointer() {
     let rest: F64[] = [56, 56, 56, 13, 56]
     for step in 0...237 {
@@ -131,6 +146,47 @@ fn whatCannotBeStartedDoesNotHop() {
     let (x, y) = middle(ui, 2)
     ui.click(x: x, y: y)
     expect(said.lines == ["launch io.jinx.Paint"] && ui.query("dock-tile.launching").elements.isEmpty)
+}
+
+@test
+fn whatIsOnlyInTheBarRunsInTheBackground() {
+    let (ui, dock, said) = shown()
+    fn count(_ look: String) -> Int => ui.query("dock-tile.\(look)").elements.count
+    let (x, y) = middle(ui, 1)
+    ui.click(x: x, y: y)
+    expect(count("launching") == 1 && count("background") == 0)
+
+    // It is there now, with no window to wait for.
+    dock.show([], inBar: ["io.jinx.Notes", "io.jinx.Other"])
+    ui.run(.Layout)
+    expect(count("launching") == 0 && count("background") == 1 && count("running") == 0)
+    expect(names(ui) == ["Files", "Notes", "Paint"], "one that is not kept has no tile")
+
+    // Chosen again it is told so, and does not hop.
+    ui.click(x: x, y: y)
+    expect(count("launching") == 0 && said.lines == ["launch io.jinx.Notes", "launch io.jinx.Notes"])
+
+    dock.show([DockWindow(id: 3, "io.jinx.Notes")], inBar: ["io.jinx.Notes"])
+    expect(count("background") == 0 && count("running") == 1)
+
+    // It ends once its windows have closed.
+    fn quit() {
+        ui.run(.Layout)
+        ui.click(x: x, y: y, button: .Secondary)
+        ui.run(.Layout)
+        let item = (ui.query("menu").single() as! Menu).items.first { $0.label == "Quit" }!.bounds
+        ui.click(x: item.x + item.width / 2, y: item.y + item.height / 2)
+    }
+
+    said.lines = []
+    quit()
+    expect(said.lines == ["close 3"])
+    dock.show([], inBar: ["io.jinx.Notes"])
+    expect(said.lines == ["close 3", "quit io.jinx.Notes"] && count("background") == 1)
+    quit()
+    expect(said.lines.count == 3 && said.lines.last == "quit io.jinx.Notes")
+    dock.show([])
+    expect(count("background") == 0)
 }
 
 @test

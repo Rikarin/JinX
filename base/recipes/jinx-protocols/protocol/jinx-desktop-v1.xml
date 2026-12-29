@@ -194,6 +194,14 @@
       <arg name="color" type="uint" summary="as in jinx_status_item_v1.style"/>
     </request>
 
+    <request name="quit_status">
+      <description summary="ask the application of an item to end">
+        For one that has no window to be closed: its process is asked, as the
+        system asks one that it stops.
+      </description>
+      <arg name="item" type="uint"/>
+    </request>
+
     <request name="turn_full">
       <description summary="give a window the whole screen, or no longer">
         Nothing comes of it for a window that is fixed, or gone.
@@ -306,6 +314,7 @@
       <arg name="description" type="string"/>
       <arg name="width" type="uint" summary="of what the application draws itself, or 0"/>
       <arg name="press" type="uint" summary="jinx_status_item_v1.press"/>
+      <arg name="program" type="string" summary="the path of the program whose it is, empty where nothing can be said of it"/>
     </event>
 
     <event name="status_menu_item">

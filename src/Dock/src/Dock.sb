@@ -56,6 +56,9 @@ public final class Dock {
     /// A window is to be asked to close.
     public var close: (U32) -> () = { _ in }
 
+    /// An application that has no window is to end.
+    public var quit: (String) -> () = { _ in }
+
     /// Other applications are kept in it now, or in another order.
     public var kept: (String[]) -> () = { _ in }
 
@@ -67,6 +70,7 @@ public final class Dock {
     static let line: F64 = 13
     static let padding: F64 = 6
     static let corner: Int = 18
+    static let labelCorner: Int = 6
 
     // How far above the dock a tile is taken out of it.
     static let away: F32 = 90
@@ -78,6 +82,12 @@ public final class Dock {
     var icons: [String: String] = [:]
     var pinned: String[] = []
     var windows: DockWindow[] = []
+
+    // Those that have something in the bar, and so run without a window too;
+    // and the one that is to end once its windows have closed.
+    var inBar: String[] = []
+    var leaving: String? = none
+
     var tiles: Tile[] = []
     let separator: Element
 
@@ -136,11 +146,21 @@ public final class Dock {
         rebuild()
     }
 
-    /// Shows the windows there are, in the order they were active in.
-    public fn show(_ windows: DockWindow[]) {
-        if windows != self.windows {
+    /// Shows the windows there are, in the order they were active in, and which
+    /// applications have something in the bar. One that has only that runs in
+    /// the background: its tile says so where it is kept, and it gets none for it.
+    public fn show(_ windows: DockWindow[], inBar: String[] = []) {
+        if windows != self.windows || inBar != self.inBar {
             self.windows = windows
+            self.inBar = inBar
             rebuild()
+        }
+
+        if let leaving, !windows.contains(where: { $0.application == leaving }) {
+            self.leaving = none
+            if inBar.contains(leaving) {
+                quit(leaving)
+            }
         }
     }
 
@@ -169,6 +189,14 @@ public final class Dock {
         var parts: Rect[] = []
         if !tiles.isEmpty {
             Glass.round(Glass.cells(of: strip.bounds), corner: Dock.corner, into: &parts)
+        }
+
+        if let label = pointed?.children[1], let tile = pointed?.bounds {
+            // Moved to the middle of its tile as it is drawn, which its bounds
+            // do not tell.
+            var its = label.bounds
+            its.x = tile.x + (tile.width - its.width) / 2
+            Glass.round(Glass.cells(of: its), corner: Dock.labelCorner, into: &parts)
         }
 
         if menu.isOpen {
@@ -282,8 +310,10 @@ public final class Dock {
             let its = windows.filter { tile.window == none ? $0.application == tile.application : $0.id == tile.window }
             let title = tile.window == none ? "" : its.first?.title ?? ""
             tile.title = title.isEmpty ? Dock.name(of: tile.application) : title
+            let isInBar = tile.window == none && inBar.contains(tile.application)
             tile.mark("running", !its.isEmpty)
-            if !its.isEmpty {
+            tile.mark("background", its.isEmpty && isInBar)
+            if !its.isEmpty || isInBar {
                 tile.mark("launching", false)
             }
         }
@@ -337,7 +367,10 @@ public final class Dock {
             asked = (last.id, tile.application)
             activate(last.id)
         } else if installed.contains(tile.application) {
-            tile.mark("launching", launch(tile.application))
+            leaving = none
+            // One in the background is only told, and shows a window or none.
+            let isStarted = launch(tile.application)
+            tile.mark("launching", isStarted && !inBar.contains(tile.application))
         }
     }
 
@@ -566,9 +599,17 @@ public final class Dock {
             }
         }
 
-        if !its.isEmpty {
+        let isInBar = tile.window == none && inBar.contains(tile.application)
+        if !its.isEmpty || isInBar {
+            let application = tile.application
             add(tile.window == none ? "Quit" : "Close", [weak self] {
                 if let self {
+                    if its.isEmpty {
+                        self.quit(application)
+                    } else if isInBar {
+                        self.leaving = application
+                    }
+
                     for window in its {
                         self.close(window.id)
                     }

@@ -56,7 +56,7 @@ async fn statusShell() throws {
     var heard = 0
     while true {
         match shell.heard(try await client.next()) {
-            case .StatusItem(_, let icon, let text, let description, _, _)             => line = "\(icon) '\(text)' \(description):"
+            case .StatusItem(_, let icon, let text, let description, _, _, _)          => line = "\(icon) '\(text)' \(description):"
             case .StatusMenuItem(_, let id, let parent, _, let state, _, _, let label) => line += " \(id) in \(parent) state \(state) \(label);"
             case .StatusItemDone(let item) => {
                 tell(line)

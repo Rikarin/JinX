@@ -119,6 +119,31 @@ wait_for '[ "$(grep -c "^window closed" "$log")" -gt '"$closed"' ]'
 kill -CONT "$shell"
 wait_for '[ "$(grep -c "^opened Lime" "$work/said-open")" = 2 ]'
 
+# One that has only an item in the bar runs in the background: the dot below its
+# tile is dimmer than that of one with a window, and Quit ends its process.
+wait_for 'shot bare; [ "$(pixel bare 612 682)" = 00ff00 ]'
+dot() { wait_for 'shot now; [ "$(pixel now 612 710)" '"$1"' "$(pixel bare 612 710)" ]'; }
+mkdir "$work/applications/Lime.app/Contents/Bin"
+cp "$client" "$work/applications/Lime.app/Contents/Bin/lime"
+"$work/applications/Lime.app/Contents/Bin/lime" status > "$work/said-lime" 2>&1 & item=$!
+says shell '^status items: 1'
+dot '!='
+dim=$(pixel now 612 710)
+foot --app-id=io.jinx.Lime --window-size-pixels=500x300 2> "$work/said-window" & window=$!
+wait_for 'shot now; [ "$(pixel now 612 710)" != "$dim" ] && [ "$(pixel now 612 710)" != "$(pixel bare 612 710)" ]'
+kill "$window"
+wait_for 'shot now; [ "$(pixel now 612 710)" = "$dim" ]'
+# As large as it gets first: its menu is above it.
+"$client" pointer 612,682
+is 612 624 00ff00
+"$client" pointer 612,682 down2 up2
+wait_for 'shot now; [ "$(pixel now 690 590)" != "$(pixel bare 690 590)" ]'
+"$client" pointer 612,590
+is 690 590 0071e3
+"$client" pointer 612,590 down up 640,300
+wait_for '! kill -0 $item 2>/dev/null'
+dot '='
+
 # A menu goes when something else is pressed: the dock no longer has the
 # keyboard then, so there has to be one.
 wtype -s 60000 &

@@ -45,6 +45,8 @@ dock-light {
     background-color: var(--glass-text);
 }
 dock-tile.running > dock-light { display: block; }
+/* It runs, and has no window. */
+dock-tile.background > dock-light { display: block; opacity: 0.45; }
 dock-line { width: 1px; height: 44px; margin: 0px 6px 6px 6px; background-color: var(--glass-edge); }
 dock-label {
     display: none;
@@ -62,6 +64,10 @@ dock-label {
 }
 :root { --name: rgba(255, 255, 255, 0.94); }
 @media (prefers-color-scheme: dark) { :root { --name: rgba(46, 46, 49, 0.94); } }
+:root.frosted dock-label {
+    background-color: var(--glass);
+    box-shadow: inset 0px 0px 0px 0.5px var(--glass-edge), inset 0px 1px 0px var(--glass-highlight), 0px 2px 8px rgba(0, 0, 0, 0.3);
+}
 dock-tile.pointed > dock-label { display: block; }
 
 /* While an application starts. One that shows no window stops all the same. */

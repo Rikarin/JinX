@@ -21,16 +21,20 @@ public struct StatusItem: Sendable {
     /// then opens with the second button.
     public var isPressTold: Bool
 
+    /// The path of the program whose it is, or empty.
+    public var program: String
+
     /// Its menu; those with 0 for a parent are in the menu itself.
     public var entries: MenuEntry[]
 
-    public init(id: U32, icon: String = "", text: String = "", description: String = "", width: Int = 0, isPressTold: Bool = false, entries: MenuEntry[] = []) {
+    public init(id: U32, icon: String = "", text: String = "", description: String = "", width: Int = 0, isPressTold: Bool = false, program: String = "", entries: MenuEntry[] = []) {
         self.id = id
         self.icon = icon
         self.text = text
         self.description = description
         self.width = width
         self.isPressTold = isPressTold
+        self.program = program
         self.entries = entries
     }
 }

@@ -3,8 +3,8 @@
 #
 #   scripts/live-vm.sh start [<image>]          boot it (out/jinx-<arch>.img)
 #   scripts/live-vm.sh push <program> <file>    run this build of jinx-shell,
-#                                               jinx-compositor, jinx-hello or
-#                                               jinx-settings
+#                                               jinx-compositor, jinx-settings
+#                                               or an application (jinx-files)
 #   scripts/live-vm.sh reset [<program>]        run the image's own again
 #   scripts/live-vm.sh run '<command>'          as root, in the guest
 #   scripts/live-vm.sh screenshot <file.png>
@@ -31,8 +31,8 @@ console="$live/console" log="$live/console.log" monitor="$live/monitor" qmp="$li
 # there are two to a unit.
 size=1920x1080 scale=1
 [ "$(uname -s)" != Darwin ] || { size=3840x2160; scale=2; }
-hello=/usr/lib/jinx/applications/Hello.app/Contents/Bin/hello
-programs='jinx-shell jinx-compositor jinx-hello jinx-settings'
+applications='jinx-activity-monitor jinx-calculator jinx-chess jinx-files jinx-hello jinx-meters jinx-text-edit'
+programs="jinx-shell jinx-compositor jinx-settings $applications"
 
 die() { echo "live-vm.sh: $*" >&2; exit 1; }
 is_running() { [ -s "$live/pid" ] && kill -0 "$(cat "$live/pid")" 2>/dev/null; }
@@ -164,6 +164,11 @@ start_with() {
     run "s=/usr/lib/systemd/system; for u in $1.service; do [ -e \$s/\$u ] || continue; d=/run/systemd/system/\$u.d; mkdir -p \$d; c=\$(while read -r l; do [[ \$l != ExecStart=* ]] || echo \"\$l\"; done < \$s/\$u); printf '[Service]\\nExecStart=\\n%s\\n' \"\${c/\\/usr\\/bin\\/$1/$2}${3:-}\" > \$d/live.conf; done; systemctl daemon-reload"
 }
 
+# <program>: whether it is an application.
+is_application() { case " $applications " in *" $1 "*) return 0 ;; esac; return 1; }
+# <application>: has the guest set `its` to the program in its bundle.
+find_program() { echo "its=\$(echo /usr/lib/jinx/applications/*.app/Contents/Bin/${1#jinx-}); [ -f \"\$its\" ]"; }
+
 push() {
     [ $# -eq 2 ] || die 'push <program> <file>'
     local port sum
@@ -180,8 +185,8 @@ push() {
     local more=''
     [ "$1" != jinx-compositor ] || more=" --size $size --scale $scale"
     # An application is the one in its bundle from the next time it is opened.
-    if [ "$1" = jinx-hello ]; then
-        run "umount $hello 2> /dev/null; mount --bind /data/live/$1 $hello"
+    if is_application "$1"; then
+        run "$(find_program "$1") && { umount \"\$its\" 2> /dev/null; mount --bind /data/live/$1 \"\$its\"; }"
         return
     fi
     start_with "$1" "/data/live/$1" "$more"
@@ -192,7 +197,10 @@ reset() {
     local name
     for name in ${1:-$programs}; do
         port_of "$name" >/dev/null
-        [ "$name" != jinx-hello ] || { run "umount $hello 2> /dev/null; true"; continue; }
+        if is_application "$name"; then
+            run "$(find_program "$name") && umount \"\$its\" 2> /dev/null; true"
+            continue
+        fi
         run "f=/run/systemd/system/$name.service.d/live.conf; [ ! -e \$f ] || { rm -f \$f; systemctl daemon-reload; systemctl try-restart $name; }"
     done
 }

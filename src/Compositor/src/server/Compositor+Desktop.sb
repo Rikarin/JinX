@@ -199,7 +199,7 @@ extension Compositor: JinxDesktopV1Requests {
     fn endApplication(_ object: JinxDesktopV1, application: String) {
         for window in windows where window.isShown && !application.isEmpty && window.application == application {
             unsafe {
-                PeerProcess.end(connectedTo: wl_client_get_fd(wl_resource_get_client(window.toplevel.load().resource)))
+                PeerProcess.signal(9, connectedTo: wl_client_get_fd(wl_resource_get_client(window.toplevel.load().resource))) // SIGKILL
             }
         }
     }
@@ -271,6 +271,9 @@ struct PeerProcess {
     /// Its control group, as /proc has it: '/system.slice/some.service'.
     let controlGroup: String
 
+    /// The path of its program, empty where it cannot be read.
+    let program: String
+
     /// None where it has ended, or where nothing can be said of it.
     static fn connected(to socket: CInt) -> PeerProcess? {
         guard let handle = hold(socket) else { return none }
@@ -282,22 +285,22 @@ struct PeerProcess {
 
         // Its number alone could be another process's by now: it is read from
         // what holds the very process, before and after.
-
-        guard let before = PeerProcess.number(handle),
-            let groups = try? File.read("/proc/\(before)/cgroup"),
-            PeerProcess.number(handle) == before,
+        guard let before = PeerProcess.number(handle) else { return none }
+        let groups = (try? File.read("/proc/\(before)/cgroup")) ?? ""
+        let program = (try? File.readLink("/proc/\(before)/exe")).map { "\($0)" } ?? ""
+        guard PeerProcess.number(handle) == before,
             let line = groups.split(separator: '\n').first(where: { $0.hasPrefix("0::") }) else {
             return none
         }
 
-        return PeerProcess { controlGroup: String(line.dropFirst(3)) }
+        return PeerProcess { controlGroup: String(line.dropFirst(3)), program: program }
     }
 
-    /// Ends it at once, and no other that has its number by now.
-    static fn end(connectedTo socket: CInt) {
+    /// Sends it a signal, and to no other that has its number by now.
+    static fn signal(_ signal: CInt, connectedTo socket: CInt) {
         if let handle = hold(socket) {
             unsafe {
-                _ = pidfd_send_signal(handle, 9, .null, 0) // SIGKILL
+                _ = pidfd_send_signal(handle, signal, .null, 0)
                 _ = close(handle)
             }
         }
