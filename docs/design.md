@@ -91,6 +91,14 @@ Its log goes to the journal as fields, and a line written while a call is
 answered says who asked for what. The first is `jinx-system-info`, which says
 what system this is.
 
+**What confines and what unlocks is in the base.** systemd is built with seccomp,
+so what a unit says of system calls and sockets is kept. Before, those lines did
+nothing. It also has cryptsetup, TPM 2 and FIDO2, for an encrypted `/data`. The
+kernel has Landlock, dm-crypt, signed dm-verity, a TPM and WireGuard. Together
+this is 6.6 MB in the image without the kernel: 5.5 MB for eight libraries and
+their programs, and 1.1 MB in systemd. libfido2 needs libudev and systemd needs
+libfido2, so libudev is built first, by itself, from systemd's source.
+
 **The user has a systemd of their own,** which has the session's bus and its
 services, so a call on that bus starts one as well. There is no login yet: it is
 started at boot, and without PAM a drop-in tells it where the session's folder

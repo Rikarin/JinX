@@ -13,7 +13,7 @@
 # shipped. They can be enabled later when something actually wants them.
 
 RECIPE_SOURCE="systemd"
-RECIPE_DEPENDS="glibc-runtime llvm-runtime util-linux libcap kmod libxcrypt zlib xz zstd"
+RECIPE_DEPENDS="glibc-runtime llvm-runtime util-linux libcap kmod libxcrypt zlib xz zstd openssl libseccomp cryptsetup libfido2 tpm2-tss"
 
 # systemd carries its own copies of a few dozen kernel UAPI headers under
 # src/basic/linux/, so that it builds against a newer kernel's interfaces than
@@ -59,24 +59,32 @@ jinx_build() {
         -Dzstd=enabled \
         -Dbootloader=enabled \
         \
+        `# --- Security: what confines a unit, and what unlocks a volume ----` \
+        `# seccomp is what SystemCallFilter=, RestrictAddressFamilies= and` \
+        `# MemoryDenyWriteExecute= of a unit are made with: without it systemd` \
+        `# reads them, and they do nothing.` \
+        -Dseccomp=enabled \
+        -Dopenssl=enabled \
+        -Dlibcryptsetup=enabled \
+        -Dlibcryptsetup-plugins=enabled \
+        `# The TPM of the running system. -Dtpm is the boot loader's half, which` \
+        `# measures what is started: without it there is nothing to seal to.` \
+        -Dtpm=true \
+        -Dtpm2=enabled \
+        -Dlibfido2=enabled \
+        \
         `# --- Declined: security frameworks the base image does not have ---` \
         -Dselinux=disabled \
         -Dapparmor=disabled \
         -Dsmack=false \
         -Dima=false \
         -Daudit=disabled \
-        -Dseccomp=disabled \
         -Dpam=disabled \
         -Dpolkit=disabled \
         \
-        `# --- Declined: crypto and TLS stacks not yet in the base ----------` \
-        -Dopenssl=disabled \
+        `# --- Declined: a second crypto library, and smart cards -----------` \
         -Dgcrypt=disabled \
         -Dp11kit=disabled \
-        -Dlibcryptsetup=disabled \
-        -Dtpm=false \
-        -Dtpm2=disabled \
-        -Dlibfido2=disabled \
         \
         `# --- Declined: subsystems JinX replaces or does not want --------` \
         -Dnetworkd=false \
@@ -158,6 +166,21 @@ jinx_check() {
                     usr/bin/journalctl \
                     usr/lib/systemd/systemd-journald \
                     usr/lib/systemd/systemd-udevd; do
+        [ -e "$DESTDIR/$required" ] || missing="$missing $required"
+    done
+    [ -z "$missing" ] || { echo "systemd: missing$missing" >&2; return 1; }
+
+    # What was found is not always what was built in: systemd says itself.
+    local said feature
+    said="$(QEMU_SET_ENV="LD_LIBRARY_PATH=$DESTDIR/usr/lib/systemd:$DESTDIR/usr/lib" \
+        "$QEMU" -L "$SYSROOT" "$DESTDIR/usr/bin/systemctl" --version)"
+    for feature in SECCOMP OPENSSL LIBCRYPTSETUP TPM2 FIDO2; do
+        [[ "$said" == *"+$feature "* ]] || { echo "systemd: built without $feature" >&2; return 1; }
+    done
+    # Loaded by name when a volume is unlocked, so nothing links them.
+    for required in usr/bin/systemd-cryptenroll usr/lib/systemd/systemd-cryptsetup \
+                    usr/lib/cryptsetup/libcryptsetup-token-systemd-tpm2.so \
+                    usr/lib/cryptsetup/libcryptsetup-token-systemd-fido2.so; do
         [ -e "$DESTDIR/$required" ] || missing="$missing $required"
     done
     [ -z "$missing" ] || { echo "systemd: missing$missing" >&2; return 1; }

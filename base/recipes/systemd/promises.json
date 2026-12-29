@@ -1,0 +1,18 @@
+[
+  {
+    "name": "call-filter",
+    "promise": "A unit that may not use the network cannot",
+    "run": [
+      "systemd-run",
+      "--wait",
+      "-P",
+      "-q",
+      "-p",
+      "RestrictAddressFamilies=AF_UNIX",
+      "/usr/bin/bash",
+      "-c",
+      "[[ $( (exec 3<>/dev/tcp/127.0.0.1/1) 2>&1 ) == *family* ]] && echo kept || echo open"
+    ],
+    "says": "kept"
+  }
+]

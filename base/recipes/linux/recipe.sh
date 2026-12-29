@@ -117,9 +117,17 @@ jinx_check() {
         CONFIG_EROFS_FS                         # what a .tdi distribution image
         CONFIG_BLK_DEV_LOOP                     # is, and how it gets mounted
         CONFIG_FS_VERITY                        # what seals an installed app
+        CONFIG_DM_VERITY_VERIFY_ROOTHASH_SIG    # and who may seal the system
+        CONFIG_DM_CRYPT CONFIG_CRYPTO_XTS       # an encrypted /data
+        CONFIG_TCG_TPM CONFIG_TCG_TIS           # and the TPM that unlocks it
+        CONFIG_TCG_CRB
+        CONFIG_HIDRAW                           # FIDO2 keys
+        CONFIG_SECURITY_LANDLOCK                # the application sandbox
     )
     for option in "${required[@]}"; do
         grep -qx "$option=y" "$config" || missing="$missing $option"
     done
+    grep -qx 'CONFIG_WIREGUARD=m' "$config" || missing="$missing CONFIG_WIREGUARD"
+    grep -q '^CONFIG_LSM=".*landlock' "$config" || missing="$missing CONFIG_LSM's landlock"
     [ -z "$missing" ] || { echo "linux: kernel config lost:$missing" >&2; return 1; }
 }

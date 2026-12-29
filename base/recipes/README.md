@@ -69,7 +69,7 @@ Each check has a `name`, the `promise` as a sentence, and one of these:
 | `file`: a path | `is` (`file`, `folder`, `link` or `socket`), `mode`, `owner` as `user:group`, `to` for where a link leads. Without any, it has to be there |
 | `mount`: a path | `type`, and `options` it is mounted with |
 | `refuses`: a folder | Nothing more: root tries to make a file there, and it has to be read-only |
-| `unit`: a unit of systemd's | `has`: properties as `systemctl show` says them. Without it, `{"ActiveState": "active"}` |
+| `unit`: a unit of systemd's | `has`: properties as `systemctl show` says them. Without it, `{"ActiveState": "active"}`. `session`: the user whose own systemd has it |
 | `bus`: a name on D-Bus | `session`: the user whose bus it is on. Without it, the system's |
 | `kernel`: an option | `is`: its value, `n` for one that is not set. Without it, `y` |
 | `user`: an account | `id`, `shell`, which has to be a program too, and `groups` |
