@@ -1,0 +1,75 @@
+module TextEditApp
+
+/// What a part of a text can be.
+@derive(Equatable, Hashable)
+package enum Style {
+    Bold
+    Italic
+    Underline
+    Struck
+
+    static let all: Style[] = [.Bold, .Italic, .Underline, .Struck]
+
+    var title: String => match self {
+        case .Bold      => "Bold"
+        case .Italic    => "Italic"
+        case .Underline => "Underline"
+        case .Struck    => "Strikethrough"
+    }
+
+    /// What it is called in the views and their sheet.
+    var name: String => match self {
+        case .Bold      => "bold"
+        case .Italic    => "italic"
+        case .Underline => "underline"
+        case .Struck    => "struck"
+    }
+}
+
+/// A part of a text, by its letters from the start.
+@derive(Equatable, Debug)
+package struct Span {
+    package var start: Int
+    package var end: Int
+
+    package init(_ start: Int, _ end: Int) {
+        self.start = start
+        self.end = end
+    }
+
+    /// In their order, and those that touch as one.
+    package static fn joined(_ spans: Span[]) -> Span[] {
+        var all: Span[] = []
+        for span in spans.filter({ $0.start < $0.end }).sorted(by: { $0.start < $1.start }) {
+            if let last = all.last, last.end >= span.start {
+                all[all.count - 1].end = last.end.max(other: span.end)
+            } else {
+                all.append(span)
+            }
+        }
+
+        return all
+    }
+
+    /// All of them but for one part.
+    package static fn without(_ part: Span, _ spans: Span[]) -> Span[] {
+        var all: Span[] = []
+        for span in spans {
+            all.append(Span(span.start, span.end.min(other: part.start)))
+            all.append(Span(span.start.max(other: part.end), span.end))
+        }
+
+        return joined(all)
+    }
+}
+
+/// A text with styles.
+package struct RichText {
+    package var text: String = ""
+    package var styles: [Style: Span[]] = [:]
+
+    /// What it had that is not kept here, such as "pictures".
+    package var lost: String[] = []
+
+    package init() { }
+}

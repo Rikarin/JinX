@@ -1,0 +1,106 @@
+module TextEditTests
+
+import JinX
+import Platform.Headless
+import Sable.IO
+import Sable.Testing
+import Sable.Text
+import TextEditApp
+
+@test
+fn aFileKeepsItsEncoding() {
+    let marked: U8[] = [0xef, 0xbb, 0xbf, 0x61, 0x0d, 0x0a, 0x62]
+    let utf8 = TextForm.read(marked)
+    expect(utf8.text == "a\nb" && utf8.form.hasMark && utf8.form.hasReturns)
+    expect(utf8.form.written(utf8.text)! == marked)
+
+    let wide: U8[] = [0xff, 0xfe, 0x61, 0x00, 0xac, 0x20]
+    let utf16 = TextForm.read(wide)
+    expect(utf16.text == "a€" && utf16.form.encoding == .Utf16Little)
+    expect(utf16.form.written(utf16.text)! == wide)
+
+    // No UTF-8, and nothing says what it is.
+    let old: U8[] = [0x63, 0x61, 0x66, 0xe9]
+    let western = TextForm.read(old)
+    expect(western.text == "café" && western.form.encoding == .Western)
+    expect(western.form.written("café")! == old)
+    expect(western.form.written("кот") == none)
+    expect(TextForm.read([0xea, 0xee, 0xf2], as: .Cyrillic).text == "кот")
+}
+
+@test
+fn rtfIsReadAndWritten() {
+    // The first space after a word of its own ends that word.
+    let source = "{\\rtf1\\ansi\\ansicpg1252{\\fonttbl{\\f0 Arial;}}\\f0 one {\\b two} caf\\'e9\\par \\i x\\i0  \\u8364? \\{y\\}}"
+    let rich = Rtf.read(source.utf8Bytes())
+    expect(rich.text == "one two café\nx € {y}", rich.text)
+    expect(rich.styles[.Bold]! == [Span(4, 7)] && rich.styles[.Italic]! == [Span(13, 14)])
+    expect(rich.lost.isEmpty)
+
+    let again = Rtf.read(Rtf.written(rich))
+    expect(again.text == rich.text && again.styles[.Bold]! == rich.styles[.Bold]! && again.styles[.Italic]! == rich.styles[.Italic]!)
+
+    // A letter of two units, and what is not kept is named.
+    var face = RichText()
+    face.text = "a😀b"
+    expect(Rtf.read(Rtf.written(face)).text == "a😀b")
+    let picture = Rtf.read("{\\rtf1 a{\\pict 0102}\\cf1 b}".utf8Bytes())
+    expect(picture.text == "ab" && picture.lost == ["colors", "pictures"], "\(picture.text) \(picture.lost)")
+}
+
+@test
+fn brokenRtfIsNoCrash() {
+    for source in ["{\\rtf", "{\\rtf1\\", "{\\rtf1\\'e", "{\\rtf1\\bin99999999999 a", "}}}{\\rtf1", "{\\rtf1\\u-3913 }"] {
+        _ = Rtf.read(source.utf8Bytes())
+    }
+}
+
+@test
+fn spansAreJoinedAndCut() {
+    expect(Span.joined([Span(4, 6), Span(0, 2), Span(2, 3), Span(5, 9), Span(7, 7)]) == [Span(0, 3), Span(4, 9)])
+    expect(Span.without(Span(2, 4), [Span(0, 6), Span(3, 4)]) == [Span(0, 2), Span(4, 6)])
+}
+
+fn opened(_ name: String, _ bytes: U8[]) -> (trial: AppTrial, path: FilePath, file: TextFile) {
+    let files = try! HeadlessFileSystemHost()
+    let path = files.dataDirectory.appending(name)
+    try! File.writeBytes(path, bytes)
+    var file: TextFile? = none
+    let trial = AppTrial(files: files, arguments: ["\(path)"], views: views()) { app in
+        app.savePause = .zero
+        file = build(app)
+    }
+
+    trial.turn()
+    expect(trial.app.viewProblems.isEmpty, "\(trial.app.viewProblems)")
+    return (trial, path, file!)
+}
+
+@test
+fn aTextIsEditedAndSavesItself() {
+    let (trial, path, file) = opened("one.txt", "words".utf8Bytes())
+    expect(trial.running.window.title == "one.txt")
+    file.buffer.peek().insert("more ", at: .start)
+    expect(file.hasUnsavedChanges)
+    trial.turn(until: { !file.hasUnsavedChanges })
+    expect(try! File.read(path) == "more words")
+    trial.end()
+}
+
+@test
+fn stylesMoveWithTheTextAndAreSaved() {
+    let (trial, path, file) = opened("one.rtf", "{\\rtf1 one {\\b two} three}".utf8Bytes())
+    expect(file.kind.peek() == .Rich && file.styles()[.Bold]! == [Span(4, 7)], "\(file.styles())")
+    file.buffer.peek().insert("so ", at: .start)
+    trial.turn(until: { !file.hasUnsavedChanges })
+    let saved = Rtf.read(try! File.readBytes(path))
+    expect(saved.text == "so one two three" && saved.styles[.Bold]! == [Span(7, 10)])
+    trial.end()
+}
+
+@test
+fn whatWouldBeLostIsNotSavedUnasked() {
+    let (trial, _, file) = opened("one.rtf", "{\\rtf1 a{\\pict 0102}b}".utf8Bytes())
+    expect(!file.savesItself && file.warning.contains("pictures"), file.warning)
+    trial.end()
+}

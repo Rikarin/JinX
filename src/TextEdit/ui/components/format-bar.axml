@@ -1,0 +1,19 @@
+@component FormatBar
+@tag format-bar
+@param window: TextWindow
+<!-- The styles of what is selected. -->
+<style>
+    :host { @apply flex shrink-0 items-center gap-1 px-3 h-9 border-b border-line; }
+</style>
+<IconButton variant="subtle" class="@look(.Bold)" icon="mdi-format-bold" label="Bold" on:click="@bold" use:help="Bold"/>
+<IconButton variant="subtle" class="@look(.Italic)" icon="mdi-format-italic" label="Italic" on:click="@italic" use:help="Italic"/>
+<IconButton variant="subtle" class="@look(.Underline)" icon="mdi-format-underline" label="Underline" on:click="@underline" use:help="Underline"/>
+<IconButton variant="subtle" class="@look(.Struck)" icon="mdi-format-strikethrough" label="Strikethrough" on:click="@strike" use:help="Strikethrough"/>
+
+@code {
+    fn look(_ style: Style) -> String => window.has(style) ? "on" : ""
+    fn bold() => window.toggle(.Bold)
+    fn italic() => window.toggle(.Italic)
+    fn underline() => window.toggle(.Underline)
+    fn strike() => window.toggle(.Struck)
+}

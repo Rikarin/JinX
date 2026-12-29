@@ -1,0 +1,174 @@
+module TextEditApp
+
+import Anbu.Controls.Advanced
+import JinX
+
+/// What a text is besides its letters.
+@derive(Equatable)
+package enum Kind {
+    Plain
+    Markdown
+    Rich
+}
+
+union TextError: Error {
+    /// The encoding has no sign for one of its letters.
+    NotIn(String)
+
+    var message: String => match self {
+        case .NotIn(let encoding) => "It has letters that \(encoding) has no signs for. Choose UTF-8 in the Encoding menu."
+    }
+
+    // What "\(error)" is, which the user is told.
+    fn debugDescription() -> String => message
+}
+
+/// The text in the window, and its file.
+public final class TextFile: FileDocument {
+    package let buffer: Signal<CodeBuffer> = Signal(CodeBuffer())
+    package let kind: Signal<Kind> = Signal(.Plain)
+    let form: Signal<TextForm> = Signal(TextForm())
+
+    /// What an RTF file had that is not shown and would be lost.
+    let lost: Signal<String[]> = Signal([])
+
+    /// Counts the changes, for what is said of the text.
+    let version: Signal<Int> = Signal(0)
+
+    /// Where the styles of a rich text are: the editor's, which moves them with
+    /// what is typed.
+    package var styles: () -> [Style: Span[]] = { [:] }
+    var show: ([Style: Span[]]) -> () = { _ in }
+    var listening: Subscription? = none
+
+    public override init() {
+        super.init()
+        take("")
+    }
+
+    // A file that would lose something is saved only when its user says so.
+    public override var savesItself: Bool => lost.peek().isEmpty
+
+    fn take(_ text: String, _ spans: [Style: Span[]] = [:]) {
+        let next = CodeBuffer(text)
+        buffer.value = next
+        version.value = version.peek() + 1
+        show(spans)
+        listening = next.observe([weak self] { _ in
+            guard let self else { return }
+            self.version.value = self.version.peek() + 1
+            self.touch()
+        })
+    }
+
+    public override fn read(_ bytes: U8[]) throws {
+        lost.value = []
+        if Rtf.isRtf(bytes) {
+            let rich = Rtf.read(bytes)
+            kind.value = .Rich
+            lost.value = rich.lost
+            take(rich.text, rich.styles)
+            return
+        }
+
+        let ending = path?.pathExtension?.lowercased() ?? ""
+        kind.value = ["md", "markdown", "mdown"].contains(ending) ? .Markdown : .Plain
+        let its = TextForm.read(bytes)
+        form.value = its.form
+        take(its.text)
+    }
+
+    public override fn written() throws -> U8[] {
+        if kind.peek() == .Rich {
+            var rich = RichText()
+            rich.text = buffer.peek().text
+            rich.styles = styles()
+            // It is without them now.
+            lost.value = []
+            return Rtf.written(rich)
+        }
+
+        guard let bytes = form.peek().written(buffer.peek().text) else { throw TextError.NotIn(form.peek().encoding.title) }
+        return bytes
+    }
+
+    /// Reads the file again, as one in another encoding.
+    fn readAgain(as encoding: Encoding) {
+        guard let path, let bytes = try? File.readBytes(path) else { return }
+        let its = TextForm.read(bytes, as: encoding)
+        form.value = its.form
+        take(its.text)
+    }
+
+    /// Writes it in another encoding from now on.
+    fn write(as encoding: Encoding) {
+        var next = form.peek()
+        next.encoding = encoding
+        next.hasMark = false
+        form.value = next
+        touch()
+    }
+
+    fn setKind(_ next: Kind) {
+        if kind.peek() == next { return }
+        if next != .Rich { show([:]) }
+        kind.value = next
+        lost.value = []
+        touch()
+    }
+
+    // Places in the text, which the editor has by lines.
+
+    static fn place(_ offset: Int, in buffer: CodeBuffer, from: (line: Int, offset: Int) = (0, 0)) -> (TextPosition, (line: Int, offset: Int)) {
+        var (line, start) = from
+        while line < buffer.lineCount - 1 && start + buffer.length(of: line) < offset {
+            start += buffer.length(of: line) + 1
+            line += 1
+        }
+
+        return (TextPosition(line: line, column: offset - start), (line, start))
+    }
+
+    /// The parts as the editor has them; they are in their order.
+    static fn ranges(_ spans: Span[], in buffer: CodeBuffer) -> TextRange[] {
+        var from = (line: 0, offset: 0)
+        return spans.map { span in
+            let (start, line) = place(span.start, in: buffer, from: from)
+            let (end, last) = place(span.end, in: buffer, from: line)
+            from = last
+            return TextRange(start: start, end: end)
+        }
+    }
+
+    static fn spans(_ ranges: TextRange[], in buffer: CodeBuffer) -> Span[] {
+        // Where each line begins.
+        var starts: Int[] = [0]
+        for line in 0..<buffer.lineCount {
+            starts.append(starts[line] + buffer.length(of: line) + 1)
+        }
+
+        return Span.joined(ranges.map { Span(starts[$0.start.line] + $0.start.column, starts[$0.end.line] + $0.end.column) })
+    }
+
+    // What is said of it.
+
+    var summary: String {
+        get {
+            _ = version.value
+            let buffer = buffer.value
+            let lines = buffer.lineCount
+            let ends = form.value.hasReturns ? ", lines of Windows" : ""
+            return "\(lines) line\(lines == 1 ? "" : "s"), \(kind.value == .Rich ? "RTF" : form.value.encoding.title + ends)"
+        }
+    }
+
+    package var warning: String {
+        get {
+            let its = lost.value
+            if its.isEmpty { return "" }
+            let last = its[its.count - 1]
+            let all = its.count == 1 ? last : "\(its.dropLast(1).joined(separator: ", ")) and \(last)"
+            return "This file has \(all), which are not shown here and are lost when it is saved."
+        }
+    }
+}

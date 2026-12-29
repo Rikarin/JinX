@@ -1,0 +1,21 @@
+import Sable.Build
+
+// Texts: plain ones in any encoding, Markdown with how it looks beside it, and
+// RTF with its styles.
+
+let manifest = Package {
+    name: "text-edit",
+    version: "0.1.0",
+    publish: false,
+    targets: [
+        // Apart from the program, so that the tests can build it.
+        .library(path: "src/TextEditApp.sb"),
+        .executable("jinx-text-edit", path: "src/bin/jinx-text-edit.sb"),
+    ],
+    generatorInputs: ["ui/"],
+    dependencies: [
+        .path("jinx", "../JinX"),
+        // For @markupCode alone, at the commit jinx names: Rikarin/JinX#140
+        .git("anbu", "https://github.com/SableLang/Anbu", rev: "dc7b8460770aa5473db6a286765db5747a318d66"),
+    ],
+}

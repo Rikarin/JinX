@@ -1,0 +1,133 @@
+module TextEditApp
+
+import Sable.IO
+import Sable.Text
+
+/// How the letters of a file are written as bytes.
+@derive(Equatable)
+package enum Encoding {
+    Utf8
+    Utf16Little
+    Utf16Big
+    Western
+    CentralEuropean
+    Cyrillic
+    Greek
+    Japanese
+    Chinese
+    Korean
+
+    /// Those a text can be written in, and those that a file with no sign of its
+    /// own may be in.
+    static let all: Encoding[] = [.Utf8, .Utf16Little, .Utf16Big, .Western, .CentralEuropean, .Cyrillic, .Greek, .Japanese, .Chinese, .Korean]
+
+    var title: String => match self {
+        case .Utf8            => "UTF-8"
+        case .Utf16Little     => "UTF-16"
+        case .Utf16Big        => "UTF-16 (big-endian)"
+        case .Western         => "Western (Windows-1252)"
+        case .CentralEuropean => "Central European (Windows-1250)"
+        case .Cyrillic        => "Cyrillic (Windows-1251)"
+        case .Greek           => "Greek (Windows-1253)"
+        case .Japanese        => "Japanese (Shift JIS)"
+        case .Chinese         => "Chinese (GB 18030)"
+        case .Korean          => "Korean (EUC-KR)"
+    }
+
+    var page: CodePage? => match self {
+        case .Utf8, .Utf16Little, .Utf16Big => none
+        case .Western                       => CodePage.Windows1252
+        case .CentralEuropean               => CodePage.Windows1250
+        case .Cyrillic                      => CodePage.Windows1251
+        case .Greek                         => CodePage.Windows1253
+        case .Japanese                      => CodePage.ShiftJis
+        case .Chinese                       => CodePage.Gb18030
+        case .Korean                        => CodePage.EucKr
+    }
+}
+
+/// What a file has beside its letters, which it keeps when it is saved.
+@derive(Equatable)
+package struct TextForm {
+    package var encoding: Encoding = .Utf8
+
+    /// Whether it says so at its start.
+    package var hasMark: Bool = false
+
+    /// Whether its lines end as those of Windows.
+    package var hasReturns: Bool = false
+
+    package init() { }
+
+    /// The text of a file, by the mark at its start; without one it is UTF-8
+    /// where it can be, and else what most old files are.
+    package static fn read(_ bytes: U8[], as given: Encoding? = none) -> (text: String, form: TextForm) {
+        var form = TextForm()
+        var text = ""
+        if given == .Utf8 || given == none, bytes.count >= 3 && bytes[0] == 0xef && bytes[1] == 0xbb && bytes[2] == 0xbf {
+            form.hasMark = true
+            text = String.fromUtf8Lossy(bytes[3...])
+        } else if given == none || given == .Utf16Little || given == .Utf16Big, bytes.count >= 2 && (bytes[0] == 0xff && bytes[1] == 0xfe || bytes[0] == 0xfe && bytes[1] == 0xff) {
+            form.encoding = bytes[0] == 0xff ? .Utf16Little : .Utf16Big
+            form.hasMark = true
+            text = String.fromUtf16Lossy(units(bytes[2...], isLittle: form.encoding == .Utf16Little))
+        } else if let given {
+            form.encoding = given
+            text = match given {
+                case .Utf8        => String.fromUtf8Lossy(bytes)
+                case .Utf16Little => String.fromUtf16Lossy(units(bytes[0...], isLittle: true))
+                case .Utf16Big    => String.fromUtf16Lossy(units(bytes[0...], isLittle: false))
+                case _            => String.fromCodePage(bytes, given.page!)
+            }
+        } else if let its = try? String.fromUtf8(bytes) {
+            text = its
+        } else {
+            form.encoding = .Western
+            text = String.fromCodePage(bytes, .Windows1252)
+        }
+
+        if text.contains("\r\n") {
+            form.hasReturns = true
+            text = text.replacing("\r\n", with: "\n")
+        }
+
+        return (text, form)
+    }
+
+    static fn units(_ bytes: U8[:], isLittle: Bool) -> U16[] {
+        let all = bytes.toArray()
+        return (0..<all.count / 2).map { at in
+            let (first, second) = (all[at * 2] as U16, all[at * 2 + 1] as U16)
+            return isLittle ? first | (second << 8) : second | (first << 8)
+        }.toArray()
+    }
+
+    /// The file for a text; none where the encoding has no sign for one of its
+    /// letters.
+    package fn written(_ text: String) -> U8[]? {
+        let text = hasReturns ? text.replacing("\n", with: "\r\n") : text
+        var bytes: U8[] = []
+        match encoding {
+            case .Utf8 => {
+                if hasMark { bytes = [0xef, 0xbb, 0xbf] }
+                bytes.append(contentsOf: text.utf8Bytes())
+            }
+            case .Utf16Little, .Utf16Big => {
+                // Without its mark nobody could tell it.
+                let isLittle = encoding == .Utf16Little
+                bytes = isLittle ? [0xff, 0xfe] : [0xfe, 0xff]
+                for unit in text.utf16Units() {
+                    let (low, high) = ((unit & 0xff) as U8, (unit >> 8) as U8)
+                    bytes.append(isLittle ? low : high)
+                    bytes.append(isLittle ? high : low)
+                }
+            }
+            case _ => {
+                guard let its = text.codePageBytes(encoding.page!) else { return none }
+                bytes = its
+            }
+        }
+
+        return bytes
+    }
+}

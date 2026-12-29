@@ -309,6 +309,15 @@ written out. The Trash is that of freedesktop.org, one for each disk, so that
 other programs share it. Pictures of what is in a file, and Quick Look, wait for
 [their service](https://github.com/Rikarin/JinX/issues/54).
 
+**A document saves itself,** where its application says so
+(`FileDocument.savesItself`): once nothing was changed for two seconds, in the
+file it has. It does not when another program has changed that file since, or
+when saving would lose something the file had; then the user is asked. Text Edit
+shows an RTF file in Anbu's code editor, which has one font for all of it, so
+the text and four styles are kept, and what would be lost, such as pictures, is
+named above it until there is
+[a rich text editor](https://github.com/SableLang/Anbu/issues/4106).
+
 **A finger is the application's where it draws,** and the pointer where the
 compositor acts: on a title bar, an edge or a control, and over an application
 that knows nothing of touch.

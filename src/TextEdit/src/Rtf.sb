@@ -1,0 +1,308 @@
+module TextEditApp
+
+import Sable.Collections
+import Sable.Text
+
+/// Reading and writing Rich Text Format, of which the text and four styles are
+/// taken. The rest is named, so that nobody loses it unasked.
+package struct Rtf {
+    let bytes: U8[]
+    var at: Int = 0
+    var made: Char[] = []
+    var spans: [Style: Span[]] = [:]
+    var open: [Style: Int] = [:]
+    var lost: Set<String> = Set()
+
+    // Of the group that is read; one inside another begins with what that one
+    // has.
+    struct State {
+        var on: Set<Style> = Set()
+
+        /// Whether it is no text, such as the names of the fonts.
+        var isSkipped: Bool = false
+
+        /// How many letters stand for one that old readers do not know.
+        var fallback: Int = 1
+        var size: Int = 24
+    }
+
+    var state: State = State()
+    var outer: State[] = []
+    var page: CodePage = .Windows1252
+
+    // Letters to leave out, and half of one that has two.
+    var toSkip: Int = 0
+    var half: U16? = none
+    var sizes: Set<Int> = Set()
+
+    // Bytes of the code page that are not letters yet, since some have two.
+    var pending: U8[] = []
+
+    init(_ bytes: U8[]) {
+        self.bytes = bytes
+    }
+
+    package static fn isRtf(_ bytes: U8[]) -> Bool => bytes.count > 5 && String.fromLatin1(bytes[..<5]) == "{\\rtf"
+
+    package static fn read(_ bytes: U8[]) -> RichText {
+        var reader = Rtf(bytes)
+        reader.readAll()
+        var rich = RichText()
+        rich.text = String(reader.made)
+        for style in Style.all {
+            let its = Span.joined(reader.spans[style] ?? [])
+            if !its.isEmpty { rich.styles[style] = its }
+        }
+
+        if reader.sizes.count > 1 { reader.lost.insert("sizes") }
+        rich.lost = reader.lost.toArray().sorted()
+        return rich
+    }
+
+    mutating fn readAll() {
+        while at < bytes.count {
+            let byte = bytes[at]
+            at += 1
+            match byte {
+                case 0x7b => {
+                    flush()
+                    outer.append(state)
+                }
+                case 0x7d => {
+                    flush()
+                    if let before = outer.popLast() { turn(to: before) }
+                    toSkip = 0
+                }
+                case 0x5c       => control()
+                case 0x0d, 0x0a => { }
+                case _          => letter(byte)
+            }
+        }
+
+        flush()
+        turn(to: State())
+    }
+
+    mutating fn letter(_ byte: U8) {
+        if state.isSkipped { return }
+        if toSkip > 0 {
+            toSkip -= 1
+            return
+        }
+
+        pending.append(byte)
+    }
+
+    mutating fn flush() {
+        if pending.isEmpty { return }
+        let text = String.fromCodePage(pending, page)
+        pending = []
+        for char in text {
+            add(char)
+        }
+    }
+
+    mutating fn add(_ char: Char) {
+        if !state.isSkipped {
+            made.append(char)
+            sizes.insert(state.size)
+        }
+    }
+
+    mutating fn put(_ char: Char) {
+        flush()
+        if toSkip > 0 { toSkip -= 1 } else { add(char) }
+    }
+
+    // Begins and ends the spans that differ.
+    mutating fn turn(to next: State) {
+        flush()
+        for style in Style.all {
+            let (was, becomes) = (state.on.contains(style), next.on.contains(style))
+            if was && !becomes, let start = open[style] {
+                spans[style, default: []].append(Span(start, made.count))
+                open[style] = none
+            } else if !was && becomes {
+                open[style] = made.count
+            }
+        }
+
+        state = next
+    }
+
+    mutating fn set(_ style: Style, _ isOn: Bool) {
+        var next = state
+        if isOn { next.on.insert(style) } else { next.on.remove(style) }
+        turn(to: next)
+    }
+
+    mutating fn control() {
+        guard at < bytes.count else { return }
+        let first = bytes[at]
+        let isWord = first >= 0x61 && first <= 0x7a || first >= 0x41 && first <= 0x5a
+        if !isWord {
+            at += 1
+            match first {
+                case 0x27 => {
+                    // Two digits of a byte.
+                    if at + 1 < bytes.count { letter((Rtf.digit(bytes[at]) * 16 + Rtf.digit(bytes[at + 1])) as U8) }
+                    at += 2
+                }
+                case 0x2a       => state.isSkipped = true
+                case 0x7e       => put('\u{a0}')
+                case 0x5f       => put('\u{2011}')
+                case 0x2d       => { }
+                case 0x0d, 0x0a => put('\n')
+                case _          => letter(first)
+            }
+
+            return
+        }
+
+        let start = at
+        while at < bytes.count && (bytes[at] >= 0x61 && bytes[at] <= 0x7a || bytes[at] >= 0x41 && bytes[at] <= 0x5a) {
+            at += 1
+        }
+
+        let word = String.fromLatin1(bytes[start..<at])
+        var (number, isNegative, hasNumber) = (0, false, false)
+        if at + 1 < bytes.count && bytes[at] == 0x2d && bytes[at + 1] >= 0x30 && bytes[at + 1] <= 0x39 {
+            isNegative = true
+            at += 1
+        }
+
+        while at < bytes.count && bytes[at] >= 0x30 && bytes[at] <= 0x39 {
+            // What is no number of anything stays small enough to count.
+            if number < 100_000_000 { number = number * 10 + Int(bytes[at]) - 0x30 }
+            hasNumber = true
+            at += 1
+        }
+
+        if at < bytes.count && bytes[at] == 0x20 { at += 1 }
+        run(word, hasNumber ? (isNegative ? -number : number) : none)
+    }
+
+    static fn digit(_ byte: U8) -> Int => match byte {
+        case 0x30...0x39 => Int(byte) - 0x30
+        case 0x61...0x66 => Int(byte) - 0x57
+        case 0x41...0x46 => Int(byte) - 0x37
+        case _           => 0
+    }
+
+    mutating fn run(_ word: String, _ number: Int?) {
+        match word {
+            case "par", "line", "sect", "page", "row" => put('\n')
+            case "tab", "cell"                        => put('\t')
+            case "emdash"                             => put('—')
+            case "endash"                             => put('–')
+            case "bullet"                             => put('•')
+            case "lquote"                             => put('‘')
+            case "rquote"                             => put('’')
+            case "ldblquote"                          => put('“')
+            case "rdblquote"                          => put('”')
+            case "b"                                  => set(.Bold, number != 0)
+            case "i"                                  => set(.Italic, number != 0)
+            case "strike"                             => set(.Struck, number != 0)
+            case "ul"                                 => set(.Underline, number != 0)
+            case "ulnone"                             => set(.Underline, false)
+            case "plain" => {
+                var next = state
+                next.on = Set()
+                next.size = 24
+                turn(to: next)
+            }
+            case "uc" => state.fallback = (number ?? 1).max(other: 0)
+            case "u" => {
+                flush()
+                unit((number ?? 0) & 0xffff)
+                toSkip = state.fallback
+            }
+            case "ansicpg" => {
+                if let its = CodePage.of(number: number ?? 1252) { page = its }
+            }
+            // So many bytes of anything.
+            case "bin" => at = (at + (number ?? 0).max(other: 0)).min(other: bytes.count)
+            case "fs" => {
+                flush()
+                state.size = number ?? 24
+            }
+            case "cf", "highlight", "cb" => {
+                if (number ?? 0) != 0 && !state.isSkipped { lost.insert("colors") }
+            }
+            case "qc", "qr", "qj" => {
+                if !state.isSkipped { lost.insert("alignment") }
+            }
+            case "trowd" => lost.insert("tables")
+            case "pict", "object" => {
+                lost.insert("pictures")
+                state.isSkipped = true
+            }
+            case "fonttbl", "colortbl", "stylesheet", "info", "header", "footer", "headerl", "headerr", "footerl", "footerr", "footnote", "fldinst", "themedata", "listtable", "listoverridetable" => state.isSkipped = true
+            case _                                                                                                                                                                                 => { }
+        }
+    }
+
+    // A letter beyond the first 65,536 comes as two.
+    mutating fn unit(_ value: Int) {
+        if let first = half {
+            half = none
+            if value >= 0xdc00 && value < 0xe000 {
+                add(String.fromUtf16Lossy([first, value as U16]).first!)
+                return
+            }
+        }
+
+        if value >= 0xd800 && value < 0xdc00 {
+            half = value as U16
+        } else {
+            add(String.fromUtf16Lossy([value as U16]).first ?? ' ')
+        }
+    }
+
+    /// The file for a text.
+    package static fn written(_ rich: RichText) -> U8[] {
+        var changes: [Int: (Style, Bool)[]] = [:]
+        for style in Style.all {
+            for span in rich.styles[style] ?? [] {
+                changes[span.start, default: []].append((style, true))
+                changes[span.end, default: []].append((style, false))
+            }
+        }
+
+        var made = "{\\rtf1\\ansi\\ansicpg1252\\uc1\\deff0{\\fonttbl{\\f0\\fmodern JetBrains Mono;}}\n\\f0\\fs24 "
+        var at = 0
+        for char in rich.text {
+            for (style, isOn) in changes[at] ?? [] {
+                made += word(style, isOn)
+            }
+
+            at += 1
+            match char {
+                case '\n' => made += "\\par\n"
+                case '\t' => made += "\\tab "
+                case '\\' => made += "\\\\"
+                case '{'  => made += "\\{"
+                case '}'  => made += "\\}"
+                case _ => {
+                    if char.codePoint >= 32 && char.codePoint < 127 {
+                        made += "\(char)"
+                    } else {
+                        for unit in "\(char)".utf16Units() {
+                            let number = unit as Int
+                            made += "\\u\(number >= 0x8000 ? number - 0x10000 : number)?"
+                        }
+                    }
+                }
+            }
+        }
+
+        return (made + "}\n").utf8Bytes()
+    }
+
+    static fn word(_ style: Style, _ isOn: Bool) -> String => match style {
+        case .Bold      => isOn ? "\\b " : "\\b0 "
+        case .Italic    => isOn ? "\\i " : "\\i0 "
+        case .Underline => isOn ? "\\ul " : "\\ulnone "
+        case .Struck    => isOn ? "\\strike " : "\\strike0 "
+    }
+}

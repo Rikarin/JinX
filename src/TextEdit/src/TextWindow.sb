@@ -1,0 +1,159 @@
+module TextEditApp
+
+import Anbu.Controls.Advanced
+import JinX
+
+/// The window on a text, as its views show it.
+public final class TextWindow {
+    let file: TextFile
+    let preferences: Preferences
+    let wraps: Signal<Bool>
+    let size: Signal<Int>
+    let showsPreview: Signal<Bool> = Signal(true)
+
+    /// Counts what changes the styles of what is selected.
+    let marks: Signal<Int> = Signal(0)
+
+    /// The editor, once there is one, and where each style is in it.
+    var editor: CodeEditor? = none
+    var sets: [Style: CodeDecorationSet] = [:]
+
+    static let sizes: Int[] = [10, 11, 12, 13, 14, 16, 18, 20, 24, 28, 32]
+
+    init(_ file: TextFile, _ preferences: Preferences) {
+        self.file = file
+        self.preferences = preferences
+        wraps = Signal(preferences.bool("wraps", true))
+        size = Signal(Int(preferences.number("size", 14)))
+        file.styles = [weak self] { self?.styles ?? [:] }
+        file.show = [weak self] { styles in self?.show(styles) }
+    }
+
+    /// The editor the window has: the styles it was not there for are shown.
+    fn take(_ editor: CodeEditor) {
+        self.editor = editor
+        // A text is not code: no numbers, no marks.
+        editor.lineNumbers = .Off
+        editor.renderWhitespace = .None
+        applySize()
+        sets = [:]
+        for style in Style.all {
+            sets[style] = editor.createDecorations()
+        }
+
+        if let waiting {
+            self.waiting = none
+            show(waiting)
+        }
+    }
+
+    // Read before there was an editor.
+    var waiting: [Style: Span[]]? = none
+
+    fn show(_ styles: [Style: Span[]]) {
+        guard let editor else {
+            waiting = styles
+            return
+        }
+
+        editor.buffer = file.buffer.peek()
+        editor.changeDecorations {
+            for style in Style.all {
+                mark(TextFile.ranges(styles[style] ?? [], in: editor.buffer), style)
+            }
+        }
+
+        marks.value = marks.peek() + 1
+    }
+
+    fn mark(_ ranges: TextRange[], _ style: Style) {
+        sets[style]?.set(ranges.map { CodeDecoration(range: $0, inlineClass: "style-\(style.name)", stickiness: .GrowsAfter) })
+    }
+
+    var styles: [Style: Span[]] {
+        get {
+            guard let editor else { return waiting ?? [:] }
+            var all: [Style: Span[]] = [:]
+            for style in Style.all {
+                let spans = TextFile.spans(sets[style]?.decorations.map { $0.range } ?? [], in: editor.buffer)
+                if !spans.isEmpty { all[style] = spans }
+            }
+
+            return all
+        }
+    }
+
+    // What a user does.
+
+    var canStyle: Bool => file.kind.value == .Rich && (editor?.hasSelection ?? false)
+
+    var selected: Span? {
+        get {
+            guard let editor, editor.hasSelection else { return none }
+            return TextFile.spans([editor.selection], in: editor.buffer).first
+        }
+    }
+
+    /// Whether all that is selected has it.
+    fn has(_ style: Style) -> Bool {
+        _ = marks.value
+        guard let selected else { return false }
+        return (styles[style] ?? []).contains { $0.start <= selected.start && $0.end >= selected.end }
+    }
+
+    fn toggle(_ style: Style) {
+        guard canStyle, let editor, let selected else { return }
+        let before = styles
+        var after = before
+        let its = before[style] ?? []
+        after[style] = has(style) ? Span.without(selected, its) : Span.joined([its, [selected]].flatMap { $0 }.toArray())
+        let change = [weak self] { (styles: [Style: Span[]]) in
+            if let self {
+                self.show(styles)
+                self.file.touch()
+            }
+        }
+
+        change(after)
+        editor.findUndoManager()?.register(style.title, undo: { change(before) }, redo: { change(after) })
+    }
+
+    fn setWraps(_ next: Bool) {
+        wraps.value = next
+        preferences.set("wraps", next)
+    }
+
+    fn setSize(_ next: Int) {
+        size.value = next
+        preferences.set("size", next as F64)
+        applySize()
+    }
+
+    fn applySize() {
+        editor?.setStyle("font-size", "\(size.peek())px")
+        editor?.setStyle("--row-height", "\((size.peek() * 7 + 2) / 5)px")
+    }
+
+    fn step(_ by: Int) {
+        let at = TextWindow.sizes.firstIndex { $0 >= self.size.peek() } ?? TextWindow.sizes.count - 1
+        if TextWindow.sizes.indices.contains(at + by) { setSize(TextWindow.sizes[at + by]) }
+    }
+
+    /// What Markdown looks like is beside it, of a text that is not so long that
+    /// each letter would wait for it.
+    static let mostShown: Int = 5000
+
+    var hasPreview: Bool {
+        get {
+            _ = file.version.value
+            return file.kind.value == .Markdown && showsPreview.value && file.buffer.value.lineCount <= TextWindow.mostShown
+        }
+    }
+
+    var markdown: String {
+        get {
+            _ = file.version.value
+            return file.buffer.value.text
+        }
+    }
+}

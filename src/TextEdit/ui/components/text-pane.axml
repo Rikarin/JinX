@@ -1,0 +1,21 @@
+@component TextPane
+@tag text-pane
+@param window: TextWindow
+<!-- The text itself: the code editor, with nothing of code. -->
+<style>
+    :host { @apply flex grow basis-0 min-w-0 min-h-0 pl-3 pt-2; }
+    code-editor { --code-current-line: transparent; outline-width: 0px; }
+</style>
+<CodeEditor ref="@editor" class="grow" wordWrap="@wrap" autoFold="false" autoIndent="false" quickSuggestions="false" insertSpaces="false"/>
+
+@code {
+    var editor: CodeEditor? = none
+    var wrap: CodeWordWrap => window.wraps.value ? .On : .Off
+
+    fn appeared(_ link: MarkupCodeLink) {
+        guard let editor else { return }
+        window.take(editor)
+        editor.buffer = window.file.buffer.peek()
+        EventRouter.addHandler(CaretMovedEvent.self, on: editor) { _, _ in window.marks.value = window.marks.peek() + 1 }
+    }
+}

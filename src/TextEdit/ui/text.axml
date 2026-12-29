@@ -1,0 +1,17 @@
+@param window: TextWindow
+<!-- The whole window. `window` is src/TextWindow.sb. -->
+<page class="flex flex-col grow min-h-0 bg-surface">
+    @if (window.file.kind.value == .Rich) {
+        <FormatBar window="@window"/>
+    }
+    @if (!window.file.warning.isEmpty) {
+        <file-warning class="shrink-0 px-4 py-2 text-[12px] bg-mark">@window.file.warning</file-warning>
+    }
+    <text-body class="flex grow min-h-0">
+        <TextPane window="@window"/>
+        @if (window.hasPreview) {
+            <ScrollView class="grow basis-0 min-w-0 min-h-0 border-l border-line"><MarkdownView class="p-5" markdown="@window.markdown"/></ScrollView>
+        }
+    </text-body>
+    <status-line class="flex items-center justify-center shrink-0 h-6 text-[11px] text-muted border-t border-line">@window.file.summary</status-line>
+</page>

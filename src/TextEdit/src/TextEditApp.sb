@@ -1,0 +1,78 @@
+module TextEditApp
+
+import Anbu
+import Anbu.Controls.Advanced
+import Anbu.Symbols
+import JinX
+
+/// The documents in `ui`, compiled with the program.
+@markupCode
+enum Views { }
+
+/// Its views, whose icons are Material Design Icons by "mdi-" and their name.
+public fn views() -> AppViews {
+    let icons = IconSet.standard()
+    icons.include(SymbolLibrary.material, prefix: "mdi-")
+    return AppViews(Views.markupFiles(), code: Views.markupCode(), components: Views.markupComponents(), types: AdvancedTypes.registry(icons: icons))
+}
+
+/// The window on one text.
+public fn start(_ app: App) {
+    _ = build(app)
+}
+
+public fn build(_ app: App) -> TextFile {
+    let file = TextFile()
+    let window = TextWindow(file, app.preferences)
+    app.show("ui/text.axml", "window", window)
+    app.setSettings("ui/settings.axml", "window", window)
+    app.hold(file, types: [FileFilter(name: "Text", extensions: ["txt", "md", "rtf", "log", "csv"]), FileFilter(name: "All files", extensions: ["*"])])
+    addCommands(app, window)
+    app.started = { _ in
+        if let editor = window.editor { app.document.focus(editor) }
+    }
+
+    return file
+}
+
+fn addCommands(_ app: App, _ window: TextWindow) {
+    fn add(_ id: String, _ title: String, _ chord: KeyChord = .unbound, to menu: String, if can: @escaping () -> Bool = { true }, on: (() -> Bool)? = none, run: @escaping () -> ()) {
+        let command = EditorCommand(id, title: title, run: run)
+        command.enablement = can
+        command.checked = on
+        app.add(command, chord, to: menu)
+    }
+
+    let file = window.file
+    app.separate(in: "Edit")
+    add("find.show", "Find…", KeyChord(.F, .Control), to: "Edit") { window.editor?.showFind() }
+    add("find.replace", "Find and Replace…", KeyChord(.F, KeyModifiers.Control | .Alt), to: "Edit") { window.editor?.showFind(replacing: true) }
+    add("find.next", "Find Next", KeyChord(.G, .Control), to: "Edit") { _ = window.editor?.findNext() }
+    add("find.previous", "Find Previous", KeyChord(.G, KeyModifiers.Control | .Shift), to: "Edit") { _ = window.editor?.findPrevious() }
+
+    for (style, chord) in [(Style.Bold, KeyChord(.B, .Control)), (.Italic, KeyChord(.I, .Control)), (.Underline, KeyChord(.U, .Control)), (.Struck, KeyChord.unbound)] {
+        add("style.\(style.name)", style.title, chord, to: "Format", if: { window.canStyle }, on: { window.has(style) }) { window.toggle(style) }
+    }
+
+    app.separate(in: "Format")
+    add("kind.plain", "Plain Text", to: "Format", on: { file.kind.peek() == .Plain }) { file.setKind(.Plain) }
+    add("kind.markdown", "Markdown", to: "Format", on: { file.kind.peek() == .Markdown }) { file.setKind(.Markdown) }
+    add("kind.rich", "Rich Text", KeyChord(.T, KeyModifiers.Control | .Shift), to: "Format", on: { file.kind.peek() == .Rich }) { file.setKind(file.kind.peek() == .Rich ? .Plain : .Rich) }
+
+    let isText = { file.kind.peek() != .Rich }
+    for encoding in [Encoding.Utf8, .Utf16Little, .Western] {
+        add("write.\(encoding.title)", "Save as \(encoding.title)", to: "Encoding", if: isText, on: { file.form.peek().encoding == encoding }) { file.write(as: encoding) }
+    }
+
+    app.separate(in: "Encoding")
+    // Only what is still as in the file, or it would be lost.
+    for encoding in Encoding.all {
+        add("read.\(encoding.title)", "Read Again as \(encoding.title)", to: "Encoding", if: { isText() && file.path != none && !file.hasUnsavedChanges }) { file.readAgain(as: encoding) }
+    }
+
+    add("view.wrap", "Wrap to Window", to: "View", on: { window.wraps.peek() }) { window.setWraps(!window.wraps.peek()) }
+    add("view.preview", "Show Markdown Preview", KeyChord(.P, KeyModifiers.Control | .Shift), to: "View", if: { file.kind.peek() == .Markdown }, on: { window.showsPreview.peek() }) { window.showsPreview.value = !window.showsPreview.peek() }
+    app.separate(in: "View")
+    add("view.larger", "Larger", KeyChord(.Equals, .Control), to: "View") { window.step(1) }
+    add("view.smaller", "Smaller", KeyChord(.Minus, .Control), to: "View") { window.step(-1) }
+}
