@@ -16,12 +16,15 @@ enum Drawn {
     Pointer
     Beam
 
+    /// The pointer with a no-entry sign at its foot: not to be dropped here.
+    Refused
+
     static let size: Int = 24
 
     /// Where in the picture it points.
     var spot: CInt => match self {
-        case .Pointer => 3
-        case _        => 12
+        case .Pointer, .Refused => 3
+        case _                  => 12
     }
 
     /// By what CSS calls a cursor. A Mac's do not say which side is meant, and
@@ -33,6 +36,7 @@ enum Drawn {
         case "nesw-resize", "ne-resize", "sw-resize"           => .Rising
         case "default", "move"                                 => .Pointer
         case "text"                                            => .Beam
+        case "not-allowed", "no-drop"                          => .Refused
         case _                                                 => none
     }
 
@@ -54,6 +58,29 @@ enum Drawn {
         case .Rising  => Drawn.arrow(along: (x - y).abs() * 0.70710678, across: (x + y).abs() * 0.70710678)
         case .Pointer => Drawn.outline(x, y)
         case .Beam    => Drawn.beam(x.abs(), y.abs())
+        case .Refused => Drawn.refused(x, y)
+    }
+
+    /// The same of what is behind the black: its border, and all of a sign.
+    fn backing(_ x: F64, _ y: F64) -> F64 {
+        let border = distance(x, y) - 1.3
+        if self != .Refused { return border }
+        let sign = Drawn.fromSign(x, y) - 6.3
+        return sign < border ? sign : border
+    }
+
+    static fn fromSign(_ x: F64, _ y: F64) -> F64 => ((x - 14) * (x - 14) + (y - 14) * (y - 14)).squareRoot()
+
+    static fn refused(_ x: F64, _ y: F64) -> F64 {
+        let far = fromSign(x, y)
+        let ring = (far - 4.2).abs() - 0.8
+        let line = (x - y).abs() * 0.70710678 - 0.8
+        let slash = line > far - 4.2 ? line : far - 4.2
+        let sign = ring < slash ? ring : slash
+        // The pointer ends where the sign's border begins.
+        let pointer = outline(x, y)
+        let rest = pointer > 6.3 - far ? pointer : 6.3 - far
+        return sign < rest ? sign : rest
     }
 
     static fn arrow(along: F64, across: F64) -> F64 {
@@ -96,9 +123,9 @@ enum Drawn {
     /// One pixel of a picture with `scale` of them to a unit, whose color is
     /// times its alpha.
     fn pixel(_ x: Int, _ y: Int, scale: Int) -> U32 {
-        let far = distance((F64(x) + 0.5) / F64(scale) - F64(spot), (F64(y) + 0.5) / F64(scale) - F64(spot))
-        let black = Drawn.cover(far * F64(scale))
-        let whole = Drawn.cover((far - 1.3) * F64(scale))
+        let (toX, toY) = ((F64(x) + 0.5) / F64(scale) - F64(spot), (F64(y) + 0.5) / F64(scale) - F64(spot))
+        let black = Drawn.cover(distance(toX, toY) * F64(scale))
+        let whole = Drawn.cover(backing(toX, toY) * F64(scale))
         let white = whole - black
         return whole << 24 | white << 16 | white << 8 | white
     }
