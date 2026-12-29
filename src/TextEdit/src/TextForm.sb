@@ -36,13 +36,13 @@ package enum Encoding {
 
     var page: CodePage? => match self {
         case .Utf8, .Utf16Little, .Utf16Big => none
-        case .Western                       => CodePage.Windows1252
-        case .CentralEuropean               => CodePage.Windows1250
-        case .Cyrillic                      => CodePage.Windows1251
-        case .Greek                         => CodePage.Windows1253
-        case .Japanese                      => CodePage.ShiftJis
-        case .Chinese                       => CodePage.Gb18030
-        case .Korean                        => CodePage.EucKr
+        case .Western                       => .Windows1252
+        case .CentralEuropean               => .Windows1250
+        case .Cyrillic                      => .Windows1251
+        case .Greek                         => .Windows1253
+        case .Japanese                      => .ShiftJis
+        case .Chinese                       => .Gb18030
+        case .Korean                        => .EucKr
     }
 }
 
@@ -66,24 +66,24 @@ package struct TextForm {
         var text = ""
         if given == .Utf8 || given == none, bytes.count >= 3 && bytes[0] == 0xef && bytes[1] == 0xbb && bytes[2] == 0xbf {
             form.hasMark = true
-            text = String.fromUtf8Lossy(bytes[3...])
+            text = .fromUtf8Lossy(bytes[3...])
         } else if given == none || given == .Utf16Little || given == .Utf16Big, bytes.count >= 2 && (bytes[0] == 0xff && bytes[1] == 0xfe || bytes[0] == 0xfe && bytes[1] == 0xff) {
             form.encoding = bytes[0] == 0xff ? .Utf16Little : .Utf16Big
             form.hasMark = true
-            text = String.fromUtf16Lossy(units(bytes[2...], isLittle: form.encoding == .Utf16Little))
+            text = .fromUtf16Lossy(units(bytes[2...], isLittle: form.encoding == .Utf16Little))
         } else if let given {
             form.encoding = given
             text = match given {
-                case .Utf8        => String.fromUtf8Lossy(bytes)
-                case .Utf16Little => String.fromUtf16Lossy(units(bytes[0...], isLittle: true))
-                case .Utf16Big    => String.fromUtf16Lossy(units(bytes[0...], isLittle: false))
-                case _            => String.fromCodePage(bytes, given.page!)
+                case .Utf8        => .fromUtf8Lossy(bytes)
+                case .Utf16Little => .fromUtf16Lossy(units(bytes[0...], isLittle: true))
+                case .Utf16Big    => .fromUtf16Lossy(units(bytes[0...], isLittle: false))
+                case _            => .fromCodePage(bytes, given.page!)
             }
         } else if let its = try? String.fromUtf8(bytes) {
             text = its
         } else {
             form.encoding = .Western
-            text = String.fromCodePage(bytes, .Windows1252)
+            text = .fromCodePage(bytes, .Windows1252)
         }
 
         if text.contains("\r\n") {
@@ -104,8 +104,8 @@ package struct TextForm {
 
     /// The file for a text; none where the encoding has no sign for one of its
     /// letters.
-    package fn written(_ text: String) -> U8[]? {
-        let text = hasReturns ? text.replacing("\n", with: "\r\n") : text
+    package fn written(_ given: String) -> U8[]? {
+        let text = hasReturns ? given.replacing("\n", with: "\r\n") : given
         var bytes: U8[] = []
         match encoding {
             case .Utf8 => {

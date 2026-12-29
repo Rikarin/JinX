@@ -35,7 +35,7 @@ public fn views() -> AppViews {
 /// The window on this machine, for its user.
 public fn start(_ app: App) {
     let me = (try? Process.find(id: Process.id())).flatMap { $0 }?.user ?? ""
-    _ = build(app, me: me) { entry, isForced in endProcesses(entry, isForced) }
+    build(app, me: me) { entry, isForced in endProcesses(entry, isForced) }
 }
 
 /// The window, on the machine; not for a test, which says what is read.
@@ -140,14 +140,12 @@ fn endProcesses(_ entry: Entry, _ isForced: Bool) -> String? {
 
 /// What there is to know of one.
 final class Details {
-    let entry: Entry
     let lines: (String, String)[]
 
     /// The files that it has open; none where that is not for this user to see.
     let files: String[]?
 
     init(_ entry: Entry) {
-        self.entry = entry
         let program = entry.programs[0]
         var lines = [("Process", "\(program.load.id)"), ("Started by", "\(program.load.parent)"), ("User", program.user), ("Group", program.note.group)]
         if entry.programs.count > 1 {

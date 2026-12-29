@@ -62,9 +62,7 @@ public struct Entry: Sendable {
         for (group, its) in groups {
             let ordered = its.sorted { $0.load.started != $1.load.started ? $0.load.started < $1.load.started : $0.load.id < $1.load.id }
             if let bundle = ordered.compactMap({ Entry.bundle(of: $0) }).first {
-                var its = entries[bundle] ?? (Entry.name(of: bundle), Program[](), true)
-                its.programs.append(contentsOf: ordered)
-                entries[bundle] = its
+                entries[bundle, default: (Entry.name(of: bundle), Program[](), true)].programs.append(contentsOf: ordered)
             } else {
                 entries[group] = (its[0].note.group == "/" ? its[0].note.name : Entry.service(group), ordered, false)
             }

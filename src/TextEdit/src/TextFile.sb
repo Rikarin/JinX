@@ -39,7 +39,7 @@ public final class TextFile: FileDocument {
     /// what is typed.
     package var styles: () -> [Style: Span[]] = { [:] }
     var show: ([Style: Span[]]) -> () = { _ in }
-    var listening: Subscription? = none
+    var listening: Subscription? = none // sable:allow unused_internal: it listens for as long as it is kept
 
     public override init() {
         super.init()
@@ -142,7 +142,7 @@ public final class TextFile: FileDocument {
 
     static fn spans(_ ranges: TextRange[], in buffer: CodeBuffer) -> Span[] {
         // Where each line begins.
-        var starts: Int[] = [0]
+        var starts = [0]
         for line in 0..<buffer.lineCount {
             starts.append(starts[line] + buffer.length(of: line) + 1)
         }

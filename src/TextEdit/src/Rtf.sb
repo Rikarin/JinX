@@ -42,7 +42,7 @@ package struct Rtf {
         self.bytes = bytes
     }
 
-    package static fn isRtf(_ bytes: U8[]) -> Bool => bytes.count > 5 && String.fromLatin1(bytes[..<5]) == "{\\rtf"
+    package static fn isRtf(_ bytes: U8[]) -> Bool => bytes.count > 5 && .fromLatin1(bytes[..<5]) == "{\\rtf"
 
     package static fn read(_ bytes: U8[]) -> RichText {
         var reader = Rtf(bytes)
