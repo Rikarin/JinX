@@ -1,0 +1,14 @@
+module FilesApp
+
+import Folders
+import Sable.IO
+import Sable.Time
+
+/// How what a file has is said.
+struct Words {
+    static fn size(_ bytes: Int) -> String => FolderItem(FilePath("/"), name: "", isFolder: false, size: bytes, modified: .unixEpoch).sizeText
+
+    static fn date(_ date: UtcDateTime, in zone: TimeZone) -> String => date.zoned(in: zone).format(pattern: "d MMM yyyy, HH:mm")
+
+    static fn count(_ number: Int, _ one: String) -> String => number == 1 ? "1 \(one)" : "\(number) \(one)s"
+}

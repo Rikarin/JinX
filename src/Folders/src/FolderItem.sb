@@ -5,7 +5,7 @@ import Sable.Time
 
 /// One thing in a folder.
 @derive(Equatable)
-public struct FolderItem {
+public struct FolderItem: Sendable {
     public let path: FilePath
     public let name: String
 
@@ -52,6 +52,27 @@ public struct FolderItem {
             if isFolder { return "Application" }
             guard let ending = path.pathExtension, !ending.isEmpty else { return "Document" }
             return "\(ending.uppercased()) file"
+        }
+    }
+
+    /// What its icon is called, of Material Design Icons after "mdi-": by what
+    /// it is and by the ending of its name.
+    public var icon: String {
+        get {
+            if opens { return "mdi-folder" }
+            if isFolder { return "mdi-application" }
+            let ending = FilePath(name).pathExtension?.lowercased() ?? ""
+            for (endings, icon) in [
+                (["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "tiff", "heic"], "mdi-file-image"),
+                (["mp3", "flac", "ogg", "wav", "m4a", "opus"], "mdi-file-music"),
+                (["mp4", "mkv", "mov", "webm", "avi"], "mdi-file-video"),
+                (["zip", "gz", "xz", "zst", "tar", "7z"], "mdi-folder-zip"),
+                (["txt", "md", "pdf", "rtf", "doc", "docx", "odt"], "mdi-file-document"),
+            ] {
+                if endings.contains(ending) { return icon }
+            }
+
+            return "mdi-file"
         }
     }
 }

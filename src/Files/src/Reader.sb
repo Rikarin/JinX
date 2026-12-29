@@ -1,0 +1,200 @@
+module FilesApp
+
+import FileWork
+import Folders
+import Sable.Collections
+import Sable.Concurrency
+import Sable.IO
+import Sable.Time
+
+/// What reading a folder gave.
+struct Reading: Sendable {
+    let folder: FilePath
+    var items: FolderItem[] = []
+    var problem: String? = none
+}
+
+/// What a search has found so far.
+struct Finding: Sendable {
+    let number: Int
+    var items: FolderItem[] = []
+    var isDone: Bool = false
+}
+
+/// Reads folders beside the frame loop, which never waits for a disk, and reads
+/// them again as something in them changes. Each answer wakes the loop.
+final class Reader {
+    let wake: @Sendable () -> ()
+    let trash: Trash
+
+    // Being read, and those that changed meanwhile.
+    var reading: Set<FilePath> = Set()
+    var again: Set<FilePath> = Set()
+    let answers: Mutex<Reading[]> = Mutex([])
+
+    let changed: Mutex<Set<FilePath>> = Mutex(Set())
+    var watches: [FilePath: Task<Void>] = [:]
+
+    let found: Mutex<Finding?> = Mutex(none)
+    var searching: Task<Void>? = none
+    var searches: Int = 0
+
+    /// More than anybody looks through.
+    static let mostFound: Int = 5000
+
+    init(trash: Trash, _ wake: @escaping @Sendable () -> ()) {
+        self.trash = trash
+        self.wake = wake
+    }
+
+    /// Reads a folder. One that is being read is read once more after.
+    fn read(_ folder: FilePath) {
+        if reading.contains(folder) {
+            again.insert(folder)
+            return
+        }
+
+        reading.insert(folder)
+        let (answers, trash) = (answers, trash)
+        let wake = wake
+        _ = Thread.spawn {
+            let its = Reader.look(in: folder, trash)
+            answers.withLock { $0.append(its) }
+            wake()
+        }
+    }
+
+    static fn look(in folder: FilePath, _ trash: Trash) -> Reading {
+        // Of every disk's, as one.
+        if folder == trash.folder {
+            return Reading(folder: folder, items: Folders.byName(trash.items().compactMap { Folders.item(at: $0.path) }))
+        }
+
+        do {
+            return Reading(folder: folder, items: try Folders.read(folder, showsHidden: true))
+        } catch {
+            return Reading(folder: folder, problem: match error {
+                case .PermissionDenied(_) => "You do not have permission to see what is in this folder."
+                case .NotFound(_)         => "This folder is no longer there."
+                case _                    => "This folder cannot be read."
+            })
+        }
+    }
+
+    /// What was read since the last time.
+    fn take() -> Reading[] {
+        let taken = answers.withLock { answers in
+            let taken = answers
+            answers = []
+            return taken
+        }
+
+        for each in taken {
+            reading.remove(each.folder)
+            if again.remove(each.folder) { read(each.folder) }
+        }
+
+        // One nobody shows by now is not watched, and said nothing.
+        for folder in changed.withLock({ changed in
+            let taken = changed
+            changed = Set()
+            return taken
+        }) {
+            read(folder)
+        }
+
+        return taken
+    }
+
+    /// Hears of changes in these folders, and no others.
+    fn watch(_ folders: Set<FilePath>) {
+        for (folder, task) in watches where !folders.contains(folder) {
+            task.cancel()
+            watches[folder] = none
+        }
+
+        for folder in folders where watches[folder] == none {
+            let changed = changed
+            let wake = wake
+            watches[folder] = Task.detached {
+                guard let watcher = try? FileWatcher.watch(folder, recursive: false) else { return }
+                for await _ in watcher {
+                    changed.withLock { $0.insert(folder) }
+                    wake()
+                    // What comes close together is read once.
+                    do {
+                        try await Task.sleep(for: .milliseconds(200))
+                    } catch {
+                        return
+                    }
+                }
+            }
+        }
+    }
+
+    /// Looks for names in a folder and all below it; an empty text ends that.
+    fn search(_ text: String, in folder: FilePath, showsHidden: Bool) {
+        searching?.cancel()
+        searching = none
+        searches += 1
+        found.withLock { $0 = none }
+        if text.isEmpty { return }
+        let (number, found, wanted) = (searches, found, text.lowercased())
+        let wake = wake
+        searching = Task.detached {
+            var finding = Finding(number: number)
+            // Those nearest first.
+            var folders = [folder]
+            while !folders.isEmpty && finding.items.count < Reader.mostFound {
+                var next: FilePath[] = []
+                for each in folders {
+                    if Task.isCanceled { return }
+                    guard let entries = try? Directory.entries(each) else { continue }
+                    let before = finding.items.count
+                    do {
+                        for try entry in entries {
+                            let name = entry.name
+                            if !showsHidden && name.hasPrefix(".") { continue }
+                            // Not into links, which may lead back, nor into
+                            // applications, which are one thing.
+                            if entry.kind == .Directory && !name.lowercased().hasSuffix(".app") { next.append(entry.path) }
+                            if finding.items.count < Reader.mostFound && name.lowercased().contains(wanted), let item = Folders.item(at: entry.path) {
+                                finding.items.append(item)
+                            }
+                        }
+                    } catch { }
+
+                    if finding.items.count != before {
+                        let so = finding
+                        found.withLock { $0 = so }
+                        wake()
+                    }
+                }
+
+                folders = next
+            }
+
+            if Task.isCanceled { return }
+            finding.isDone = true
+            let whole = finding
+            found.withLock { $0 = whole }
+            wake()
+        }
+    }
+
+    /// What was found since the last time, by the search there is.
+    fn takeFound() -> Finding? {
+        let taken = found.withLock { found in
+            let taken = found
+            found = none
+            return taken
+        }
+
+        return taken?.number == searches ? taken : none
+    }
+
+    fn end() {
+        searching?.cancel()
+        watch(Set())
+    }
+}

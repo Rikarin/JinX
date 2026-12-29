@@ -1,0 +1,94 @@
+module FileWork
+
+import Sable.IO
+import Sable.Math
+
+/// What is to be done.
+@derive(Equatable)
+@frozen
+public union Work: Sendable {
+    /// Into a folder. What is in it already is copied beside itself.
+    Copy(FilePath[], FilePath)
+    Move(FilePath[], FilePath)
+    Trash(FilePath[])
+
+    /// For good.
+    Delete(FilePath[])
+
+    /// Puts what is in the Trash back where it was.
+    PutBack(FilePath[])
+
+    /// A new folder in one, "Unnamed" or with the first number that is free.
+    MakeFolder(FilePath)
+    Rename(FilePath, String)
+
+    /// Does the opposite of what was done, the last first.
+    Undo(Deed)
+
+    /// What it is called while it is done.
+    public var title: String => match self {
+        case .Copy(let files, _)  => "Copying \(Work.named(files))"
+        case .Move(let files, _)  => "Moving \(Work.named(files))"
+        case .Trash(let files)    => "Moving \(Work.named(files)) to the Trash"
+        case .Delete(let files)   => "Deleting \(Work.named(files))"
+        case .PutBack(let files)  => "Putting \(Work.named(files)) back"
+        case .MakeFolder(_)       => "Making a Folder"
+        case .Rename(let file, _) => "Renaming \(Work.named([file]))"
+        case .Undo(let deed)      => "Undoing \(deed.title)"
+    }
+
+    /// What it is called in the menu that undoes it.
+    var deed: String => match self {
+        case .Copy(let files, _)  => "Copy of \(Work.named(files))"
+        case .Move(let files, _)  => "Move of \(Work.named(files))"
+        case .Trash(let files)    => "Move of \(Work.named(files)) to the Trash"
+        case .Delete(let files)   => "Delete of \(Work.named(files))"
+        case .PutBack(let files)  => "Put Back of \(Work.named(files))"
+        case .MakeFolder(_)       => "New Folder"
+        case .Rename(let file, _) => "Rename of \(Work.named([file]))"
+        case .Undo(let deed)      => deed.title
+    }
+
+    static fn named(_ files: FilePath[]) -> String => files.count == 1 ? "“\(files[0].fileName ?? "Computer")”" : "\(files.count) Items"
+}
+
+/// What was done, for it to be undone.
+@derive(Equatable)
+public struct Deed: Sendable {
+    public let title: String
+    public let changes: Change[]
+
+    public init(_ title: String, _ changes: Change[]) {
+        self.title = title
+        self.changes = changes
+    }
+}
+
+/// How far it has got.
+@derive(Equatable)
+public struct Progress: Sendable {
+    /// Whether what there is to do has been counted.
+    public var isCounted: Bool = false
+    public var totalBytes: Int = 0
+    public var doneBytes: Int = 0
+
+    /// What is at hand.
+    public var name: String = ""
+
+    /// From 0 to 1; none while it is not known.
+    public var fraction: F64? => isCounted && totalBytes > 0 ? min(1, F64(doneBytes) / F64(totalBytes)) : none
+}
+
+/// What came of it.
+public struct WorkResult: Sendable {
+    /// What was done, whatever went wrong with the rest; none where that was
+    /// nothing, or cannot be undone.
+    public var deed: Deed? = none
+
+    /// What was not done and why, a line each.
+    public var problems: String[] = []
+    public var wasCanceled: Bool = false
+
+    /// Where what was copied or moved is now.
+    public var made: FilePath[] = []
+}

@@ -38,6 +38,7 @@ PowerShell. JinX keeps its build system and its base, and does the rest again.
 | `src/Calculator/`, `src/CalculatorEngine/` | The calculator, and what it works out |
 | `src/Chess/`, `src/ChessEngine/` | Chess, and its rules and the player |
 | `src/Meters/`, `src/Readings/` | The machine's state in the menu bar, and what is read of it from `/proc` and `/sys` |
+| `src/Files/`, `src/FileWork/` | The files on the machine, and what copies, moves, trashes and undoes |
 | `src/Folders/` | What is in a folder and what can be chosen there, without a window |
 | `src/Picker/` | The window in which files and folders are chosen, for every application |
 | `src/Settings/` | The desktop portal, over D-Bus: the user's settings, so far whether the desktop is dark, and the questions for files, which it passes to the picker |

@@ -1,0 +1,27 @@
+@component FileTab
+@tag file-tab
+@param files: Files
+@param tab: Int
+<!-- One of the folders that are open in the window. -->
+<style>
+    :host { @apply flex grow basis-0 min-w-0; }
+    tab-face { @apply flex grow items-center min-w-0 px-2 text-muted border-r border-line; }
+    tab-face.current { @apply text-fg bg-mark; }
+    tab-title { @apply grow min-w-0 text-center overflow-hidden whitespace-nowrap text-[12px]; text-overflow: ellipsis; }
+    icon-button { @apply w-5 h-5 shrink-0; }
+</style>
+<tab-face class="@(files.isCurrent(tab) ? "current" : "")" on:click="@choose">
+    <IconButton variant="subtle" icon="close" label="Close Tab" on:click="@close"/>
+    <tab-title>@(files.tabTitle(tab))</tab-title>
+</tab-face>
+
+@code {
+    fn choose() {
+        files.choose(tab)
+    }
+
+    fn close(_ event: RoutedEvent<ClickEvent>) {
+        event.handled = true
+        _ = files.close(tab)
+    }
+}

@@ -1,0 +1,237 @@
+module FileWork
+
+import Sable.IO
+import Sable.Text
+import Sable.Time
+
+/// Where what is deleted goes, and comes back from: the one every desktop has
+/// (freedesktop.org's Trash specification, 1.0). On the disk of the user's home
+/// it is in their data folder, and on another at the top of that, for nothing
+/// to be copied to be deleted.
+public struct Trash: Sendable {
+    let home: FilePath
+    let user: Int?
+
+    /// Where the disks begin, for those that have a Trash of their own.
+    let disks: @Sendable () -> FilePath[]
+
+    public init(data: FilePath, disks: @escaping @Sendable () -> FilePath[] = Trash.mounted) {
+        home = data.appending("Trash")
+        user = (try? File.metadata(Trash.existing(data)))?.uid
+        self.disks = disks
+    }
+
+    /// What it is shown as; that of another disk is shown with it.
+    public var folder: FilePath => home.appending("files")
+
+    /// The user's.
+    public static fn ofUser() -> Trash {
+        let folder = Environment.variables()["XDG_DATA_HOME"].flatMap { $0.hasPrefix("/") ? $0 : none }
+        let data = folder.map { FilePath($0) } ?? (Environment.homeDirectory ?? FilePath("/")).appending(".local/share")
+        return Trash(data: data)
+    }
+
+    public static fn mounted() -> FilePath[] => ((try? DriveInfo.all()) ?? []).map { $0.root }
+
+    // The path, or the first of those it is in that is there.
+    static fn existing(_ path: FilePath) -> FilePath {
+        var at = path
+        while !File.exists(at), let parent = at.parent {
+            at = parent
+        }
+
+        return at
+    }
+
+    static fn device(_ path: FilePath) -> Int? => (try? File.metadata(path, followLinks: false))?.device
+
+    // The top of the disk that a folder is on.
+    static fn top(of folder: FilePath) -> FilePath {
+        var at = (try? folder.canonical()) ?? folder
+        let disk = device(at)
+        while let parent = at.parent, device(parent) == disk {
+            at = parent
+        }
+
+        return at
+    }
+
+    /// The Trash for something, and the folder its paths are written from.
+    fn place(for path: FilePath) throws(IoError) -> (folder: FilePath, base: FilePath?) {
+        let parent = path.parent ?? path
+        if Trash.device((try? parent.canonical()) ?? parent) == Trash.device(Trash.existing(home)) { return (folder: home, base: none) }
+        guard let user else { throw .Unsupported(what: "its disk has no Trash") }
+        let top = Trash.top(of: parent)
+        return (folder: top.appending(".Trash-\(user)"), base: top)
+    }
+
+    // Makes its folders, and refuses those another could have put there.
+    fn prepare(_ folder: FilePath) throws(IoError) {
+        do {
+            if let above = folder.parent, !Directory.exists(above) {
+                try Directory.create(above, recursive: true)
+            }
+
+            for each in [folder, folder.appending("files"), folder.appending("info")] {
+                if (try? File.metadata(each, followLinks: false)) == none {
+                    try Directory.create(each, permissions: FilePermissions(mode: 0o700))
+                }
+
+                let its = try File.metadata(each, followLinks: false)
+                if !its.isDirectory || (user != none && its.uid != user) { throw .PermissionDenied(path: "\(each)") }
+            }
+        } catch {
+            throw .Unsupported(what: "its disk has no Trash that can be used")
+        }
+    }
+
+    /// Whether it is in the Trash already.
+    public fn contains(_ path: FilePath) -> Bool => folders().contains { FileWork.isIn(path.parent ?? path, $0.appending("files")) }
+
+    /// Puts something in it.
+    public fn put(_ path: FilePath) throws(IoError) -> TrashItem {
+        _ = try File.metadata(path, followLinks: false)
+        let (folder, base) = try place(for: path)
+        try prepare(folder)
+        // Its folder without links; it may be one itself.
+        let whole = FileWork.path(path, in: try (path.parent ?? FilePath("/")).canonical())
+        if FileWork.isIn(folder, whole) { throw .Unsupported(what: "the Trash is in it") }
+        let written = base.flatMap { whole.relative(to: $0) } ?? whole
+        let note = "[Trash Info]\nPath=\(Trash.encoded(written))\nDeletionDate=\(UtcDateTime.now().zoned(in: .system()).format(pattern: "yyyy-MM-dd'T'HH:mm:ss"))\n"
+        let name = path.fileName ?? "Unnamed"
+        let isFolder = (try File.metadata(path, followLinks: false)).isDirectory
+        var free = FileWork.freeName(for: name, in: folder.appending("files"), isFolder: isFolder)
+        // Whoever makes the note has the name, against another at the same time.
+        while true {
+            do {
+                var options = OpenOptions()
+                options.write = true
+                options.createNew = true
+                options.permissions = 0o600
+                let file = try File.open(folder.appending("info").appending("\(free).trashinfo"), options: options)
+                try file.write(note.utf8.toArray())
+                file.close()
+                break
+            } catch {
+                guard case .AlreadyExists(_) = error else { throw error }
+                free = Trash.next(free, of: name, isFolder: isFolder)
+            }
+        }
+
+        let target = folder.appending("files").appending(free)
+        do {
+            try File.rename(from: path, to: target, overwrite: false)
+        } catch {
+            try? File.remove(folder.appending("info").appending("\(free).trashinfo"))
+            throw error
+        }
+
+        return TrashItem(path: target, original: whole)
+    }
+
+    // "a.txt" and "a 2.txt" are followed by the next number.
+    static fn next(_ taken: String, of name: String, isFolder: Bool) -> String {
+        let (stem, ending) = isFolder ? (name, "") : FileWork.parts(of: name)
+        let middle = taken == name ? "" : String(taken.dropFirst(stem.count + 1).dropLast(ending.count))
+        return "\(stem) \(((try? Int.parse(middle)) ?? 1) + 1)\(ending)"
+    }
+
+    /// Every Trash there is of this user's: the one at home first.
+    fn folders() -> FilePath[] {
+        var all = [home]
+        if let user {
+            for top in disks() {
+                let folder = top.appending(".Trash-\(user)")
+                if let its = try? File.metadata(folder, followLinks: false), its.isDirectory, its.uid == user, !all.contains(folder) {
+                    all.append(folder)
+                }
+            }
+        }
+
+        return all
+    }
+
+    /// What is in it, with where each was. What has no note was put there by
+    /// hand, and is where it always was.
+    public fn items() -> TrashItem[] {
+        var all: TrashItem[] = []
+        for folder in folders() {
+            for name in (try? Directory.list(folder.appending("files"))) ?? [] {
+                let path = folder.appending("files").appending(name)
+                all.append(TrashItem(path: path, original: original(of: path) ?? path))
+            }
+        }
+
+        return all
+    }
+
+    static fn note(of path: FilePath) -> FilePath? {
+        guard let name = path.fileName, let folder = path.parent?.parent else { return none }
+        return folder.appending("info").appending("\(name).trashinfo")
+    }
+
+    fn original(of path: FilePath) -> FilePath? {
+        guard let note = Trash.note(of: path), let lines = try? File.readLines(note) else { return none }
+        guard let line = lines.first(where: { $0.hasPrefix("Path=") }) else { return none }
+        let written = FilePath(bytes: Trash.decoded(String(line.dropFirst(5))))
+        if written.isAbsolute { return written }
+        // From the top of its disk, and not out of there.
+        guard let top = path.parent?.parent?.parent, !written.components.contains(where: { $0.kind == .ParentDirectory }) else { return none }
+        return top.appending(written)
+    }
+
+    /// The one that is there, by its path in the Trash.
+    public fn item(at path: FilePath) -> TrashItem? => original(of: path).map { TrashItem(path: path, original: $0) }
+
+    /// Puts something back where it was. Where something else is now, or the
+    /// folder is gone, it stays.
+    public fn restore(_ item: TrashItem) throws(IoError) {
+        if FileWork.isThere(item.original) { throw .AlreadyExists(path: "\(item.original)") }
+        guard let folder = item.original.parent, Directory.exists(folder) else { throw .Unsupported(what: "the folder it was in is gone") }
+        try File.rename(from: item.path, to: item.original, overwrite: false)
+        if let note = Trash.note(of: item.path) { try? File.remove(note) }
+    }
+
+    /// Lets go of the note of what was deleted for good.
+    fn forget(_ path: FilePath) {
+        if contains(path), let note = Trash.note(of: path) { try? File.remove(note) }
+    }
+
+    // As in a URL.
+    static fn encoded(_ path: FilePath) -> String {
+        let digits = "0123456789ABCDEF".utf8.toArray()
+        var bytes: U8[] = []
+        for byte in path.bytes {
+            match byte {
+                case 48...57, 65...90, 97...122, 45, 46, 47, 95, 126 => bytes.append(byte)
+                case _                                               => bytes.append(contentsOf: [37, digits[Int(byte >> 4)], digits[Int(byte & 15)]])
+            }
+        }
+
+        return .fromUtf8Lossy(bytes)
+    }
+
+    static fn decoded(_ text: String) -> U8[] {
+        fn digit(_ byte: U8) -> U8? => match byte {
+            case 48...57  => byte - 48
+            case 65...70  => byte - 55
+            case 97...102 => byte - 87
+            case _        => none
+        }
+
+        let given = text.utf8.toArray()
+        var bytes: U8[] = []
+        var at = 0
+        while at < given.count {
+            if given[at] == 37, at + 2 < given.count, let high = digit(given[at + 1]), let low = digit(given[at + 2]) {
+                bytes.append(high * 16 + low)
+                at += 3
+            } else {
+                bytes.append(given[at])
+                at += 1
+            }
+        }
+
+        return bytes
+    }
+}

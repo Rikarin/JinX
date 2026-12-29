@@ -1,0 +1,84 @@
+@component FileCell
+@tag file-cell
+@param files: Files
+@param place: Int
+@param index: Int
+<!-- A line of a column. -->
+<style>
+    :host { @apply flex px-1.5; }
+    cell { @apply flex grow items-center min-w-0 gap-1.5 px-1.5 rounded-md; }
+    cell-name { @apply grow min-w-0 overflow-hidden whitespace-nowrap; text-overflow: ellipsis; }
+    icon { @apply shrink-0 text-muted; width: 16px; height: 16px; }
+    icon.into { width: 12px; height: 12px; }
+    cell.folder > icon.kind { @apply text-accent; }
+    cell.chosen { @apply bg-mark; }
+    cell.key, cell.drop { @apply bg-accent text-on-accent; }
+    cell.key > icon, cell.drop > icon, cell.key.folder > icon.kind, cell.drop.folder > icon.kind { @apply text-on-accent; }
+</style>
+<cell class="@look" on:click="@press" on:pointerdown="@menu" on:dragstart="@drag" on:dragover="@hover" on:drop="@drop">
+    <Icon class="kind" name="@icon"/>
+    @if (files.isNaming(item)) {
+        <TextBox class="new-name grow" label="Name" value="@name"/>
+    } else {
+        <cell-name>@name</cell-name>
+    }
+    @if (opens) {
+        <Icon class="into" name="chevron-right"/>
+    }
+</cell>
+
+@code {
+    var item: FolderItem? => files.item(index, of: place)
+    var name: String => item?.name ?? ""
+    var icon: String => item?.icon ?? "mdi-file"
+    var opens: Bool => item?.opens ?? false
+    var look: String {
+        get {
+            guard let item else { return "" }
+            var all = item.opens ? ["folder"] : []
+            if files.isChosen(item, of: place) { all.append(files.keyColumn == place ? "chosen key" : "chosen") }
+            if files.dropping.value == item.path { all.append("drop") }
+            return all.joined(separator: " ")
+        }
+    }
+
+    // A folder is open by the first press.
+    fn press(_ event: RoutedEvent<ClickEvent>) {
+        event.handled = true
+        if files.isNaming(item) { return }
+        if event.args.count == 2 && event.args.modifiers == .None && !opens {
+            files.open()
+        } else {
+            files.press(index, of: place, event.args.modifiers)
+        }
+    }
+
+    fn menu(_ event: RoutedEvent<PointerEvent>) {
+        if event.args.button != .Secondary { return }
+        guard let item, !files.isNaming(item) else { return }
+        event.handled = true
+        if place < files.chain.count - 1 && !files.isChosen(item, of: place) { files.open(files.chain[place], asPlace: false) }
+        if place == files.chain.count - 1 { files.point(at: item) }
+        files.openMenu(event.args, on: event.source)
+    }
+
+    fn drag(_ event: RoutedEvent<DragEvent>) {
+        guard let item, !files.isNaming(item) else { return }
+        event.handled = true
+        if place < files.chain.count - 1 { files.open(files.chain[place], asPlace: false) }
+        files.drag(item, from: event.source)
+    }
+
+    fn hover(_ event: RoutedEvent<DragOverEvent>) {
+        if let item, item.opens, let its = files.hover(event.args, over: item.path) {
+            event.args.dropEffect = its
+            event.handled = true
+        }
+    }
+
+    fn drop(_ event: RoutedEvent<DropEvent>) {
+        guard let item, item.opens else { return }
+        event.handled = true
+        files.drop(event.args, on: item.path)
+    }
+}

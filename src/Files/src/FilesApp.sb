@@ -1,0 +1,363 @@
+module FilesApp
+
+import Anbu
+import Anbu.Controls.Advanced
+import Anbu.Symbols
+import Bundle
+import FileWork
+import Folders
+import JinX
+import Sable.Drawing
+import Sable.Time
+
+/// The documents in `ui`, compiled with the program.
+@markupCode
+enum Views { }
+
+/// Its views, whose icons are Material Design Icons by "mdi-" and their name.
+public fn views() -> AppViews {
+    let icons = IconSet.standard()
+    icons.include(SymbolLibrary.material, prefix: "mdi-")
+    return AppViews(Views.markupFiles(), code: Views.markupCode(), components: Views.markupComponents(), types: AdvancedTypes.registry(icons: icons))
+}
+
+/// The window, on the files it is given.
+public fn build(_ app: App, _ files: Files) {
+    app.show("ui/files.axml", "files", files)
+    addCommands(app, files)
+    listen(app, files)
+    files.begins = { beginNaming(app, files) }
+    files.tells = { title, message in
+        app.dialogs.choose(title, message: message, choices: ["OK"]) { _ in }
+    }
+
+    files.asks = { question in ask(app, question, files.zone) }
+    files.menus = { menu in fill(menu, app, files) }
+    files.drags = { element, paths in
+        app.document.startDrag(from: element, text: paths.count == 1 ? paths[0].fileName ?? "" : "\(paths.count) Items", kind: Files.dragged, effects: [.Move, .Copy])
+    }
+
+    app.closesFirst = { files.close() }
+    app.started = { running in running.window.title = files.title }
+    var title = ""
+    var infos: (any Anbu.Window, Info)[] = []
+    files.informs = { paths in
+        for path in paths.prefix(10) {
+            if let opened = inform(app, path, files) { infos.append(opened) }
+        }
+    }
+
+    app.frame = { running in
+        files.turn()
+        if files.title != title {
+            title = files.title
+            running.window.title = title
+        }
+
+        for (window, info) in infos {
+            info.turn()
+            if window.isClosed { info.isClosed.store(true) }
+        }
+
+        infos = infos.filter { !$0.0.isClosed }
+    }
+
+    // What is copied would stay half done.
+    EventRouter.addHandler(CloseRequestEvent.self, on: app.root) { _, event in
+        if !files.hasWork { return }
+        event.args.cancel()
+        app.dialogs.confirm("Files is still working. Do you want to stop that?", message: "What is done by now stays, and nothing is left half done.", confirm: "Stop", danger: true) { agreed in
+            if !agreed { return }
+            files.end()
+            app.application?.stop()
+        }
+    }
+}
+
+fn addCommands(_ app: App, _ files: Files) {
+    fn add(_ id: String, _ title: String, _ chord: KeyChord = .unbound, to menu: String, if can: @escaping () -> Bool = { true }, on: (() -> Bool)? = none, run: @escaping () -> ()) {
+        let command = EditorCommand(id, title: title, run: run)
+        command.enablement = can
+        command.checked = on
+        app.add(command, chord, to: menu)
+    }
+
+    let shift = KeyModifiers.Control | .Shift
+    let option = KeyModifiers.Control | .Alt
+    add("file.window", "New Window", KeyChord(.N, .Control), to: "File") { app.openAnother(files.folder) }
+    add("file.tab", "New Tab", KeyChord(.T, .Control), to: "File") { files.addTab() }
+    add("file.folder", "New Folder", KeyChord(.N, shift), to: "File", if: { files.canPut }) { files.newFolder() }
+    app.separate(in: "File")
+    add("file.open", "Open", KeyChord(.O, .Control), to: "File", if: { files.hasTargets }) { files.open() }
+    add("file.info", "Get Info", KeyChord(.I, .Control), to: "File") { files.inform() }
+    add("file.rename", "Rename", to: "File", if: { files.now.targets.count == 1 && !files.isInTrash }) { files.rename() }
+    add("file.duplicate", "Duplicate", KeyChord(.D, .Control), to: "File", if: { files.hasTargets && files.canPut }) { files.duplicate() }
+    app.separate(in: "File")
+    add("file.trash", "Move to Trash", KeyChord(.Backspace, .Control), to: "File", if: { files.hasTargets }) {
+        // There it goes back, as on a Mac.
+        if files.isInTrash { files.putBack() } else { files.toTrash() }
+    }
+
+    add("file.put-back", "Put Back", to: "File", if: { files.isInTrash && files.hasTargets }) { files.putBack() }
+    add("file.delete", "Delete Immediately…", KeyChord(.Backspace, option), to: "File", if: { files.hasTargets }) { askToDelete(app, files) }
+    add("file.empty", "Empty Trash…", KeyChord(.Backspace, shift), to: "File") { askToEmpty(app, files) }
+    app.separate(in: "File")
+    add("file.find", "Find", KeyChord(.F, .Control), to: "File") { focusSearch(app) }
+
+    // Those of Edit, where no text field has them.
+    let root = app.root
+    CommandRoute.handle(UndoCommands.undo, on: root, enablement: { files.canUndo }, run: { files.undo() })
+    CommandRoute.handle(UndoCommands.redo, on: root, enablement: { files.canRedo }, run: { files.redo() })
+    CommandRoute.handle(UndoCommands.copy, on: root, enablement: { files.hasTargets }, run: { copy(app, files) })
+    CommandRoute.handle(UndoCommands.paste, on: root, enablement: { files.canPut && !app.platform.clipboard.files().isEmpty }, run: { files.paste(app.platform.clipboard.files(), moves: false) })
+    CommandRoute.handle(UndoCommands.selectAll, on: root, enablement: { !files.now.items.isEmpty }, run: { files.selectAll() })
+    add("edit.move-here", "Move Items Here", KeyChord(.V, option), to: "Edit", if: { files.canPut && !app.platform.clipboard.files().isEmpty }) { files.paste(app.platform.clipboard.files(), moves: true) }
+
+    for (look, title, key) in [(Look.Icons, "as Icons", KeyCode.Number1), (.List, "as List", .Number2), (.Columns, "as Columns", .Number3)] {
+        add("view.\(look.name)", title, KeyChord(key, .Control), to: "View", on: { files.now.look == look }) {
+            files.setLook(look)
+            app.preferences.set("look", look.name)
+        }
+    }
+
+    app.separate(in: "View")
+    for (order, key) in Order.all.enumerated().map({ ($0.element, [KeyCode.Number1, .Number2, .Number5, .Number6][$0.offset]) }) {
+        add("view.by-\(order.title)", "Sort by \(order.title)", KeyChord(key, KeyModifiers.Control | .Alt), to: "View", on: { files.now.order == order }) { files.sort(by: order) }
+    }
+
+    app.separate(in: "View")
+    add("view.hidden", "Show Hidden Files", KeyChord(.Period, shift), to: "View", on: { files.now.showsHidden }) {
+        let shows = !files.now.showsHidden
+        files.setHidden(shows)
+        app.preferences.set("hidden", shows)
+    }
+
+    add("view.next-tab", "Show Next Tab", KeyChord(.RightBracket, shift), to: "View", if: { files.panes.count > 1 }) { files.step(1) }
+    add("view.previous-tab", "Show Previous Tab", KeyChord(.LeftBracket, shift), to: "View", if: { files.panes.count > 1 }) { files.step(-1) }
+
+    add("go.back", "Back", KeyChord(.LeftBracket, .Control), to: "Go", if: { files.now.canGoBack }) { files.goBack() }
+    add("go.forward", "Forward", KeyChord(.RightBracket, .Control), to: "Go", if: { files.now.canGoForward }) { files.goForward() }
+    add("go.up", "Enclosing Folder", KeyChord(.Up, .Control), to: "Go", if: { files.now.canGoUp }) { files.goUp() }
+    app.separate(in: "Go")
+    let keys: [String: KeyCode] = ["Applications": .A, "Desktop": .D, "Documents": .O, "Downloads": .L, "Computer": .C]
+    for place in files.places {
+        let isHome = !place.isFavorite && place.path == Environment.homeDirectory
+        let key = isHome ? KeyCode.H : keys[place.name]
+        let chord = place.name == "Downloads" ? KeyChord(.L, option) : (key.map { KeyChord($0, shift) } ?? .unbound)
+        add("go.\(place.path)", isHome ? "Home" : place.name, chord, to: "Go") { files.open(place.path) }
+    }
+}
+
+fn listen(_ app: App, _ files: Files) {
+    fn isFree() -> Bool => app.document.openOverlays.isEmpty && !(app.document.commandFocus is TextField)
+
+    // Before the list has them, which opens by Return.
+    EventRouter.addHandler(Anbu.Input.KeyEvent.self, on: app.root, strategy: .Tunnel) { _, event in
+        let pressed = event.args
+        guard pressed.phase == .Down, isFree() else { return }
+        if pressed.key == .Enter && pressed.modifiers == .None && !(app.document.commandFocus is ButtonBase) && files.hasTargets {
+            event.handled = true
+            files.rename()
+        } else if pressed.key == .Down && (pressed.modifiers == .Meta || pressed.modifiers == .Control) && files.hasTargets {
+            event.handled = true
+            files.open()
+        }
+    }
+
+    EventRouter.addHandler(Anbu.Input.KeyEvent.self, on: app.root) { _, event in
+        guard !event.handled, event.args.phase == .Down, isFree() else { return }
+        if event.args.key == .Escape {
+            files.selectNone()
+            return
+        }
+
+        if files.key(event.args.key, event.args.modifiers) {
+            event.handled = true
+        } else if let typed = event.args.character, !event.args.isChord {
+            // Text itself goes to nothing but text fields.
+            event.handled = files.type("\(typed)", at: event.args.timestamp)
+        }
+    }
+}
+
+fn copy(_ app: App, _ files: Files) {
+    let paths = files.now.targets
+    _ = app.platform.clipboard.setContents(ClipboardContents(text: paths.map { $0.fileName ?? "" }.joined(separator: "\n"), files: paths))
+}
+
+fn focusSearch(_ app: App) {
+    guard let box = first("search-box", in: app.root) as? TextField else { return }
+    app.document.focus(box)
+    box.selectAll()
+}
+
+fn first(_ tag: String, in element: Element) -> Element? {
+    if element.tag == tag { return element }
+    for child in element.children {
+        if let found = first(tag, in: child) { return found }
+    }
+
+    return none
+}
+
+/// The menu at the pointer: what can be done with what is selected, or in the
+/// folder where that is nothing.
+fn fill(_ menu: ContextMenu, _ app: App, _ files: Files) {
+    menu.clearItems()
+    fn add(_ title: String, _ id: String, to parent: Menu? = none) {
+        let item = (parent ?? menu).addItem(title)
+        item.isDisabled = !app.commands.canExecute(id, in: app.document)
+        EventRouter.addHandler(ClickEvent.self, on: item) { _, _ in app.commands.execute(id, in: app.document) }
+        if let command = app.commands.command(id), command.isCheckable {
+            item.toggle = .CheckBox
+            item.isChecked = command.isChecked
+        }
+    }
+
+    let targets = files.now.selection
+    if targets.isEmpty {
+        add("New Folder", "file.folder")
+        add("Paste", UndoCommands.paste)
+        menu.addSeparator()
+        add("Get Info", "file.info")
+        menu.addSeparator()
+        let look = menu.addSubmenu("View")
+        for (title, id) in [("as Icons", "icons"), ("as List", "list"), ("as Columns", "columns")] {
+            add(title, "view.\(id)", to: look)
+        }
+
+        let order = menu.addSubmenu("Sort By")
+        for each in Order.all {
+            add(each.title, "view.by-\(each.title)", to: order)
+        }
+
+        add("Show Hidden Files", "view.hidden")
+        if files.isInTrash {
+            menu.addSeparator()
+            add("Empty Trash…", "file.empty")
+        }
+
+        return
+    }
+
+    let name = targets.count == 1 ? "“\(files.now.targets[0].fileName ?? "")”" : "\(targets.count) Items"
+    if files.isInTrash {
+        add("Put Back", "file.put-back")
+        add("Delete Immediately…", "file.delete")
+        menu.addSeparator()
+        add("Get Info", "file.info")
+        return
+    }
+
+    add("Open", "file.open")
+    let openers = files.openers()
+    if !openers.isEmpty {
+        let with = menu.addSubmenu("Open With")
+        let paths = files.now.targets
+        for bundle in openers {
+            EventRouter.addHandler(ClickEvent.self, on: with.addItem(bundle.info.name)) { _, _ in files.openFiles(paths, with: bundle) }
+        }
+    }
+
+    menu.addSeparator()
+    add("Move to Trash", "file.trash")
+    menu.addSeparator()
+    add("Get Info", "file.info")
+    if targets.count == 1 { add("Rename", "file.rename") }
+    add("Duplicate", "file.duplicate")
+    menu.addSeparator()
+    add("Copy \(name)", UndoCommands.copy)
+}
+
+fn askToDelete(_ app: App, _ files: Files) {
+    let paths = files.now.targets
+    if paths.isEmpty { return }
+    let name = paths.count == 1 ? "“\(paths[0].fileName ?? "")”" : "\(paths.count) items"
+    app.dialogs.confirm("Do you want to delete \(name) immediately?", message: "This cannot be undone.", confirm: "Delete", danger: true) { agreed in
+        if agreed { files.delete(paths) }
+    }
+}
+
+fn askToEmpty(_ app: App, _ files: Files) {
+    let count = files.trash.items().count
+    if count == 0 { return }
+    app.dialogs.confirm("Do you want to delete what is in the Trash?", message: "\(Words.count(count, "item")) will be gone. This cannot be undone.", confirm: "Empty Trash", danger: true) { agreed in
+        if agreed { files.emptyTrash() }
+    }
+}
+
+/// Which of two of one name is to stay.
+fn ask(_ app: App, _ question: Question, _ zone: TimeZone) {
+    let its = question.conflict
+    let name = its.target.fileName ?? ""
+    fn about(_ size: Int, _ modified: UtcDateTime) -> String => its.isFolder ? Words.date(modified, in: zone) : "\(Words.date(modified, in: zone)), \(Words.size(size))"
+    app.dialogs.show("“\(name)” already exists in “\(its.target.parent?.fileName ?? "Computer")”.", dismissed: (ConflictAnswer.Stop, true), build: { session in
+        session.say("There: \(about(its.targetSize, its.targetModified))\nNew: \(about(its.sourceSize, its.sourceModified))")
+        let forAll = CheckBox(label: "Do this for all")
+        if its.remaining > 0 { session.body.append(forAll) }
+        for (label, answer) in [("Stop", ConflictAnswer.Stop), ("Skip", .Skip), ("Keep Both", .KeepBoth), ("Replace", .Replace)] {
+            session.addButton(label, result: { (answer, forAll.isChecked) }, variant: answer == .Replace ? .Primary : .Default)
+        }
+    }, then: { answer in question.answer.trySend(answer) })
+}
+
+/// A window about one file.
+fn inform(_ app: App, _ path: FilePath, _ files: Files) -> (any Anbu.Window, Info)? {
+    let waker = app.platform.waker
+    let info = Info(path, zone: files.zone, wake: { waker.wake() })
+    let request = WindowRequest(title: "\(info.item.name) Info", bounds: RectF(x: 160, y: 140, width: 320, height: 330), owner: app.root)
+    guard let window = app.document.openWindow(request) else { return none }
+    let page = Element("info-page")
+    window.surface.root.append(page)
+    app.show("ui/info.axml", "info", info, in: page)
+    return (window, info)
+}
+
+// Gives the keyboard to the name that is to be typed, all of it selected but for
+// what it ends with.
+fn beginNaming(_ app: App, _ files: Files) {
+    let document = app.document
+    // Its line is there once the list was laid out where it is seen.
+    EffectScheduler.shared.flush()
+    document.update()
+    guard let field = nameField(in: app.root) else {
+        files.name(as: "")
+        return
+    }
+
+    EventRouter.addHandler(SubmitEvent.self, on: field) { _, event in
+        event.handled = true
+        files.name(as: event.args.text)
+    }
+
+    EventRouter.addHandler(Anbu.Input.KeyEvent.self, on: field) { _, event in
+        guard event.args.phase == .Down else { return }
+        match event.args.key {
+            case .Escape => {
+                event.handled = true
+                files.name(as: "")
+            }
+            // The list's, which is not where the keyboard is.
+            case .Up, .Down => event.handled = true
+            case _          => { }
+        }
+    }
+
+    // Before the focus has moved, so that it is taken with the next frame.
+    EventRouter.addHandler(FocusEvent.self, on: field) { _, event in
+        if !event.args.gained && files.naming.peek() != none { files.left = field.value }
+    }
+
+    document.focus(field)
+    field.selectAll()
+}
+
+fn nameField(in element: Element) -> TextBox? {
+    if element.hasClass("parked") { return none }
+    if let field = element as? TextBox, field.hasClass("new-name") { return field }
+    for child in element.children {
+        if let found = nameField(in: child) { return found }
+    }
+
+    return none
+}

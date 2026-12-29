@@ -216,6 +216,11 @@ final class Bars {
             }
             // The wallpaper has the keyboard, and the menu is in the bar.
             case .KeyDown, .KeyUp => {
+                if event.kind == .KeyDown && !event.isRepeat && active.isDesktop && !all.values.contains(where: { $0.top.isOpen }), let id = DesktopMenus.shortcut(event.key, event.modifiers) {
+                    first?.openFiles(id)
+                    return
+                }
+
                 for bar in all.values where bar.top.isOpen {
                     let isDown = event.kind == .KeyDown
                     bar.platform.waiting.append(.keyboard(event.kind, windowId: bar.window.id, at: event.timestamp, key: event.key, modifiers: event.modifiers,
@@ -346,6 +351,7 @@ final class Bar {
     let application: UiApplication
     let top: TopBar
     let link: DesktopLink?
+    let applications: Applications
     let room: Int
     var serial: U32 = 0
 
@@ -363,6 +369,7 @@ final class Bar {
 
     init(on whole: WaylandPlatform, _ display: Int, _ link: DesktopLink?, _ applications: Applications) throws {
         self.link = link
+        self.applications = applications
         platform = ScreenPlatform(whole)
         room = whole.displays.displays[display].bounds.height as Int
         var place = WindowOptions(title: "bar")
@@ -391,7 +398,10 @@ final class Bar {
         }
 
         top.chosen = [weak self] { id in
-            if let self, !self.isDesktop {
+            guard let self else { return }
+            if self.isDesktop {
+                self.openFiles(id)
+            } else {
                 self.tell { $0.choose(serial: $1, id: id) }
             }
         }
@@ -455,10 +465,15 @@ final class Bar {
         }
     }
 
+    /// What was chosen in the desktop's own menus.
+    fn openFiles(_ id: U32) {
+        if let folder = DesktopMenus.folder(id) { _ = applications.open(DesktopMenus.application, ["\(folder)"]) }
+    }
+
     fn show(_ active: ActiveMenus, isSame: Bool) {
         serial = active.serial
         isDesktop = active.isDesktop
-        top.show(active.shown, isDesktop ? DesktopMenus.bar() : active.entries, isSame: isSame, isDesktop: isDesktop)
+        top.show(active.shown, isDesktop ? DesktopMenus.bar(hasFiles: applications.bundles[DesktopMenus.application] != none) : active.entries, isSame: isSame, isDesktop: isDesktop)
     }
 
     fn show(_ windows: DockWindow[], hidden: U32[], _ application: String) {

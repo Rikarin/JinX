@@ -1,0 +1,76 @@
+@component FileTile
+@tag file-tile
+@param files: Files
+@param index: Int
+<!-- One of the icons. -->
+<style>
+    :host { @apply flex justify-center; }
+    tile-face { @apply flex flex-col items-center gap-1 pt-1.5 w-[104px]; }
+    tile-art { @apply flex items-center justify-center w-16 h-16 rounded-lg; }
+    tile-art icon { @apply text-muted; width: 54px; height: 54px; }
+    .folder icon { @apply text-accent; }
+    tile-name { @apply max-w-full px-1.5 text-center text-[12px] rounded; max-height: 32px; overflow: hidden; }
+    .chosen > tile-art { @apply bg-mark; }
+    .chosen > tile-name { @apply bg-accent text-on-accent; }
+    .drop > tile-art { @apply bg-accent; }
+    .drop > tile-art icon { @apply text-on-accent; }
+</style>
+<tile-face class="@look" on:click="@press" on:pointerdown="@menu" on:dragstart="@drag" on:dragover="@hover" on:drop="@drop">
+    <tile-art><Icon name="@item.icon"/></tile-art>
+    @if (isNaming) {
+        <TextBox class="new-name w-full" label="Name" value="@item.name"/>
+    } else {
+        <tile-name>@item.name</tile-name>
+    }
+</tile-face>
+
+@code {
+    var item: FolderItem => files.item(index)
+    var isNaming: Bool => files.isNaming(item)
+    var look: String {
+        get {
+            var all = item.opens ? ["folder"] : []
+            if files.isSelected(item) { all.append("chosen") }
+            if files.dropping.value == item.path { all.append("drop") }
+            return all.joined(separator: " ")
+        }
+    }
+
+    fn press(_ event: RoutedEvent<ClickEvent>) {
+        event.handled = true
+        if isNaming { return }
+        if event.args.count == 2 && event.args.modifiers == .None {
+            // What is below the pointer then was not clicked at all.
+            event.source.document?.gestures.endTapRun()
+            files.open()
+        } else {
+            files.press(item, event.args.modifiers)
+        }
+    }
+
+    fn menu(_ event: RoutedEvent<PointerEvent>) {
+        if event.args.button != .Secondary || isNaming { return }
+        event.handled = true
+        files.point(at: item)
+        files.openMenu(event.args, on: event.source)
+    }
+
+    fn drag(_ event: RoutedEvent<DragEvent>) {
+        if isNaming { return }
+        event.handled = true
+        files.drag(item, from: event.source)
+    }
+
+    fn hover(_ event: RoutedEvent<DragOverEvent>) {
+        if item.opens, let its = files.hover(event.args, over: item.path) {
+            event.args.dropEffect = its
+            event.handled = true
+        }
+    }
+
+    fn drop(_ event: RoutedEvent<DropEvent>) {
+        if !item.opens { return }
+        event.handled = true
+        files.drop(event.args, on: item.path)
+    }
+}

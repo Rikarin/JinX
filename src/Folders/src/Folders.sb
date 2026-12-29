@@ -15,6 +15,15 @@ public struct Folders {
         return named == .Equal ? a.name < b.name : named == .Less
     }
 
+    /// One thing, by its path; none where it is gone. A link is what it leads to.
+    public static fn item(at path: FilePath) -> FolderItem? {
+        guard let its = (try? File.metadata(path)) ?? (try? File.metadata(path, followLinks: false)) else { return none }
+        return FolderItem(path, name: path.fileName ?? "Computer", isFolder: its.isDirectory, size: its.size, modified: its.modified)
+    }
+
+    /// In the order of their names.
+    public static fn byName(_ items: FolderItem[]) -> FolderItem[] => items.sorted { isBefore($0, $1) }
+
     /// What is in a folder, by name. One that is gone by the time it is looked
     /// at is left out; a link is what it leads to.
     public static fn read(_ folder: FilePath, showsHidden: Bool = false) throws(IoError) -> FolderItem[] {

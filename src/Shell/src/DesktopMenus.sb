@@ -2,6 +2,9 @@ module Main
 
 import Anbu.Controls
 import Anbu.Input
+import Platform
+import Anbu.Input.{ KeyModifiers }
+import Sable.IO
 import TopBar
 
 /// The menus of the desktop itself: those in the bar while no window is active,
@@ -14,9 +17,10 @@ struct DesktopMenus {
     static let anyWallpaper: U32 = 100
     static let firstWallpaper: U32 = 101
 
-    static fn bar() -> MenuEntry[] => [
+    /// What works where there is Files to open a window.
+    static fn bar(hasFiles: Bool) -> MenuEntry[] => [
         MenuEntry(id: 1, .Submenu, "File"),
-        MenuEntry(id: 2, in: 1, .Item, "New Files Window", isEnabled: false, chord: KeyChord(.N, .Control)),
+        MenuEntry(id: 2, in: 1, .Item, "New Files Window", isEnabled: hasFiles, chord: KeyChord(.N, .Control)),
         MenuEntry(id: 3, in: 1, .Item, "New Folder", isEnabled: false, chord: KeyChord(.N, KeyModifiers.Control | .Shift)),
         MenuEntry(id: 4, in: 1, .Separator),
         MenuEntry(id: 5, in: 1, .Item, "Get Info", isEnabled: false, chord: KeyChord(.I, .Control)),
@@ -30,13 +34,36 @@ struct DesktopMenus {
         MenuEntry(id: 21, in: 20, .Item, "Clean Up", isEnabled: false),
         MenuEntry(id: 22, in: 20, .Item, "Sort By", isEnabled: false),
         MenuEntry(id: 30, .Submenu, "Go"),
-        MenuEntry(id: 31, in: 30, .Item, "Documents", isEnabled: false, chord: KeyChord(.O, KeyModifiers.Control | .Shift)),
-        MenuEntry(id: 32, in: 30, .Item, "Home", isEnabled: false, chord: KeyChord(.H, KeyModifiers.Control | .Shift)),
-        MenuEntry(id: 33, in: 30, .Item, "Applications", isEnabled: false, chord: KeyChord(.A, KeyModifiers.Control | .Shift)),
+        MenuEntry(id: 31, in: 30, .Item, "Documents", isEnabled: hasFiles && folder(31) != none, chord: KeyChord(.O, KeyModifiers.Control | .Shift)),
+        MenuEntry(id: 32, in: 30, .Item, "Home", isEnabled: hasFiles && folder(32) != none, chord: KeyChord(.H, KeyModifiers.Control | .Shift)),
+        MenuEntry(id: 33, in: 30, .Item, "Applications", isEnabled: hasFiles && folder(33) != none, chord: KeyChord(.A, KeyModifiers.Control | .Shift)),
         MenuEntry(id: 40, .Submenu, "Window"),
         MenuEntry(id: 41, in: 40, .Item, "Minimize", isEnabled: false, chord: KeyChord(.M, .Control)),
         MenuEntry(id: 42, in: 40, .Item, "Zoom", isEnabled: false),
     ]
+
+    /// Where Files opens a window for one of them.
+    static fn folder(_ id: U32) -> FilePath? {
+        let folder = match id {
+            case 2, 32 => Environment.homeDirectory
+            case 31    => Environment.knownFolder(.Documents)
+            case 33    => FilePath("/Applications")
+            case _     => none
+        }
+        return folder.flatMap { Directory.exists($0) ? $0 : none }
+    }
+
+    /// Which of these the keys are for, that are also in the menus above.
+    static fn shortcut(_ key: Platform.Key, _ held: Platform.KeyModifiers) -> U32? {
+        if held.exactly(.Meta) { return key == .N ? 2 : none }
+        guard held.exactly([.Meta, .Shift]) else { return none }
+        return match key {
+            case .O => 31
+            case .H => 32
+            case .A => 33
+            case _  => none
+        }
+    }
 
     /// What icons are sorted by.
     static let orders: String[] = ["Name", "Kind", "Date Last Opened", "Date Added", "Date Modified", "Date Created", "Size", "Tags"]

@@ -1,0 +1,97 @@
+@component FileList
+@tag file-list
+@param files: Files
+<!-- What is in the folder, a line each. A press on a heading sorts by it. -->
+<style>
+    :host { @apply flex flex-col grow min-w-0 min-h-0; }
+    .files { border-width: 0px; }
+    file-name { @apply flex grow items-center min-w-0 gap-1.5; }
+    file-text { @apply min-w-0 overflow-hidden whitespace-nowrap; text-overflow: ellipsis; }
+    icon { @apply shrink-0 text-muted; }
+    .folder icon { @apply text-accent; }
+</style>
+<DataGrid ref="@grid" class="files grow min-h-0" on:selectionchanged="@select" on:rowactivated="@open">
+    <DataGridColumn id="name" header="Name" width="300">
+        <template slot="item" let:index>
+            <file-name class="@(lookOf(index))"><Icon name="@(item(index).icon)"/>@if (isNaming(index)) {
+                <TextBox class="new-name grow" label="Name" value="@(item(index).name)"/>
+            } else {
+                <file-text>@(item(index).name)</file-text>
+            }</file-name>
+        </template>
+    </DataGridColumn>
+    <DataGridColumn id="date" header="Date Modified" width="150"/>
+    <DataGridColumn id="size" header="Size" width="80"/>
+    <DataGridColumn id="kind" header="Kind" width="100"/>
+</DataGrid>
+@if (!files.note.isEmpty) {
+    <empty-note class="p-4 text-center text-muted shrink-0">@files.note</empty-note>
+}
+
+@code {
+    var grid: DataGrid? = none
+    var isFilling = false
+
+    // A template's index comes with no type.
+    fn item(_ index: any Any) -> FolderItem => files.item(index as! Int)
+    fn lookOf(_ index: any Any) -> String => item(index).opens ? "folder" : ""
+    fn isNaming(_ index: any Any) -> Bool => files.isNaming(item(index))
+
+    fn appeared(_ link: MarkupCodeLink) {
+        guard let grid else { return }
+        let items = { (index: Int) in files.item(index) }
+        grid.column("name")!.text = { items($0).name }
+        // They come in the order that was chosen in the menu.
+        grid.column("name")!.compare = { a, b in files.now.order == .Name ? a - b : (items(a).name.lowercased() < items(b).name.lowercased() ? -1 : 1) }
+        grid.column("date")!.text = { Words.date(items($0).modified, in: files.zone) }
+        grid.column("date")!.compare = { a, b in items(a).modified == items(b).modified ? a - b : (items(a).modified < items(b).modified ? -1 : 1) }
+        grid.column("size")!.text = { items($0).sizeText }
+        grid.column("size")!.compare = { a, b in items(a).size == items(b).size ? a - b : items(a).size - items(b).size }
+        grid.column("kind")!.text = { items($0).kindText }
+        let menu = ContextMenu()
+        grid.contextMenu = menu
+        EventRouter.addHandler(ContextMenuOpeningEvent.self, on: grid) { _, event in
+            if event.args.item == none { files.selectNone() }
+            files.menus(event.args.menu)
+        }
+
+        files.listed = { isOther in fill(isOther) }
+        fill(true)
+    }
+
+    fn fill(_ isOther: Bool) {
+        guard let grid else { return }
+        isFilling = true
+        if isOther {
+            grid.itemCount = 0
+            grid.itemCount = files.items.count
+            let chosen = files.selected
+            if chosen.count > 1 && chosen.count == files.items.count {
+                grid.selectAll()
+            } else {
+                for (at, line) in chosen.enumerated() {
+                    grid.select(line, modifiers: at == 0 ? .None : .Meta)
+                }
+            }
+        }
+
+        grid.refresh()
+        if files.now.selection.count == 1, let item = files.selected.first, let line = grid.line(of: item) {
+            EffectScheduler.shared.flush()
+            grid.document?.update()
+            grid.panel.scrollIntoView(line)
+        }
+
+        isFilling = false
+    }
+
+    fn select() {
+        if !isFilling, let grid {
+            files.select(grid.selection)
+        }
+    }
+
+    fn open(_ event: RoutedEvent<RowActivatedEvent>) {
+        files.open()
+    }
+}

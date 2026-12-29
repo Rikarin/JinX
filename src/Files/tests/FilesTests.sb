@@ -1,0 +1,348 @@
+module FilesTests
+
+import Anbu.Controls.Advanced
+import Bundle
+import FilesApp
+import FileWork
+import FileWork.{ Trash }
+import Folders
+import JinX
+import Sable.Testing
+
+/// What an application was opened with.
+final class Opened {
+    var lines: String[] = []
+}
+
+/// A folder with "a.png", "b.txt", "c.txt" and "d" with "e.txt" in it, a Trash,
+/// and the window on it.
+fn trial(_ look: String, _ body: (AppTrial, Files, FilePath, Opened) -> ()) {
+    let made = try! Temp.directory()
+    let whole = try! made.path.canonical()
+    let folder = whole.appending("home")
+    try! Directory.create(folder.appending("d"), recursive: true)
+    for file in ["a.png", "b.txt", "c.txt", "d/e.txt", ".hidden"] {
+        try! File.write(folder.appending(file), file)
+    }
+
+    let opened = Opened()
+    var files: Files? = none
+    let trial = AppTrial(.InsetWindow(Int2(920, 560)), views: views()) { app in
+        let waker = app.platform.waker
+        let its = Files(
+            folder, places: [Place("home", folder, isFavorite: true), Place("Computer", FilePath("/"))],
+            trash: Trash(data: whole.appending("data"), disks: { [] }), look: look,
+            bundles: { [] },
+            launch: { application, files in
+                opened.lines.append("\(application.fileName!) \(files.count)")
+                return none
+            },
+            wake: { waker.wake() }
+        )
+
+        files = its
+        build(app, its)
+    }
+
+    let its = files!
+    trial.turn(until: { !names(trial).isEmpty || look == "list" && (trial.first("data-grid") as! DataGrid).itemCount > 0 })
+    expect(trial.app.viewProblems.isEmpty, "\(trial.app.viewProblems)")
+    body(trial, its, folder, opened)
+    expect(trial.app.viewProblems.isEmpty, "\(trial.app.viewProblems)")
+    its.end()
+    trial.end()
+}
+
+fn all(_ tag: String, in element: Element) -> Element[] {
+    var found = element.tag == tag ? [element] : []
+    for child in element.children where !child.hasClass("parked") {
+        found.append(contentsOf: all(tag, in: child))
+    }
+
+    return found
+}
+
+fn text(of element: Element) -> String => element.text + element.children.map { text(of: $0) }.joined()
+
+/// The names of the icons, or of the lines in all columns; those that are
+/// selected in brackets.
+fn names(_ trial: AppTrial) -> String {
+    let root = trial.running.document.root
+    let tiles = all("tile-face", in: root).map { tile in tile.hasClass("chosen") ? "[\(name(in: tile))]" : name(in: tile) }.joined(separator: " ")
+    let columns = all("file-column", in: root).map { column in
+        all("cell", in: column).map { cell in cell.hasClass("key") ? "[\(name(in: cell))]" : (cell.hasClass("chosen") ? "(\(name(in: cell)))" : name(in: cell)) }.joined(separator: " ")
+    }.joined(separator: " | ")
+
+    return tiles + columns
+}
+
+fn name(in element: Element) -> String => (all("tile-name", in: element).first ?? all("cell-name", in: element).first).map { text(of: $0) } ?? "…"
+
+fn names(in folder: FilePath) -> String => try! Directory.list(folder).sorted().joined(separator: " ")
+
+fn click(_ trial: AppTrial, _ name: String, _ modifiers: Anbu.Input.KeyModifiers = .None, count: Int = 1, button: PointerButton = .Primary) {
+    let root = trial.running.document.root
+    let its = [all("tile-face", in: root), all("cell", in: root)].flatMap { $0 }.first { FilesTests.name(in: $0) == name } ?? fatalError("there is no \(name) in \(names(trial))")
+    let place = its.bounds
+    for _ in 0..<count {
+        for phase in [PointerPhase.Down, .Up] {
+            trial.running.document.dispatch(PointerEvent(phase: phase, x: place.x + place.width / 2, y: place.y + 12, button: button, modifiers: modifiers))
+        }
+    }
+
+    trial.turn()
+}
+
+@test
+fn iconsAreSelectedByPressesAndKeys() {
+    trial("icons") { trial, files, folder, opened in
+        expect(names(trial) == "a.png b.txt c.txt d")
+        click(trial, "b.txt")
+        expect(names(trial) == "a.png [b.txt] c.txt d")
+        click(trial, "d", .Meta)
+        click(trial, "b.txt", .Meta)
+        expect(names(trial) == "a.png b.txt c.txt [d]")
+        click(trial, "a.png")
+        click(trial, "c.txt", .Shift)
+        expect(names(trial) == "[a.png] [b.txt] [c.txt] d")
+        trial.press(.Right, .None)
+        expect(names(trial) == "a.png b.txt c.txt [d]")
+        trial.press(.Left, .Shift)
+        expect(names(trial) == "a.png b.txt [c.txt] [d]")
+        trial.press(.Escape, .None)
+        expect(names(trial) == "a.png b.txt c.txt d")
+        // What begins with what is typed.
+        trial.running.document.dispatch(Anbu.Input.KeyEvent(key: .C, phase: .Down, character: 'c'))
+        trial.turn()
+        expect(names(trial) == "a.png b.txt [c.txt] d")
+        trial.choose("Edit", "Select All")
+        expect(names(trial) == "[a.png] [b.txt] [c.txt] [d]")
+        trial.choose("View", "Show Hidden Files")
+        expect(names(trial).hasPrefix(".hidden [a.png]"))
+    }
+}
+
+@test
+fn aFolderIsGoneIntoAndBack() {
+    trial("icons") { trial, files, folder, opened in
+        click(trial, "d", count: 2)
+        trial.turn(until: { names(trial) == "e.txt" })
+        expect(files.folder == folder.appending("d"))
+        trial.press(.LeftBracket, .Meta)
+        trial.turn(until: { names(trial) == "a.png b.txt c.txt [d]" })
+        trial.press(.RightBracket, .Meta)
+        trial.turn(until: { names(trial) == "e.txt" })
+        trial.press(.Up, .Meta)
+        trial.turn(until: { names(trial) == "a.png b.txt c.txt [d]" })
+        trial.press(.Down, .Meta)
+        trial.turn(until: { names(trial) == "e.txt" })
+    }
+}
+
+@test
+fn columnsAreBesideEachOther() {
+    trial("columns") { trial, files, folder, opened in
+        click(trial, "d")
+        trial.turn(until: { names(trial) == "a.png b.txt c.txt [d] | e.txt" })
+        trial.press(.Right, .None)
+        expect(names(trial) == "a.png b.txt c.txt (d) | [e.txt]")
+        trial.press(.Left, .None)
+        trial.press(.Left, .None)
+        expect(names(trial) == "a.png b.txt c.txt [d]")
+        trial.press(.Up, .None)
+        expect(names(trial) == "a.png b.txt [c.txt] d")
+        // The folder beside its inside is what is meant by a command.
+        click(trial, "d")
+        trial.press(.Backspace, .Meta)
+        trial.turn(until: { names(in: folder) == ".hidden a.png b.txt c.txt" && names(trial) == "a.png b.txt c.txt" })
+        trial.press(.Z, .Meta)
+        trial.turn(until: { names(in: folder) == ".hidden a.png b.txt c.txt d" })
+    }
+}
+
+@test
+fn theListIsSortedAndOpened() {
+    trial("list") { trial, files, folder, opened in
+        let grid = trial.first("data-grid") as! DataGrid
+        expect(grid.itemCount == 4)
+        trial.running.document.focus(grid)
+        grid.select(3)
+        trial.press(.Down, .Meta)
+        trial.turn(until: { files.folder == folder.appending("d") && grid.itemCount == 1 })
+    }
+}
+
+/// A file nothing opens is told about, which shows that it was to be.
+@test
+fn aFileIsOpenedByTwoClicks() {
+    for look in ["icons", "columns"] {
+        trial(look) { trial, files, folder, opened in
+            click(trial, "b.txt")
+            expect(!trial.app.dialogs.isOpen)
+            click(trial, "a.png", count: 2)
+            expect(trial.app.dialogs.isOpen)
+            trial.click("OK")
+            click(trial, "c.txt", .Meta, count: 2)
+            expect(!trial.app.dialogs.isOpen)
+        }
+    }
+}
+
+@test
+fn whatIsDoneIsUndone() {
+    trial("icons") { trial, files, folder, opened in
+        click(trial, "a.png")
+        click(trial, "b.txt", .Meta)
+        trial.choose("File", "Move to Trash")
+        trial.turn(until: { names(trial) == "c.txt d" })
+        expect(names(in: folder) == ".hidden c.txt d")
+        trial.choose("Edit", "Undo")
+        trial.turn(until: { names(trial) == "[a.png] [b.txt] c.txt d" })
+        trial.choose("Edit", "Redo")
+        trial.turn(until: { names(trial) == "c.txt d" && trial.item("Edit", "Undo").isEnabled })
+
+        // From the Trash it goes back too.
+        files.open(folder.parent!.appending("data/Trash/files"))
+        trial.turn(until: { names(trial) == "a.png b.txt" })
+        click(trial, "a.png")
+        trial.choose("File", "Put Back")
+        trial.turn(until: { names(trial) == "b.txt" })
+        expect(names(in: folder) == ".hidden a.png c.txt d")
+        trial.choose("File", "Empty Trash…")
+        trial.click("Empty Trash")
+        trial.turn(until: { names(trial) == "" && !trial.item("File", "Put Back").isEnabled })
+        expect(names(in: folder.parent!.appending("data/Trash/files")) == "")
+    }
+}
+
+@test
+fn aNewFolderIsNamedInItsPlace() {
+    trial("icons") { trial, files, folder, opened in
+        trial.choose("File", "New Folder")
+        trial.turn(until: { names(trial).contains("…") })
+        trial.type("Work", into: trial.running.document.commandFocus!)
+        trial.press(.Enter, .None)
+        trial.turn(until: { names(trial) == "a.png b.txt c.txt d [Work]" })
+        expect(Directory.exists(folder.appending("Work")))
+
+        // Return names what is there, and Escape leaves it.
+        click(trial, "b.txt")
+        trial.press(.Enter, .None)
+        trial.type("z.txt", into: trial.running.document.commandFocus!)
+        trial.press(.Escape, .None)
+        expect(names(trial) == "a.png [b.txt] c.txt d Work")
+        trial.press(.Enter, .None)
+        trial.type("d", into: trial.running.document.commandFocus!)
+        trial.press(.Enter, .None)
+        trial.turn(until: { trial.app.dialogs.isOpen })
+        trial.click("OK")
+        expect(names(in: folder) == ".hidden Work a.png b.txt c.txt d")
+    }
+}
+
+@test
+fn copiedFilesArePastedAndAskedAbout() {
+    trial("icons") { trial, files, folder, opened in
+        click(trial, "b.txt")
+        click(trial, "c.txt", .Meta)
+        trial.choose("Edit", "Copy")
+        expect(trial.platform.clipboard.files() == [folder.appending("b.txt"), folder.appending("c.txt")] && trial.platform.clipboard.text() == "b.txt\nc.txt")
+        try! File.write(folder.appending("d/b.txt"), "other")
+        files.open(folder.appending("d"))
+        trial.turn(until: { names(trial) == "b.txt e.txt" })
+        trial.press(.V, .Meta)
+        trial.turn(until: { trial.app.dialogs.isOpen })
+        trial.click("Keep Both")
+        trial.turn(until: { names(trial) == "[b 2.txt] b.txt [c.txt] e.txt" || names(trial) == "b.txt [b 2.txt] [c.txt] e.txt" })
+        expect((try! File.read(folder.appending("d/b.txt"))) == "other" && (try! File.read(folder.appending("d/b 2.txt"))) == "b.txt")
+        // Moved here they are gone there.
+        trial.press(.Z, .Meta)
+        trial.turn(until: { names(trial) == "b.txt e.txt" && !trial.item("Edit", "Undo").isEnabled })
+        trial.press(.V, [.Meta, .Alt])
+        trial.turn(until: { trial.app.dialogs.isOpen })
+        trial.click("Replace")
+        trial.turn(until: { names(in: folder) == ".hidden a.png d" })
+    }
+}
+
+fn select(all trial: AppTrial) => (trial.first("search-box") as! TextField).selectAll()
+
+@test
+fn aSearchFindsWhatIsBelow() {
+    trial("icons") { trial, files, folder, opened in
+        trial.type("TXT", into: trial.first("search-box"))
+        trial.turn(until: { names(trial) == "b.txt c.txt e.txt" })
+        select(all: trial)
+        trial.type("zebra", into: trial.first("search-box"))
+        trial.turn(until: { text(of: trial.running.document.root).contains("Nothing here has “zebra”") })
+        select(all: trial)
+        trial.type("", into: trial.first("search-box"))
+        trial.turn(until: { names(trial) == "a.png b.txt c.txt d" })
+    }
+}
+
+@test
+fn whatOthersDoIsSeen() {
+    trial("icons") { trial, files, folder, opened in
+        click(trial, "c.txt")
+        try! File.write(folder.appending("new.txt"), "")
+        trial.turn(until: { names(trial) == "a.png b.txt [c.txt] d new.txt" })
+        try! File.remove(folder.appending("c.txt"))
+        trial.turn(until: { names(trial) == "a.png b.txt d new.txt" })
+    }
+}
+
+@test
+fn tabsAreEachInAFolder() {
+    trial("icons") { trial, files, folder, opened in
+        trial.choose("File", "New Tab")
+        files.open(folder.appending("d"))
+        trial.turn(until: { names(trial) == "e.txt" })
+        expect(all("tab-title", in: trial.running.document.root).map { text(of: $0) } == ["home", "d"])
+        trial.choose("View", "Show Next Tab")
+        trial.turn(until: { names(trial) == "a.png b.txt c.txt d" })
+        trial.press(.W, .Meta)
+        trial.turn(until: { names(trial) == "e.txt" })
+        expect(trial.running.isRunning && all("tab-title", in: trial.running.document.root).isEmpty)
+        trial.press(.W, .Meta)
+        expect(!trial.running.isRunning)
+    }
+}
+
+@test
+fn theMenuAtThePointerIsForWhatIsThere() {
+    trial("icons") { trial, files, folder, opened in
+        fn labels() -> String => all("menu-item", in: all("context-menu", in: trial.running.document.root).last!).map { ($0 as! MenuItem).label }.joined(separator: ", ")
+        click(trial, "b.txt", button: .Secondary)
+        expect(names(trial) == "a.png [b.txt] c.txt d")
+        expect(labels() == "Open, Move to Trash, Get Info, Rename, Duplicate, Copy “b.txt”", labels())
+        trial.press(.Escape, .None)
+        // Of several it is for them all.
+        click(trial, "a.png", .Meta)
+        click(trial, "a.png", button: .Secondary)
+        expect(labels().hasSuffix("Copy 2 Items"), labels())
+    }
+}
+
+@test
+fn whatIsDraggedToAFolderIsInIt() {
+    trial("icons") { trial, files, folder, opened in
+        let root = trial.running.document.root
+        fn middle(_ name: String) -> (x: F32, y: F32) {
+            let its = all("tile-face", in: root).first { FilesTests.name(in: $0) == name }!.bounds
+            return (its.x + its.width / 2, its.y + 20)
+        }
+
+        let (from, to) = (middle("b.txt"), middle("d"))
+        trial.running.document.dispatch(PointerEvent(phase: .Down, x: from.x, y: from.y, button: .Primary))
+        for step in 1...4 {
+            trial.running.document.dispatch(PointerEvent(phase: .Move, x: from.x + (to.x - from.x) * F32(step) / 4, y: to.y))
+            trial.turn()
+        }
+
+        expect(all("tile-face", in: root).last!.hasClass("drop"))
+        trial.running.document.dispatch(PointerEvent(phase: .Up, x: to.x, y: to.y, button: .Primary))
+        trial.turn(until: { names(trial) == "a.png c.txt d" })
+        expect(names(in: folder.appending("d")) == "b.txt e.txt")
+    }
+}

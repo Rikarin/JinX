@@ -1,0 +1,17 @@
+module FileWork
+
+import Sable.IO
+
+/// One thing that was done, of the kind that can be undone.
+@derive(Equatable)
+@frozen
+public union Change: Sendable {
+    /// Moved, or given another name.
+    Moved(FilePath, FilePath)
+
+    /// It was not there before.
+    Made(FilePath)
+
+    /// Put in the Trash.
+    Trashed(TrashItem)
+}

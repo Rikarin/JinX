@@ -1,0 +1,783 @@
+module FilesApp
+
+import Bundle
+import FileWork
+import FileWork.{ Trash }
+import Folders
+import JinX
+import Sable.Collections
+import Sable.Concurrency
+import Sable.IO
+import Sable.Time
+
+/// The window, as its views show it: the tabs, the work under way, and what a
+/// user does.
+public final class Files {
+    let places: Place[]
+    let trash: Trash
+    let zone: TimeZone = .system()
+    private(set) var panes: Pane[]
+    private(set) var current: Int = 0
+    let reader: Reader
+    let history: History = History()
+
+    /// Counts what has changed; what is read below reads it too.
+    let version: Signal<Int> = Signal(0)
+    let search: Signal<String> = Signal("")
+
+    /// Changes with the bytes that are copied, for the bars alone.
+    let progress: Signal<Int> = Signal(0)
+
+    /// What a name is being typed for.
+    let naming: Signal<FilePath?> = Signal(none)
+
+    // What had been typed when the keyboard went elsewhere, until it is taken.
+    var left: String? = none
+
+    // The new folder, until it is seen.
+    var toName: FilePath? = none
+
+    private(set) var running: Running[] = []
+    var numbers: Int = 0
+    let results: Channel<(Int, WorkResult)> = Channel()
+    let questions: Channel<Question> = Channel()
+    let isMoving: Atomic<Bool> = Atomic(false)
+    let wake: @Sendable () -> ()
+
+    /// The applications there are, and how one is opened with files; why not,
+    /// where it was not.
+    let bundles: () -> Bundle[]
+    let launch: (FilePath, FilePath[]) -> String?
+
+    // What the window does for it.
+    var begins: () -> () = { }
+    var tells: (String, String) -> () = { _, _ in }
+    var asks: (Question) -> () = { _ in }
+
+    var informs: (FilePath[]) -> () = { _ in }
+    var menus: (ContextMenu) -> () = { _ in }
+    var drags: (Element, FilePath[]) -> () = { _, _ in }
+
+    /// Fills the list again: whether it is another list, whose selection goes.
+    var listed: (Bool) -> () = { _ in }
+
+    /// How many are beside each other among the icons.
+    var across: () -> Int = { 1 }
+
+    var shownFree: (FilePath, Int?)? = none
+
+    public init(
+        _ folder: FilePath, places: Place[], trash: Trash, look: String = "", showsHidden: Bool = false,
+        bundles: @escaping () -> Bundle[], launch: @escaping (FilePath, FilePath[]) -> String?, wake: @escaping @Sendable () -> ()
+    ) {
+        self.places = [places, [Place("Trash", trash.folder, icon: "trash-can-outline")]].flatMap { $0 }.toArray()
+        self.trash = trash
+        self.bundles = bundles
+        self.launch = launch
+        self.wake = wake
+        reader = Reader(trash: trash, wake)
+        panes = [Pane(folder, look: .of(look), showsHidden: showsHidden)]
+        reader.read(folder)
+        reader.watch(Set([folder]))
+    }
+
+    // What changes, and how the views hear of it.
+
+    var pane: Pane {
+        get {
+            _ = version.value
+            return panes[current]
+        }
+    }
+
+    var now: Pane => panes[current]
+
+    fn change(isOther: Bool = false) {
+        version.value = version.peek() + 1
+        listed(isOther)
+    }
+
+    /// Once in each frame: what the other threads have for it.
+    public fn turn() {
+        endNaming()
+        var isOther = false
+        for reading in reader.take() {
+            for pane in panes {
+                pane.take(reading)
+            }
+
+            isOther = true
+        }
+
+        if let finding = reader.takeFound() {
+            now.take(finding)
+            isOther = true
+        }
+
+        while let (number, result) = results.tryReceive() {
+            finish(number, result)
+            isOther = true
+        }
+
+        if isOther { change(isOther: true) }
+        if isMoving.exchange(false) { progress.value = progress.peek() + 1 }
+        while let question = questions.tryReceive() {
+            asks(question)
+        }
+
+        if let made = toName, now.selection == Set([made]) {
+            toName = none
+            naming.value = made
+            change()
+            begins()
+        }
+    }
+
+    /// Goes somewhere, by what the pane does for it: reads what it then shows.
+    fn go(_ body: (Pane) -> ()) {
+        body(now)
+        search.value = now.search
+        reader.search("", in: now.folder, showsHidden: false)
+        for folder in now.chain where folder == now.folder || !(now.listings[folder]?.isRead ?? false) {
+            reader.read(folder)
+        }
+
+        watch()
+        change(isOther: true)
+    }
+
+    // The folders that are seen, in every tab.
+    fn watch() {
+        var folders: Set<FilePath> = Set()
+        for pane in panes {
+            for folder in pane.chain {
+                folders.insert(folder)
+            }
+        }
+
+        reader.watch(folders)
+    }
+
+    public fn end() {
+        for each in running {
+            each.worker.cancel()
+        }
+
+        reader.end()
+    }
+
+    // What the views show.
+
+    /// The folder that is open.
+    public var folder: FilePath => pane.folder
+    var look: Look => pane.look
+    var items: FolderItem[] => pane.items
+
+    var isInTrash: Bool {
+        get {
+            let folder = pane.folder
+            if let (asked, answer) = trashed, asked == folder { return answer }
+            let answer = trash.contains(folder.appending("x")) || folder == trash.folder
+            trashed = (folder, answer)
+            return answer
+        }
+    }
+
+    // Of the folder last asked about: the menus ask with every frame, and it
+    // takes a look at every drive.
+    var trashed: (FilePath, Bool)? = none
+
+    fn item(_ index: Int) -> FolderItem => items.indices.contains(index) ? items[index] : FolderItem(FilePath(""), name: "", isFolder: false, modified: .unixEpoch)
+
+    fn name(of folder: FilePath) -> String => folder == trash.folder ? "Trash" : folder.fileName ?? "Computer"
+
+    var title: String => name(of: pane.folder)
+
+    /// Why there is nothing to see; empty where there is, or it is not known yet.
+    var note: String {
+        get {
+            let pane = pane
+            if !pane.items.isEmpty { return "" }
+            if !pane.search.isEmpty { return pane.isSearching ? "Searching…" : "Nothing here has “\(pane.search)” in its name" }
+            if let problem = pane.listing.problem { return problem }
+            if !pane.listing.isRead { return "" }
+            return pane.folder == trash.folder ? "The Trash is empty" : "This folder is empty"
+        }
+    }
+
+    /// The line at the bottom.
+    var summary: String {
+        get {
+            let pane = pane
+            let count = pane.items.count
+            let chosen = pane.selection.count
+            var parts = [chosen > 0 ? "\(chosen) of \(count) selected" : Words.count(count, "item")]
+            if !pane.search.isEmpty && count >= Reader.mostFound { parts[0] = "the first \(count) items" }
+            if let free = freeText() { parts.append("\(free) available") }
+            return parts.joined(separator: ", ")
+        }
+    }
+
+    // Asked of the disk once for a folder and not in each frame.
+    fn freeText() -> String? {
+        let folder = panes[current].folder
+        if shownFree?.0 != folder { shownFree = (folder, (try? DriveInfo.of(folder))?.availableBytes) }
+        return shownFree?.1.map { Words.size($0) }
+    }
+
+    /// The folder and those it is in, for the pop-up of its name.
+    var steps: FilePath[] {
+        get {
+            var all = [pane.folder]
+            while let parent = all.last?.parent {
+                all.append(parent)
+            }
+
+            return all
+        }
+    }
+
+    fn isHere(_ place: Place) -> Bool => pane.folder == place.path
+
+    // Where it goes.
+
+    fn goBack() => go { $0.goBack() }
+    fn goForward() => go { $0.goForward() }
+    fn goUp() => go { $0.goUp() }
+
+    public fn open(_ folder: FilePath, asPlace: Bool = true) {
+        endNaming()
+        go { $0.open(folder, asPlace: asPlace) }
+    }
+
+    fn openStep(_ step: FilePath) {
+        if step != now.folder { open(step) }
+    }
+
+    // In a folder, those beside each other begin with it.
+    fn setLook(_ look: Look) {
+        go { pane in
+            let chosen = pane.selection
+            pane.look = look
+            if look != .Columns { pane.open(pane.folder, asPlace: true) }
+            pane.select(chosen)
+        }
+    }
+
+    fn sort(by order: Order) {
+        now.sort(by: order)
+        change(isOther: true)
+    }
+
+    fn setHidden(_ shows: Bool) {
+        for pane in panes {
+            pane.setHidden(shows)
+        }
+
+        change(isOther: true)
+    }
+
+    fn wasSearched(_ text: String) {
+        let wanted = text.trimmed()
+        if wanted == now.search { return }
+        now.find(wanted)
+        reader.search(wanted, in: now.folder, showsHidden: now.showsHidden)
+        change(isOther: true)
+    }
+
+    // The tabs.
+
+    var hasTabs: Bool {
+        get {
+            _ = version.value
+            return panes.count > 1
+        }
+    }
+
+    var tabs: Int[] {
+        get {
+            _ = version.value
+            return (0..<panes.count).toArray()
+        }
+    }
+
+    fn tabTitle(_ tab: Int) -> String {
+        _ = version.value
+        return panes.indices.contains(tab) ? name(of: panes[tab].folder) : ""
+    }
+
+    fn isCurrent(_ tab: Int) -> Bool {
+        _ = version.value
+        return tab == current
+    }
+
+    public fn addTab(_ folder: FilePath? = none) {
+        endNaming()
+        panes.insert(Pane(folder ?? now.folder, look: now.look, showsHidden: now.showsHidden), at: current + 1)
+        choose(current + 1)
+    }
+
+    fn choose(_ tab: Int) {
+        guard panes.indices.contains(tab) else { return }
+        endNaming()
+        current = tab
+        // A search goes on only where it is seen.
+        let text = now.search
+        go { _ in }
+        if !text.isEmpty {
+            search.value = text
+            reader.search(text, in: now.folder, showsHidden: now.showsHidden)
+        }
+    }
+
+    /// Whether there was one to close beside the last.
+    fn close(_ tab: Int? = none) -> Bool {
+        let tab = tab ?? current
+        if panes.count < 2 || !panes.indices.contains(tab) { return false }
+        _ = panes.remove(at: tab)
+        choose(tab < current || current >= panes.count ? current - 1 : current)
+        return true
+    }
+
+    fn step(_ by: Int) {
+        choose((current + by + panes.count) % panes.count)
+    }
+
+    // The menu at the pointer, and what is dragged.
+
+    /// What is dragged from here, by its kind.
+    static let dragged: String = "jinx-files"
+    var held: FilePath[] = []
+
+    /// The folder that what is dragged is over, and would go to.
+    let dropping: Signal<FilePath?> = Signal(none)
+
+    fn openMenu(_ event: PointerEvent, on element: Element) {
+        guard let document = element.document else { return }
+        let menu = ContextMenu()
+        menus(menu)
+        menu.open(at: event.point, in: document, on: document.surface(of: element))
+    }
+
+    fn drag(_ item: FolderItem, from element: Element) {
+        point(at: item)
+        held = now.targets
+        drags(element, held)
+    }
+
+    /// Whether it can be dropped on a folder.
+    fn hover(_ event: DragOverEvent, over folder: FilePath) -> DragEffect? {
+        let isOurs = event.kind == Files.dragged
+        if event.hasLeft || !(isOurs || event.hasFiles) || (isOurs && held.contains(folder)) {
+            if dropping.peek() == folder { dropping.value = none }
+            return none
+        }
+
+        dropping.value = folder
+        return event.modifiers.contains(.Alt) || !isOurs ? .Copy : .Move
+    }
+
+    fn drop(_ event: DropEvent, on folder: FilePath) {
+        dropping.value = none
+        let isOurs = event.kind == Files.dragged
+        drop(isOurs ? held : event.files, on: folder, copies: event.modifiers.contains(.Alt) || !isOurs && folder != trash.folder)
+    }
+
+    // What is selected.
+
+    /// The lines of the list that are selected.
+    var selected: Int[] => now.chosen
+
+    fn select(_ indices: Int[]) {
+        let items = now.items
+        now.select(Set(indices.filter { items.indices.contains($0) }.map { items[$0].path }))
+        version.value = version.peek() + 1
+    }
+
+    fn selectAll() {
+        now.select(Set(now.items.map { $0.path }))
+        change(isOther: true)
+    }
+
+    fn selectNone() {
+        if now.selection.isEmpty { return }
+        now.select(Set())
+        change(isOther: true)
+    }
+
+    fn isSelected(_ item: FolderItem) -> Bool => pane.selection.contains(item.path)
+
+    fn press(_ item: FolderItem, _ modifiers: Anbu.Input.KeyModifiers) {
+        endNaming()
+        now.press(item.path, adds: modifiers.contains(.Meta) || modifiers.contains(.Control), extends: modifiers.contains(.Shift))
+        change(isOther: true)
+    }
+
+    /// A press of the second button: what is selected stays where this is of it.
+    fn point(at item: FolderItem) {
+        endNaming()
+        if !now.selection.contains(item.path) {
+            now.select(Set([item.path]))
+            change(isOther: true)
+        }
+    }
+
+    // The columns.
+
+    var chain: FilePath[] => pane.chain
+
+    fn items(of column: Int) -> FolderItem[] {
+        let pane = pane
+        let chain = pane.chain
+        guard chain.indices.contains(column) else { return [] }
+        return column == chain.count - 1 ? pane.items : pane.listings[chain[column]]?.shown ?? []
+    }
+
+    fn item(_ index: Int, of column: Int) -> FolderItem? {
+        let items = items(of: column)
+        return items.indices.contains(index) ? items[index] : none
+    }
+
+    fn isChosen(_ item: FolderItem, of column: Int) -> Bool {
+        let chain = pane.chain
+        if column < chain.count - 1 { return chain[column + 1] == item.path }
+        return pane.selection.contains(item.path)
+    }
+
+    /// The column whose selection the keys change, the last that has one.
+    var keyColumn: Int {
+        get {
+            let pane = pane
+            let last = pane.chain.count - 1
+            return pane.selection.isEmpty && last > 0 && pane.search.isEmpty ? last - 1 : last
+        }
+    }
+
+    fn chosenIndex(of column: Int) -> Int? {
+        if column == pane.chain.count - 1 { return pane.chosen.last }
+        return items(of: column).lastIndex { self.isChosen($0, of: column) }
+    }
+
+    fn press(_ index: Int, of column: Int, _ modifiers: Anbu.Input.KeyModifiers) {
+        guard let item = item(index, of: column) else { return }
+        endNaming()
+        let isLast = column == now.chain.count - 1
+        let isPlain = !modifiers.contains(.Meta) && !modifiers.contains(.Control) && !modifiers.contains(.Shift)
+        if isPlain && item.opens && now.search.isEmpty {
+            go { pane in
+                pane.open(item.path)
+                pane.select(Set())
+            }
+        } else if isLast {
+            press(item, modifiers)
+        } else {
+            let folder = now.chain[column]
+            go { pane in
+                pane.open(folder)
+                pane.select(Set([item.path]))
+            }
+        }
+    }
+
+    // The keys of the icons and the columns; the list has its own.
+
+    fn key(_ key: KeyCode, _ modifiers: Anbu.Input.KeyModifiers) -> Bool {
+        let extends = modifiers == .Shift
+        if modifiers != .None && !extends { return false }
+        match (now.look, key) {
+            case (.Icons, .Left)    => now.step(-1, extends: extends)
+            case (.Icons, .Right)   => now.step(1, extends: extends)
+            case (.Icons, .Up)      => now.step(-across(), extends: extends)
+            case (.Icons, .Down)    => now.step(across(), extends: extends)
+            case (.Columns, .Up)    => stepColumn(-1, extends)
+            case (.Columns, .Down)  => stepColumn(1, extends)
+            case (.Columns, .Left)  => stepOut()
+            case (.Columns, .Right) => stepIn()
+            case _                  => return false
+        }
+
+        change(isOther: true)
+        return true
+    }
+
+    fn stepColumn(_ by: Int, _ extends: Bool) {
+        let column = keyColumn
+        if column == now.chain.count - 1 && (extends || now.chain.count == 1 && now.selection.isEmpty) {
+            now.step(by, extends: extends)
+            return
+        }
+
+        let next = chosenIndex(of: column).map { $0 + by } ?? 0
+        if item(next, of: column) != none { press(next, of: column, .None) }
+    }
+
+    fn stepIn() {
+        let last = now.chain.count - 1
+        if keyColumn < last, let first = item(0, of: last) { now.select(Set([first.path])) }
+    }
+
+    fn stepOut() {
+        let column = keyColumn
+        if column > 0 {
+            let (folder, from) = (now.chain[column - 1], now.chain[column])
+            go { pane in
+                pane.open(folder)
+                pane.wanted = [from]
+                pane.settle()
+            }
+        }
+    }
+
+    // Typing selects what begins so.
+    var ahead: TypeAhead = TypeAhead()
+
+    fn type(_ text: String, at time: Duration) -> Bool {
+        guard TypeAhead.isText(text) else { return false }
+        let items = now.items
+        let chosen = now.chosen.first
+        if text == " " && !ahead.isTyping(at: time) { return false }
+        if let at = ahead.row(for: text, at: time, from: chosen, of: items.count, { items[$0].name }) {
+            now.select(Set([items[at].path]))
+            change(isOther: true)
+        }
+
+        return true
+    }
+
+    /// The line to be seen in a column: what is being named, or is selected.
+    fn seenIndex(of column: Int) -> Int? {
+        if let named = naming.peek(), let at = items(of: column).firstIndex(where: { $0.path == named }) { return at }
+        return chosenIndex(of: column)
+    }
+
+    // Opening.
+
+    /// Opens what is selected: one folder here, more in tabs, and files in the
+    /// applications for them.
+    fn open() {
+        let targets = now.targets
+        open(targets)
+    }
+
+    fn open(_ paths: FilePath[]) {
+        let items = paths.compactMap { Folders.item(at: $0) }
+        let folders = items.filter { $0.opens }
+        if isInTrash && !folders.isEmpty || folders.count == 1 && items.count == 1 {
+            open(folders[0].path, asPlace: now.look != .Columns)
+            return
+        }
+
+        for folder in folders {
+            addTab(folder.path)
+        }
+
+        openFiles(items.filter { !$0.opens }.map { $0.path })
+    }
+
+    fn openFiles(_ files: FilePath[], with bundle: Bundle? = none) {
+        let all = bundle == none ? bundles() : []
+        var groups: (FilePath, FilePath[])[] = []
+        for file in files {
+            if file.pathExtension?.lowercased() == "app" && Directory.exists(file) {
+                groups.append((file, []))
+                continue
+            }
+
+            guard let its = bundle ?? all.first(where: { $0.opens(file) }) else {
+                tells("There is no application for “\(file.fileName ?? "")”.", "None of those installed opens a file of this kind.")
+                continue
+            }
+
+            if let at = groups.firstIndex(where: { $0.0 == its.path && !$0.1.isEmpty }) {
+                groups[at].1.append(file)
+            } else {
+                groups.append((its.path, [file]))
+            }
+        }
+
+        for (application, files) in groups {
+            if let why = launch(application, files) {
+                tells("“\(application.stem ?? "")” could not be opened.", why)
+            }
+        }
+    }
+
+    /// Those that open all of what is selected.
+    fn openers() -> Bundle[] {
+        let files = now.targets
+        if files.isEmpty || files.contains(where: { Directory.exists($0) }) { return [] }
+        return bundles().filter { bundle in
+            files.allSatisfy { bundle.opens($0) }
+        }
+    }
+
+    // Work.
+
+    var hasWork: Bool => !running.isEmpty
+
+    fn start(_ work: Work, _ purpose: Purpose = .Do) {
+        numbers += 1
+        let number = numbers
+        let (isMoving, results, questions) = (isMoving, results, questions)
+        let wake = wake
+        let worker = Worker(work, trash: trash) {
+            if !isMoving.exchange(true) { wake() }
+        }
+
+        running.append(Running(number, worker, purpose))
+        change()
+        _ = Thread.spawn {
+            let result = worker.run { conflict in
+                let answer: Channel<(ConflictAnswer, Bool)> = Channel()
+                questions.trySend(Question(conflict: conflict, answer: answer))
+                wake()
+                return Thread.blockOn { await answer.receive() } ?? (.Stop, true)
+            }
+
+            results.trySend((number, result))
+            wake()
+        }
+    }
+
+    fn finish(_ number: Int, _ result: WorkResult) {
+        guard let at = running.firstIndex(where: { $0.number == number }) else { return }
+        let its = running.remove(at: at)
+        match its.purpose {
+            case .Undo => history.finish(result.deed, wasUndo: true)
+            case .Redo => history.finish(result.deed, wasUndo: false)
+            case _ => {
+                if let deed = result.deed { history.add(deed) }
+            }
+        }
+
+        shownFree = none
+        if !result.made.isEmpty {
+            now.wanted = result.made
+            now.settle()
+            if its.purpose == .MakeFolder { toName = result.made[0] }
+        }
+
+        // Where the disk says nothing of changes, as one on the network.
+        for folder in now.chain {
+            reader.read(folder)
+        }
+
+        if !result.problems.isEmpty {
+            let shown = result.problems.prefix(6).toArray()
+            let more = result.problems.count - shown.count
+            tells(result.deed == none ? "That could not be done." : "Not all of it could be done.", shown.joined(separator: "\n") + (more > 0 ? "\nAnd \(more) more." : ""))
+        }
+    }
+
+    fn cancel(_ number: Int) {
+        running.first { $0.number == number }?.worker.cancel()
+    }
+
+    // What a user does with what is selected.
+
+    var hasTargets: Bool => !now.targets.isEmpty
+
+    /// Whether something can be put in the folder that is open.
+    var canPut: Bool => !isInTrash && now.listing.problem == none
+
+    fn newFolder() {
+        endNaming()
+        if !now.search.isEmpty {
+            go { $0.find("") }
+        }
+
+        // Beside columns the open folder is the one that is seen last.
+        start(.MakeFolder(now.folder), .MakeFolder)
+    }
+
+    fn duplicate() {
+        let files = now.targets
+        guard let folder = files.first?.parent else { return }
+        start(.Copy(files, folder))
+    }
+
+    fn toTrash() {
+        let files = now.targets
+        if files.isEmpty { return }
+        leave(files)
+        start(.Trash(files))
+    }
+
+    fn putBack() => start(.PutBack(now.targets))
+
+    fn delete(_ files: FilePath[]) {
+        leave(files)
+        start(.Delete(files))
+    }
+
+    // Out of a folder that is about to go.
+    fn leave(_ files: FilePath[]) {
+        if files.contains(now.folder), let parent = now.folder.parent {
+            go { $0.open(parent) }
+        }
+    }
+
+    fn emptyTrash() => start(.Delete(trash.items().map { $0.path }))
+
+    fn paste(_ files: FilePath[], moves: Bool) => put(files, in: now.folder, moves: moves)
+
+    fn put(_ files: FilePath[], in folder: FilePath, moves: Bool) {
+        if files.isEmpty { return }
+        if folder == trash.folder {
+            start(.Trash(files))
+        } else {
+            start(moves ? .Move(files, folder) : .Copy(files, folder))
+        }
+    }
+
+    /// What is dropped somewhere is moved there, but copied to another disk or
+    /// while Option is held, as on a Mac.
+    fn drop(_ files: FilePath[], on folder: FilePath, copies: Bool) {
+        // On itself, or where it is.
+        let coming = files.filter { $0 != folder && (copies || $0.parent != folder) }
+        let isElsewhere = coming.first.map { (try? File.metadata($0, followLinks: false))?.device != (try? File.metadata(folder))?.device } ?? false
+        put(coming, in: folder, moves: !copies && !(isElsewhere && folder != trash.folder))
+    }
+
+    var undoTitle: String? => history.undoes.map { "Undo \($0.title)" }
+    var canUndo: Bool => history.undoes != none && !hasWork
+    var canRedo: Bool => history.redoes != none && !hasWork
+
+    fn undo() {
+        if canUndo, let deed = history.takeUndo() { start(.Undo(deed), .Undo) }
+    }
+
+    fn redo() {
+        if canRedo, let deed = history.takeRedo() { start(.Undo(deed), .Redo) }
+    }
+
+    /// A window about each that is selected, or about the folder.
+    fn inform() => informs(now.targets.isEmpty ? [now.folder] : now.targets)
+
+    // Names.
+
+    fn isNaming(_ item: FolderItem?) -> Bool => item != none && naming.value == item?.path
+
+    fn rename() {
+        let targets = now.targets
+        guard targets.count == 1, !isInTrash else { return }
+        naming.value = targets[0]
+        change()
+        begins()
+    }
+
+    /// Gives what is being named its name; an empty one leaves it as it is.
+    fn name(as wanted: String) {
+        guard let path = naming.peek() else { return }
+        naming.value = none
+        left = none
+        let name = wanted.trimmed()
+        if !name.isEmpty && name != path.fileName { start(.Rename(path, name)) }
+        change()
+    }
+
+    /// The same where the keyboard went elsewhere.
+    fn endNaming() {
+        if let wanted = left { name(as: wanted) }
+    }
+}

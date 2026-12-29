@@ -1,0 +1,274 @@
+module FileWorkTests
+
+import FileWork
+import Sable.Concurrency
+import Sable.IO
+import Sable.Testing
+import Sable.Time
+
+/// A folder with a Trash of its own, gone with the test.
+final class Bench {
+    let temp: TempDirectory = try! Temp.directory()
+    let trash: Trash
+
+    init() {
+        try! Directory.create(temp.path.appending("data"))
+        try! Directory.create(temp.path.appending("here"))
+        try! Directory.create(temp.path.appending("there"))
+        trash = Trash(data: temp.path.appending("data"), disks: { [] })
+    }
+
+    fn at(_ path: String) -> FilePath => temp.path.appending(path)
+
+    fn write(_ path: String, _ text: String) {
+        try! Directory.create(at(path).parent!, recursive: true)
+        try! File.write(at(path), text)
+    }
+
+    fn read(_ path: String) -> String => (try? File.read(at(path))) ?? "none"
+
+    fn names(_ path: String) -> String => ((try? Directory.list(at(path))) ?? ["none"]).sorted().joined(separator: " ")
+
+    fn run(_ work: Work, _ answer: ConflictAnswer = .Stop) -> WorkResult => Worker(work, trash: trash).run { _ in (answer, false) }
+
+    fn undo(_ result: WorkResult) -> WorkResult => run(.Undo(result.deed!))
+}
+
+@test
+fn copiesWithAllThatIsInIt() {
+    let bench = Bench()
+    bench.write("here/a/deep/b.txt", "b")
+    bench.write("here/a/c.txt", "c")
+    try! File.createSymlink(at: bench.at("here/a/link"), to: FilePath("nowhere"))
+    try! File.setPermissions(bench.at("here/a/c.txt"), FilePermissions(mode: 0o750))
+    let then = UtcDateTime.unixEpoch
+    try! File.setModified(bench.at("here/a/c.txt"), then)
+    try! File.setModified(bench.at("here/a"), then)
+    let worker = Worker(.Copy([bench.at("here/a")], bench.at("there")), trash: bench.trash)
+    let result = worker.run()
+    expect(result.problems.isEmpty && result.made == [bench.at("there/a")], "\(result.problems)")
+    expect(bench.names("there") == "a" && bench.names("there/a") == "c.txt deep link" && bench.read("there/a/deep/b.txt") == "b")
+    let its = try! File.metadata(bench.at("there/a/c.txt"))
+    expect((its.permissions.mode & 0o777) == 0o750 && its.modified == then && (try! File.metadata(bench.at("there/a"))).modified == then)
+    expect("\(try! File.readLink(bench.at("there/a/link")))" == "nowhere")
+    expect(worker.progress.fraction == 1 && worker.progress.totalBytes == 2)
+
+    // Undone it is in the Trash, and done again it is back.
+    let undone = bench.undo(result)
+    expect(bench.names("there") == "" && bench.names("data/Trash/files") == "a")
+    _ = bench.undo(undone)
+    expect(bench.read("there/a/deep/b.txt") == "b" && bench.names("data/Trash/files") == "" && bench.names("data/Trash/info") == "")
+}
+
+@test
+fn copiesBesideItself() {
+    let bench = Bench()
+    bench.write("here/a.tar.gz", "a")
+    bench.write("here/.hidden", "h")
+    for _ in 0..<2 {
+        _ = bench.run(.Copy([bench.at("here/a.tar.gz")], bench.at("here")))
+    }
+
+    _ = bench.run(.Copy([bench.at("here/.hidden")], bench.at("here")))
+    expect(bench.names("here") == ".hidden .hidden copy a copy 2.tar.gz a copy.tar.gz a.tar.gz", bench.names("here"))
+    // Moved to where it is, it stays.
+    let result = bench.run(.Move([bench.at("here/a.tar.gz")], bench.at("here")))
+    expect(result.deed == none && result.problems.isEmpty)
+}
+
+@test
+fn movesAndBack() {
+    let bench = Bench()
+    bench.write("here/a/b.txt", "b")
+    let result = bench.run(.Move([bench.at("here/a")], bench.at("there")))
+    expect(bench.names("here") == "" && bench.read("there/a/b.txt") == "b")
+    expect(result.deed!.title == "Move of “a”")
+    let undone = bench.undo(result)
+    expect(bench.read("here/a/b.txt") == "b" && bench.names("there") == "")
+    _ = bench.undo(undone)
+    expect(bench.read("there/a/b.txt") == "b")
+
+    // Something else is there by now: neither is lost.
+    bench.write("here/a", "other")
+    let kept = bench.undo(result)
+    expect(kept.problems == ["“a” could not be put back: something of that name is there already."], "\(kept.problems)")
+    expect(bench.read("here/a") == "other" && bench.read("there/a/b.txt") == "b")
+}
+
+@test
+fn asksWhereSomethingIsInTheWay() {
+    for moves in [false, true] {
+        for (answer, there) in [(ConflictAnswer.Replace, "a.txt"), (.KeepBoth, "a 2.txt a.txt"), (.Skip, "a.txt"), (.Stop, "a.txt")] {
+            let bench = Bench()
+            bench.write("here/a.txt", "new")
+            bench.write("here/b.txt", "b")
+            bench.write("there/a.txt", "old")
+            let files = [bench.at("here/a.txt"), bench.at("here/b.txt")]
+            var asked: Conflict[] = []
+            let result = Worker(moves ? .Move(files, bench.at("there")) : .Copy(files, bench.at("there")), trash: bench.trash).run { conflict in
+                asked.append(conflict)
+                return (answer, false)
+            }
+
+            expect(asked.count == 1 && asked[0].remaining == 1 && !asked[0].isFolder && asked[0].targetSize == 3)
+            expect(bench.names("there") == (answer == .Stop ? there : "\(there) b.txt"), bench.names("there"))
+            expect(bench.read("there/a.txt") == (answer == .Replace ? "new" : "old"))
+            expect(bench.names("here").contains("a.txt") == (!moves || answer == .Skip || answer == .Stop))
+            if let deed = result.deed {
+                _ = bench.run(.Undo(deed))
+            }
+
+            expect(bench.names("there") == "a.txt" && bench.read("there/a.txt") == "old" && bench.names("here") == "a.txt b.txt", "\(moves) \(answer)")
+        }
+    }
+}
+
+@test
+fn oneAnswerGoesForAll() {
+    let bench = Bench()
+    for name in ["a", "b", "c"] {
+        bench.write("here/\(name)", "new")
+        bench.write("there/\(name)", "old")
+    }
+
+    var asked = 0
+    _ = Worker(.Copy(["a", "b", "c"].map { bench.at("here/\($0)") }, bench.at("there")), trash: bench.trash).run { _ in
+        asked += 1
+        return (.Replace, true)
+    }
+
+    expect(asked == 1 && ["a", "b", "c"].allSatisfy { bench.read("there/\($0)") == "new" })
+}
+
+@test
+fn whatCannotBeIsToldAndTheRestIsDone() {
+    let bench = Bench()
+    bench.write("here/a/b.txt", "b")
+    bench.write("here/c.txt", "c")
+    // In itself; not there; in what it would replace.
+    let result = bench.run(.Move([bench.at("here/a"), bench.at("here/gone"), bench.at("here/c.txt")], bench.at("here/a")))
+    expect(result.problems == ["“a” could not be moved: a folder cannot be put in itself.", "“gone” could not be moved: it is no longer there."], "\(result.problems)")
+    expect(bench.names("here/a") == "b.txt c.txt")
+    bench.write("here/x/x", "inner")
+    let upward = bench.run(.Copy([bench.at("here/x/x")], bench.at("here")), .Replace)
+    expect(upward.problems == ["“x” could not be copied: it is in what it would replace."] && bench.read("here/x/x") == "inner")
+}
+
+@test
+fn aFailureHalfwayLeavesNothingBehind() {
+    let bench = Bench()
+    bench.write("here/a/1.txt", "1")
+    try! File.createSymlink(at: bench.at("here/a/2"), to: FilePath("/"))
+    let worker = Worker(.Copy([bench.at("here/a")], bench.at("there")), trash: bench.trash)
+    worker.cancel()
+    let result = worker.run()
+    expect(result.wasCanceled && result.deed == none && bench.names("there") == "")
+
+    // Canceled as it goes: what was replaced is still there.
+    bench.write("there/big", "old")
+    try! File.writeBytes(bench.at("here/big"), (0..<(5 << 20)).map { _ in 7 as U8 }.toArray())
+    let half: Mutex<Worker?> = Mutex(none)
+    let second = Worker(.Copy([bench.at("here/a"), bench.at("here/big")], bench.at("there")), trash: bench.trash) {
+        if let worker = half.withLock({ $0 }), worker.progress.doneBytes > 2 << 20 { worker.cancel() }
+    }
+
+    half.withLock { $0 = second }
+    let stopped = second.run { _ in (.Replace, false) }
+    half.withLock { $0 = none }
+    expect(stopped.wasCanceled && stopped.problems.isEmpty && bench.read("there/big") == "old")
+    expect(bench.names("there") == "a big", bench.names("there"))
+}
+
+@test
+fn theTrashKeepsWhereThingsWere() {
+    let bench = Bench()
+    let odd = "50% of ä + b.txt"
+    bench.write("here/\(odd)", "1")
+    let first = bench.run(.Trash([bench.at("here/\(odd)")]))
+    bench.write("here/\(odd)", "2")
+    _ = bench.run(.Trash([bench.at("here/\(odd)")]))
+    expect(bench.names("here") == "" && bench.names("data/Trash/files") == "50% of ä + b 2.txt \(odd)", bench.names("data/Trash/files"))
+    let note = bench.read("data/Trash/info/\(odd).trashinfo")
+    expect(note.hasPrefix("[Trash Info]\nPath=/") && note.contains("/here/50%25%20of%20%C3%A4%20%2B%20b.txt\nDeletionDate=2"), note)
+    expect(bench.trash.items().count == 2 && bench.trash.items().allSatisfy { $0.original.fileName == odd })
+    expect(bench.trash.contains(bench.at("data/Trash/files/\(odd)")) && !bench.trash.contains(bench.at("here")))
+
+    let back = bench.run(.PutBack([bench.at("data/Trash/files/50% of ä + b 2.txt")]))
+    expect(back.problems.isEmpty && bench.read("here/\(odd)") == "2")
+    // The other cannot be, over it.
+    expect(bench.undo(first).problems.count == 1 && bench.read("here/\(odd)") == "2")
+
+    _ = bench.run(.Delete([bench.at("data/Trash/files/\(odd)")]))
+    expect(bench.names("data/Trash/files") == "" && bench.names("data/Trash/info") == "")
+}
+
+@test
+fn aLinkIsPutInTheTrashAndNotWhatItLeadsTo() {
+    let bench = Bench()
+    bench.write("there/kept/a.txt", "a")
+    try! File.createSymlink(at: bench.at("here/link"), to: bench.at("there/kept"))
+    _ = bench.run(.Trash([bench.at("here/link")]))
+    expect(bench.names("here") == "" && bench.read("there/kept/a.txt") == "a")
+    _ = bench.run(.Delete([bench.at("data/Trash/files/link")]))
+    expect(bench.read("there/kept/a.txt") == "a")
+}
+
+@test
+fn aTrashThatIsAnothersIsNotUsed() {
+    let bench = Bench()
+    bench.write("here/a.txt", "a")
+    try! Directory.create(bench.at("elsewhere"))
+    try! File.createSymlink(at: bench.at("data/Trash"), to: bench.at("elsewhere"))
+    let result = bench.run(.Trash([bench.at("here/a.txt")]))
+    expect(result.problems.count == 1 && bench.read("here/a.txt") == "a" && bench.names("elsewhere") == "", "\(result.problems)")
+}
+
+/// Two disks, where the machine has them: /dev/shm is one in every container.
+@test
+fn movesBetweenDisks() {
+    let bench = Bench()
+    guard let other = try? Temp.directory(in: FilePath("/dev/shm")) else { return }
+    if (try! File.metadata(other.path)).device == (try! File.metadata(bench.temp.path)).device { return }
+    bench.write("here/a/b.txt", "b")
+    bench.write("here/a/c.txt", "c")
+    try! File.setPermissions(bench.at("here/a"), FilePermissions(mode: 0o500))
+    let result = bench.run(.Move([bench.at("here/a")], other.path))
+    expect(result.problems.isEmpty && bench.names("here") == "" && (try! File.read(other.path.appending("a/b.txt"))) == "b", "\(result.problems)")
+    expect(((try! File.metadata(other.path.appending("a"))).permissions.mode & 0o777) == 0o500)
+    let undone = bench.undo(result)
+    expect(undone.problems.isEmpty && bench.read("here/a/c.txt") == "c" && (try! Directory.list(other.path)).isEmpty)
+}
+
+@test
+fn whatIsUndoneCanBeDoneAgain() {
+    let bench = Bench()
+    let history = History()
+    bench.write("here/a.txt", "a")
+    history.add(bench.run(.Move([bench.at("here/a.txt")], bench.at("there"))).deed!)
+    expect(history.undoes!.title == "Move of “a.txt”" && history.redoes == none)
+    history.finish(bench.run(.Undo(history.takeUndo()!)).deed, wasUndo: true)
+    expect(history.undoes == none && history.redoes!.title == "Move of “a.txt”" && bench.names("here") == "a.txt")
+    history.finish(bench.run(.Undo(history.takeRedo()!)).deed, wasUndo: false)
+    expect(history.undoes != none && history.redoes == none && bench.names("there") == "a.txt")
+}
+
+@test
+fn aFolderIsMadeAndNamed() {
+    let made = try! Temp.directory()
+    let trash = Trash(data: made.path.appending("data"), disks: { [] })
+    try! File.write(made.path.appending("taken"), "")
+    let first = Worker(.MakeFolder(made.path), trash: trash) { }.run { _ in (.Skip, false) }
+    let second = Worker(.MakeFolder(made.path), trash: trash) { }.run { _ in (.Skip, false) }
+    expect(first.made == [made.path.appending("Unnamed")] && second.made == [made.path.appending("Unnamed 2")])
+    let named = Worker(.Rename(first.made[0], "Work"), trash: trash) { }.run { _ in (.Skip, false) }
+    expect(named.made == [made.path.appending("Work")] && named.problems.isEmpty)
+
+    // Not over another, and not somewhere else.
+    for wrong in ["taken", "a/b", "..", ""] {
+        let result = Worker(.Rename(named.made[0], wrong), trash: trash) { }.run { _ in (.Skip, false) }
+        expect(result.problems.count == 1 && result.deed == none, wrong)
+    }
+
+    _ = Worker(.Undo(named.deed!), trash: trash) { }.run { _ in (.Skip, false) }
+    expect(Directory.exists(first.made[0]))
+}

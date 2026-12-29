@@ -1,0 +1,49 @@
+@component FileColumn
+@tag file-column
+@param files: Files
+@param place: Int
+<!-- One of the folders that are beside each other. -->
+<style>
+    :host { @apply flex flex-col shrink-0 min-h-0 border-r border-line; width: 230px; }
+    virtualizing-panel { @apply grow min-h-0 my-1.5; --row-height: 22px; }
+</style>
+<file-area class="flex flex-col grow min-h-0" on:pointerdown="@menu" on:dragover="@hover" on:drop="@drop">
+    <VirtualizingPanel itemCount="@count">
+        <template slot="item" let:index>
+            <FileCell files="@files" place="@place" index="@(number(index))"/>
+        </template>
+    </VirtualizingPanel>
+    @if (!note.isEmpty) {
+        <empty-note class="p-4 grow text-center text-muted">@note</empty-note>
+    }
+</file-area>
+
+@code {
+    var count: Int => files.items(of: place).count
+    var folder: FilePath? => files.chain.indices.contains(place) ? files.chain[place] : none
+    var note: String => place == files.chain.count - 1 ? files.note : ""
+
+    fn number(_ index: any Any) -> Int => index as! Int
+
+    // For the folder of this column.
+    fn menu(_ event: RoutedEvent<PointerEvent>) {
+        if event.handled || event.args.button != .Secondary { return }
+        event.handled = true
+        if let folder { files.open(folder, asPlace: false) }
+        files.selectNone()
+        files.openMenu(event.args, on: event.source)
+    }
+
+    fn hover(_ event: RoutedEvent<DragOverEvent>) {
+        if !event.handled, files.canPut, let folder, let its = files.hover(event.args, over: folder) {
+            event.args.dropEffect = its
+            event.handled = true
+        }
+    }
+
+    fn drop(_ event: RoutedEvent<DropEvent>) {
+        if event.handled { return }
+        event.handled = true
+        if let folder { files.drop(event.args, on: folder) }
+    }
+}

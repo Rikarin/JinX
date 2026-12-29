@@ -1,0 +1,28 @@
+@component FileTools
+@tag file-tools
+@param files: Files
+<!-- Back and forward, the folder's name, how it is shown, and the search.
+     Between them the window is dragged. -->
+<style>
+    :host { @apply flex items-center shrink-0 gap-2.5 px-4 h-12 border-b border-line; }
+    .pair { @apply flex items-center; }
+    folder-title { @apply grow min-w-0 overflow-hidden whitespace-nowrap text-[15px] font-semibold; text-overflow: ellipsis; }
+</style>
+<nav-pair class="pair bezel">
+    <IconButton variant="subtle" icon="chevron-left" label="Back" isDisabled="@(!files.pane.canGoBack)" on:click="@files.goBack" use:help="Back"/>
+    <IconButton variant="subtle" icon="chevron-right" label="Forward" isDisabled="@(!files.pane.canGoForward)" on:click="@files.goForward" use:help="Forward"/>
+</nav-pair>
+<folder-title class="window-drag">@files.title</folder-title>
+<look-pair class="pair bezel">
+    <IconButton variant="subtle" class="@look(.Icons)" icon="mdi-view-grid-outline" label="Icons" on:click="@showIcons" use:help="as Icons"/>
+    <IconButton variant="subtle" class="@look(.List)" icon="mdi-format-list-bulleted" label="List" on:click="@showList" use:help="as List"/>
+    <IconButton variant="subtle" class="@look(.Columns)" icon="mdi-view-week-outline" label="Columns" on:click="@showColumns" use:help="as Columns"/>
+</look-pair>
+<SearchBox class="w-44 shrink-0" placeholder="Search" bind:value="@files.search" change:value="@files.wasSearched"/>
+
+@code {
+    fn look(_ its: Look) -> String => files.look == its ? "on" : ""
+    fn showIcons() => files.setLook(.Icons)
+    fn showList() => files.setLook(.List)
+    fn showColumns() => files.setLook(.Columns)
+}

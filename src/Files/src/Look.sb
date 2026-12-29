@@ -1,0 +1,17 @@
+module FilesApp
+
+/// How the files of a folder are shown.
+@derive(Equatable)
+enum Look {
+    Icons
+    List
+    Columns
+
+    var name: String => match self {
+        case .Icons   => "icons"
+        case .List    => "list"
+        case .Columns => "columns"
+    }
+
+    static fn of(_ name: String) -> Look => [Look.Icons, .List, .Columns].first { $0.name == name } ?? .Icons
+}

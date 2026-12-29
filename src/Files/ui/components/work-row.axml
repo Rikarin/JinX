@@ -1,0 +1,35 @@
+@component WorkRow
+@tag work-row
+@param files: Files
+@param work: Running
+<!-- Something that is being done, how far it is, and to stop it. -->
+<style>
+    :host { @apply flex items-center shrink-0 gap-3 px-4 h-10 border-t border-line; }
+    work-title { @apply shrink-0 max-w-[45%] overflow-hidden whitespace-nowrap; text-overflow: ellipsis; }
+    work-text { @apply shrink-0 w-36 text-right text-[11px] text-muted overflow-hidden whitespace-nowrap; text-overflow: ellipsis; }
+</style>
+<work-title>@work.title</work-title>
+<ProgressBar class="grow" value="@fraction" isIndeterminate="@isUnknown" label="@work.title"/>
+<work-text>@text</work-text>
+<IconButton variant="subtle" icon="close" label="Stop" on:click="@stop" use:help="Stop"/>
+
+@code {
+    var known: F64? {
+        get {
+            _ = files.progress.value
+            return work.worker.progress.fraction
+        }
+    }
+    var fraction: F64 => known ?? 0
+    var isUnknown: Bool => known == none
+    var text: String {
+        get {
+            _ = files.progress.value
+            return work.text
+        }
+    }
+
+    fn stop() {
+        files.cancel(work.number)
+    }
+}

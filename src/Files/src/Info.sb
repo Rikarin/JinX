@@ -1,0 +1,58 @@
+module FilesApp
+
+import FileWork
+import Folders
+import JinX
+import Sable.Concurrency
+import Sable.IO
+import Sable.Time
+
+/// What the window about one file says.
+final class Info {
+    let item: FolderItem
+    let icon: String
+    let lines: (String, String)[]
+
+    /// Of a folder it is counted, which takes as long as it takes.
+    let size: Signal<String>
+    let counted: Channel<Int> = Channel()
+    let isClosed: Atomic<Bool> = Atomic(false)
+
+    init(_ path: FilePath, zone: TimeZone, wake: @escaping @Sendable () -> ()) {
+        let its = try? File.metadata(path)
+        item = Folders.item(at: path) ?? FolderItem(path, name: path.fileName ?? "", isFolder: false, modified: .unixEpoch)
+        icon = item.icon
+        size = Signal(item.isFolder ? "Counting…" : Info.text(item.size))
+        var lines = [("Kind", item.kindText), ("Where", "\(path.parent ?? path)")]
+        if let link = try? File.readLink(path) { lines.append(("Original", "\(link)")) }
+        if let created = its?.created { lines.append(("Created", Words.date(created, in: zone))) }
+        lines.append(("Modified", Words.date(item.modified, in: zone)))
+        if let mode = its?.permissions.mode {
+            lines.append(("Owner", Info.rights(mode >> 6)))
+            lines.append(("Others", Info.rights(mode)))
+        }
+
+        self.lines = lines
+        if item.isFolder {
+            let (counted, isClosed) = (counted, isClosed)
+            _ = Thread.spawn {
+                let sum = Worker.size(path, until: { isClosed.load() })
+                counted.trySend(sum)
+                wake()
+            }
+        }
+    }
+
+    fn turn() {
+        if let sum = counted.tryReceive() { size.value = Info.text(sum) }
+    }
+
+    static fn text(_ bytes: Int) -> String => bytes < 1000 ? Words.size(bytes) : "\(Words.size(bytes)) (\(bytes) bytes)"
+
+    static fn rights(_ mode: Int) -> String => match (mode >> 1) & 3 {
+        case 3 => "Read & Write"
+        case 2 => "Read only"
+        case 1 => "Write only"
+        case _ => "No access"
+    }
+}

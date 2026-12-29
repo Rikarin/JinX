@@ -1,0 +1,33 @@
+module FileWork
+
+import Sable.IO
+import Sable.Time
+
+/// Something of the same name is where a file is to go.
+public struct Conflict: Sendable {
+    public let source: FilePath
+    public let target: FilePath
+    public let sourceSize: Int
+    public let sourceModified: UtcDateTime
+    public let targetSize: Int
+    public let targetModified: UtcDateTime
+    public let isFolder: Bool
+
+    /// How many files are still to come after this one, for which the answer can
+    /// be the same.
+    public let remaining: Int
+}
+
+/// What is to be done about it.
+@derive(Equatable)
+public enum ConflictAnswer: Sendable {
+    /// What was there goes to the Trash.
+    Replace
+
+    /// The new one gets a number.
+    KeepBoth
+    Skip
+
+    /// Nothing more is to be done.
+    Stop
+}

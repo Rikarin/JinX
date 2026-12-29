@@ -1,0 +1,35 @@
+@param files: Files
+<!-- The whole window. `files` is src/Files.sb. -->
+<page class="flex grow min-h-0 text-[13px]">
+    <SideBar files="@files"/>
+    <main-side class="flex flex-col grow min-w-0 min-h-0 bg-surface">
+        <FileTools files="@files"/>
+        @if (files.hasTabs) {
+            <tab-strip class="flex shrink-0 h-7 border-b border-line">
+                @for (var tab in files.tabs) {
+                    <FileTab key="@tab" files="@files" tab="@tab"/>
+                }
+            </tab-strip>
+        }
+        @if (files.look == .Icons) {
+            <IconView files="@files"/>
+        } else if (files.look == .List) {
+            <FileList files="@files"/>
+        } else {
+            <ColumnView files="@files"/>
+        }
+        @for (var each in works) {
+            <WorkRow key="@each.number" files="@files" work="@each"/>
+        }
+        <status-line class="flex items-center justify-center shrink-0 h-6 text-[11px] text-muted border-t border-line">@files.summary</status-line>
+    </main-side>
+</page>
+
+@code {
+    var works: Running[] {
+        get {
+            _ = files.version.value
+            return files.running
+        }
+    }
+}

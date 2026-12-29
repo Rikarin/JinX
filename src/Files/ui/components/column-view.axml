@@ -1,0 +1,38 @@
+@component ColumnView
+@tag column-view
+@param files: Files
+<!-- The folders beside each other, each with the next one selected in it. -->
+<style>
+    :host { @apply flex grow min-w-0 min-h-0; }
+    columns { @apply flex grow min-h-0; }
+</style>
+<ScrollView ref="@view" class="grow min-w-0 min-h-0">
+    <columns ref="@columns">
+        @for (var place in places) {
+            <FileColumn key="@place" files="@files" place="@place"/>
+        }
+    </columns>
+</ScrollView>
+
+@code {
+    var view: ScrollView? = none
+    var columns: Element? = none
+    var places: Int[] => (0..<files.chain.count).toArray()
+
+    fn appeared(_ link: MarkupCodeLink) {
+        files.listed = { _ in follow() }
+    }
+
+    // The last column is the one to see, and in each what is selected.
+    fn follow() {
+        EffectScheduler.shared.flush()
+        guard let view, let document = view.document else { return }
+        document.update()
+        view.scrollTo(top: 0, left: view.maximumLeft)
+        for (place, column) in (columns?.children ?? []).filter({ $0.tag == "file-column" }).enumerated() {
+            if let line = files.seenIndex(of: place), let area = column.children.first(where: { $0.tag == "file-area" }), let list = area.children.first(where: { $0 is VirtualizingPanel }) as? VirtualizingPanel {
+                list.scrollIntoView(line)
+            }
+        }
+    }
+}

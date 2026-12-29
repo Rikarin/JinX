@@ -1,0 +1,25 @@
+import Sable.Build
+
+// The files on the machine: what is in a folder, and what a user does with it.
+// What it does to them is in src/FileWork, what it knows of folders in
+// src/Folders.
+
+let manifest = Package {
+    name: "files",
+    version: "0.1.0",
+    publish: false,
+    targets: [
+        // Apart from the program, so that the tests can build it.
+        .library(path: "src/FilesApp.sb"),
+        .executable("jinx-files", path: "src/bin/jinx-files.sb"),
+    ],
+    generatorInputs: ["ui/"],
+    dependencies: [
+        .path("jinx", "../JinX"),
+        .path("folders", "../Folders"),
+        .path("file-work", "../FileWork"),
+        .path("bundle", "../Bundle"),
+        // For @markupCode alone, at the commit jinx names: Rikarin/JinX#140
+        .git("anbu", "https://github.com/SableLang/Anbu", rev: "dc7b8460770aa5473db6a286765db5747a318d66"),
+    ],
+}

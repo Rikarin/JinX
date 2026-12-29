@@ -287,7 +287,18 @@ has another, until one is chosen.
 wallpaper takes the keyboard from the window that was active, which stays where
 it is, and the bar then has the menus of Files; so it does once the last window
 has closed. The shell publishes those menus itself, with what needs Files
-disabled, so the desktop is there whether Files runs or not.
+disabled, so the desktop is there whether Files runs or not; what opens a folder
+starts Files with it.
+
+**What is done to files is done by one engine,** `src/FileWork`, and Files is a
+window on it. It works on a thread of its own, says how far it is, asks where
+two have one name, and gives back what it did, which is what undoing goes by. A
+copy has another name until it is whole, and what is replaced goes to the Trash,
+so that neither a full disk nor a pull of the plug leaves half a file where a
+whole one was. Between two disks a file is removed only after its copy has been
+written out. The Trash is that of freedesktop.org, one for each disk, so that
+other programs share it. Pictures of what is in a file, and Quick Look, wait for
+[their service](https://github.com/Rikarin/JinX/issues/54).
 
 **A finger is the application's where it draws,** and the pointer where the
 compositor acts: on a title bar, an edge or a control, and over an application

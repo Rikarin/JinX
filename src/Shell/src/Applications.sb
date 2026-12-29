@@ -87,12 +87,12 @@ final class Applications {
     """.utf8.toArray()
 
     /// Whether it could be asked for.
-    fn open(_ application: String) -> Bool {
+    fn open(_ application: String, _ arguments: String[] = []) -> Bool {
         // Only what is installed, so that this is never another path.
         guard let bundle = bundles[application] else { return false }
         do {
             // Not waited for: the desktop goes on meanwhile.
-            try OpenRequest("\(bundle)").send(to: socket, waits: false)
+            try OpenRequest("\(bundle)", arguments).send(to: socket, waits: false)
             say("opened \(application)")
             return true
         } catch {

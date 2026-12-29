@@ -1,0 +1,282 @@
+module FilesApp
+
+import Folders
+import Sable.Collections
+import Sable.IO
+
+/// One tab: the folder it is in, where it has been, what is selected and how it
+/// is shown. It knows of no disk: what a folder holds is given to it.
+final class Pane {
+    private(set) var folder: FilePath {
+        didSet { forget() }
+    }
+
+    /// Where the columns begin: the folder itself, or one that it is in.
+    private(set) var base: FilePath
+
+    private(set) var listings: [FilePath: Listing] = [:] {
+        didSet { forget() }
+    }
+
+    /// What is selected in the folder that is open, or of what was found.
+    private(set) var selection: Set<FilePath> = Set() {
+        didSet { selected = none }
+    }
+
+    // Where each item is, and which are selected: worked out when somebody asks,
+    // and kept until something of it changes. The menus ask with every frame, and
+    // a folder may have a hundred thousand files.
+    var places: [FilePath: Int]? = none
+    var selected: Int[]? = none
+
+    // From where Shift selects.
+    var anchor: FilePath? = none
+
+    /// To be selected once they are there: what was just copied here.
+    var wanted: FilePath[] = []
+
+    var look: Look
+    private(set) var order: Order = .Name
+    private(set) var showsHidden: Bool = false
+
+    private(set) var search: String = "" {
+        didSet { forget() }
+    }
+
+    private(set) var found: FolderItem[] = [] {
+        didSet { forget() }
+    }
+
+    private(set) var isSearching: Bool = false
+
+    var been: (FilePath, FilePath)[] = []
+    var ahead: (FilePath, FilePath)[] = []
+
+    init(_ folder: FilePath, look: Look, showsHidden: Bool = false) {
+        self.folder = folder
+        base = folder
+        self.look = look
+        self.showsHidden = showsHidden
+    }
+
+    var listing: Listing => listings[folder] ?? Listing()
+
+    /// What is shown of the open folder, or was found.
+    var items: FolderItem[] => search.isEmpty ? listing.shown : found
+
+    /// The folders from the base down to the one that is open.
+    var chain: FilePath[] {
+        get {
+            var all = [folder]
+            while all[0] != base, let parent = all[0].parent {
+                all.insert(parent, at: 0)
+            }
+
+            return all
+        }
+    }
+
+    fn forget() {
+        places = none
+        selected = none
+    }
+
+    /// Which of the items it is.
+    fn index(of path: FilePath) -> Int? {
+        if let places { return places[path] }
+        var all: [FilePath: Int] = [:]
+        for (at, item) in items.enumerated() {
+            all[item.path] = at
+        }
+
+        places = all
+        return all[path]
+    }
+
+    /// Which items are selected, in their order.
+    var chosen: Int[] {
+        get {
+            if let selected { return selected }
+            let all = selection.compactMap { index(of: $0) }.sorted()
+            selected = all
+            return all
+        }
+    }
+
+    /// What is selected in the open folder, in its order; beside columns the
+    /// folder itself, where nothing in it is.
+    var targets: FilePath[] {
+        get {
+            let items = items
+            let chosen = chosen.map { items[$0].path }
+            if chosen.isEmpty && look == .Columns && folder != base && search.isEmpty { return [folder] }
+            return chosen
+        }
+    }
+
+    fn take(_ reading: Reading) {
+        guard reading.folder == folder || chain.contains(reading.folder) else { return }
+        var listing = Listing()
+        listing.all = reading.items
+        listing.problem = reading.problem
+        listing.isRead = true
+        listing.arrange(by: order, showsHidden: showsHidden)
+        listings[reading.folder] = listing
+        if reading.folder == folder && search.isEmpty { settle() }
+    }
+
+    fn take(_ finding: Finding) {
+        if search.isEmpty { return }
+        found = order.sort(Folders.byName(finding.items))
+        isSearching = !finding.isDone
+        settle()
+    }
+
+    // Keeps of the selection what is still there, and takes on what was waited
+    // for.
+    fn settle() {
+        let there = Set(items.map { $0.path })
+        selection = selection.filter { there.contains($0) }
+        let come = wanted.filter { there.contains($0) }
+        if !come.isEmpty {
+            selection = Set(come)
+            anchor = come.first
+            wanted = []
+        }
+    }
+
+    fn arrange() {
+        for folder in listings.keys.toArray() {
+            listings[folder]?.arrange(by: order, showsHidden: showsHidden)
+        }
+
+        found = order.sort(Folders.byName(found))
+        settle()
+    }
+
+    fn sort(by next: Order) {
+        order = next
+        arrange()
+    }
+
+    fn setHidden(_ shows: Bool) {
+        showsHidden = shows
+        arrange()
+    }
+
+    fn find(_ text: String) {
+        search = text
+        found = []
+        isSearching = !text.isEmpty
+        selection = Set()
+    }
+
+    // Where it goes.
+
+    fn go(to next: (FilePath, FilePath)) {
+        let from = folder
+        (folder, base) = next
+        find("")
+        wanted = []
+        // What the columns still show stays; the rest is read anew, and seen as
+        // it was until then where it is gone back to.
+        let shown = chain
+        for old in listings.keys.toArray() where !shown.contains(old) && old != from {
+            listings[old] = none
+        }
+    }
+
+    /// Goes to a folder. One in the base is a column of it, and another begins
+    /// the columns anew.
+    fn open(_ other: FilePath, asPlace: Bool = false) {
+        let isBelow = look == .Columns && !asPlace && Pane.isIn(other, base)
+        let next = (other, isBelow ? base : other)
+        if next.0 == folder && next.1 == base { return }
+        been.append((folder, base))
+        ahead = []
+        go(to: next)
+    }
+
+    static fn isIn(_ folder: FilePath, _ other: FilePath) -> Bool {
+        var at: FilePath? = folder
+        while let one = at {
+            if one == other { return true }
+            at = one.parent
+        }
+
+        return false
+    }
+
+    var canGoBack: Bool => !been.isEmpty
+    var canGoForward: Bool => !ahead.isEmpty
+    var canGoUp: Bool => folder.parent != none
+
+    fn goBack() {
+        guard let last = been.popLast() else { return }
+        let from = folder
+        ahead.append((folder, base))
+        go(to: last)
+        wanted = [from]
+    }
+
+    fn goForward() {
+        guard let next = ahead.popLast() else { return }
+        been.append((folder, base))
+        go(to: next)
+    }
+
+    /// To the folder this one is in, with this one selected there.
+    fn goUp() {
+        guard let parent = folder.parent else { return }
+        let from = folder
+        open(parent)
+        wanted = [from]
+        settle()
+    }
+
+    // What is selected.
+
+    fn select(_ paths: Set<FilePath>) {
+        selection = paths
+        let items = items
+        anchor = chosen.first.map { items[$0].path }
+    }
+
+    /// As a press on one does: alone; with Command it too, or no more; with
+    /// Shift all from the last that was pressed.
+    fn press(_ path: FilePath, adds: Bool, extends: Bool) {
+        if extends, let from = anchor.flatMap({ self.index(of: $0) }), let to = index(of: path) {
+            let range = from < to ? from...to : to...from
+            selection = Set(items[range].map { $0.path })
+            return
+        }
+
+        anchor = path
+        if !adds {
+            selection = Set([path])
+        } else if !selection.remove(path) {
+            selection.insert(path)
+        }
+    }
+
+    /// Selects the one that many away, for the arrow keys; the first or the last
+    /// where none is.
+    fn step(_ by: Int, extends: Bool = false) {
+        let items = items
+        if items.isEmpty { return }
+        let chosen = chosen
+        guard let first = chosen.first, let last = chosen.last else {
+            select(Set([items[by > 0 ? 0 : items.count - 1].path]))
+            return
+        }
+
+        let at = by > 0 ? last : first
+        let next = at + by
+        if !items.indices.contains(next) { return }
+        if extends {
+            selection.insert(items[next].path)
+        } else {
+            select(Set([items[next].path]))
+        }
+    }
+}

@@ -1,0 +1,36 @@
+module FileWork
+
+/// What was done and can be undone, and what was undone and can be done again.
+public final class History {
+    var done: Deed[] = []
+    var undone: Deed[] = []
+
+    // More than anybody goes back.
+    static let most: Int = 100
+
+    public init() { }
+
+    public var undoes: Deed? => done.last
+    public var redoes: Deed? => undone.last
+
+    /// Something new was done, after which nothing is done again.
+    public fn add(_ deed: Deed) {
+        done.append(deed)
+        undone = []
+        if done.count > History.most { done.remove(at: 0) }
+    }
+
+    /// Takes the last one to undo it. `finish` gets what came of it.
+    public fn takeUndo() -> Deed? => done.popLast()
+    public fn takeRedo() -> Deed? => undone.popLast()
+
+    /// What undoing did, which is how it is done again; or the other way round.
+    public fn finish(_ deed: Deed?, wasUndo: Bool) {
+        guard let deed else { return }
+        if wasUndo {
+            undone.append(deed)
+        } else {
+            done.append(deed)
+        }
+    }
+}

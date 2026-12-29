@@ -1,0 +1,18 @@
+@param info: Info
+<!-- What there is to know of one file. `info` is src/Info.sb. -->
+<info-head class="flex items-center gap-3 p-4 border-b border-line">
+    <Icon class="shrink-0 w-10 h-10 text-accent" name="@info.icon"/>
+    <info-name class="grow min-w-0 text-[14px] font-semibold">@info.item.name</info-name>
+</info-head>
+<info-lines class="flex flex-col gap-2 p-4">
+    <info-line class="flex gap-2">
+        <info-key class="shrink-0 w-16 text-right text-muted">Size</info-key>
+        <info-value class="grow min-w-0">@info.size.value</info-value>
+    </info-line>
+    @for (var line in info.lines) {
+        <info-line key="@line.0" class="flex gap-2">
+            <info-key class="shrink-0 w-16 text-right text-muted">@line.0</info-key>
+            <info-value class="grow min-w-0">@line.1</info-value>
+        </info-line>
+    }
+</info-lines>

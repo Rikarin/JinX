@@ -49,8 +49,33 @@ name=$(tail -n 1 <<< "$names")
 wait_for "[ \"\$(cat '$work/state/wallpaper' 2> /dev/null)\" = '${name%.svg}' ]"
 wait_for "grep '^wallpaper' '$work/said-shell' | tail -n 1 | grep -q '^wallpaper ${name%.svg} of 12:00'"
 kill -KILL "$shell"
-"$2" --pictures "$3" --time 12:00 > "$work/said-again" 2>&1 &
+# This time with Files, which its shortcuts open.
+contents=$work/applications/Files.app/Contents
+mkdir -p "$contents"
+echo '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"/>' > "$contents/icon.svg"
+printf '{"schema": "jinx.bundle/1", "identifier": "io.jinx.Files", "name": "Files", "version": "1", "entryPoint": "Contents/icon.svg", "icon": "Contents/icon.svg"}' > "$contents/Info.json"
+python3 - "$work/open" > "$work/said-opener" <<'PY' &
+import socket, sys
+server = socket.socket(socket.AF_UNIX)
+server.bind(sys.argv[1])
+server.listen()
+print("listening", flush=True)
+while True:
+    print(server.accept()[0].makefile().readline().strip(), flush=True)
+PY
+says opener '^listening'
+export HOME=$work/home
+mkdir "$HOME"
+"$2" --pictures "$3" --time 12:00 --applications "$work/applications" --socket "$work/open" > "$work/said-again" 2>&1 &
 says again "^wallpaper ${name%.svg} of 12:00"
+"$client" pointer 1000,500 down up
+wait_for "grep '^menus of' '$work/said-again' | tail -n 1 | grep -q '^menus of the desktop: 0'"
+# The shell goes by the keys' numbers, which wtype gives in the order they come,
+# from Escape's on: the 48 before N are let go without having been pressed.
+before=()
+for number in $(seq 48); do before+=(-p "$(printf 'U%04X' $((0x400 + number)))"); done
+wtype "${before[@]}" -M logo -k n -m logo
+says opener "Files.app.*$HOME"
 
 stop
-echo 'desktop: active after a press on it, with its menus, and another wallpaper from there'
+echo 'desktop: active after a press on it, with its menus, another wallpaper from there, and Files by a shortcut'

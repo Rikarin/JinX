@@ -1,0 +1,39 @@
+module FilesApp
+
+import Folders
+
+/// What the files of a folder are sorted by.
+@derive(Equatable)
+enum Order {
+    Name
+    Kind
+    Modified
+    Size
+
+    static let all: Order[] = [.Name, .Kind, .Modified, .Size]
+
+    var title: String => match self {
+        case .Name     => "Name"
+        case .Kind     => "Kind"
+        case .Modified => "Date Modified"
+        case .Size     => "Size"
+    }
+
+    /// Sorts what is in the order of the names. As a Mac does, the newest and
+    /// the largest are first.
+    fn sort(_ items: FolderItem[]) -> FolderItem[] => match self {
+        case .Name     => items
+        case .Kind     => Order.sorted(items) { a, b in a.kindText < b.kindText }
+        case .Modified => Order.sorted(items) { a, b in a.modified > b.modified }
+        case .Size     => Order.sorted(items) { a, b in Order.size(a) > Order.size(b) }
+    }
+
+    // Those that are alike stay in the order of their names.
+    static fn sorted(_ items: FolderItem[], _ isBefore: (FolderItem, FolderItem) -> Bool) -> FolderItem[] =>
+        items.enumerated().toArray().sorted { a, b in
+            if isBefore(a.element, b.element) { return true }
+            return !isBefore(b.element, a.element) && a.offset < b.offset
+        }.map { $0.element }
+
+    static fn size(_ item: FolderItem) -> Int => item.opens ? -1 : item.size
+}

@@ -1,0 +1,68 @@
+module FileWork
+
+import Sable.IO
+
+/// Names and places, which all of the work needs.
+public struct FileWork {
+    /// Whether something can be called so.
+    public static fn isName(_ name: String) -> Bool => !name.isEmpty && name != "." && name != ".." && !name.contains("/") && !name.contains("\0") && name.utf8.count <= 255
+
+    /// Whether something is there, a link that leads nowhere too.
+    static fn isThere(_ path: FilePath) -> Bool => (try? File.metadata(path, followLinks: false)) != none
+
+    /// Whether a path is another, or in it at any depth, whatever links they are
+    /// written by.
+    static fn isIn(_ path: FilePath, _ other: FilePath) -> Bool {
+        let whole = (try? other.canonical()) ?? other
+        var at: FilePath? = (try? path.canonical()) ?? path
+        while let one = at {
+            if one == whole { return true }
+            at = one.parent
+        }
+
+        return false
+    }
+
+    /// The same path in another folder. Its name may be no text, so it goes by
+    /// its bytes.
+    static fn path(_ path: FilePath, in folder: FilePath) -> FilePath => folder.appending(FilePath(bytes: path.lastComponent?.bytes ?? []))
+
+    /// A name that is free in a folder: "a.txt" as "a 2.txt", or as "a copy.txt"
+    /// and "a copy 2.txt".
+    public static fn freeName(for name: String, in folder: FilePath, isFolder: Bool, isCopy: Bool = false) -> String {
+        let (stem, ending) = isFolder ? (name, "") : parts(of: name)
+        let first = isCopy ? "\(stem) copy\(ending)" : name
+        if !isThere(folder.appending(first)) { return first }
+        var number = 2
+        while true {
+            let next = isCopy ? "\(stem) copy \(number)\(ending)" : "\(stem) \(number)\(ending)"
+            if !isThere(folder.appending(next)) { return next }
+            number += 1
+        }
+    }
+
+    /// "archive.tar.gz" is "archive" and ".tar.gz"; ".profile" has no ending.
+    static fn parts(of name: String) -> (String, String) {
+        let path = FilePath(name)
+        guard let ending = path.pathExtension, !ending.isEmpty, let stem = path.stem, !stem.isEmpty else { return (name, "") }
+        if stem.lowercased().hasSuffix(".tar") && stem.count > 4 {
+            return (String(stem.dropLast(4)), "\(stem.dropFirst(stem.count - 4)).\(ending)")
+        }
+
+        return (stem, ".\(ending)")
+    }
+
+    /// What went wrong, as a user reads it.
+    static fn why(_ error: IoError) -> String => match error {
+        case .PermissionDenied(_)  => "you do not have permission"
+        case .NotFound(_)          => "it is no longer there"
+        case .AlreadyExists(_)     => "something of that name is there already"
+        case .Os(_, 28)            => "there is not enough space on the disk"
+        case .Os(_, 30)            => "the disk can only be read"
+        case .Os(_, 122)           => "there is not enough space for you on the disk"
+        case .Os(_, 36)            => "the name is too long"
+        case .Os(_, 5)             => "the disk could not be read or written"
+        case .Unsupported(let why) => why
+        case _                     => "it could not be read or written"
+    }
+}

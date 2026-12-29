@@ -1,0 +1,30 @@
+@component PlaceRow
+@tag place-row
+@param files: Files
+@param place: Place
+<!-- One of them, on which files can be dropped. -->
+<style>
+    :host { @apply flex shrink-0; }
+</style>
+<Button variant="subtle" class="@look" label="@place.name" icon="@icon" on:click="@open" on:dragover="@hover" on:drop="@drop"/>
+
+@code {
+    var look: String => files.dropping.value == place.path ? "dropping" : (files.isHere(place) ? "here" : "")
+    var icon: String => "mdi-\(place.icon)"
+
+    fn open() {
+        files.open(place.path)
+    }
+
+    fn hover(_ event: RoutedEvent<DragOverEvent>) {
+        if let its = files.hover(event.args, over: place.path) {
+            event.args.dropEffect = its
+            event.handled = true
+        }
+    }
+
+    fn drop(_ event: RoutedEvent<DropEvent>) {
+        event.handled = true
+        files.drop(event.args, on: place.path)
+    }
+}

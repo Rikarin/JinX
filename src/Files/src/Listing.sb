@@ -1,0 +1,22 @@
+module FilesApp
+
+import Folders
+
+/// What is known of a folder's inside.
+struct Listing {
+    /// By name, the hidden ones too.
+    var all: FolderItem[] = []
+
+    /// Those that are seen, in the order that was chosen.
+    var shown: FolderItem[] = []
+
+    /// Why nothing is, where it cannot be read.
+    var problem: String? = none
+
+    /// Whether it was read at all by now.
+    var isRead: Bool = false
+
+    mutating fn arrange(by order: Order, showsHidden: Bool) {
+        shown = order.sort(showsHidden ? all : all.filter { !$0.name.hasPrefix(".") })
+    }
+}

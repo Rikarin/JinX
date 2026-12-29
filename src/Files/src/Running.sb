@@ -1,0 +1,45 @@
+module FilesApp
+
+import FileWork
+import Sable.Concurrency
+
+/// Work that is under way.
+final class Running {
+    let number: Int
+    let worker: Worker
+
+    /// What it is for in the menu that undoes it.
+    let purpose: Purpose
+
+    init(_ number: Int, _ worker: Worker, _ purpose: Purpose) {
+        self.number = number
+        self.worker = worker
+        self.purpose = purpose
+    }
+
+    var title: String => worker.work.title
+
+    /// "120 MB of 1.2 GB", while that is known.
+    var text: String {
+        get {
+            let its = worker.progress
+            guard its.fraction != none else { return its.name }
+            return "\(Words.size(its.doneBytes)) of \(Words.size(its.totalBytes))"
+        }
+    }
+}
+
+enum Purpose {
+    Do
+    Undo
+    Redo
+
+    /// A new folder, whose name is typed then.
+    MakeFolder
+}
+
+/// Something is in the way of a copy, and its thread waits for what to do.
+struct Question: Sendable {
+    let conflict: Conflict
+    let answer: Channel<(ConflictAnswer, Bool)>
+}

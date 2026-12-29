@@ -1,0 +1,396 @@
+module FileWork
+
+import Sable.Concurrency
+import Sable.IO
+
+/// Does one piece of work, on the thread that runs it. How far it is can be
+/// read, and it can be canceled, from any other.
+///
+/// Whatever happens, nothing is half there: a file or a folder is copied beside
+/// where it goes under another name, and has its own only once it is whole. What
+/// it replaces is in the Trash, and what it was moved from is removed only then.
+@immutable
+public final class Worker: Sendable {
+    public let work: Work
+    let trash: Trash
+    let state: Mutex<Progress> = Mutex(Progress())
+    let isStopped: Atomic<Bool> = Atomic(false)
+
+    // Called now and then, for whoever shows it.
+    let moved: @Sendable () -> ()
+
+    // How much is read at once.
+    static let piece: Int = 1 << 20
+
+    public init(_ work: Work, trash: Trash, moved: @escaping @Sendable () -> () = { }) {
+        self.work = work
+        self.trash = trash
+        self.moved = moved
+    }
+
+    public var progress: Progress => state.withLock { $0 }
+
+    /// Has it end soon; what is whole by then stays.
+    public fn cancel() {
+        isStopped.store(true)
+    }
+
+    /// Does it. `asks` is what to do where something is in the way, and whether
+    /// that goes for all after it too.
+    public fn run(asks: (Conflict) -> (ConflictAnswer, Bool) = { _ in (.Skip, true) }) -> WorkResult {
+        var result = WorkResult()
+        var changes: Change[] = []
+        match work {
+            case .Copy(let files, let folder) => transfer(files, folder, moves: false, asks, &result, &changes)
+            case .Move(let files, let folder) => transfer(files, folder, moves: true, asks, &result, &changes)
+            case .Trash(let files) => {
+                each(files, &result, "could not be moved to the Trash") { file throws(IoError) in changes.append(.Trashed(try trash.put(file))) }
+            }
+            case .Delete(let files) => {
+                each(files, &result, "could not be deleted") { file throws(IoError) in
+                    try Worker.remove(file)
+                    trash.forget(file)
+                }
+            }
+            case .PutBack(let files) => {
+                each(files, &result, "could not be put back") { file throws(IoError) in
+                    guard let item = trash.item(at: file) else { throw .Unsupported(what: "where it was is not known") }
+                    try trash.restore(item)
+                    changes.append(.Made(item.original))
+                }
+            }
+            case .MakeFolder(let folder) => {
+                do {
+                    let path = try makeFolder(in: folder)
+                    changes.append(.Made(path))
+                    result.made.append(path)
+                } catch {
+                    result.problems.append("A folder could not be made: \(FileWork.why(error)).")
+                }
+            }
+            case .Rename(let file, let name) => {
+                do {
+                    guard FileWork.isName(name) else { throw IoError.Unsupported(what: "nothing can be called so") }
+                    let target = (file.parent ?? FilePath("/")).appending(name)
+                    if target != file {
+                        try File.rename(from: file, to: target, overwrite: false)
+                        changes.append(.Moved(file, target))
+                        result.made.append(target)
+                    }
+                } catch {
+                    result.problems.append("“\(file.fileName ?? "")” could not be renamed “\(name)”: \(FileWork.why(error)).")
+                }
+            }
+            case .Undo(let deed) => {
+                for change in deed.changes.reversed() {
+                    if isStopped.load() { break }
+                    undo(change, &result, &changes)
+                }
+            }
+        }
+
+        result.wasCanceled = isStopped.load()
+        if !changes.isEmpty { result.deed = Deed(work.deed, changes) }
+        return result
+    }
+
+    fn each(_ files: FilePath[], _ result: inout WorkResult, _ failed: String, _ body: (FilePath) throws(IoError) -> ()) {
+        for file in files {
+            if isStopped.load() { return }
+            show(file)
+            do {
+                try body(file)
+            } catch {
+                result.problems.append("“\(file.fileName ?? "")” \(failed): \(FileWork.why(error)).")
+            }
+        }
+    }
+
+    fn show(_ file: FilePath) {
+        state.withLock { $0.name = file.fileName ?? "" }
+        moved()
+    }
+
+    fn makeFolder(in folder: FilePath) throws(IoError) -> FilePath {
+        while true {
+            let path = folder.appending(FileWork.freeName(for: "Unnamed", in: folder, isFolder: true))
+            do {
+                try Directory.create(path)
+                return path
+            } catch {
+                // Another was quicker.
+                guard case .AlreadyExists(_) = error else { throw error }
+            }
+        }
+    }
+
+    fn undo(_ change: Change, _ result: inout WorkResult, _ changes: inout Change[]) {
+        fn failed(_ path: FilePath, _ error: IoError) {
+            result.problems.append("“\(path.fileName ?? "")” could not be put back: \(FileWork.why(error)).")
+        }
+
+        match change {
+            case .Made(let path) => {
+                do {
+                    changes.append(.Trashed(try trash.put(path)))
+                } catch {
+                    failed(path, error)
+                }
+            }
+            case .Trashed(let item) => {
+                do {
+                    try trash.restore(item)
+                    changes.append(.Made(item.original))
+                    result.made.append(item.original)
+                } catch {
+                    failed(item.original, error)
+                }
+            }
+            case .Moved(let from, let to) => {
+                do {
+                    if FileWork.isThere(from) { throw IoError.AlreadyExists(path: "\(from)") }
+                    try move(to, from)
+                    changes.append(.Moved(to, from))
+                    result.made.append(from)
+                } catch let error as IoError {
+                    failed(to, error)
+                } catch { }
+            }
+        }
+    }
+
+    // Copying and moving.
+
+    fn transfer(_ files: FilePath[], _ folder: FilePath, moves: Bool, _ asks: (Conflict) -> (ConflictAnswer, Bool), _ result: inout WorkResult, _ changes: inout Change[]) {
+        count(files, folder, moves)
+        var forAll: ConflictAnswer? = none
+        for (at, file) in files.enumerated() {
+            if isStopped.load() { return }
+            show(file)
+            let before = progress.doneBytes
+            do {
+                let its = try File.metadata(file, followLinks: false)
+                let isHere = FileWork.isIn(folder, file.parent ?? file) && FileWork.isIn(file.parent ?? file, folder)
+                if moves && isHere { continue }
+                if its.isDirectory && FileWork.isIn(folder, file) { throw IoError.Unsupported(what: "a folder cannot be put in itself") }
+                var target = FileWork.path(file, in: folder)
+                var replaces = false
+                if isHere {
+                    target = folder.appending(FileWork.freeName(for: file.fileName ?? "Unnamed", in: folder, isFolder: its.isDirectory, isCopy: true))
+                } else if let there = try? File.metadata(target, followLinks: false) {
+                    var answer = forAll
+                    if answer == none {
+                        let conflict = Conflict(
+                            source: file, target: target,
+                            sourceSize: its.size, sourceModified: its.modified,
+                            targetSize: there.size, targetModified: there.modified,
+                            isFolder: there.isDirectory, remaining: files.count - at - 1
+                        )
+                        let (said, goesOn) = asks(conflict)
+                        answer = said
+                        if goesOn { forAll = said }
+                    }
+
+                    match answer! {
+                        case .Skip => {
+                            state.withLock { $0.doneBytes = before + size(of: file) }
+                            continue
+                        }
+                        case .Stop => {
+                            isStopped.store(true)
+                            return
+                        }
+                        case .KeepBoth => target = folder.appending(FileWork.freeName(for: file.fileName ?? "Unnamed", in: folder, isFolder: its.isDirectory))
+                        case .Replace  => replaces = true
+                    }
+                }
+
+                if replaces && FileWork.isIn(file, target) { throw IoError.Unsupported(what: "it is in what it would replace") }
+                let part = moves ? none : try copyBeside(file, target)
+                var replaced: TrashItem? = none
+                do {
+                    if replaces { replaced = try trash.put(target) }
+                    if let part {
+                        try File.rename(from: part, to: target, overwrite: false)
+                    } else {
+                        try move(file, target)
+                    }
+                } catch {
+                    // As it was.
+                    if let part { try? Worker.remove(part) }
+                    if let replaced { try? trash.restore(replaced) }
+                    throw error
+                }
+
+                if let replaced { changes.append(.Trashed(replaced)) }
+                changes.append(moves ? .Moved(file, target) : .Made(target))
+                result.made.append(target)
+            } catch let error as IoError {
+                state.withLock { $0.doneBytes = before + size(of: file) }
+                if case .Canceled = error { return }
+                result.problems.append("“\(file.fileName ?? "")” could not be \(moves ? "moved" : "copied"): \(FileWork.why(error)).")
+            } catch { }
+        }
+    }
+
+    // The sizes counted, by the paths given.
+    let sizes: Mutex<[FilePath: Int]> = Mutex([:])
+
+    fn size(of file: FilePath) -> Int => sizes.withLock { $0[file] ?? 0 }
+
+    fn count(_ files: FilePath[], _ folder: FilePath, _ moves: Bool) {
+        let disk = Trash.device((try? folder.canonical()) ?? folder)
+        for file in files {
+            if isStopped.load() { return }
+            // One that is only renamed is no work.
+            if moves && Trash.device(file) == disk { continue }
+            let its = Worker.size(file, until: { self.isStopped.load() })
+            sizes.withLock { $0[file] = its }
+            state.withLock { $0.totalBytes += its }
+        }
+
+        state.withLock { $0.isCounted = true }
+        moved()
+    }
+
+    /// How many bytes are in something, at any depth.
+    public static fn size(_ path: FilePath, until isStopped: () -> Bool = { false }) -> Int {
+        guard let its = try? File.metadata(path, followLinks: false) else { return 0 }
+        if !its.isDirectory { return its.isFile ? its.size : 0 }
+        var sum = 0
+        var open = [path]
+        while let folder = open.popLast() {
+            if isStopped() { return sum }
+            guard let entries = try? Directory.entries(folder) else { continue }
+            do {
+                for try entry in entries {
+                    match entry.kind {
+                        case .Directory => open.append(entry.path)
+                        case .File      => sum += (try? entry.metadata())?.size ?? 0
+                        case _          => { }
+                    }
+                }
+            } catch { }
+        }
+
+        return sum
+    }
+
+    // A copy that is whole, beside where it goes, under a name of its own that
+    // is hidden.
+    fn copyBeside(_ file: FilePath, _ target: FilePath, isSafe: Bool = false) throws(IoError) -> FilePath {
+        let folder = target.parent ?? FilePath("/")
+        var number = 0
+        var part = folder.appending(".jinx-part-\(number)")
+        while FileWork.isThere(part) {
+            number += 1
+            part = folder.appending(".jinx-part-\(number)")
+        }
+
+        do {
+            try copy(file, part, isSafe: isSafe)
+        } catch {
+            try? Worker.remove(part)
+            throw error
+        }
+
+        return part
+    }
+
+    // To where nothing is; between disks as a copy that is on the disk before
+    // the other goes.
+    fn move(_ from: FilePath, _ to: FilePath) throws(IoError) {
+        do {
+            try File.rename(from: from, to: to, overwrite: false)
+        } catch {
+            guard case .CrossesFileSystems(_) = error else { throw error }
+            let part = try copyBeside(from, to, isSafe: true)
+            do {
+                try File.rename(from: part, to: to, overwrite: false)
+            } catch {
+                try? Worker.remove(part)
+                throw error
+            }
+
+            // Where not all of it can be removed there are two, and none is less
+            // than whole: the copy stays.
+            do {
+                try Worker.remove(from)
+            } catch {
+                throw .Unsupported(what: "it was copied, and what it was moved from could not be removed")
+            }
+        }
+    }
+
+    fn copy(_ from: FilePath, _ to: FilePath, isSafe: Bool) throws(IoError) {
+        if isStopped.load() { throw .Canceled }
+        let its = try File.metadata(from, followLinks: false)
+        match its.kind {
+            case .SymbolicLink => try File.createSymlink(at: to, to: try File.readLink(from))
+            case .File => {
+                try copyFile(from, to, isSafe)
+                try File.setPermissions(to, its.permissions)
+                try? File.setModified(to, its.modified)
+            }
+            case .Directory => {
+                // Its own to write in until all is in it.
+                try Directory.create(to, permissions: FilePermissions(mode: 0o700))
+                for try entry in try Directory.entries(from) {
+                    try copy(entry.path, FileWork.path(entry.path, in: to), isSafe: isSafe)
+                }
+
+                try File.setPermissions(to, its.permissions)
+                try? File.setModified(to, its.modified)
+            }
+            case _ => throw .Unsupported(what: "“\(from.fileName ?? "")” is no file")
+        }
+    }
+
+    fn copyFile(_ from: FilePath, _ to: FilePath, _ isSafe: Bool) throws(IoError) {
+        let source = try File.open(from)
+        var options = OpenOptions()
+        options.write = true
+        options.createNew = true
+        options.permissions = 0o600
+        let target = try File.open(to, options: options)
+        while true {
+            if isStopped.load() { throw .Canceled }
+            let bytes = try source.read(upTo: Worker.piece)
+            if bytes.isEmpty { break }
+            try target.write(bytes)
+            state.withLock { $0.doneBytes += bytes.count }
+            moved()
+        }
+
+        if isSafe { try target.sync() }
+    }
+
+    /// Removes something with all that is in it; a link and not what it leads
+    /// to. A folder nobody may write in is no obstacle where it is the user's.
+    static fn remove(_ path: FilePath) throws(IoError) {
+        let its = try File.metadata(path, followLinks: false)
+        if !its.isDirectory {
+            try File.remove(path)
+            return
+        }
+
+        if its.permissions.isReadOnly { try? File.setPermissions(path, FilePermissions(mode: 0o700)) }
+        for name in try Directory.entries(path).toPaths() {
+            try remove(name)
+        }
+
+        try Directory.remove(path)
+    }
+}
+
+extension DirectoryEntries {
+    // All of them at once, for them to be removed meanwhile.
+    fn toPaths() throws(IoError) -> FilePath[] {
+        var all: FilePath[] = []
+        for try entry in self {
+            all.append(entry.path)
+        }
+
+        return all
+    }
+}

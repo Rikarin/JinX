@@ -143,26 +143,8 @@ public final class Picker {
     /// One of the list; what is gone meanwhile is empty.
     fn item(_ index: Int) -> FolderItem => items.indices.contains(index) ? items[index] : FolderItem(FilePath(""), name: "", isFolder: false, modified: .unixEpoch)
 
-    fn icon(_ index: Int) -> String => Picker.icon(of: item(index))
+    fn icon(_ index: Int) -> String => item(index).icon
     fn lookOf(_ index: Int) -> String => seen.canChoose(item(index)) ? "" : "pale"
-
-    /// By what it is and by the ending of its name.
-    static fn icon(of item: FolderItem) -> String {
-        if item.opens { return "mdi-folder" }
-        if item.isFolder { return "mdi-application" }
-        let ending = FilePath(item.name).pathExtension?.lowercased() ?? ""
-        for (endings, icon) in [
-            (["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "tiff", "heic"], "mdi-file-image"),
-            (["mp3", "flac", "ogg", "wav", "m4a", "opus"], "mdi-file-music"),
-            (["mp4", "mkv", "mov", "webm", "avi"], "mdi-file-video"),
-            (["zip", "gz", "xz", "zst", "tar", "7z"], "mdi-folder-zip"),
-            (["txt", "md", "pdf", "rtf", "doc", "docx", "odt"], "mdi-file-document"),
-        ] {
-            if endings.contains(ending) { return icon }
-        }
-
-        return "mdi-file"
-    }
 
     fn dateText(_ index: Int) -> String => item(index).modified.zoned(in: zone).format(pattern: "d MMM yyyy, HH:mm")
 
