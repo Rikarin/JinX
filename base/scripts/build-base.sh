@@ -332,21 +332,30 @@ jinx_sable_application() {
     install_sable_libraries "$built" "$folder/Contents/Bin"
 }
 
-# What every program with a window is checked for: its machine, that the
-# libraries it needs are there, and that it runs, up to where it finds no
-# compositor. $1: the binary, $2: its identifier. What it reads is its input.
-jinx_check_application() {
-    local binary="$1" identifier="$2" machine header needed lib said
+# jinx_check_program <binary> [<binary> ...] — that each is for the right
+# machine, and that the libraries it needs are there.
+jinx_check_program() {
+    local binary machine header needed lib
     case "$JINX_ARCH" in arm64) machine=AArch64 ;; x86_64) machine=X86-64 ;; esac
-    header="$(llvm-readelf --file-header "$binary")"
-    [[ "$header" == *"$machine"* ]] \
-        || { echo "$identifier: wrong machine type" >&2; return 1; }
+    for binary in "$@"; do
+        header="$(llvm-readelf --file-header "$binary")"
+        [[ "$header" == *"$machine"* ]] \
+            || { echo "${binary##*/}: wrong machine type" >&2; return 1; }
 
-    needed="$(llvm-readelf --needed-libs "$binary" | grep '\.so')"
-    for lib in $needed; do
-        [ -e "$SYSROOT/usr/lib/$lib" ] || [ -e "$DESTDIR/usr/lib/$lib" ] || [ -e "${binary%/*}/$lib" ] \
-            || { echo "$identifier: needs $lib, which is not there" >&2; return 1; }
+        needed="$(llvm-readelf --needed-libs "$binary" | grep '\.so')"
+        for lib in $needed; do
+            [ -e "$SYSROOT/usr/lib/$lib" ] || [ -e "$DESTDIR/usr/lib/$lib" ] || [ -e "${binary%/*}/$lib" ] \
+                || { echo "${binary##*/}: needs $lib, which is not there" >&2; return 1; }
+        done
     done
+}
+
+# What every program with a window is checked for: the same, and that it runs,
+# up to where it finds no compositor. $1: the binary, $2: its identifier. What
+# it reads is its input.
+jinx_check_application() {
+    local binary="$1" identifier="$2" said
+    jinx_check_program "$binary" || return 1
 
     said="$(env -u WAYLAND_DISPLAY XDG_RUNTIME_DIR=/nonexistent HOME="$BUILDDIR" \
         "$QEMU" -L "$SYSROOT" "$binary" 2>&1 || true)"

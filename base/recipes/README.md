@@ -40,6 +40,7 @@ Helpers the driver provides, callable from `jinx_build`:
 | Helper | Use it when |
 |---|---|
 | `jinx_freeze_autotools [dir]` | `make` tries to re-run `aclocal`/`autoconf` on a release tarball. It then demands third-party m4 macros (kmod wants `gtk-doc.m4`) that have no business in a cross-build container. Touches the generated files so the rule never fires. |
+| `jinx_check_program <binary> [<binary> ...]` | In `jinx_check`: that a program is for the right machine, and that the libraries it needs are there. That it runs is for the recipe to try, under `$QEMU`. |
 | `jinx_sable_build <package> <program>` | A recipe with `RECIPE_SABLE` builds a program for the target, linked to the shared libraries of `jinx-libraries`, and installs it in `/usr/bin`, with what libraries are its alone in `/usr/lib`. The recipe depends on `jinx-libraries`. |
 | `jinx_sable_libraries <package> <folder>` | Builds a package and all it depends on as shared libraries. For `jinx-libraries`, which has every package that two programs use: a second recipe that comes with one is stopped, and says which. |
 | `jinx_sable_application <package> <program> [<resource> ...]` | The same for an application: packs it, by the package's `Info.json`, as `<Name>.app` in `/usr/lib/jinx/applications`, with the libraries that are its alone beside the program. The recipe depends on `jinx-open`. |
