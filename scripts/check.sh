@@ -89,6 +89,13 @@ toolchain = pathlib.Path("sable-toolchain").read_text().strip()
 problems += [f"{name} is {pins[name]['version']}, and sable-toolchain says {toolchain}"
              for name in ("sable-arm64", "sable-x86_64") if pins[name]["version"] != toolchain]
 
+# What a recipe promises of a running system; jinx-conformance knows the rest.
+for path in pathlib.Path("base/recipes").glob("*/promises.json"):
+    try:
+        json.loads(path.read_text())
+    except ValueError as error:
+        problems.append(f"{path} is no JSON: {error}")
+
 for path in pathlib.Path("base").rglob("*.xml"):
     xml.dom.minidom.parse(str(path))
 

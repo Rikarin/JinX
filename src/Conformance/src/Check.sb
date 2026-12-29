@@ -1,0 +1,102 @@
+module Conformance
+
+import Sable.IO
+import Sable.Serialize.Json
+
+/// One promise, and how to see whether it is kept.
+public struct Check: Sendable {
+    /// The component it is about and which of its checks it is: `linux/verity`.
+    public let name: String
+
+    /// What is promised, as a sentence.
+    public let promise: String
+
+    public let subject: Subject
+
+    public init(_ name: String, _ promise: String, _ subject: Subject) {
+        self.name = name
+        self.promise = promise
+        self.subject = subject
+    }
+
+    /// Why it cannot be checked at all; none where it can.
+    public var problem: String? {
+        get {
+            if case .Broken(let why) = subject { return why }
+            return none
+        }
+    }
+
+    /// The checks a component's `promises.json` has. One that is written wrong
+    /// is among them and fails, as a promise nobody looks at is no better than
+    /// one that is broken.
+    ///
+    /// ```sable
+    /// let checks = Check.parse("""
+    /// [{"name": "verity", "promise": "The kernel can verify an image", "kernel": "CONFIG_DM_VERITY"}]
+    /// """, of: "linux")
+    /// assert(checks[0].name == "linux/verity" && checks[0].problem == none)
+    /// ```
+    public static fn parse(_ text: String, of component: String) -> Check[] {
+        guard let items = (try? JsonValue.parse(text))?.items, !items.isEmpty else {
+            return [Check(component, "", .Broken(why: "its promises are no JSON array with checks in it"))]
+        }
+
+        var names: String[] = []
+        var checks: Check[] = []
+        for item in items {
+            var fields = Fields(item)
+            let name = fields.text("name") ?? ""
+            let promise = fields.text("promise") ?? ""
+            var subject = Subject.read(&fields)
+            if name.isEmpty || promise.isEmpty { fields.wrong.append("it has no name or no promise") }
+            if names.contains(name) { fields.wrong.append("another has its name") }
+            fields.wrong.append(contentsOf: fields.unknown.map { "it has \($0), which means nothing here" })
+            if !fields.wrong.isEmpty { subject = .Broken(why: fields.wrong.joined(separator: "; ")) }
+            names.append(name)
+            checks.append(Check("\(component)/\(name.isEmpty ? "\(checks.count + 1)" : name)", promise, subject))
+        }
+
+        return checks
+    }
+}
+
+/// A JSON object as it is read: what was wrong, and what nobody asked for.
+struct Fields {
+    let json: JsonValue
+    var asked: String[] = []
+    var wrong: String[] = []
+
+    init(_ json: JsonValue) {
+        self.json = json
+    }
+
+    var unknown: String[] => json.keys.filter { !asked.contains($0) }
+
+    mutating fn value<T>(_ name: String, _ kind: String, _ read: (JsonValue) -> T?) -> T? {
+        asked.append(name)
+        guard let value = json[name] else { return none }
+        if let found = read(value) { return found }
+        wrong.append("its \(name) is not \(kind)")
+        return none
+    }
+
+    mutating fn text(_ name: String) -> String? => value(name, "a text") { ($0.string ?? "").isEmpty ? none : $0.string }
+
+    mutating fn number(_ name: String) -> Int? => value(name, "a whole number") { $0.int }
+
+    mutating fn texts(_ name: String) -> String[]? => value(name, "a list of texts") { value in
+        guard let items = value.items else { return none }
+        let texts = items.compactMap { $0.string }
+        return texts.isEmpty || texts.count != items.count ? none : texts
+    }
+
+    mutating fn pairs(_ name: String) -> (String, String)[]? => value(name, "an object of texts") { value in
+        guard let members = value.members else { return none }
+        let pairs = members.compactMap { member in
+            member.value.string.map { (member.key, $0) }
+        }
+
+        return pairs.isEmpty || pairs.count != members.count ? none : pairs
+    }
+}

@@ -252,6 +252,16 @@ else
     fi
 fi
 
+# --- What is promised of the running system -------------------------------
+# Whether it is kept takes a boot; whether each check is written right does not.
+log 'Promises'
+if out="$("$QEMU" -L "$ROOTFS" "$ROOTFS/usr/bin/jinx-conformance" --list \
+          "$ROOTFS/usr/lib/jinx/conformance" 2>&1)"; then
+    pass "$(printf '%s\n' "$out" | wc -l) checks for jinx-conformance"
+else
+    fail "jinx-conformance cannot read its checks: $out"
+fi
+
 # --- A font ---------------------------------------------------------------
 # Anbu parses TrueType itself and searches /usr/share/fonts; with nothing
 # there the interface lays out correctly and draws no text at all.

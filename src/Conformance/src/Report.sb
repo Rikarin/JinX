@@ -1,0 +1,51 @@
+module Conformance
+
+import Sable.Serialize.Json
+
+/// What came of all the checks.
+public struct Report: Sendable {
+    /// The format of the JSON, for a later one to be told from it.
+    public static let schema: String = "jinx.conformance/1"
+
+    public let results: (Check, Finding)[]
+
+    public init(_ results: (Check, Finding)[]) {
+        self.results = results
+    }
+
+    /// Looks at one after the other.
+    public static fn of(_ checks: Check[], on machine: Machine) async -> Report {
+        var results: (Check, Finding)[] = []
+        for check in checks {
+            results.append((check, await check.look(at: machine)))
+        }
+
+        return Report(results)
+    }
+
+    public fn count(_ outcome: Outcome) -> Int => results.filter { $0.1.outcome == outcome }.count
+
+    /// Whether no promise is broken. With no checks at all nobody has looked,
+    /// which is no good sign.
+    public var isGood: Bool => !results.isEmpty && count(.Failed) == 0
+
+    /// A line for each, and one that counts them.
+    public fn text() -> String {
+        let lines = results.map { (check, finding) in "\(finding.outcome.word:<8)\(check.name): \(check.promise)\n        \(finding.reason)" }
+        return "\(lines.map { "\($0)\n" }.joined())\(count(.Passed)) passed, \(count(.Failed)) failed, \(count(.Skipped)) skipped"
+    }
+
+    public fn json() -> String {
+        let checks = results.map { (check, finding) in
+            JsonValue.Object(members: [
+                Member("name", .Text(value: check.name)), Member("promise", .Text(value: check.promise)),
+                Member("outcome", .Text(value: finding.outcome.word)), Member("reason", .Text(value: finding.reason)),
+            ])
+        }
+
+        return JsonValue.Object(members: [
+            Member("schema", .Text(value: Report.schema)), Member("passed", .integer(count(.Passed))), Member("failed", .integer(count(.Failed))),
+            Member("skipped", .integer(count(.Skipped))), Member("checks", .Array(items: checks)),
+        ]).text()
+    }
+}

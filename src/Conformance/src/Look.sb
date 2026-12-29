@@ -1,0 +1,175 @@
+module Conformance
+
+import Sable.IO
+
+/// What the kernel answers where a file system is mounted read-only (EROFS).
+let readOnlyFileSystem: Int = 30
+
+extension Check {
+    /// Looks whether the promise is kept.
+    public fn look(at machine: Machine) async -> Finding => match subject {
+        case .File(let path, let kind, let mode, let owner, let to) => file(machine, path, kind, mode, owner, to)
+        case .Mount(let path, let type, let options)                => mount(machine, path, type, options)
+        case .Refuses(let folder)                                   => refuses(machine, folder)
+        case .Unit(let name, let has)                               => await unit(machine, name, has)
+        case .Bus(let name, let session)                            => await bus(machine, name, session)
+        case .Kernel(let option, let value)                         => kernel(machine, option, value)
+        case .User(let name, let id, let shell, let groups)         => account(machine, name, id, shell, groups)
+        case .Run(let command, let says, let lacks)                 => await run(machine, command, says, lacks)
+        case .Broken(let why)                                       => Finding(.Failed, why)
+    }
+}
+
+/// Passed where nothing is wrong.
+fn found(_ what: String, wrong: String[]) -> Finding =>
+    wrong.isEmpty ? Finding(.Passed, what) : Finding(.Failed, wrong.joined(separator: "; "))
+
+/// A file that cannot be looked at: not for this user, which only root can tell
+/// apart, or not there.
+fn unseen(_ machine: Machine, _ error: IoError) -> Finding {
+    if case .PermissionDenied(_) = error, machine.user != 0 { return Finding(.Skipped, "\(error.description()); root may") }
+    return Finding(.Failed, error.description())
+}
+
+fn word(_ kind: FileKind) -> String => match kind {
+    case .File         => "file"
+    case .Directory    => "folder"
+    case .SymbolicLink => "link"
+    case .Socket       => "socket"
+    case _             => "device or pipe"
+}
+
+fn mode(_ bits: Int) -> String => "\(bits:04o)"
+
+fn file(_ machine: Machine, _ path: String, _ kind: FileKind?, _ wanted: Int?, _ owner: String?, _ to: String?) -> Finding {
+    do {
+        let isLink = to != none || kind == .SymbolicLink
+        let its = try machine.look(path, !isLink)
+        let whose = "\(machine.name(its.user, in: "/etc/passwd")):\(machine.name(its.group, in: "/etc/group"))"
+        var wrong: String[] = []
+        if let kind = isLink ? .SymbolicLink : kind, its.kind != kind {
+            return Finding(.Failed, "\(path) is a \(word(its.kind)), not a \(word(kind))")
+        }
+
+        if let wanted, its.mode != wanted { wrong.append("\(path) has the mode \(mode(its.mode)), not \(mode(wanted))") }
+        if let owner, whose != owner { wrong.append("\(path) is \(whose)'s, not \(owner)'s") }
+        if let to {
+            let leads = try machine.link(path)
+            if leads != to { wrong.append("\(path) leads to \(leads), not to \(to)") }
+        }
+
+        return found("\(path) is a \(word(its.kind))\(to.map { " to \($0)" } ?? ", \(mode(its.mode)), \(whose)'s")", wrong: wrong)
+    } catch {
+        return unseen(machine, error)
+    }
+}
+
+fn mount(_ machine: Machine, _ path: String, _ type: String?, _ options: String[]) -> Finding {
+    do {
+        // What was mounted last is over the others.
+        let mounts = try machine.read("/proc/self/mounts").split(separator: '\n').map { $0.split(separator: ' ').map { String($0) } }
+        guard let its = mounts.last(where: { $0.count > 3 && $0[1] == path }) else {
+            return Finding(.Failed, "nothing is mounted at \(path)")
+        }
+
+        let has = its[3].split(separator: ',').map { String($0) }
+        var wrong = options.filter { !has.contains($0) }.map { "\(path) is mounted without \($0): \(its[3])" }
+        if let type, its[2] != type { wrong.append("\(path) is \(its[2]), not \(type)") }
+        return found("\(path) is \(its[2]), \(its[3])", wrong: wrong)
+    } catch {
+        return unseen(machine, error)
+    }
+}
+
+fn refuses(_ machine: Machine, _ folder: String) -> Finding {
+    // Anyone else is kept out by who owns it.
+    if machine.user != 0 { return Finding(.Skipped, "only root can try") }
+    do {
+        try machine.write(folder)
+        return Finding(.Failed, "a file could be made in \(folder)")
+    } catch {
+        if case .Os(_, let code) = error, code == readOnlyFileSystem { return Finding(.Passed, "\(folder) is read-only for root too") }
+        return Finding(.Failed, "\(folder) refused a file, but not for being read-only: \(error.description())")
+    }
+}
+
+fn unit(_ machine: Machine, _ name: String, _ has: (String, String)[]) async -> Finding {
+    // One at a time, since systemd answers in an order of its own.
+    var (said, wrong): (String[], String[]) = ([], [])
+    for (property, wanted) in has {
+        let answer = await machine.run(["systemctl", "show", "--property=\(property)", "--", name], none)
+        let line = answer.output.trimmed()
+        guard answer.succeeded && line.hasPrefix("\(property)=") else {
+            return Finding(.Failed, "systemd does not say the \(property) of \(name): \(line)")
+        }
+
+        said.append(String(line))
+        if line != "\(property)=\(wanted)" { wrong.append("\(name) has \(line), not \(wanted)") }
+    }
+
+    return found("\(name) has \(said.joined(separator: ", "))", wrong: wrong)
+}
+
+fn bus(_ machine: Machine, _ name: String, _ session: String?) async -> Finding {
+    var (place, user): (String, Int?) = ("--system", none)
+    if let session {
+        guard let id = machine.accounts("/etc/passwd").first(where: { $0.count > 2 && $0[0] == session }).flatMap({ try? Int.parse($0[2]) }) else {
+            return Finding(.Failed, "there is no user \(session)")
+        }
+
+        // It lets in its own user alone, and not root.
+        if machine.user != id && machine.user != 0 { return Finding(.Skipped, "only \(session) and root can ask on that bus") }
+        (place, user) = ("--bus=unix:path=/run/user/\(id)/bus", machine.user == id ? none : id)
+    }
+
+    let answer = await machine.run([
+        "dbus-send", place, "--print-reply=literal", "--reply-timeout=10000", "--dest=org.freedesktop.DBus", "/org/freedesktop/DBus",
+        "org.freedesktop.DBus.NameHasOwner", "string:\(name)",
+    ], user)
+    if !answer.succeeded { return Finding(.Failed, "the bus does not answer: \(answer.output.trimmed())") }
+    return answer.output.trimmed() == "boolean true" ? Finding(.Passed, "\(name) has an owner") : Finding(.Failed, "nobody has the name \(name)")
+}
+
+fn kernel(_ machine: Machine, _ option: String, _ wanted: String) -> Finding {
+    do {
+        let running = try machine.read("/proc/sys/kernel/osrelease").trimmed()
+        let shipped = try machine.read("/usr/lib/jinx/kernel-release").trimmed()
+        if running != shipped { return Finding(.Failed, "\(running) runs, and the options are those of \(shipped)") }
+        let line = try machine.read("/usr/lib/jinx/kernel-config").split(separator: '\n').first { $0.hasPrefix("\(option)=") }
+        // One that is not set has no line, or a comment.
+        let its = line.map { String($0.dropFirst(option.count + 1)) } ?? "n"
+        return its == wanted ? Finding(.Passed, "\(option) is \(its) in \(running)") : Finding(.Failed, "\(option) is \(its), not \(wanted)")
+    } catch {
+        return unseen(machine, error)
+    }
+}
+
+fn account(_ machine: Machine, _ name: String, _ id: Int?, _ shell: String?, _ groups: String[]) -> Finding {
+    guard let its = machine.accounts("/etc/passwd").first(where: { $0.count > 6 && $0[0] == name }) else {
+        return Finding(.Failed, "there is no user \(name)")
+    }
+
+    var wrong: String[] = []
+    if let id, its[2] != "\(id)" { wrong.append("\(name) is user \(its[2]), not \(id)") }
+    if let shell {
+        if its[6] != shell { wrong.append("\(name)'s shell is \(its[6]), not \(shell)") }
+        let program = try? machine.look(its[6], true)
+        if program.map({ $0.kind != .File || ($0.mode & 0o111) == 0 }) ?? true { wrong.append("\(its[6]) is no program") }
+    }
+
+    let all = machine.accounts("/etc/group").filter { $0.count > 3 && ($0[2] == its[3] || $0[3].split(separator: ',').contains { $0 == name }) }.map { $0[0] }
+    wrong.append(contentsOf: groups.filter { !all.contains($0) }.map { "\(name) is not in the group \($0)" })
+    return found("\(name) is user \(its[2]) with \(its[6]), in \(all.joined(separator: ", "))", wrong: wrong)
+}
+
+fn run(_ machine: Machine, _ command: String[], _ says: String?, _ lacks: String?) async -> Finding {
+    let asked = command.joined(separator: " ")
+    let answer = await machine.run(command, none)
+    let said = String(answer.output.trimmed())
+    if !answer.succeeded { return Finding(.Failed, "\(asked) failed: \(said)") }
+    if let says, said != says { return Finding(.Failed, "\(asked) says \(said), not \(says)") }
+    // What says nothing has not said that it lacks it.
+    if said.isEmpty { return Finding(.Failed, "\(asked) says nothing") }
+    if let lacks, said.contains(lacks) { return Finding(.Failed, "\(asked) has \(lacks) in what it says: \(said)") }
+    return Finding(.Passed, "\(asked) says \(said)")
+}

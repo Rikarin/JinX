@@ -7,6 +7,7 @@ so a version bump is a one-line change with a checksum next to it.
 ```
 base/recipes/<name>/
 ├── recipe.sh          # required — build logic
+├── promises.json      # optional — what a running system is checked for
 └── patches/           # optional — *.patch, applied in sorted order
     └── 0001-....patch
 ```
@@ -44,6 +45,38 @@ Helpers the driver provides, callable from `jinx_build`:
 | `jinx_sable_libraries <package> <folder>` | Builds a package and all it depends on as shared libraries. For `jinx-libraries`, which has every package that two programs use: a second recipe that comes with one is stopped, and says which. |
 | `jinx_sable_application <package> <program> [<resource> ...]` | The same for an application: packs it, by the package's `Info.json`, as `<Name>.app` in `/usr/lib/jinx/applications`, with the libraries that are its alone beside the program. The recipe depends on `jinx-open`. |
 | `jinx_merge_usr` | Upstream installs into `$DESTDIR/usr/sbin` or `$DESTDIR/sbin` whatever `--sbindir` says — shadow does it with the account tools, systemd with `init`. Folds them into `/usr/bin`, so the staging tree, the file list and `jinx_check` all describe the layout that ships. |
+
+## Promises
+
+What a component promises of a running system is in `promises.json` beside its
+recipe. The driver installs it, `jinx-conformance`
+([src/Conformance](../../src/Conformance)) looks whether it is kept, and
+`run-vm.sh --login-check` fails where it is not. It is no input of the build: a
+new check compiles nothing again.
+
+```json
+[
+  {"name": "socket", "promise": "Only the desktop's user asks there",
+   "file": "/run/jinx/open", "is": "socket", "mode": "0600", "owner": "jinx:jinx"}
+]
+```
+
+Each check has a `name`, the `promise` as a sentence, and one of these:
+
+| What is looked at | What it may have to be |
+|---|---|
+| `file`: a path | `is` (`file`, `folder`, `link` or `socket`), `mode`, `owner` as `user:group`, `to` for where a link leads. Without any, it has to be there |
+| `mount`: a path | `type`, and `options` it is mounted with |
+| `refuses`: a folder | Nothing more: root tries to make a file there, and it has to be read-only |
+| `unit`: a unit of systemd's | `has`: properties as `systemctl show` says them. Without it, `{"ActiveState": "active"}` |
+| `bus`: a name on D-Bus | `session`: the user whose bus it is on. Without it, the system's |
+| `kernel`: an option | `is`: its value, `n` for one that is not set. Without it, `y` |
+| `user`: an account | `id`, `shell`, which has to be a program too, and `groups` |
+| `run`: a program and its arguments | `says`: all it says, or `lacks`: what must not be in it. For what nothing above can see |
+
+A check that is written wrong fails, and `jinx-conformance --list <folder>` says
+so without a running system. Promise what `docs/design.md` does and the component
+keeps today. What it is to keep some day comes with the change that makes it so.
 
 ## Environment a recipe can rely on
 

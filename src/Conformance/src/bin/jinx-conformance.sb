@@ -1,0 +1,55 @@
+module Main
+
+import Conformance
+import Sable.IO
+
+let usage: String = """
+usage: jinx-conformance [--json | --list] [<folder>]
+
+Checks this system against what is promised of it in the folder, which is
+/usr/lib/jinx/conformance if none is given. With --list it only says what
+would be checked, and fails where a check is written wrong.
+"""
+
+/// Ends with 0 where nothing failed, 1 where something did, and 2 where it was
+/// asked for something it does not know.
+fn main() async -> Int {
+    var (isJson, isList) = (false, false)
+    var folders: String[] = []
+    for argument in Environment.arguments() {
+        if argument == "--json" {
+            isJson = true
+        } else if argument == "--list" {
+            isList = true
+        } else if argument == "--help" {
+            print(usage)
+            return 0
+        } else {
+            folders.append(argument)
+        }
+    }
+
+    if folders.count > 1 || isJson && isList || folders.contains(where: { $0.hasPrefix("-") }) {
+        Console.writeErrorLine(usage)
+        return 2
+    }
+
+    let folder = folders.first ?? "/usr/lib/jinx/conformance"
+    let all = checks(in: folder)
+    if all.isEmpty {
+        Console.writeErrorLine("jinx-conformance: nothing is promised in \(folder)")
+        return 1
+    }
+
+    if isList {
+        for check in all {
+            print("\(check.name): \(check.problem ?? check.promise)")
+        }
+
+        return all.contains { $0.problem != none } ? 1 : 0
+    }
+
+    let report = await Report.of(all, on: .this)
+    print(isJson ? report.json() : report.text())
+    return report.isGood ? 0 : 1
+}
