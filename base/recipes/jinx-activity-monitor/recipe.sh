@@ -4,7 +4,7 @@
 
 RECIPE_SOURCE=""
 RECIPE_EXTRA_SOURCES="anbu platform"
-RECIPE_SABLE="ActivityMonitor Readings JinX Theme"
+RECIPE_SABLE="ActivityMonitor Readings JinX Theme Services DBus"
 # Platform opens the libraries it needs as it runs. The font is the one it
 # looks for.
 RECIPE_DEPENDS="glibc-runtime llvm-runtime jinx-libraries wayland libxkbcommon dbus jinx-open inter jetbrains-mono dejavu-fonts"

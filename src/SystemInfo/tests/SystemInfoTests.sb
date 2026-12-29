@@ -1,7 +1,9 @@
 module SystemInfoTests
 
+import DBusTesting
 import Sable.IO
 import Sable.Testing
+import Services
 import SystemInfo
 
 @test
@@ -11,4 +13,24 @@ fn itReadsWhatTheImageSays() async throws {
     let release = try await ReleaseFile(file).release()
     try File.remove(file)
     expect(release == Release { name: "JinX 0.1 (First = Light)", version: "0.1", build: "0.1.7" })
+}
+
+@test
+fn itIsAskedByItsContract() async throws {
+    let bus = try TestBus.start()
+    let host = try await Connection.open(bus.address)
+    host.serve(SystemServer(Known()))
+    try await host.take(name: SystemServer.bus)
+    let guest = try await Connection.open(bus.address)
+    let system = SystemClient(guest)
+    try await system.requireVersion()
+    expect(try await system.release() == Release { name: "JinX", version: "0.1", build: "7" })
+    guest.close()
+    host.close()
+    await bus.stop()
+}
+
+@immutable
+final class Known: System {
+    async fn release() throws -> Release => Release { name: "JinX", version: "0.1", build: "7" }
 }

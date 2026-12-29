@@ -1,0 +1,33 @@
+module JinX
+
+import Services
+
+/// The system an application runs on, as the system itself says it.
+///
+/// ```sable ignore
+/// let system = try await SystemRelease.current()
+/// print("\(system.name), build \(system.build)")
+/// ```
+@derive(Equatable)
+public struct SystemRelease {
+    /// What a person is shown, "JinX 0.1 (Name)".
+    public let name: String
+
+    /// The version alone, "0.1".
+    public let version: String
+
+    /// The image that was started, for a report of a bug.
+    public let build: String
+
+    /// Asks for it. It throws where there is nobody to ask, as on a desktop that
+    /// is not JinX.
+    public static async fn current() throws -> SystemRelease {
+        let connection = try await Connection.system()
+        defer {
+            connection.close()
+        }
+
+        let release = try await SystemClient(connection).release()
+        return SystemRelease { name: release.name, version: release.version, build: release.build }
+    }
+}

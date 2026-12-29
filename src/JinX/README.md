@@ -79,6 +79,7 @@ dark, and ⌘= in the menu and by the keyboard.
 | `Preferences` | What the user chose, kept from one start to the next |
 | `FileDocument` | A document in a file: New, Open, Save, Save As, saving by itself, and the question before something is lost |
 | `StatusItem` | An item in the desktop's bar, drawn by a view, with a panel |
+| `SystemRelease` | What system it runs on |
 | `AppTrial` | The application without a window, for its tests |
 
 What few applications need is imported by its own name: `Anbu.Charts`,

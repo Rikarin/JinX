@@ -9,7 +9,7 @@
 
 RECIPE_SOURCE=""
 RECIPE_EXTRA_SOURCES="anbu platform"
-RECIPE_SABLE="JinX Theme Bundle Folders Readings Wire DBus ServiceHost DBusTesting"
+RECIPE_SABLE="JinX Theme Bundle Folders Readings Wire DBus ServiceHost DBusTesting Services"
 RECIPE_DEPENDS="glibc-runtime llvm-runtime"
 
 jinx_build() {

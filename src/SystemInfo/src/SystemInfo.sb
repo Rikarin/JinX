@@ -1,27 +1,7 @@
 module SystemInfo
 
-import DBus
 import Sable.IO
-
-/// The system that runs.
-@record
-@derive(Equatable)
-public struct Release {
-    /// What a person is shown, "JinX 0.1 (Name)".
-    public var name: String
-
-    /// What an application's lowest version is held against.
-    public var version: String
-
-    /// The image that was started, for a report of a bug.
-    public var build: String
-}
-
-/// It takes no permission: any program can read as much of the files.
-@service("io.jinx.System", name: "io.jinx.System", path: "/io/jinx/System", version: 1)
-public protocol System: Sendable {
-    fn release() async throws -> Release
-}
+public import Services
 
 /// Reads it of `/usr/lib/os-release`, which the image has.
 @immutable

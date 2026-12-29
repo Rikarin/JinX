@@ -76,7 +76,9 @@ server of it as it is built, so neither can drift from the other. What cannot
 work over D-Bus is an error where it is written: a method that does not wait or
 cannot fail, a value that would be read at once, a type that cannot cross, and a
 question whether something is allowed, since the only answer that holds is the
-service's refusal. Who calls is told by the bus, never by an argument. The
+service's refusal. The contracts that applications use are in `src/Services`,
+apart from what answers them. The SDK asks by them and hands out values of its
+own, such as `SystemRelease`: D-Bus is no part of its API. Who calls is told by the bus, never by an argument. The
 library is Sable down to the socket, without libdbus, and stays in this
 repository.
 

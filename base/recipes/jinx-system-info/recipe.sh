@@ -4,7 +4,7 @@
 # start it as it is called, and it stops when nobody asks any more.
 
 RECIPE_SOURCE=""
-RECIPE_SABLE="SystemInfo DBus ServiceHost DBusTesting"
+RECIPE_SABLE="SystemInfo Services DBus ServiceHost DBusTesting"
 RECIPE_DEPENDS="glibc-runtime llvm-runtime jinx-libraries dbus"
 
 jinx_build() {

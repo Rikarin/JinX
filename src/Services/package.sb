@@ -1,0 +1,13 @@
+import Sable.Build
+
+// What can be asked of the system's services: their contracts, and no more. A
+// service has its package beside this one, and an application has the SDK, which
+// asks for it.
+
+let manifest = Package {
+    name: "services",
+    version: "0.1.0",
+    publish: false,
+    targets: [.library(path: "src/Services.sb")],
+    dependencies: [.path("dbus", "../DBus")],
+}

@@ -65,8 +65,10 @@ made again:
   once nothing was changed for a moment, but not over what another program wrote.
 - **Questions.** `app.dialogs`, never a window of your own.
 
-An application never talks Wayland or D-Bus, and does not draw its title bar,
-its corners or its shadow: those are the compositor's. Only what is answered and
+An application never talks Wayland or D-Bus: what a service of the system knows
+is asked through the SDK, as `SystemRelease` is, and what is missing there is
+added to it. Nor does it draw its title bar, its corners or its shadow: those are
+the compositor's. Only what is answered and
 goes, as the file picker, is a panel without a title bar (`App.run(id,
 .Panel(size), …)`): the class `window-drag` is on what moves it, and `window-glass` on the
 one part that lets the desktop through.

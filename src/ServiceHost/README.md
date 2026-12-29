@@ -13,6 +13,10 @@ async fn main() -> Never {
 }
 ```
 
+A contract that applications use goes into `src/Services`, which has no service in
+it, and the SDK gives it a plain form: an application sees neither a connection
+nor the name of a bus.
+
 `src/SystemInfo` is a whole one, and `base/recipes/jinx-system-info` its recipe,
 to start the next from.
 

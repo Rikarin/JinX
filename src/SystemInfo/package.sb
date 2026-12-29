@@ -1,12 +1,13 @@
 import Sable.Build
 
-// What system this is, for every program to ask: `io.jinx.System` on the
-// system's D-Bus.
+// What answers `io.jinx.System` on the system's D-Bus: what system this is. The
+// contract is in src/Services.
 
 let manifest = Package {
     name: "system-info",
     version: "0.1.0",
     publish: false,
     targets: [.library(path: "src/SystemInfo.sb"), .executable("jinx-system-info", path: "src/bin/main.sb")],
-    dependencies: [.path("dbus", "../DBus"), .path("service-host", "../ServiceHost")],
+    dependencies: [.path("service-host", "../ServiceHost"), .path("services", "../Services")],
+    devDependencies: [.path("dbus-testing", "../DBusTesting")],
 }

@@ -47,6 +47,7 @@ PowerShell. JinX keeps its build system and its base, and does the rest again.
 | [`src/DBus/`](src/DBus/README.md) | D-Bus in Sable: a connection, and `@service`, which makes a client and a server of a contract |
 | `src/DBusTesting/` | A bus within a test, and the tests of `src/DBus` that need one |
 | [`src/ServiceHost/`](src/ServiceHost/README.md) | What every service shares: it is started by a call, says when it is ready, logs who asked for what, and stops when idle |
+| `src/Services/` | The contracts of the services, which the SDK asks for an application |
 | `src/SystemInfo/` | `jinx-system-info`, the first of them: what system this is |
 | `src/Settings/` | The desktop portal, over D-Bus: the user's settings, so far whether the desktop is dark, and the questions for files, which it passes to the picker |
 | `src/Compositor/` | The window server, on wlroots; tested, with the shell, without the image by `scripts/test-compositor.sh` |
