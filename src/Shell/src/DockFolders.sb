@@ -1,0 +1,67 @@
+module Main
+
+import Dock
+import Folders
+import Sable.Collections
+import Sable.Concurrency
+import Sable.IO
+import Sable.Time
+
+/// The folders that the user has in the dock, which Files adds to by a list
+/// (`FolderList`). They are looked at once a second beside the loop, which a
+/// disk that does not answer would stop.
+final class DockFolders {
+    // Counted with each change made here, so that what was read before is not
+    // shown after it.
+    let state: Mutex<(shown: DockFolder[], changes: Int)> = Mutex(([], 0))
+    let list: FolderList?
+
+    var shown: DockFolder[] => state.withLock { $0.shown }
+
+    init(_ wake: @escaping @Sendable () -> ()) {
+        list = Environment.homeDirectory.map { .ofDock(home: $0) }
+        guard let list else { return }
+        let state = state
+        _ = Thread.spawn {
+            while true {
+                let before = state.withLock { $0.changes }
+                let now = DockFolders.look(list)
+                let isOther = state.withLock { its in
+                    if its.changes != before || its.shown == now { return false }
+                    its.shown = now
+                    return true
+                }
+
+                if isOther { wake() }
+                Thread.sleep(.seconds(1))
+            }
+        }
+    }
+
+    static fn look(_ list: FolderList) -> DockFolder[] {
+        return (list.all() ?? []).compactMap { Folders.item(at: $0) }.filter { $0.isFolder }.map { DockFolder("\($0.path)", $0.name, isFull: $0.hasContent) }.toArray()
+    }
+
+    /// The user moved or took out some of those that are shown.
+    fn keep(_ paths: String[]) {
+        guard let list else { return }
+        let before = shown
+        let old = Set(before.map { $0.path })
+        // Those that are not there now, and what came since.
+        let others = (list.all() ?? []).filter { !old.contains("\($0)") }
+        do {
+            try list.keep([paths.map { FilePath($0) }, others].flatMap { $0 }.toArray())
+        } catch {
+            say("the folders in the dock are not kept: \(error)")
+        }
+
+        let next = paths.compactMap { path in
+            before.first { $0.path == path }
+        }.toArray()
+
+        state.withLock { its in
+            its.shown = next
+            its.changes += 1
+        }
+    }
+}

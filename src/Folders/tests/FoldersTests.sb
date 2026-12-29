@@ -287,3 +287,18 @@ fn whatIsShownSaysWhatItIs() {
         })
     }
 }
+
+@test
+fn favoritesAreKeptInTheirOrder() {
+    trial(["Documents/", "Work/"]) { home in
+        let known = [Place("Papers", home.appending("Documents"), icon: "file", isFavorite: true), Place("Computer", FilePath("/"))]
+        let its = FolderList(in: home.appending("new/favorites"))
+        expect(its.all() == none && FolderList.places(its.all(), among: known) == known)
+        try! its.keep([home.appending("Work"), home.appending("gone"), home.appending("Documents")])
+        let places = FolderList.places(its.all(), among: known)
+        expect(places.map { $0.name } == ["Work", "Papers", "Computer"] && places[1] == known[0], "\(places)")
+        expect(its.all()!.count == 3, "one that is not there is kept")
+        try! its.keep([])
+        expect(FolderList.places(its.all(), among: known).map { $0.name } == ["Computer"])
+    }
+}

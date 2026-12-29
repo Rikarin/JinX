@@ -3,7 +3,7 @@ module Dock
 import Anbu
 import Anbu.Controls
 
-/// An application, or a window that is minimized, in the dock.
+/// An application, a folder, or a window that is minimized, in the dock.
 final class Tile: Control {
     let application: String
 
@@ -12,6 +12,9 @@ final class Tile: Control {
 
     /// Whether it is the Trash, which is no application.
     var isTrash: Bool => application == Dock.trash
+
+    /// Whether it is a folder, which is none either.
+    var isFolder: Bool => application.hasPrefix(Dock.folder)
 
     init(_ application: String, window: U32? = none, icon: String?) {
         self.application = application

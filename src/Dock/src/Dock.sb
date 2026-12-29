@@ -30,8 +30,24 @@ public struct DockWindow: Sendable {
     }
 }
 
+/// A folder that is kept in the dock.
+@derive(Equatable)
+public struct DockFolder: Sendable {
+    public let path: String
+    public let name: String
+
+    /// Whether something is in it, which its picture shows.
+    public let isFull: Bool
+
+    public init(_ path: String, _ name: String, isFull: Bool) {
+        self.isFull = isFull
+        self.name = name
+        self.path = path
+    }
+}
+
 /// The dock at the bottom of a screen: the applications that are kept in it,
-/// those that run, the windows that are minimized, and the Trash.
+/// those that run, folders, the windows that are minimized, and the Trash.
 ///
 /// It is in a document as wide as the screen, with room above it for what it
 /// opens. It says what is to be done, and is told what there is.
@@ -73,6 +89,9 @@ public final class Dock {
     /// Other applications are kept in it now, or in another order.
     public var kept: (String[]) -> () = { _ in }
 
+    /// Other folders are in it now, or in another order.
+    public var keptFolders: (String[]) -> () = { _ in }
+
     // Of a tile at rest and right under the pointer, with the room beside its
     // picture; and how far around the pointer they swell.
     static let size: F64 = 56
@@ -90,6 +109,9 @@ public final class Dock {
     static let trash: String = "dock:trash"
     static let pictures: (String, String)[] = [("dock:trash", #embed("Trash.svg")), ("dock:trash-full", #embed("TrashFull.svg"))]
 
+    // What a folder's tile has for an application, before its path.
+    static let folder: String = "dock:folder:"
+
     // How far above the dock a tile is taken out of it.
     static let away: F32 = 90
 
@@ -101,6 +123,8 @@ public final class Dock {
     var pinned: String[] = []
     var windows: DockWindow[] = []
     var hidden: U32[] = []
+
+    var shownFolders: DockFolder[] = []
 
     // Whether something is in the Trash; none for a dock without one.
     var isTrashFull: Bool? = none
@@ -204,6 +228,20 @@ public final class Dock {
         rebuild()
     }
 
+    /// The pictures of a folder, as SVG.
+    public fn addFolderArt(full: U8[], empty: U8[]) throws {
+        _ = try document.images.add(encoded: full, named: "dock:folder-full")
+        _ = try document.images.add(encoded: empty, named: "dock:folder-empty")
+    }
+
+    /// Shows these folders behind the applications.
+    public fn show(folders: DockFolder[]) {
+        // One that is dragged keeps its place under the pointer.
+        if folders == shownFolders || dragged != none { return }
+        shownFolders = folders
+        rebuild()
+    }
+
     /// Whether its menu is open, so that a press beside it is to be the dock's.
     public var isOpen: Bool => menu.isOpen
 
@@ -297,6 +335,10 @@ public final class Dock {
 
     fn rebuild() {
         var wanted: (String, U32?)[] = applications().map { ($0, none) }
+        for folder in shownFolders {
+            wanted.append(("\(Dock.folder)\(folder.path)", none))
+        }
+
         for window in windows.filter({ $0.isMinimized }).sorted(by: { $0.id < $1.id }) {
             wanted.append((window.application, window.id))
         }
@@ -327,7 +369,7 @@ public final class Dock {
 
             var children: Element[] = []
             for tile in tiles {
-                if (tile.window != none || tile.isTrash) && !children.isEmpty && !children.contains(where: { $0 === separator }) {
+                if (tile.window != none || tile.isTrash || tile.isFolder) && !children.isEmpty && !children.contains(where: { $0 === separator }) {
                     children.append(separator)
                 }
 
@@ -355,6 +397,12 @@ public final class Dock {
                 continue
             }
 
+            if let folder = folder(of: tile) {
+                tile.title = folder.name
+                (tile.children[0] as? Picture)?.source = folder.isFull ? "dock:folder-full" : "dock:folder-empty"
+                continue
+            }
+
             let its = windows.filter { tile.window == none ? $0.application == tile.application : $0.id == tile.window }
             let title = tile.window == none ? "" : its.first?.title ?? ""
             tile.title = title.isEmpty ? Dock.name(of: tile.application) : title
@@ -370,8 +418,11 @@ public final class Dock {
         arrange()
     }
 
+    fn folder(of tile: Tile) -> DockFolder? => tile.isFolder ? shownFolders.first { tile.application == "\(Dock.folder)\($0.path)" } : none
+
     fn make(_ application: String, _ window: U32?) -> Tile {
-        let tile = Tile(application, window: window, icon: application == Dock.trash ? Dock.trash : icons[application])
+        let own = application == Dock.trash ? Dock.trash : application.hasPrefix(Dock.folder) ? "dock:folder-empty" : none
+        let tile = Tile(application, window: window, icon: own ?? icons[application])
         EventRouter.addHandler(TapEvent.self, on: tile, [weak self, weak tile] { _, _ in
             if let self, let tile {
                 self.choose(tile)
@@ -407,6 +458,11 @@ public final class Dock {
     fn choose(_ tile: Tile) {
         if tile.isTrash {
             request(.OpenTrash)
+            return
+        }
+
+        if let folder = folder(of: tile) {
+            request(.Open(folder: folder.path))
             return
         }
 
@@ -568,7 +624,7 @@ public final class Dock {
                 let wasOut = isOut
                 put(down: tile)
                 if wasOut {
-                    unpin(tile.application)
+                    if let folder = folder(of: tile) { remove(folder) } else { unpin(tile.application) }
                 }
             }
             case _ => put(down: tile)
@@ -585,7 +641,12 @@ public final class Dock {
     /// Gives a tile the place that is under the pointer. An application that is
     /// put somewhere is one to keep.
     fn move(_ tile: Tile) {
-        let own = tiles.filter { $0.window == none && !$0.isTrash }
+        if tile.isFolder {
+            moveFolder(tile)
+            return
+        }
+
+        let own = tiles.filter { $0.window == none && !$0.isTrash && !$0.isFolder }
         guard let from = own.firstIndex(where: { $0 === tile }) else { return }
         let to = Int(((pointer - start) / Dock.size).rounded(.Down))
         let at = to < 0 ? 0 : to >= own.count ? own.count - 1 : to
@@ -596,6 +657,30 @@ public final class Dock {
         // What only runs is behind what is kept.
         let last = order.lastIndex(where: { pinned.contains($0) || $0 == tile.application }) ?? 0
         pin(order.prefix(last + 1).filter { installed.contains($0) }.toArray())
+    }
+
+    // Among the others, which begin behind the line.
+    fn moveFolder(_ tile: Tile) {
+        guard let from = shownFolders.firstIndex(where: { tile.application == "\(Dock.folder)\($0.path)" }),
+            let first = tiles.firstIndex(where: { $0.isFolder }) else { return }
+        let begin = start + F64(first) * Dock.size + (first > 0 ? Dock.line : 0)
+        let to = Int(((pointer - begin) / Dock.size).rounded(.Down))
+        let at = max(0, min(to, shownFolders.count - 1))
+        if at == from { return }
+        var order = shownFolders
+        let its = order.remove(at: from)
+        order.insert(its, at: at)
+        keep(folders: order)
+    }
+
+    fn remove(_ folder: DockFolder) {
+        keep(folders: shownFolders.filter { $0.path != folder.path })
+    }
+
+    fn keep(folders: DockFolder[]) {
+        shownFolders = folders
+        rebuild()
+        keptFolders(folders.map { $0.path })
     }
 
     fn pin(_ applications: String[]) {
@@ -621,6 +706,17 @@ public final class Dock {
             menu.addSeparator()
             ask("Empty Trash…", .EmptyTrash)
             menu.items.last?.isDisabled = isTrashFull != true
+            open(at: tile)
+            return
+        }
+
+        if let folder = folder(of: tile) {
+            ask("Open “\(folder.name)”", .Open(folder: folder.path))
+            menu.addSeparator()
+            add("Remove from Dock", [weak self] {
+                if let self { self.remove(folder) }
+            })
+
             open(at: tile)
             return
         }

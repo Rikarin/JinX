@@ -1,0 +1,42 @@
+module Folders
+
+import Sable.IO
+
+/// Folders that a user chose, in their order: those at the side of Files and of
+/// the Open panel, or those in the dock. There is no list until something of it
+/// is changed.
+public struct FolderList: Sendable {
+    let list: FilePath
+
+    /// Those in a file, one to a line.
+    public init(in list: FilePath) {
+        self.list = list
+    }
+
+    /// Those at the side, by the user's home.
+    public static fn ofSide(home: FilePath) -> FolderList => FolderList(in: home.appending(".config/jinx/favorites"))
+
+    /// Those in the dock.
+    public static fn ofDock(home: FilePath) -> FolderList => FolderList(in: home.appending(".config/jinx/dock-folders"))
+
+    /// What the user keeps, those too that are not there now; none where that
+    /// was never changed.
+    public fn all() -> FilePath[]? => (try? File.read(list)).map { $0.split(separator: '\n').filter { !$0.isEmpty }.map { FilePath(String($0)) }.toArray() }
+
+    /// Keeps others.
+    public fn keep(_ folders: FilePath[]) throws(IoError) {
+        if let parent = list.parent { try Directory.create(parent, recursive: true) }
+        try File.replaceContents(list, folders.map { "\($0)" }.filter { !$0.contains("\n") }.map { "\($0)\n" }.joined())
+    }
+
+    /// The places with what the user keeps for the favorites among them: a known
+    /// one has its name and icon still, and one that is not there is left out.
+    public static fn places(_ kept: FilePath[]?, among known: Place[]) -> Place[] {
+        guard let kept else { return known }
+        let favorites = kept.filter { Directory.exists($0) }.map { path in
+            known.first { $0.isFavorite && $0.path == path } ?? Place(path.fileName ?? "Computer", path, isFavorite: true)
+        }
+
+        return [favorites, known.filter { !$0.isFavorite }].flatMap { $0 }.toArray()
+    }
+}

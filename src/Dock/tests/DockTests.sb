@@ -400,3 +400,46 @@ fn theTrashIsAtItsEnd() {
     ui.click(x: x, y: y)
     expect(said.lines == ["\(DesktopRequest.OpenTrash)"], "\(said.lines)")
 }
+
+@test
+fn foldersAreBehindTheLine() {
+    let (ui, dock, said) = shown()
+    dock.request = { said.lines.append("\($0)") }
+    dock.keptFolders = { said.lines.append("folders " + $0.joined(separator: " ")) }
+    try! dock.addFolderArt(full: icon.utf8.toArray(), empty: icon.utf8.toArray())
+    dock.showTrash(isFull: false)
+    dock.show([DockWindow(id: 1, "io.jinx.Notes", "Shopping", isMinimized: true)])
+    dock.show(folders: [DockFolder("/me/Work", "Work", isFull: true), DockFolder("/me/Play", "Play", isFull: false)])
+    ui.run(.Layout)
+    expect(names(ui) == ["Files", "Notes", "Paint", "Work", "Play", "Shopping", "Trash"] && ui.query("dock-line").elements.count == 1, "\(names(ui))")
+    expect((3..<5).map { (ui.query("dock-tile").elements[$0].children[0] as! Picture).source } == ["dock:folder-full", "dock:folder-empty"])
+
+    let (x, y) = middle(ui, 3)
+    ui.click(x: x, y: y)
+    expect(said.lines == ["\(DesktopRequest.Open(folder: "/me/Work"))"], "\(said.lines)")
+
+    // Among each other, and not among the applications.
+    let (last, _) = middle(ui, 4)
+    ui.drag(fromX: x, fromY: y, toX: last, toY: y)
+    ui.run(.Layout)
+    expect(names(ui) == ["Files", "Notes", "Paint", "Play", "Work", "Shopping", "Trash"] && said.lines.last == "folders /me/Play /me/Work", "\(names(ui))")
+    ui.pointerLeaves()
+    ui.advance(frames: 30, every: 0.016)
+    let (first, _) = middle(ui, 0)
+    let (from, _) = middle(ui, 4)
+    ui.drag(fromX: from, fromY: y, toX: first, toY: y)
+    ui.run(.Layout)
+    expect(names(ui).prefix(5).toArray() == ["Files", "Notes", "Paint", "Work", "Play"], "\(names(ui))")
+    ui.pointerLeaves()
+    ui.advance(frames: 30, every: 0.016)
+
+    let (at, _) = middle(ui, 3)
+    ui.click(x: at, y: y, button: .Secondary)
+    ui.run(.Layout)
+    let menu = ui.query("menu").elements[0] as! Menu
+    expect(menu.items.map { $0.label } == ["Open “Work”", "Remove from Dock"], "\(menu.items.map { $0.label })")
+    let its = menu.items[1].bounds
+    ui.click(x: its.x + its.width / 2, y: its.y + its.height / 2)
+    ui.run(.Layout)
+    expect(names(ui) == ["Files", "Notes", "Paint", "Play", "Shopping", "Trash"] && said.lines.last == "folders /me/Play", "\(names(ui))")
+}

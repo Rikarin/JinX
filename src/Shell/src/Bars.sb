@@ -34,6 +34,7 @@ final class Bars {
     var inBar: String[] => status.compactMap { applications.application(of: $0.program) }
 
     let trash: TrashWatch
+    let folders: DockFolders
     let computer: Computer
     let backdrops: Backdrops
 
@@ -47,6 +48,7 @@ final class Bars {
         self.applications = applications
         let waker = platform.waker
         trash = TrashWatch(.ofUser()) { waker.wake() }
+        folders = DockFolders { waker.wake() }
         do {
             link = try DesktopLink(waker: platform.waker)
         } catch {
@@ -93,6 +95,7 @@ final class Bars {
                     }
                 }
 
+                dock.dock.keptFolders = [weak self] { paths in self?.folders.keep(paths) }
                 docks[display.id] = dock
                 say("dock on \(display.name)")
             } catch {
@@ -360,7 +363,9 @@ final class Bars {
             wantsFrames = bar.turn() || wantsFrames
         }
 
+        let shown = folders.shown
         for dock in docks.values {
+            dock.dock.show(folders: shown)
             dock.dock.showTrash(isFull: trash.isFull)
             wantsFrames = dock.turn() || wantsFrames
         }

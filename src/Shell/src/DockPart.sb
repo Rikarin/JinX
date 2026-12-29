@@ -51,6 +51,9 @@ final class DockPart {
         dock.install(applications.icons)
         dock.desktop = DesktopMenus.application
         dock.keep(applications.kept)
+        let art = FileArt.pictures
+        fn picture(_ name: String) -> U8[] => art.first { FilePath($0.path).stem == name }!.bytes
+        try dock.addFolderArt(full: picture("art-folder"), empty: picture("art-folder-empty"))
         application.begin()
         // Nothing of it is there to be pressed yet.
         window.pointerArea = []
