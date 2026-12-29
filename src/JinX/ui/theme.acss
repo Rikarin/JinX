@@ -8,6 +8,7 @@
     --color-surface: var(--surface);
     --color-raised: var(--surface-raised);
     --color-line: var(--border);
+    --color-glass-edge: var(--window-glass-edge);
     --color-fg: var(--text);
     --color-muted: var(--text-muted);
     --color-accent: var(--accent);
@@ -57,11 +58,10 @@
     :root .scrolling > scrollbar, :root scrollbar:hover, :root scrollbar:active { opacity: 1; transition: opacity 0ms; }
 }
 
-/* What an application says is no text to select, as by Command-A; what is typed
-   in a field is the field's. */
-root { background-color: var(--surface); color: var(--text); user-select: none; }
-/* A panel (App.isPanel): each of its parts has a background of its own. */
-root.panel { background-color: transparent; }
+root { background-color: var(--surface); color: var(--text); }
+/* A window with glass (App.frost): each of its parts has a background of its
+   own. */
+root.panel, root.glassy { background-color: transparent; }
 .window-glass { background-color: var(--window-glass); }
 /* A menu in a window has its own blur, and needs none of the compositor's. */
 :root menu { background-color: var(--glass-list); backdrop-filter: blur(24px) saturate(1.8); }

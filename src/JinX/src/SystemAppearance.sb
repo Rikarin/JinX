@@ -1,0 +1,21 @@
+module JinX
+
+import Services
+
+/// How the whole desktop looks. An application reads that of its own document
+/// (`App.isDark`), which follows it.
+public enum SystemAppearance {
+    /// Makes the desktop dark or light, and every application with it.
+    ///
+    /// ```sable ignore
+    /// try await SystemAppearance.setDark(false)
+    /// ```
+    public static async fn setDark(_ isDark: Bool) throws {
+        let connection = try await Connection.session()
+        defer {
+            connection.close()
+        }
+
+        try await SettingsClient(connection).setColorScheme(isDark ? .Dark : .Light)
+    }
+}

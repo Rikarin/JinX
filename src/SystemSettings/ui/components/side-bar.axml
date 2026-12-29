@@ -1,0 +1,38 @@
+@component SideBar
+@tag side-bar
+@param settings: Settings
+<!-- The panes, below the window's buttons, the search and who the user is. -->
+<style>
+    :host { @apply flex flex-col shrink-0 min-h-0 border-r border-glass-edge; width: 216px; }
+    nothing-found { @apply px-2 py-3 text-center text-muted; }
+    pane-group { @apply flex flex-col shrink-0 pb-3.5; }
+</style>
+<window-strip class="window-bar shrink-0 h-12"/>
+<SearchBox class="shrink-0 self-stretch mx-2.5 mb-2.5" placeholder="Search" bind:value="@settings.search" on:submit="@settings.openFound"/>
+<pane-list class="window-drag flex flex-col grow min-h-0 px-2.5">
+    <ScrollView class="grow min-h-0">
+        @if (settings.search.value.isEmpty) {
+            @if (settings.user != none) {
+                <UserRow settings="@settings" person="@(settings.user!)"/>
+            }
+            @for (var group in Pane.groups) {
+                <pane-group key="@group[0].word">
+                    @for (var pane in group) {
+                        <PaneRow key="@pane.word" settings="@settings" pane="@pane" topics="@nothing"/>
+                    }
+                </pane-group>
+            }
+        } else {
+            @for (var each in settings.found) {
+                <PaneRow key="@each.0.word" settings="@settings" pane="@each.0" topics="@each.1"/>
+            }
+            @if (settings.found.isEmpty) {
+                <nothing-found>Nothing found</nothing-found>
+            }
+        }
+    </ScrollView>
+</pane-list>
+
+@code {
+    let nothing: String[] = []
+}

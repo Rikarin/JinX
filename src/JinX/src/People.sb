@@ -1,0 +1,71 @@
+module JinX
+
+/// Someone who can log in on this computer.
+@derive(Equatable)
+public struct Person: Sendable {
+    /// By which they log in, and their folder is called: "ada".
+    public let name: String
+
+    /// What they are called where a person reads it: "Ada Lovelace".
+    public let fullName: String
+
+    /// Whether they may change the system.
+    public let isAdministrator: Bool
+
+    /// Whether they are who runs this application.
+    public let isUser: Bool
+
+    /// Whether the system came with this account, which nobody can change.
+    public let isFixed: Bool
+
+    public init(_ name: String, _ fullName: String, isAdministrator: Bool = false, isUser: Bool = false, isFixed: Bool = false) {
+        self.name = name
+        self.fullName = fullName
+        self.isAdministrator = isAdministrator
+        self.isUser = isUser
+        self.isFixed = isFixed
+    }
+}
+
+/// Why something of the system was not done.
+@derive(Equatable)
+public struct SystemError: Error {
+    /// What a person is told.
+    public let message: String
+
+    /// Whether it was not allowed: nobody gave a password for it, or a wrong one.
+    public let isRefused: Bool
+
+    public init(_ message: String, isRefused: Bool = false) {
+        self.message = message
+        self.isRefused = isRefused
+    }
+}
+
+/// Who uses this computer: `SystemPeople` is the system's, and a test has its own.
+///
+/// To change them takes an administrator. The desktop asks for the password, never
+/// the application: once for each change, or once for all of them after `unlock`.
+public protocol People: Sendable {
+    /// Everyone, the first there was first.
+    fn all() async throws -> Person[]
+
+    /// Has an administrator's password asked for, after which nothing here asks
+    /// again until `lock` or the application's end; whether it was given.
+    fn unlock() async throws -> Bool
+    fn lock() async throws
+
+    /// Adds someone with an empty folder of their own.
+    fn add(_ person: Person, password: String) async throws
+
+    /// Gives someone another full name, and makes them an administrator or not.
+    fn change(_ person: Person) async throws
+
+    /// Gives someone another password. One's own takes the old one, and no
+    /// administrator.
+    fn setPassword(of name: String, from old: String, to new: String) async throws
+
+    /// Takes someone away who is not logged in, and their files with them if that
+    /// is said, which cannot be undone.
+    fn remove(_ name: String, withFiles: Bool) async throws
+}

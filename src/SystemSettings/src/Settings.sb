@@ -1,0 +1,101 @@
+module SystemSettingsApp
+
+import JinX
+import Platform
+import Readings
+
+/// One thing that is known of the computer.
+@derive(Equatable)
+struct Fact {
+    let name: String
+    let value: String
+
+    init(_ name: String, _ value: String) {
+        self.name = name
+        self.value = value
+    }
+}
+
+/// How full the disk is, in bytes.
+@derive(Equatable)
+struct Volume {
+    let used: Int
+    let total: Int
+}
+
+/// What the window shows: the panes, the one that is open and what is in each.
+public final class Settings {
+    public let pane: Signal<Pane> = Signal(.Appearance)
+    public let search: Signal<String> = Signal("")
+
+    /// As the desktop is, whoever changed it.
+    public let isDark: Signal<Bool> = Signal(true)
+
+    /// Why it did not become what was chosen; empty if it did.
+    let problem: Signal<String> = Signal("")
+    public let users: Users
+
+    /// What is known of the machine, of the system and of the displays, a line
+    /// for each thing.
+    let machine: Signal<Fact[]> = Signal([])
+    let system: Signal<Fact[]> = Signal([])
+    let displays: Signal<Fact[]> = Signal([])
+    let volume: Signal<Volume?> = Signal(none)
+
+    /// Has the desktop become dark or light, and says why it did not.
+    let setDark: (Bool, @escaping (SystemError?) -> ()) -> ()
+
+    init(_ users: Users, setDark: @escaping (Bool, @escaping (SystemError?) -> ()) -> ()) {
+        self.users = users
+        self.setDark = setDark
+    }
+
+    /// Whoever this window is of, once it is known who there is.
+    var user: Person? => users.people.value.first { $0.isUser }
+
+    /// The panes that the search leaves, and what it found in each.
+    public var found: (Pane, String[])[] => Pane.all.compactMap { pane in
+        pane.found(search.value).map { (pane, $0) }
+    }
+
+    fn open(_ pane: Pane) {
+        self.pane.value = pane
+        // Somebody else may have changed them since.
+        if pane == .Users { users.read() }
+    }
+
+    fn back() {
+        if let parent = pane.peek().parent { open(parent) }
+    }
+
+    /// Opens the first that was found.
+    fn openFound() {
+        if let first = found.first { open(first.0) }
+    }
+
+    public fn choose(dark: Bool) {
+        if dark == isDark.peek() { return }
+        problem.value = ""
+        setDark(dark, [weak self] { problem in
+            guard let self else { return }
+            self.problem.value = problem.map { Users.sentence($0) } ?? ""
+        })
+    }
+
+    static fn facts(of machine: MachineReading) -> Fact[] {
+        var facts: Fact[] = []
+        if machine.cores > 0 { facts.append(Fact("Processor", machine.processorText)) }
+        if machine.gigabytes > 0 { facts.append(Fact("Memory", "\(machine.gigabytes) GB")) }
+        if !machine.kernel.isEmpty { facts.append(Fact("Kernel", "Linux \(machine.kernel)")) }
+        return facts
+    }
+
+    /// "Version 1.0 (25A12)".
+    static fn facts(of release: SystemRelease) -> Fact[] {
+        let build = release.build.isEmpty ? "" : " (\(release.build))"
+        return [Fact(release.name, release.version.isEmpty ? "" : "Version \(release.version)\(build)")]
+    }
+
+    static fn facts(of displays: DisplayInfo[]) -> Fact[] =>
+        displays.map { Fact($0.name.isEmpty ? "Display" : $0.name, "\($0.currentMode.size.x) × \($0.currentMode.size.y)") }.toArray()
+}

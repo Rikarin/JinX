@@ -33,9 +33,9 @@ final class ApprovalLink {
         self.stream = stream
         let listener: UnixListener
         if let path {
-            listener = try UnixListener.bind(path)
+            listener = try .bind(path)
         } else if let given = Systemd.listenDescriptors.first {
-            listener = try UnixListener.adopting(descriptor: given.number)
+            listener = try .adopting(descriptor: given.number)
         } else {
             throw IoError.NotFound("a socket of systemd's")
         }
@@ -46,7 +46,7 @@ final class ApprovalLink {
                 while let made = try? await listener.accept() {
                     stream.withLock { $0 = made }
                     await follow(made) { said in
-                        _ = heard.trySend(said)
+                        heard.trySend(said)
                         waker.wake()
                     }
 

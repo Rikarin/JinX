@@ -1,0 +1,295 @@
+module SystemSettingsTests
+
+import JinX
+import Sable.Concurrency
+import Sable.Testing
+import SystemSettingsApp
+
+/// People who are nowhere but here, with the lock that the system has.
+actor Household: People {
+    var everyone: Person[]
+    var isUnlocked = false
+    var said: String[] = []
+
+    /// Whether an administrator gives their password.
+    let isGiven: Bool
+
+    /// Hears that nobody holds this any more, which is what locks it again.
+    let gone: Mutex<Bool>?
+
+    init(_ everyone: Person[], isGiven: Bool, gone: Mutex<Bool>? = none) {
+        self.everyone = everyone
+        self.isGiven = isGiven
+        self.gone = gone
+    }
+
+    deinit {
+        gone?.withLock { $0 = true }
+    }
+
+    async fn all() throws -> Person[] => everyone
+
+    async fn unlock() throws -> Bool {
+        isUnlocked = isGiven
+        return isGiven
+    }
+
+    async fn lock() throws {
+        isUnlocked = false
+        said.append("locked")
+    }
+
+    fn check() throws {
+        if !isUnlocked { throw SystemError("nobody approved it", isRefused: true) }
+    }
+
+    async fn add(_ person: Person, password: String) throws {
+        try check()
+        said.append("add \(person.name) \(password)")
+        everyone.append(person)
+    }
+
+    async fn change(_ person: Person) throws {
+        try check()
+        said.append("change \(person.name)")
+        everyone = everyone.map { $0.name == person.name ? person : $0 }
+    }
+
+    async fn setPassword(of name: String, from old: String, to new: String) throws {
+        if old != "mine" { throw SystemError("that is not the password of \(name)", isRefused: true) }
+        said.append("password \(name) \(new)")
+    }
+
+    async fn remove(_ name: String, withFiles: Bool) throws {
+        try check()
+        said.append("remove \(name) \(withFiles)")
+        everyone = everyone.filter { $0.name != name }
+    }
+}
+
+let jinx = Person("jinx", "JinX User", isAdministrator: true, isFixed: true)
+let ada = Person("ada", "Ada Lovelace", isUser: true)
+let grace = Person("grace", "Grace Hopper")
+
+/// The window over them.
+final class Trial {
+    let base: AppTrial
+    let house: Household
+    let settings: Settings
+    let dark: Mutex<Bool[]> = Mutex([])
+
+    init(isGiven: Bool = true) {
+        let house = Household([jinx, ada, grace], isGiven: isGiven)
+        self.house = house
+        let dark = dark
+        var made: Settings? = none
+        base = AppTrial(.InsetWindow(Int2(760, 540)), views: views()) { app in
+            let waker = app.platform.waker
+            made = build(app, wake: { waker.wake() }, people: { house }, setDark: { isDark in
+                dark.withLock { $0.append(isDark) }
+            })
+        }
+
+        settings = made!
+        base.turn()
+    }
+
+    var users: Users => settings.users
+
+    fn settle() {
+        base.turn { !users.isBusy.peek() }
+    }
+
+    fn openUsers() {
+        base.choose("View", "Users")
+        settle()
+    }
+
+    fn unlock() {
+        base.choose("Users", "Unlocked")
+        settle()
+    }
+
+    fn all(_ tag: String) -> Element[] {
+        fn found(in element: Element) -> Element[] => element.tag == tag ? [element] : element.children.flatMap { found(in: $0) }
+        return found(in: base.running.document.root)
+    }
+
+    fn button(_ label: String) -> Button? => AppTrial.button(label, in: base.running.document.root)
+
+    /// Types into the field of the form with this label.
+    fn type(_ text: String, _ label: String) {
+        let field = (all("labeled-content").first { ($0 as! LabeledContent).label == label }! as! LabeledContent).field!
+        // In place of what is there.
+        (field as! TextField).selectAll()
+        base.type(text, into: field)
+    }
+
+    fn said() -> String[] {
+        let house = house
+        return Thread.blockOn { await house.said }
+    }
+
+    fn end() {
+        expect(base.app.viewProblems.isEmpty, "\(base.app.viewProblems)")
+        base.end()
+    }
+}
+
+@test
+fn aPaneIsFoundByWhatIsInIt() {
+    let trial = Trial()
+    expect(trial.all("pane-row").count == 3)
+    trial.base.type("passw", into: trial.base.first("search-box"))
+    expect(trial.settings.found.map { $0.0 } == [.Users] && trial.settings.found[0].1 == ["Change password"], "\(trial.settings.found)")
+    trial.base.press(.Enter, .None)
+    trial.settle()
+    expect(trial.settings.pane.peek() == .Users && trial.all("person-row").count == 3)
+    // Who the user is stands above the panes, while nothing is looked for.
+    trial.settings.search.value = ""
+    trial.base.turn()
+    expect(trial.all("user-row").count == 1)
+    trial.base.type("zebra", into: trial.base.first("search-box"))
+    expect(trial.all("nothing-found").count == 1 && trial.all("pane-row").isEmpty)
+    trial.end()
+}
+
+@test
+fn aLinkOpensAPaneAndNothingElseDoes() {
+    expect(Pane.asked(["--pane=users"]) == .Users && Pane.asked(["--pane=about", "x"]) == .About)
+    expect(Pane.asked([]) == none && Pane.asked(["users"]) == none && Pane.asked(["--pane=../users"]) == none)
+    let trial = Trial()
+    trial.base.app.reopened!(["--pane=about"])
+    expect(trial.settings.pane.peek() == .About)
+    trial.base.app.reopened!(["--pane=nowhere"])
+    expect(trial.settings.pane.peek() == .About)
+    trial.end()
+}
+
+@test
+fn generalLeadsToOthersAndBack() {
+    let trial = Trial()
+    trial.base.choose("View", "General")
+    trial.base.turn()
+    let links = trial.all("link-row")
+    expect(links.count == 2 && trial.all("pane-row").count == 3)
+    trial.base.click("Storage")
+    expect(trial.settings.pane.peek() == .Storage)
+    trial.base.choose("View", "Back")
+    // The sidebar has none of them.
+    trial.base.click("About")
+    expect(trial.settings.pane.peek() == .About && trial.settings.pane.peek().parent == .General)
+    // General is what is marked in the sidebar meanwhile.
+    expect(trial.all("pane-row").filter { $0.children[0].hasClass("here") }.count == 1)
+    trial.base.choose("View", "Back")
+    expect(trial.settings.pane.peek() == .General && trial.all("link-row").count == 2)
+    trial.end()
+}
+
+@test
+fn theLookIsAskedForAndShownAsTheDesktopHasIt() {
+    let trial = Trial()
+    let was = trial.base.app.isDark
+    trial.settings.choose(dark: was)
+    trial.settings.choose(dark: !was)
+    trial.base.turn { trial.dark.withLock { !$0.isEmpty } }
+    expect(trial.dark.withLock { $0 } == [!was])
+    // The desktop did not change here, so neither does what is shown.
+    expect(trial.settings.isDark.peek() == was)
+    trial.end()
+}
+
+@test
+fn whatIsLockedCannotBeChanged() {
+    let trial = Trial(isGiven: false)
+    trial.openUsers()
+    expect(trial.button("Add a Person…")!.isDisabled && trial.button("Edit…")!.isDisabled)
+    expect(!trial.button("Password…")!.isDisabled, "one's own takes no lock")
+    trial.unlock()
+    expect(!trial.users.isUnlocked.peek() && trial.button("Add a Person…")!.isDisabled, "nobody gave a password")
+    expect(trial.base.item("Users", "Add a Person…").isEnabled == false)
+    expect(trial.said().isEmpty)
+    trial.end()
+}
+
+@test
+fn whatIsUnlockedIsLockedWithTheWindow() {
+    let gone = Mutex(false)
+    var made: Settings? = none
+    let base = AppTrial(.InsetWindow(Int2(760, 540)), views: views()) { app in
+        let waker = app.platform.waker
+        made = build(app, wake: { waker.wake() }, people: { Household([ada], isGiven: true, gone: gone) }, setDark: { _ in })
+    }
+
+    let settings = made!
+    base.turn()
+    base.choose("Users", "Unlocked")
+    base.turn { settings.users.isUnlocked.peek() }
+    expect(settings.users.isUnlocked.peek() && !gone.withLock { $0 })
+    base.end()
+    // The settings are still held here, as something may hold them there.
+    expect(gone.withLock { $0 })
+    _ = settings
+}
+
+@test
+fn someoneIsAddedChangedAndRemovedWhileItIsUnlocked() {
+    let trial = Trial()
+    trial.openUsers()
+    trial.unlock()
+    trial.base.click("Add a Person…")
+    expect(trial.button("Add")!.isDisabled)
+    trial.type("Alan Turing", "Full Name")
+    expect(trial.users.name.peek() == "alanturing")
+    trial.type("alan", "Account Name")
+    trial.type("Alan M. Turing", "Full Name")
+    expect(trial.users.name.peek() == "alan", "what was typed stays")
+    trial.type("enigma", "Password")
+    trial.type("enigmo", "Again")
+    expect(trial.button("Add")!.isDisabled && trial.users.missing == "The two passwords are not the same.")
+    trial.type("enigma", "Again")
+    trial.base.click("Add")
+    trial.settle()
+    expect(!trial.users.isFormOpen.peek() && trial.users.password.peek().isEmpty, trial.users.formProblem.peek())
+    expect(trial.users.people.peek().map { $0.name } == ["jinx", "ada", "grace", "alan"])
+    trial.users.begin(.Change(grace))
+    trial.users.isAdministrator.value = true
+    trial.base.turn()
+    trial.base.click("Save")
+    trial.settle()
+    expect(trial.users.people.peek()[2].isAdministrator)
+    trial.users.remove(grace)
+    trial.base.turn()
+    trial.base.click("Keep Files")
+    trial.settle()
+    expect(trial.said() == ["add alan enigma", "change grace", "remove grace false"], "\(trial.said())")
+    trial.unlock()
+    expect(!trial.users.isUnlocked.peek() && trial.said().last == "locked" && trial.button("Add a Person…")!.isDisabled)
+    trial.end()
+}
+
+@test
+fn onesOwnPasswordTakesTheOldOne() {
+    let trial = Trial()
+    trial.openUsers()
+    trial.base.click("Password…")
+    trial.users.old.value = "wrong"
+    trial.users.password.value = "new"
+    trial.users.again.value = "new"
+    trial.base.turn()
+    trial.base.click("Change")
+    trial.settle()
+    expect(trial.users.isFormOpen.peek() && trial.users.formProblem.peek() == "That is not the password of ada.")
+    trial.users.old.value = "mine"
+    trial.base.turn()
+    trial.base.click("Change")
+    trial.settle()
+    expect(!trial.users.isFormOpen.peek() && trial.said() == ["password ada new"] && trial.users.old.peek().isEmpty)
+    trial.end()
+}
+
+@test
+fn anAccountsNameIsOneThatTheSystemTakes() {
+    expect(Users.name(from: "Ada Lovelace") == "adalovelace" && Users.name(from: "3 Žofie K.") == "ofiek")
+    expect(Users.isName("ada-1") && !Users.isName("Ada") && !Users.isName("1ada") && !Users.isName("") && !Users.isName("ada:x"))
+}

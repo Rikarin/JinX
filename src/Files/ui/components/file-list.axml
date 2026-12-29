@@ -12,7 +12,7 @@
     image { @apply shrink-0; width: 18px; height: 18px; }
 </style>
 <DataGrid ref="@grid" class="files grow min-h-0" on:selectionchanged="@select" on:rowactivated="@open">
-    <DataGridColumn id="name" header="Name" width="300" minimumWidth="160">
+    <DataGridColumn id="name" header="Name" width="300" minimumWidth="160" isFilling="true">
         <template slot="item" let:index>
             <file-name class="@(lookOf(index))"><Image source="@(item(index).art)"/>@if (isNaming(index)) {
                 <TextBox class="new-name grow" label="Name" value="@(item(index).name)"/>
@@ -83,7 +83,6 @@
         grid.column("size")!.text = { items($0).sizeText }
         grid.column("size")!.compare = { a, b in items(a).size == items(b).size ? a - b : items(a).size - items(b).size }
         grid.column("kind")!.text = { items($0).kindText }
-        grid.fill(by: "name")
         let menu = ContextMenu()
         grid.contextMenu = menu
         EventRouter.addHandler(ContextMenuOpeningEvent.self, on: grid) { _, event in

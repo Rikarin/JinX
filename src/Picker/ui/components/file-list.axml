@@ -12,7 +12,7 @@
     .pale { opacity: 0.4; }
 </style>
 <DataGrid ref="@grid" class="files grow min-h-0" allowsMultiple="@picker.allowsMultiple" on:selectionchanged="@select" on:rowactivated="@activate">
-    <DataGridColumn id="name" header="Name" width="240" minimumWidth="160">
+    <DataGridColumn id="name" header="Name" width="240" minimumWidth="160" isFilling="true">
         <template slot="item" let:index>
             <file-name class="@(lookOf(index))"><Image class="art" source="@(art(index))"/>@if (isNaming(index)) {
                 <TextBox class="new-name" value="@(name(index))"/>
@@ -50,7 +50,6 @@
         grid.column("size")!.text = { items($0).sizeText }
         grid.column("size")!.compare = { a, b in items(a).size == items(b).size ? a - b : items(a).size - items(b).size }
         grid.column("kind")!.text = { items($0).kindText }
-        grid.fill(by: "name")
         picker.listed = { isOther in fill(isOther) }
         fill(true)
     }

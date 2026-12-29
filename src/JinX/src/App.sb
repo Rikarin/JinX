@@ -58,10 +58,15 @@ public final class App {
     /// Run once, before the first frame.
     public var started: (UiApplication) -> () = { _ in }
 
-    /// Run when one that lives in the bar is started once more, which happens
-    /// by its icon in the dock: it runs once, and shows its settings unless this
-    /// says otherwise.
-    public var reopened: (() -> ())? = none
+    /// Run when one that runs once is started again, with what that start was
+    /// given. One that lives in the bar shows its settings unless this says
+    /// otherwise.
+    public var reopened: ((String[]) -> ())? = none
+
+    /// Run once it is quit and its windows are gone. A program stays for as long
+    /// as something in it still waits, unseen, so what holds a connection or
+    /// listens lets go of that here.
+    public var ended: () -> () = { }
 
     // What keeps it to one, and hears of the other starts.
     var one: OneInstance? = none
@@ -86,6 +91,9 @@ public final class App {
     // The part of a panel that is glass, the strip of a window with inset
     // buttons, and what is in the bar.
     var glass: Element? = none
+
+    // Whether it was looked for: a window without one is not gone through again.
+    var soughtGlass = false
     var strip: Element? = none
     var items: StatusItem[] = []
 
@@ -141,7 +149,13 @@ public final class App {
         options.size = kind.size
         options.renderer = .Software
         options.startsHidden = kind.isInBar
-        if kind.isInset { options.titleBar = .Drawn }
+        if kind.isInset {
+            options.titleBar = .Drawn
+            // For its glass; the page has a background where it has none.
+            options.isTransparent = true
+            options.ground = .transparent
+        }
+
         if kind.isPanel {
             options.titleBar = .DrawnBare
             options.isTransparent = true
@@ -162,8 +176,9 @@ public final class App {
 
     /// Runs an application until it is quit, and gives the exit code. `build`
     /// puts its interface in `root` and adds its commands, from `views`
-    /// where it is in markup.
-    public static fn run(_ id: String, _ kind: AppKind, views: AppViews? = none, build: @escaping (App) -> ()) -> Int {
+    /// where it is in markup. One that `runsOnce` hears of another start in
+    /// `reopened`, and has no second window; one that lives in the bar always does.
+    public static fn run(_ id: String, _ kind: AppKind, runsOnce: Bool = false, views: AppViews? = none, build: @escaping (App) -> ()) -> Int {
         var wayland = WaylandPlatformOptions()
         wayland.organization = "JinX"
         wayland.application = App.name(of: id)
@@ -171,9 +186,10 @@ public final class App {
         // Its settings close without it.
         wayland.quitsWithLastWindow = !kind.isInBar
         var one: OneInstance? = none
-        if kind.isInBar, let folder = Environment.variables()["XDG_RUNTIME_DIR"] {
+        let given = Environment.arguments()
+        if kind.isInBar || runsOnce, let folder = Environment.variables()["XDG_RUNTIME_DIR"] {
             do {
-                one = try OneInstance.claim(id, in: FilePath(folder))
+                one = try OneInstance.claim(id, in: FilePath(folder), given)
                 if one == none { return 0 }
             } catch {
                 Console.writeErrorLine("\(id): it may be running already: \(error)")
@@ -189,12 +205,14 @@ public final class App {
         }
 
         let app = App(id, kind, views: views, on: platform)
-        let given = Environment.arguments()
         app.one = one
         app.options.read(given)
         app.arguments = given.filter { !$0.hasPrefix("-") }
         // It disposes the platform.
-        return UiApplication.run(app.hooked(build)) { _ in platform }
+        let code = UiApplication.run(app.hooked(build)) { _ in platform }
+        app.ended()
+        app.one?.close()
+        return code
     }
 
     /// What an application is called: the last part of its id.
@@ -520,8 +538,10 @@ public final class App {
             closePanel(of: item)
         }
 
-        while one?.started.tryReceive() != none {
-            if let reopened { reopened() } else { showSettings() }
+        while let given = one?.started.tryReceive() {
+            if let reopened { reopened(given) } else if kind.isInBar { showSettings() }
+            // Which the desktop grants for what the user has just done.
+            if !kind.isInBar { application.window.focus() }
         }
 
         for opened in beside where opened.window.isClosed {
@@ -537,11 +557,18 @@ public final class App {
         // the views.
         EffectScheduler.shared.flush()
         menus.update(commands, in: document)
-        if kind.isPanel {
-            // Laid out first, for the picture to have its blur with it.
-            document.update()
-            if glass?.document == none { glass = App.first("window-glass", in: root) }
-            if let glass { frost(application.window, glass, marking: root) }
+        if kind.isPanel || kind.isInset {
+            if (!soughtGlass || glass != none) && glass?.document == none {
+                soughtGlass = true
+                glass = App.first("window-glass", in: root)
+                if glass != none { root.addClass("glassy") }
+            }
+
+            if let glass {
+                // Laid out first, for the picture to have its blur with it.
+                document.update()
+                frost(application.window, glass, marking: root)
+            }
         }
 
         for opened in beside {

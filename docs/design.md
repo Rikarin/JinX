@@ -136,7 +136,21 @@ in polkit's files, those of systemd and `io.jinx.*` for ours.
   started.
 
 A fingerprint is a module of PAM and comes once there is a reader to try it with.
-There is no Settings yet, so nothing shows a lock; the service has it.
+
+**System Settings asks as any application can.** `src/SystemSettings` has a pane
+for each service that has something to set, today how the desktop looks, who
+uses the computer and what it is, and none that would do nothing. All that a
+pane does goes through the SDK (`SystemAppearance`, `People`, `SystemRelease`),
+whose contracts are in `src/Services`. Its sidebar has the panes and a field
+that searches them; General leads to About and Storage, which have a button back
+to it. The lock is at the foot of the pane whose changes take an administrator,
+at the right, and is the window's connection to the bus. It is locked again by a
+click, when the window closes (`App.ended`, since a program that still waits for
+something does not end), and when the service goes. One's own password needs no
+lock, but the old one. The settings have one window: a second start
+(`--pane=users`) only tells the first which pane, by a socket in the user's
+runtime folder. The shell brings it to the front, since an application cannot do
+that by itself.
 
 **A login asks PAM,** whose files are in `/usr/lib/pam.d`. `pam_unix` checks the
 password, for both kinds of account, and `pam_systemd` gives a session in logind
@@ -206,7 +220,7 @@ off, by name, and the user can go on anyway. Force Quit, by Command-Option-Escap
 too, has the compositor end the processes behind an application's windows, for
 an application's id is only what it says of itself. Sleep is offered only where
 the firmware can: a virtual machine that slept otherwise might never wake up.
-Settings, the App Store, Lock Screen and Log Out are disabled until they exist.
+The App Store, Lock Screen and Log Out are disabled until they exist.
 
 **Every application has a menu under its name and Help, and makes neither.** The
 shell puts About, Hide, Hide Others, Show All and Quit in the first, and what it
@@ -337,8 +351,8 @@ comes in. Let go over the Trash it is kept no more, or is none of the three;
 while it runs its tile stays. Let go anywhere else outside the dock it goes back
 to where it was. One that is dragged among those that are kept is kept.
 
-**Files is the desktop, so it cannot be quit.** Its tile always says that it
-runs and cannot be taken out of the dock, Command-Q does nothing in it, and there
+**Files is the desktop, so it cannot be quit.** Its tile is always the first in the
+dock and says that it runs. It can be neither moved nor taken out, Command-Q does nothing in it, and there
 is no Quit in its menus. No process waits for that: a window of it is a program
 that ends with it, and the shell and the compositor stand for the rest. Its menu
 in the dock has what works without a window too. It has the folders the user was

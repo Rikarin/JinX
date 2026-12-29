@@ -1,0 +1,14 @@
+module Main
+
+import Services
+
+extension Scheme {
+    /// The word for it, on the command line and where it is kept.
+    static fn from(_ word: String) -> Scheme? => match word {
+        case "dark"  => .Dark
+        case "light" => .Light
+        case _       => none
+    }
+
+    var word: String => self == .Dark ? "dark" : "light"
+}

@@ -1,0 +1,42 @@
+@component AppearancePane
+@tag appearance-pane
+@param settings: Settings
+<!-- Light or dark, each as a small desktop. -->
+<style>
+    :host { @apply flex flex-col grow min-h-0 px-5 gap-2; }
+    look-line { @apply flex; }
+    look-name { @apply grow font-medium; }
+    look-choice { @apply flex flex-col items-center gap-2; }
+</style>
+<pane-card>
+    <look-line>
+        <look-name>Appearance</look-name>
+        <RadioGroup class="looks" value="@chosen" change:value="@choose">
+            <look-choice>
+                <look-art class="@(settings.isDark.value ? "light" : "light chosen")" on:click="@light"><look-bar/><look-window><look-side/></look-window></look-art>
+                <RadioButton label="Light" value="light"/>
+            </look-choice>
+            <look-choice>
+                <look-art class="@(settings.isDark.value ? "dark chosen" : "dark")" on:click="@dark"><look-bar/><look-window><look-side/></look-window></look-art>
+                <RadioButton label="Dark" value="dark"/>
+            </look-choice>
+        </RadioGroup>
+    </look-line>
+</pane-card>
+<pane-problem>@settings.problem.value</pane-problem>
+
+@code {
+    var chosen: String => settings.isDark.value ? "dark" : "light"
+
+    fn choose(_ value: String) {
+        if !value.isEmpty { settings.choose(dark: value == "dark") }
+    }
+
+    fn light() {
+        settings.choose(dark: false)
+    }
+
+    fn dark() {
+        settings.choose(dark: true)
+    }
+}

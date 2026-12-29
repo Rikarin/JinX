@@ -116,6 +116,8 @@ final class Bars {
                 bar.top.powered = [weak self] { request in self?.leave(request) }
                 bar.top.insisted = [weak self] { request in self?.ask(request) }
                 bar.top.launched = [weak self] { application in _ = self?.applications.open(application) }
+                bar.top.canOpenSettings = applications.bundles[Bars.settings] != none
+                bar.top.settings = [weak self] { pane in self?.openSettings(pane) }
                 bar.top.cleared = [weak self] {
                     self?.applications.keep(recent: [])
                     self?.showRecent()
@@ -141,6 +143,19 @@ final class Bars {
         status = applications.order.arranged(status)
         for bar in all.values {
             bar.top.show(status: status)
+        }
+    }
+
+    static let settings = "io.jinx.SystemSettings"
+
+    /// Opens the settings. They run once: where they are open, another start only
+    /// tells them which pane, and they are brought to the front from here, since
+    /// no application may do that by itself.
+    fn openSettings(_ pane: String) {
+        let isOpened = applications.open(Bars.settings, pane.isEmpty ? [] : ["--pane=\(pane)"])
+        if isOpened, let link, let window = windows.last(where: { $0.application == Bars.settings }) {
+            link.desktop.activateWindow(id: window.id)
+            link.flush()
         }
     }
 
@@ -452,6 +467,7 @@ final class Bar {
         }
 
         top.install(applications.icons)
+        top.names = applications.names
         top.asked = [weak self] { request, application in
             self?.tell { desktop, _ in
                 match request {

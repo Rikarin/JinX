@@ -80,6 +80,8 @@ dark, and ⌘= in the menu and by the keyboard.
 | `FileDocument` | A document in a file: New, Open, Save, Save As, saving by itself, and the question before something is lost |
 | `StatusItem` | An item in the desktop's bar, drawn by a view, with a panel |
 | `SystemRelease` | What system it runs on |
+| `SystemAppearance` | Whether the desktop is dark, for one that changes it |
+| `People`, `SystemPeople` | Who uses this computer, and the lock before that is changed |
 | `AppTrial` | The application without a window, for its tests |
 
 What few applications need is imported by its own name: `Anbu.Charts`,

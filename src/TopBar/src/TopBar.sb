@@ -47,6 +47,9 @@ public final class TopBar {
     /// Those opened last are to be forgotten.
     public var cleared: () -> () = { }
 
+    /// The settings are to be opened, at a pane where one is named.
+    public var settings: (String) -> () = { _ in }
+
     /// What the computer is, a line for each.
     public var computer: () -> (name: String, value: String)[] = { [] }
 
@@ -100,6 +103,15 @@ public final class TopBar {
 
     var application = ""
     var icons: [String: String] = [:]
+
+    /// What applications are called, by their ids, as their bundles say it.
+    public var names: [String: String] = [:] {
+        didSet {
+            system.names = names
+            panel.names = names
+        }
+    }
+
     weak var document: Document? = none
     var entries: MenuEntry[] = []
     var menus: [U32: Menu] = [:]
@@ -223,6 +235,12 @@ public final class TopBar {
         }
     }
 
+    /// Whether there are settings to open.
+    public var canOpenSettings: Bool {
+        get => !system.settings.isDisabled
+        set { system.settings.isDisabled = !newValue }
+    }
+
     /// Whether the computer can sleep.
     public var canSleep: Bool {
         get => !system.sleep.isDisabled
@@ -231,7 +249,7 @@ public final class TopBar {
 
     /// Says that a restart came to nothing, and by what.
     public fn show(interrupted request: PowerRequest, by applications: String[]) {
-        let names = applications.map { TopBar.name(of: $0) }.filter { !$0.isEmpty }
+        let names = applications.map { TopBar.name(of: $0, names) }.filter { !$0.isEmpty }
         let who = names.isEmpty ? "A window is" : names.count == 1 ? "\(names[0]) is" : "\(names.joined(separator: ", ")) are"
         panel.show(request.interrupted, "\(who) still open. What was not saved is lost if it goes on.", [
             (label: "\(request.verb) Anyway", variant: "danger", run: [weak self] {
@@ -248,12 +266,21 @@ public final class TopBar {
 
     fn choose(_ choice: SystemMenu.Choice) {
         match choice {
-            case .About     => panel.show(computer: computer())
+            case .About     => showComputer()
+            case .Settings  => settings("")
             case .ForceQuit => showForceQuit()
             case .Sleep     => powered(.Sleep)
             case .Restart   => confirm(.Restart)
             case .ShutDown  => confirm(.ShutDown)
         }
+    }
+
+    fn showComputer() {
+        let more = [weak self] () => {
+            if let self { self.settings("about") }
+        }
+
+        panel.show(computer: computer(), more: canOpenSettings ? more : none)
     }
 
     /// Shows the applications that run, to end one of; the active one is chosen.
@@ -273,7 +300,7 @@ public final class TopBar {
     }
 
     fn showAbout() {
-        about.show(TopBar.name(of: application), application, icon: icons[application])
+        about.show(TopBar.name(of: application, names), application, icon: icons[application])
     }
 
     /// Whether there is room below the bar. A menu that opens is not seen
@@ -350,7 +377,7 @@ public final class TopBar {
         }
 
         self.application = application
-        own.show(TopBar.name(of: application))
+        own.show(TopBar.name(of: application, names))
         let before = self.entries
         let (left, placed) = MenuEntry.placed(entries)
         let its = own.place(placed, choose: [weak self] { id in self?.choose(id) })
@@ -494,9 +521,10 @@ public final class TopBar {
         }
     }
 
-    /// What an application is called: the last part of its id, until its bundle
-    /// says it.
-    static fn name(of application: String) -> String {
+    /// What an application is called: by the last part of its id, where no
+    /// bundle says it.
+    static fn name(of application: String, _ names: [String: String]) -> String {
+        if let name = names[application] { return name }
         guard let last = application.split(separator: '.').last, !last.isEmpty else { return "" }
         return last.prefix(1).uppercased() + last.dropFirst(1)
     }

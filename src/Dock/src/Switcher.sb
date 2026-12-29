@@ -31,6 +31,9 @@ public final class Switcher {
     let document: Document
     let panel: Element
     var icons: [String: String] = [:]
+
+    /// What applications are called, by their ids, as their bundles say it.
+    public var names: [String: String] = [:]
     var applications: String[] = []
 
     // Where the pointer lay as it opened: under it something may be, which is
@@ -103,7 +106,7 @@ public final class Switcher {
         let room = self.room - 4 * Switcher.padding
         let size = min(Switcher.largest, (room / F32(applications.count)).floor())
         for (at, application) in applications.enumerated() {
-            let tile = SwitchTile(application, icon: icons[application])
+            let tile = SwitchTile(application, Dock.name(of: application, names), icon: icons[application])
             tile.setStyle("width", "\(size)px")
             tile.setStyle("height", "\(size)px")
             EventRouter.addHandler(PointerEvent.self, on: tile, [weak self] { _, event in self?.point(at, event.args) })
@@ -156,8 +159,8 @@ public final class Switcher {
 final class SwitchTile: Control {
     let title: String
 
-    init(_ application: String, icon: String?) {
-        title = Dock.name(of: application)
+    init(_ application: String, _ title: String, icon: String?) {
+        self.title = title
         super.init("switch-tile")
         append(Tile.art(of: application, icon: icon))
         let label = Element("switch-label")

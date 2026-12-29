@@ -111,6 +111,19 @@ fn whatTheComputerIsIsShown() {
 }
 
 @test
+fn theSettingsAreOpenedAndThoseOfTheComputerFromWhatItIs() {
+    let (ui, top, _) = shown()
+    var opened: String[] = []
+    top.settings = { opened.append($0) }
+    top.canOpenSettings = true
+    choose("System Settings…", ui)
+    choose("About This Computer", ui)
+    click(ui, button("More Info…", ui)!)
+    ui.run(.Layout)
+    expect(opened == ["", "about"] && !isShown(ui), "\(opened)")
+}
+
+@test
 fn aDepartureWaitsForTheWindowsButNotForever() {
     let start = Instant.now()
     let departure = Departure(.Restart, at: start)

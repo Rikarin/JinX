@@ -21,6 +21,7 @@ JinX/App/closesFirst	public var closesFirst: () -> Bool
 JinX/App/commands	public let commands: CommandRegistry
 JinX/App/dialogs	public var dialogs: DialogService { get }
 JinX/App/document	public var document: Document { get }
+JinX/App/ended	public var ended: () -> Void
 JinX/App/event	public var event: (PlatformEvent) -> Void
 JinX/App/frame	public var frame: (UiApplication) -> Void
 JinX/App/hold	public fn hold(_ document: FileDocument, types: FileFilter[] = [])
@@ -34,9 +35,9 @@ JinX/App/openAnother	public fn openAnother(_ path: FilePath? = none)
 JinX/App/openWindow	public fn openWindow(_ title: String, width: F32, _ view: String, _ name: String, _ model: any Any) -> (any Window)?
 JinX/App/platform	public let platform: any Platform
 JinX/App/preferences	public let preferences: Preferences
-JinX/App/reopened	public var reopened: (() -> Void)?
+JinX/App/reopened	public var reopened: ((String[]) -> Void)?
 JinX/App/root	public var root: Element { get }
-JinX/App/run	public static fn run(_ id: String, _ kind: AppKind, views: AppViews? = none, build: @escaping (App) -> Void) -> Int
+JinX/App/run	public static fn run(_ id: String, _ kind: AppKind, runsOnce: Bool = false, views: AppViews? = none, build: @escaping (App) -> Void) -> Int
 JinX/App/separate	public fn separate(in menu: String)
 JinX/App/setSettings	public fn setSettings(_ page: @escaping (Element) -> Void)
 JinX/App/setSettings-2	public fn setSettings(_ view: String, _ name: String, _ model: any Any)
@@ -72,7 +73,6 @@ JinX/AppTrial/turn-2	public fn turn(until isSo: () -> Bool)
 JinX/AppTrial/type	public fn type(_ text: String, into field: Element)
 JinX/AppViews	public struct AppViews
 JinX/AppViews/init	public init(_ files: MarkupCompiledFiles, code: MarkupCompiledCode[], components: MarkupCompiledComponent[], types: ElementTypes = ControlTypes.registry())
-JinX/DataGrid/fill	public fn fill(by id: String)
 JinX/FileDocument	public open class FileDocument: EditableDocument
 JinX/FileDocument/hasUnsavedChanges	public override var hasUnsavedChanges: Bool { get }
 JinX/FileDocument/init	public init()
@@ -83,6 +83,22 @@ JinX/FileDocument/save	public override fn save() -> Bool
 JinX/FileDocument/savesItself	public open var savesItself: Bool { get }
 JinX/FileDocument/touch	public fn touch()
 JinX/FileDocument/written	public open fn written() throws -> U8[]
+JinX/People	public protocol People: Sendable
+JinX/People/add	fn add(_ person: Person, password: String) async throws
+JinX/People/all	fn all() async throws -> Person[]
+JinX/People/change	fn change(_ person: Person) async throws
+JinX/People/lock	fn lock() async throws
+JinX/People/remove	fn remove(_ name: String, withFiles: Bool) async throws
+JinX/People/setPassword	fn setPassword(of name: String, from old: String, to new: String) async throws
+JinX/People/unlock	fn unlock() async throws -> Bool
+JinX/Person	public struct Person: Sendable, Equatable
+JinX/Person/==	public operator == (lhs: Person, rhs: Person) -> Bool
+JinX/Person/fullName	public let fullName: String
+JinX/Person/init	public init(_ name: String, _ fullName: String, isAdministrator: Bool = false, isUser: Bool = false, isFixed: Bool = false)
+JinX/Person/isAdministrator	public let isAdministrator: Bool
+JinX/Person/isFixed	public let isFixed: Bool
+JinX/Person/isUser	public let isUser: Bool
+JinX/Person/name	public let name: String
 JinX/Preferences	public final class Preferences
 JinX/Preferences/bool	public fn bool(_ name: String, _ otherwise: Bool) -> Bool
 JinX/Preferences/init	public init(in path: FilePath)
@@ -97,6 +113,22 @@ JinX/StatusItem/init	public init(_ description: String, view: String, panel: Str
 JinX/StatusItem/isOpen	public var isOpen: (Bool) -> Void
 JinX/StatusItem/shownPage	public var shownPage: Element? { get }
 JinX/StatusItem/width	public let width: Int
+JinX/SystemAppearance	public enum SystemAppearance
+JinX/SystemAppearance/setDark	public static fn setDark(_ isDark: Bool) async throws
+JinX/SystemError	public struct SystemError: Error, Equatable
+JinX/SystemError/==	public operator == (lhs: SystemError, rhs: SystemError) -> Bool
+JinX/SystemError/init	public init(_ message: String, isRefused: Bool = false)
+JinX/SystemError/isRefused	public let isRefused: Bool
+JinX/SystemError/message	public let message: String
+JinX/SystemPeople	public final class SystemPeople: People
+JinX/SystemPeople/add	public fn add(_ person: Person, password: String) async throws
+JinX/SystemPeople/all	public fn all() async throws -> Person[]
+JinX/SystemPeople/change	public fn change(_ person: Person) async throws
+JinX/SystemPeople/lock	public fn lock() async throws
+JinX/SystemPeople/open	public static fn open() async throws -> SystemPeople
+JinX/SystemPeople/remove	public fn remove(_ name: String, withFiles: Bool) async throws
+JinX/SystemPeople/setPassword	public fn setPassword(of name: String, from old: String, to new: String) async throws
+JinX/SystemPeople/unlock	public fn unlock() async throws -> Bool
 JinX/SystemRelease	public struct SystemRelease: Equatable
 JinX/SystemRelease/==	public operator == (lhs: SystemRelease, rhs: SystemRelease) -> Bool
 JinX/SystemRelease/build	public let build: String

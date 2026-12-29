@@ -106,8 +106,9 @@ fn aMenuFilledInAsItOpensStaysOpen() {
     top.show("io.jinx.Hello", entries, isSame: true)
     expect(top.isOpen && bar.items[3].menu.items.map { $0.label } == ["Cut"] && bar.items[3].menu.items[0].isDisabled)
     expect(!bar.items[2].menu.items[1].isChecked)
+    top.names = ["other": "The Other"]
     top.show("other", [], isSame: false)
-    expect(!top.isOpen && bar.items.map { $0.label } == ["JinX", "Other", "Help"])
+    expect(!top.isOpen && bar.items.map { $0.label } == ["JinX", "The Other", "Help"])
 }
 
 @test

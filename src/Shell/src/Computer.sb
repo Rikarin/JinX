@@ -1,5 +1,6 @@
 module Main
 
+import Readings
 import Sable.Concurrency
 import Sable.IO
 import Sable.Net
@@ -50,26 +51,12 @@ struct Computer {
             }
         }
 
-        let processors = lines("/proc/cpuinfo")
-        let cores = processors.filter { $0.hasPrefix("processor") }.count
-        let model = processors.first { $0.hasPrefix("model name") }.map { value(of: $0) }
-        if cores > 0 {
-            facts.append((name: "Processor", value: "\(model.map { "\($0), " } ?? "")\(cores) \(cores == 1 ? "core" : "cores")"))
-        }
-
-        if let line = lines("/proc/meminfo").first(where: { $0.hasPrefix("MemTotal:") }), let word = value(of: line).split(separator: ' ').first, let size = try? Int.parse(String(word)) {
-            // In gigabytes as memory is sold, of which the kernel keeps some.
-            facts.append((name: "Memory", value: "\((size + 1048575) / 1048576) GB"))
-        }
-
-        if let kernel = lines("/proc/sys/kernel/osrelease").first {
-            facts.append((name: "Kernel", value: "Linux \(kernel)"))
-        }
-
+        let machine = MachineReading.read(.machine)
+        if machine.cores > 0 { facts.append((name: "Processor", value: machine.processorText)) }
+        if machine.gigabytes > 0 { facts.append((name: "Memory", value: "\(machine.gigabytes) GB")) }
+        if !machine.kernel.isEmpty { facts.append((name: "Kernel", value: "Linux \(machine.kernel)")) }
         return facts
     }
 
     static fn lines(_ path: String) -> String[] => ((try? File.read(path)) ?? "").split(separator: '\n').map { String($0) }.toArray()
-
-    static fn value(of line: String) -> String => line.split(separator: ':').dropFirst(1).map { String($0) }.joined(separator: ":").trimmed()
 }

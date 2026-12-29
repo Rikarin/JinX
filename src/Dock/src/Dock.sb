@@ -127,6 +127,9 @@ public final class Dock {
     let menu: Menu
     var installed: String[] = []
     var icons: [String: String] = [:]
+
+    /// What applications are called, by their ids, as their bundles say it.
+    public var names: [String: String] = [:]
     var pinned: String[] = []
 
     // Of those that are not kept, the ones opened last, the last first; and all
@@ -192,9 +195,10 @@ public final class Dock {
         })
     }
 
-    /// What an application is called: the last part of its id, until its bundle
-    /// says it.
-    public static fn name(of application: String) -> String {
+    /// What an application is called: by the last part of its id, where no
+    /// bundle says it.
+    public static fn name(of application: String, _ names: [String: String] = [:]) -> String {
+        if let name = names[application] { return name }
         guard let last = application.split(separator: '.').last, !last.isEmpty else { return "?" }
         return last.prefix(1).uppercased() + last.dropFirst(1)
     }
@@ -211,10 +215,10 @@ public final class Dock {
     }
 
     /// Shows those that are kept, in their order; what is not installed is left
-    /// out.
+    /// out. The desktop itself is always the first.
     public fn keep(_ applications: String[]) {
-        pinned = applications.filter { installed.contains($0) }
-        if let desktop, installed.contains(desktop), !pinned.contains(desktop) {
+        pinned = applications.filter { installed.contains($0) && $0 != desktop }
+        if let desktop, installed.contains(desktop) {
             pinned.insert(desktop, at: 0)
         }
 
@@ -466,7 +470,7 @@ public final class Dock {
 
             let its = windows.filter { tile.window == none ? $0.application == tile.application : $0.id == tile.window }
             let title = tile.window == none ? "" : its.first?.title ?? ""
-            tile.title = title.isEmpty ? Dock.name(of: tile.application) : title
+            tile.title = title.isEmpty ? Dock.name(of: tile.application, names) : title
             let isInBar = tile.window == none && inBar.contains(tile.application)
             tile.mark("running", !its.isEmpty || tile.window == none && tile.application == desktop)
             tile.mark("background", its.isEmpty && isInBar)
@@ -745,6 +749,7 @@ public final class Dock {
     // Moving a tile.
 
     fn drag(_ tile: Tile, _ event: DragEvent) {
+        if tile.application == desktop { return }
         match event.phase {
             case .Started, .Updated => {
                 if dragged !== tile { lift(tile, event) }
@@ -853,7 +858,8 @@ public final class Dock {
         }
 
         var order = pinned.filter { $0 != tile.application }
-        order.insert(tile.application, at: min(to, order.count))
+        // The desktop's own place is nobody else's.
+        order.insert(tile.application, at: min(max(to, order.first == desktop ? 1 : 0), order.count))
         if order != pinned {
             glide { pin(order) }
         }
@@ -924,7 +930,7 @@ public final class Dock {
 
         let its = windows.filter { tile.window == none ? $0.application == tile.application : $0.id == tile.window }
         for window in its.sorted(by: { $0.id < $1.id }) {
-            let item = add(window.title.isEmpty ? Dock.name(of: window.application) : window.title, [weak self] {
+            let item = add(window.title.isEmpty ? Dock.name(of: window.application, names) : window.title, [weak self] {
                 if let self {
                     self.activate(window.id)
                 }

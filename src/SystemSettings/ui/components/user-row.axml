@@ -1,0 +1,22 @@
+@component UserRow
+@tag user-row
+@param settings: Settings
+@param person: Person
+<!-- Who the user is, which leads to all who use the computer. -->
+<style>
+    :host { @apply flex shrink-0 items-center gap-2.5 px-1.5 pt-0.5 pb-3.5; }
+    user-text { @apply flex flex-col min-w-0; }
+    user-name { @apply font-medium overflow-hidden whitespace-nowrap; text-overflow: ellipsis; }
+    user-kind { @apply text-[11px] text-muted; }
+</style>
+<Avatar name="@Users.shown(person)" on:click="@open"/>
+<user-text on:click="@open">
+    <user-name>@Users.shown(person)</user-name>
+    <user-kind>@(person.isAdministrator ? "Administrator" : "Standard")</user-kind>
+</user-text>
+
+@code {
+    fn open() {
+        settings.open(.Users)
+    }
+}

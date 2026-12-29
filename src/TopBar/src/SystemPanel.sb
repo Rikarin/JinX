@@ -4,6 +4,7 @@ import Anbu
 import Anbu.Controls
 import Anbu.Input
 import Sable.Drawing
+import Theme
 
 /// What the system's menu shows in the middle of the screen: what the computer
 /// is, a question before it is restarted, and the applications to end.
@@ -19,6 +20,8 @@ final class SystemPanel: Element {
     /// The application that is chosen in its list.
     var chosen: String? = none
     var isListing = false
+
+    var names: [String: String] = [:]
 
     /// The applications that ran last.
     var listed: String[] = []
@@ -62,9 +65,11 @@ final class SystemPanel: Element {
         removeStyle("display")
     }
 
-    /// What the computer is, a line for each fact.
-    fn show(computer facts: (name: String, value: String)[]) {
-        show("JinX", "", [], isLight: true)
+    /// What the computer is, a line for each fact, and where there is more of it.
+    fn show(computer facts: (name: String, value: String)[], more: (() -> ())?) {
+        var buttons: (label: String, variant: String, run: () -> ())[] = []
+        if let more { buttons.append((label: "More Info…", variant: "secondary", run: more)) }
+        show("JinX", "", buttons, isLight: true)
         let logo = Icon()
         logo.source = Logo.path
         logo.fillRule = .EvenOdd
@@ -81,7 +86,8 @@ final class SystemPanel: Element {
             table.append(line)
         }
 
-        append(table)
+        // Above the button.
+        insert(table, at: more == none ? children.count : children.count - 1)
     }
 
     /// The applications that run, to end one of; it stays until it is closed.
@@ -116,7 +122,7 @@ final class SystemPanel: Element {
                 if let self { self.show(running: self.listed, icons: icons, chosen: none, end: end) }
             }
 
-            self.show("Force \(TopBar.name(of: chosen)) to quit?", "What was not saved in it is lost.", [
+            self.show("Force \(TopBar.name(of: chosen, self.names)) to quit?", "What was not saved in it is lost.", [
                 (label: "Cancel", variant: "secondary", run: again),
                 (label: "Force Quit", variant: "danger", run: {
                     end(chosen)
@@ -144,7 +150,7 @@ final class SystemPanel: Element {
 
         rows = []
         for application in running {
-            let row = Button(TopBar.name(of: application))
+            let row = Button(TopBar.name(of: application, names))
             row.addClass("panel-row")
             if let icon = icons[application] { row.insert(Picture(source: icon), at: 0) }
             EventRouter.addHandler(ClickEvent.self, on: row, [weak self] { _, _ in self?.choose(application) })

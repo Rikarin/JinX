@@ -3,7 +3,7 @@
 # too, and shown by jinx-picker.
 
 RECIPE_SOURCE=""
-RECIPE_SABLE="Settings Folders DBus ServiceHost DBusTesting"
+RECIPE_SABLE="Settings Services Folders DBus ServiceHost DBusTesting"
 RECIPE_DEPENDS="glibc-runtime llvm-runtime jinx-libraries dbus"
 
 jinx_build() {

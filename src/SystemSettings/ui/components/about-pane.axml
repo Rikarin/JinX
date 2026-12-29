@@ -1,0 +1,19 @@
+@component AboutPane
+@tag about-pane
+@param settings: Settings
+<!-- What this computer is. -->
+<style>
+    :host { @apply flex flex-col grow min-h-0 px-5; }
+    about-head { @apply flex flex-col shrink-0 items-center gap-2 pt-4 pb-6; }
+    about-head icon { width: 88px; height: 88px; }
+    about-name { @apply text-[26px]; }
+</style>
+<ScrollView class="grow min-h-0">
+    <about-head>
+        <Icon source="@Logo.path" fillRule="even-odd"/>
+        <about-name>JinX</about-name>
+    </about-head>
+    <FactCard title="" icon="" facts="@settings.machine.value"/>
+    <FactCard title="System" icon="logo" facts="@settings.system.value"/>
+    <FactCard title="Displays" icon="mdi-monitor" facts="@settings.displays.value"/>
+</ScrollView>

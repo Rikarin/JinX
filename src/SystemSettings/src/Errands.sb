@@ -1,0 +1,48 @@
+module SystemSettingsApp
+
+import JinX
+import Sable.Concurrency
+
+/// Has things done beside the frame loop, which never waits, and what follows
+/// from them done in it (`turn`).
+final class Errands {
+    let wake: @Sendable () -> ()
+    let done: Channel<(Int, SystemError?)> = Channel()
+    var waiting: [Int: (SystemError?) -> ()] = [:]
+    var count = 0
+
+    init(_ wake: @escaping @Sendable () -> ()) {
+        self.wake = wake
+    }
+
+    fn run(_ work: @escaping @Sendable async () throws -> (), then: @escaping (SystemError?) -> ()) {
+        count += 1
+        let id = count
+        waiting[id] = then
+        let done = done
+        let wake = wake
+        _ = Task.detached {
+            var problem: SystemError? = none
+            do {
+                try await work()
+            } catch let error as SystemError {
+                problem = error
+            } catch {
+                Console.writeErrorLine("system-settings: \(error)")
+                problem = SystemError("the system did not answer")
+            }
+
+            done.trySend((id, problem))
+            wake()
+        }
+    }
+
+    /// Called in each frame.
+    fn turn() {
+        while let (id, problem) = done.tryReceive() {
+            let then = waiting[id]
+            waiting[id] = none
+            then?(problem)
+        }
+    }
+}

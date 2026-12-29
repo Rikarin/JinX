@@ -1,0 +1,47 @@
+@component PersonRow
+@tag person-row
+@param users: Users
+@param person: Person
+<!-- Someone, and what can be done with their account. -->
+<style>
+    :host { @apply flex items-center gap-3 py-2.5 border-b border-line; }
+    :host:last-child { border-width: 0px; }
+    person-text { @apply flex flex-col grow min-w-0 gap-0.5; }
+    person-name { @apply font-medium overflow-hidden whitespace-nowrap; text-overflow: ellipsis; }
+    person-more { @apply text-[11px] text-muted; }
+</style>
+<Avatar name="@Users.shown(person)"/>
+<person-text>
+    <person-name>@Users.shown(person)</person-name>
+    <person-more>@more</person-more>
+</person-text>
+@if (!person.isFixed) {
+    <Button label="Password…" isDisabled="@(!users.canSetPassword(person))" on:click="@password"/>
+    <Button label="Edit…" isDisabled="@(!users.canChange(person))" on:click="@change"/>
+    @if (!person.isUser) {
+        <IconButton icon="mdi-minus" label="@("Remove \(Users.shown(person))")" isDisabled="@(!users.canChange(person))" on:click="@remove"/>
+    }
+}
+
+@code {
+    var more: String {
+        get {
+            var parts = [person.isAdministrator ? "Administrator" : "Standard", person.name]
+            if person.isUser { parts.append("you") }
+            if person.isFixed { parts.append("came with the system") }
+            return parts.joined(separator: " · ")
+        }
+    }
+
+    fn password() {
+        users.begin(.Password(person))
+    }
+
+    fn change() {
+        users.begin(.Change(person))
+    }
+
+    fn remove() {
+        users.remove(person)
+    }
+}

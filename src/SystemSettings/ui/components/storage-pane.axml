@@ -1,0 +1,26 @@
+@component StoragePane
+@tag storage-pane
+@param settings: Settings
+<!-- How full the disk is. -->
+<style>
+    :host { @apply flex flex-col grow min-h-0 px-5; }
+    disk-line { @apply flex items-center; }
+    disk-name { @apply grow font-medium; }
+    disk-text { @apply text-muted; }
+    progress-bar { height: 14px; border-radius: 5px; }
+</style>
+@if (settings.volume.value != none) {
+    <pane-card class="disk">
+        <disk-line>
+            <disk-name>This computer</disk-name>
+            <disk-text>@("\(Words.disk(volume.used)) of \(Words.disk(volume.total)) used")</disk-text>
+        </disk-line>
+        <ProgressBar value="@share" label="Used"/>
+        <disk-text>@("\(Words.disk(volume.total - volume.used)) free")</disk-text>
+    </pane-card>
+}
+
+@code {
+    var volume: Volume => settings.volume.value ?? Volume(used: 0, total: 0)
+    var share: F64 => volume.total > 0 ? F64(volume.used) / F64(volume.total) : 0
+}

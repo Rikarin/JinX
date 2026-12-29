@@ -1,0 +1,67 @@
+module SystemSettingsApp
+
+/// One page of the settings. There is one for each service that has something to
+/// set, and none before that.
+@derive(Equatable)
+public enum Pane {
+    General
+    Appearance
+    Users
+    About
+    Storage
+
+    /// Those beside each other in the sidebar, a group each.
+    static let groups: Pane[][] = [[.General, .Appearance], [.Users]]
+
+    /// Those that General leads to.
+    static let general: Pane[] = [.About, .Storage]
+    static let all: Pane[] = [.General, .Appearance, .Users, .About, .Storage]
+
+    var title: String => match self {
+        case .General    => "General"
+        case .Appearance => "Appearance"
+        case .Users      => "Users"
+        case .About      => "About"
+        case .Storage    => "Storage"
+    }
+
+    /// The one that leads to it, which its back button goes to.
+    public var parent: Pane? => Pane.general.contains(self) ? .General : none
+
+    /// What a link calls it: `--pane=users`.
+    var word: String => title.lowercased()
+
+    var icon: String => match self {
+        case .General    => "mdi-cog"
+        case .Appearance => "mdi-theme-light-dark"
+        case .Users      => "mdi-account-multiple"
+        case .About      => "mdi-information-outline"
+        case .Storage    => "mdi-harddisk"
+    }
+
+    /// What is in it, by the words that someone may look for.
+    var topics: String[] => match self {
+        case .General    => []
+        case .Appearance => ["Dark mode", "Light mode", "Colors"]
+        case .Users      => ["Add a person", "Remove a person", "Change password", "Administrators", "Accounts"]
+        case .About      => ["Version", "Processor", "Memory", "Kernel", "Displays"]
+        case .Storage    => ["Disk", "Free space"]
+    }
+
+    /// The topics that a search finds: all where the title is what was looked
+    /// for, and none where it is not in this pane at all.
+    fn found(_ text: String) -> String[]? {
+        let wanted = text.trimmed().lowercased()
+        if wanted.isEmpty || title.lowercased().contains(wanted) { return [] }
+        let found = topics.filter { $0.lowercased().contains(wanted) }.toArray()
+        return found.isEmpty ? none : found
+    }
+
+    /// The pane that a start was asked for, by the last word that is one.
+    public static fn asked(_ arguments: String[]) -> Pane? {
+        let words = arguments.filter { $0.hasPrefix("--pane=") }.map { String($0.dropFirst(7)) }.toArray()
+        return words.last.flatMap { word in
+            all.first { $0.word == word }
+        }
+    }
+}

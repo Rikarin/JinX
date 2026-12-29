@@ -1,0 +1,74 @@
+module JinX
+
+import Sable.IO
+import Sable.Time
+import Services
+
+/// The system's people. What was unlocked is this object's, by its connection,
+/// and nobody else's.
+///
+/// ```sable ignore
+/// let people = try await SystemPeople.open()
+/// if try await people.unlock() {
+///     try await people.add(Person("ada", "Ada Lovelace"), password: secret)
+/// }
+/// ```
+@immutable
+public final class SystemPeople: People {
+    let connection: Connection
+    let accounts: AccountsClient
+    let approval: ApprovalClient
+
+    init(_ connection: Connection) {
+        self.connection = connection
+        // Someone types meanwhile.
+        accounts = AccountsClient(connection, patience: .minutes(2))
+        approval = ApprovalClient(connection, patience: .minutes(2))
+    }
+
+    deinit {
+        connection.close()
+    }
+
+    /// Throws where there is nobody to ask, as on a desktop that is not JinX.
+    public static async fn open() throws -> SystemPeople => SystemPeople(try await Connection.system())
+
+    public async fn all() throws -> Person[] {
+        // Whose this process is.
+        let user = (try? File.metadata("/proc/self"))?.uid ?? -1
+        return try await asked { try await self.accounts.list() }.map {
+            Person($0.name, $0.fullName, isAdministrator: $0.administrator, isUser: $0.id == user, isFixed: $0.fixed)
+        }
+    }
+
+    public async fn unlock() throws -> Bool => try await asked { try await self.approval.unlock(["io.jinx.accounts.manage"]) }
+
+    public async fn lock() throws {
+        try await asked { try await self.approval.lock() }
+    }
+
+    public async fn add(_ person: Person, password: String) throws {
+        _ = try await asked { try await self.accounts.create(person.name, person.fullName, person.isAdministrator, password) }
+    }
+
+    public async fn change(_ person: Person) throws {
+        _ = try await asked { try await self.accounts.change(person.name, person.fullName, person.isAdministrator) }
+    }
+
+    public async fn setPassword(of name: String, from old: String, to new: String) throws {
+        try await asked { try await self.accounts.setPassword(name, old, new) }
+    }
+
+    public async fn remove(_ name: String, withFiles: Bool) throws {
+        try await asked { try await self.accounts.remove(name, withFiles) }
+    }
+
+    // An application knows nothing of D-Bus, and so nothing of its errors.
+    async fn asked<T>(_ work: @Sendable async () throws -> T) throws -> T {
+        do {
+            return try await work()
+        } catch let error as ServiceError {
+            throw SystemError(error.message, isRefused: error.name == ServiceError.accessDenied)
+        }
+    }
+}

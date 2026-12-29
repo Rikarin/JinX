@@ -64,7 +64,9 @@ public struct Right {
     // The user is whose the home is.
     static var me: FileMetadata? => Environment.homeDirectory.flatMap { try? File.metadata($0) }
 
-    // The number itself where it has no name.
+    // The number itself where it has no name. It is that for people whose account
+    // is a record of systemd's as well, until the library can ask the system:
+    // https://github.com/Rikarin/Sable/issues/6642
     static fn name(_ number: Int, in list: String) -> String {
         for line in ((try? File.read(list)) ?? "").split(separator: '\n') {
             let parts = line.split(separator: ':').toArray()

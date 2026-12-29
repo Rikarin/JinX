@@ -31,7 +31,7 @@ console="$live/console" log="$live/console.log" monitor="$live/monitor" qmp="$li
 # there are two to a unit.
 size=1920x1080 scale=1
 [ "$(uname -s)" != Darwin ] || { size=3840x2160; scale=2; }
-applications='jinx-activity-monitor jinx-calculator jinx-chess jinx-files jinx-hello jinx-meters jinx-text-edit'
+applications='jinx-activity-monitor jinx-calculator jinx-chess jinx-files jinx-hello jinx-meters jinx-system-settings jinx-text-edit'
 programs="jinx-shell jinx-compositor jinx-settings $applications"
 
 die() { echo "live-vm.sh: $*" >&2; exit 1; }

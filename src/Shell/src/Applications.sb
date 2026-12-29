@@ -12,6 +12,7 @@ import TopBar
 final class Applications {
     var bundles: [String: FilePath] = [:]
     var icons: [String: U8[]] = [:]
+    var names: [String: String] = [:]
 
     // Where each is once every link is followed, as the system names a program.
     var places: [String: String] = [:]
@@ -50,6 +51,7 @@ final class Applications {
         for bundle in Bundle.all(in: folders, damaged: { say($0.message) }) {
             bundles[bundle.info.identifier] = bundle.path
             places[bundle.info.identifier] = "\((try? bundle.path.canonical()) ?? bundle.path)/"
+            names[bundle.info.identifier] = bundle.info.name
             icons[bundle.info.identifier] = bundle.icon.flatMap { try? File.readBytes($0) } ?? Applications.plain
         }
 

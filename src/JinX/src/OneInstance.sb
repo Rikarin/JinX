@@ -3,9 +3,11 @@ module JinX
 import Sable.Concurrency
 import Sable.IO
 import Sable.Net
+import Sable.Text
 
 /// That an application runs once: one that lives in the bar has no window for
-/// the desktop to go back to, so another start of it only tells the first.
+/// the desktop to go back to, and one like System Settings shows another page in
+/// the window it has, so another start of it only tells the first.
 ///
 /// A lock on a file says who is the first, which the system lets go of however
 /// that one ends, and a socket beside it is where it hears of the others.
@@ -15,8 +17,8 @@ final class OneInstance {
 
     let socket: UnixDatagramSocket
 
-    /// Has something for each start since.
-    let started: Channel<Bool> = Channel()
+    /// What each start since was given.
+    let started: Channel<String[]> = Channel()
 
     init(_ lock: FileHandle, _ socket: UnixDatagramSocket) {
         self.lock = lock
@@ -25,18 +27,23 @@ final class OneInstance {
 
     // What listens has only the socket, and ends with it.
     deinit {
+        close()
+    }
+
+    /// Hears of no other start any more.
+    fn close() {
         socket.close()
     }
 
     /// The first of an application, by its identifier; none where one is
-    /// running, which was told.
-    static fn claim(_ id: String, in folder: FilePath) throws -> OneInstance? {
+    /// running, which was told what this one was given.
+    static fn claim(_ id: String, in folder: FilePath, _ arguments: String[] = []) throws -> OneInstance? {
         let place = folder.appending("\(id).socket")
         let lock = try File.open(folder.appending("\(id).lock"), options: .writing)
         guard try lock.tryLock() else {
             // One that is only just starting may not listen yet, and is about
             // to be seen anyway.
-            _ = try? UnixDatagramSocket.unbound().trySend([1], to: place)
+            _ = try? UnixDatagramSocket.unbound().trySend(arguments.joined(separator: "\0").utf8.toArray(), to: place)
             return none
         }
 
@@ -47,8 +54,9 @@ final class OneInstance {
     fn listen(_ wake: @escaping @Sendable () -> ()) {
         let (socket, started) = (socket, started)
         _ = Task.detached {
-            while let _heard = try? await socket.receive(upTo: 1) {
-                started.trySend(true)
+            // The socket is in a folder that only the user's own programs reach.
+            while let heard = try? await socket.receive(upTo: 65536) {
+                started.trySend(String.fromUtf8Lossy(heard).split(separator: '\0').map { String($0) }.filter { !$0.isEmpty })
                 wake()
             }
         }

@@ -52,11 +52,12 @@ fn middle(_ ui: TestDocument, _ at: Int) -> (F32, F32) {
 @test
 fn whatIsKeptAndWhatRunsIsInIt() {
     let (ui, dock, _) = shown()
+    dock.names = ["org.Other": "The Other"]
     expect(names(ui) == ["Files", "Notes", "Paint"])
     expect(ui.query("dock-tile.running").elements.isEmpty)
     dock.show([DockWindow(id: 2, "org.Other"), DockWindow(id: 1, "io.jinx.Notes", "Shopping", isMinimized: true)])
     ui.run(.Layout)
-    expect(names(ui) == ["Files", "Notes", "Paint", "Other", "Shopping"])
+    expect(names(ui) == ["Files", "Notes", "Paint", "The Other", "Shopping"])
     expect(ui.query("dock-tile.running").elements.count == 3 && ui.query("dock-line").elements.count == 1)
     // What has no icon has its letter.
     expect(ui.query("dock-letter").single().text == "O")
@@ -423,10 +424,11 @@ fn whatToGoToIsShownAndPressed() {
     switcher.pointed = { said.lines.append("pointed \($0)") }
     switcher.chose = { said.lines.append("chose \($0)") }
     switcher.install(["io.jinx.Files": icon.utf8.toArray()])
+    switcher.names = ["org.Third": "The Third"]
     expect(!switcher.isOpen && switcher.glass().isEmpty && switcher.touched().isEmpty)
     switcher.show(["io.jinx.Files", "org.Other", "org.Third"], chosen: 1)
     ui.run(.Layout)
-    expect(ui.query("switch-label").elements.map { $0.text } == ["Files", "Other", "Third"])
+    expect(ui.query("switch-label").elements.map { $0.text } == ["Files", "Other", "The Third"])
     expect(ui.query("switch-tile > image").elements.count == 1 && ui.query("switch-tile > dock-letter").elements.count == 2)
     fn chosen() -> Int? => ui.query("switch-tile").elements.firstIndex { $0.hasClass("chosen") }
     expect(chosen() == 1)
@@ -504,6 +506,28 @@ fn filesIsTheDesktopAndCannotBeQuit() {
     said.lines = []
     choose("Show")
     expect(said.lines == ["activate 8"])
+}
+
+@test
+fn filesIsTheFirstAndStaysThere() {
+    let (ui, dock, said) = shown()
+    dock.desktop = "io.jinx.Files"
+    dock.keep(["io.jinx.Notes", "io.jinx.Paint", "io.jinx.Files"])
+    dock.showTrash(isFull: false)
+    ui.run(.Layout)
+    expect(names(ui) == ["Files", "Notes", "Paint", "Trash"])
+    let (files, y) = middle(ui, 0)
+    for to in [middle(ui, 2).0, middle(ui, 3).0] {
+        ui.drag(fromX: files, fromY: y, toX: to, toY: y)
+        ui.pointerLeaves()
+        ui.advance(frames: 30, every: 0.016)
+        expect(names(ui) == ["Files", "Notes", "Paint", "Trash"] && ui.query("dock-tile.lifted").elements.isEmpty)
+    }
+
+    // Nor is another put before it.
+    ui.drag(fromX: middle(ui, 2).0, fromY: y, toX: files - 10, toY: y)
+    ui.advance(frames: 30, every: 0.016)
+    expect(names(ui) == ["Files", "Paint", "Notes", "Trash"] && said.lines.last == "kept Files Paint Notes", "\(names(ui)) \(said.lines)")
 }
 
 @test

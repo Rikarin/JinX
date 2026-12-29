@@ -1,0 +1,31 @@
+module Readings
+
+/// What the machine is, which stays as it is while it runs.
+@derive(Equatable)
+public struct MachineReading: Sendable {
+    /// What the processor is called; none where it does not say, as on most of
+    /// arm64.
+    public let processor: String?
+    public let cores: Int
+
+    /// In gigabytes as memory is sold, of which the kernel keeps some.
+    public let gigabytes: Int
+
+    /// The kernel's release, "6.12.1".
+    public let kernel: String
+
+    /// Of `/proc`; what is not there is 0 or empty.
+    public static fn read(_ files: SystemFiles) -> MachineReading {
+        let lines = (files.read("/proc/cpuinfo") ?? "").split(separator: '\n').map { String($0) }.toArray()
+        let model = lines.first { $0.hasPrefix("model name") }?.split(separator: ':').dropFirst(1).map { String($0) }.joined(separator: ":")
+        let memory = MemoryReading.read(files)?.total ?? 0
+        return MachineReading(
+            processor: model?.trimmed(),
+            cores: lines.filter { $0.hasPrefix("processor") }.count,
+            gigabytes: (memory + (1 << 30) - 1) >> 30,
+            kernel: files.line("/proc/sys/kernel/osrelease") ?? "")
+    }
+
+    /// "Cortex, 4 cores".
+    public var processorText: String => "\(processor.map { "\($0), " } ?? "")\(cores) \(cores == 1 ? "core" : "cores")"
+}

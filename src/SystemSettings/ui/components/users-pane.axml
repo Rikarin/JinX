@@ -1,0 +1,36 @@
+@component UsersPane
+@tag users-pane
+@param users: Users
+<!-- Who uses the computer, and the lock before that is changed. -->
+<style>
+    :host { @apply flex flex-col grow min-h-0; }
+    people-side { @apply flex flex-col grow min-h-0 px-5 gap-2.5; }
+    people-foot { @apply flex shrink-0; }
+    foot-room { @apply grow; }
+    lock-bar { @apply flex shrink-0 items-center gap-2.5 h-13 px-5 border-t border-line bg-raised; }
+    lock-text { @apply grow text-right text-muted; }
+</style>
+<people-side>
+    <ScrollView class="grow min-h-0">
+        <pane-card>
+            @for (var person in users.people.value) {
+                <PersonRow key="@person.name" users="@users" person="@person"/>
+            }
+        </pane-card>
+        <people-foot class="pt-2.5">
+            <pane-problem>@users.problem.value</pane-problem>
+            <foot-room/>
+            <Button label="Add a Person…" isDisabled="@(!users.isUnlocked.value || users.isBusy.value)" on:click="@add"/>
+        </people-foot>
+    </ScrollView>
+</people-side>
+<lock-bar>
+    <lock-text>@(users.isUnlocked.value ? "Click the lock to prevent further changes." : "Click the lock to make changes.")</lock-text>
+    <IconButton class="lock" icon="@(users.isUnlocked.value ? "mdi-lock-open-variant" : "mdi-lock")" label="@(users.isUnlocked.value ? "Lock" : "Unlock")" isDisabled="@users.isBusy.value" on:click="@users.turnLock"/>
+</lock-bar>
+
+@code {
+    fn add() {
+        users.begin(.Add)
+    }
+}

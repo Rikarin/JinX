@@ -76,7 +76,9 @@ one part that lets the desktop through.
 A window whose content is its whole face, as the Calculator's, has the window's
 buttons in it and no bar above (`App.run(id, .InsetWindow(size), …)`): the class
 `window-bar` is on the strip at the top that has room for them, `window-drag` on
-what else moves the window, and `no-drag` on what in it does not.
+what else moves the window, and `no-drag` on what in it does not. A sidebar has
+`window-glass`: the desktop shows through it, blurred. Everything beside it then
+has a background of its own.
 
 A second window, as Files' Get Info, is `app.openWindow(title, width:, view,
 name, model)`: it has its buttons inset too, and is as high as what is in it.
@@ -89,6 +91,15 @@ desktop through, and the class `card` is on what groups things in it. A panel is
 as wide as the item says and as high as what is in it. Its menu, Settings and
 Quit, is made for it. It runs once: started again, as by its tile in the dock,
 the one that runs shows its settings, or what `app.reopened` does.
+
+**An application with one window for all** (`src/SystemSettings`) says so to
+`App.run` by `runsOnce: true`. Another start comes to the one that runs, which
+hears its arguments by `app.reopened`: `--pane=users` is how a link opens a part
+of it.
+
+**What waits keeps the program.** A program ends with its last task, so one that
+listens or has a connection to a service would stay after its window has closed,
+and with it what was unlocked. Let go of that in `app.ended`.
 
 **Icons are Material Design Icons,** from Anbu's symbols
 (`SymbolLibrary.material`, as in `src/Picker/src/PickerApp.sb`), and one is drawn

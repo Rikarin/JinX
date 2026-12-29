@@ -1,0 +1,44 @@
+@component UserForm
+@tag user-form
+@param users: Users
+<!-- What there is to say of someone who is added or changed. -->
+<Dialog class="user-form" title="@users.formTitle" bind:isOpen="@users.isFormOpen" change:isOpen="@users.wasOpened">
+    @if (!isPassword) {
+        <LabeledContent label="Full Name"><TextBox value="@users.fullName.value" change:value="@users.typedFullName"/></LabeledContent>
+    }
+    @if (users.form.value == .Add) {
+        <LabeledContent label="Account Name"><TextBox value="@users.name.value" change:value="@users.typedName"/></LabeledContent>
+    }
+    @if (asksOld) {
+        <LabeledContent label="Old Password"><SecureTextBox bind:value="@users.old"/></LabeledContent>
+    }
+    @if (hasPassword) {
+        <LabeledContent label="@(isPassword ? "New Password" : "Password")"><SecureTextBox bind:value="@users.password"/></LabeledContent>
+        <LabeledContent label="Again"><SecureTextBox bind:value="@users.again"/></LabeledContent>
+    }
+    @if (!isPassword) {
+        <Switch label="May change the system, as an administrator" bind:isChecked="@users.isAdministrator"/>
+    }
+    <form-problem>@said</form-problem>
+    <Button slot="footer" label="Cancel" isCancel="true" on:click="@users.close"/>
+    <Button slot="footer" variant="primary" isDefault="true" label="@users.formAnswer" isDisabled="@(users.missing != none || users.isBusy.value)" on:click="@users.send"/>
+</Dialog>
+
+@code {
+    var isPassword: Bool {
+        get {
+            if case .Password(_) = users.form.value { return true }
+            return false
+        }
+    }
+
+    var asksOld: Bool {
+        get {
+            if case .Password(let who) = users.form.value { return who.isUser }
+            return false
+        }
+    }
+
+    var hasPassword: Bool => isPassword || users.form.value == .Add
+    var said: String => users.formProblem.value.isEmpty ? (users.missing ?? "") : users.formProblem.value
+}

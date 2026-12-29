@@ -1,0 +1,272 @@
+module SystemSettingsApp
+
+import JinX
+import Sable.Concurrency
+
+/// What the form over the pane is for.
+@derive(Equatable)
+public union Form {
+    Add
+    Change(Person)
+    Password(Person)
+}
+
+/// Who uses the computer, and what an administrator changes of that. The desktop
+/// asks for the password: once, by the lock.
+public final class Users {
+    public let people: Signal<Person[]> = Signal([])
+    public let isUnlocked: Signal<Bool> = Signal(false)
+
+    /// While the system is asked, or a password is: nothing else is begun.
+    public let isBusy: Signal<Bool> = Signal(false)
+
+    /// Why the last thing was not done; empty if it was.
+    public let problem: Signal<String> = Signal("")
+
+    public let form: Signal<Form> = Signal(.Add)
+    public let isFormOpen: Signal<Bool> = Signal(false)
+    public let formProblem: Signal<String> = Signal("")
+
+    // What is typed in it.
+    public let fullName: Signal<String> = Signal("")
+    public let name: Signal<String> = Signal("")
+    public let old: Signal<String> = Signal("")
+    public let password: Signal<String> = Signal("")
+    public let again: Signal<String> = Signal("")
+    public let isAdministrator: Signal<Bool> = Signal(false)
+
+    // Whether the account's name is still what was made of the full one.
+    var isNameMade = true
+
+    let errands: Errands
+    let link: Link
+
+    /// Asks whether somebody is to be removed; with their files, or not at all.
+    var asks: (Person, @escaping (Bool?) -> ()) -> () = { _, then in then(none) }
+
+    init(_ errands: Errands, open: @escaping @Sendable async () throws -> any People) {
+        self.errands = errands
+        link = Link(open)
+    }
+
+    /// The system's people, of whom there is one for as long as the window is
+    /// open: what is unlocked is its.
+    @immutable
+    final class Link: Sendable {
+        let open: @Sendable async () throws -> any People
+        let made: Mutex<(any People)?> = Mutex(none)
+        let read: Mutex<Person[]> = Mutex([])
+
+        // Whether the window is gone, so that nothing is kept any more.
+        let isOver: Mutex<Bool> = Mutex(false)
+
+        init(_ open: @escaping @Sendable async () throws -> any People) {
+            self.open = open
+        }
+
+        async fn people() throws -> any People {
+            if let made = made.withLock({ $0 }) { return made }
+            let opened = try await open()
+            made.withLock { $0 = opened }
+            if isOver.withLock({ $0 }) { forget() }
+            return opened
+        }
+
+        /// Lets go of it, which locks whatever it had unlocked.
+        fn forget() {
+            made.withLock { $0 = none }
+        }
+    }
+
+    // Does one thing, and reads who there is after it.
+    fn ask(_ work: @escaping @Sendable async (any People) throws -> (), then: @escaping (SystemError?) -> ()) {
+        if isBusy.peek() { return }
+        isBusy.value = true
+        let link = link
+        errands.run({
+            do {
+                let people = try await link.people()
+                try await work(people)
+                let now = try await people.all()
+                link.read.withLock { $0 = now }
+            } catch {
+                // Not a no, but nobody there: another is asked the next time.
+                if !(error is SystemError) { link.forget() }
+                throw error
+            }
+        }, then: [weak self] { problem in
+            guard let self else { return }
+            self.isBusy.value = false
+            if link.made.withLock({ $0 == none }) { self.isUnlocked.value = false }
+            if problem == none {
+                self.people.value = link.read.withLock { $0 }
+            }
+
+            then(problem)
+        })
+    }
+
+    /// Lets go of the system's people, and with them of what is unlocked.
+    fn letGo() {
+        link.isOver.withLock { $0 = true }
+        link.forget()
+    }
+
+    fn read() {
+        ask({ _ in }, then: [weak self] { self?.tell($0) })
+    }
+
+    fn tell(_ problem: SystemError?) {
+        self.problem.value = problem.map { Users.sentence($0) } ?? ""
+    }
+
+    /// The lock at the foot of the pane.
+    fn turnLock() {
+        if isUnlocked.peek() {
+            isUnlocked.value = false
+            let link = link
+            ask({ people in
+                do {
+                    try await people.lock()
+                } catch {
+                    // Locked it is, whatever became of the question.
+                    link.forget()
+                }
+            }, then: [weak self] { self?.tell($0) })
+
+            return
+        }
+
+        let given = Mutex(false)
+        ask({ people in
+            let isGiven = try await people.unlock()
+            given.withLock { $0 = isGiven }
+        }, then: [weak self] { problem in
+            guard let self else { return }
+            // Someone who gave no password knows that.
+            self.isUnlocked.value = problem == none && given.withLock { $0 }
+            self.tell(problem)
+        })
+    }
+
+    /// Whether this person can be changed or removed here.
+    fn canChange(_ person: Person) -> Bool => isUnlocked.value && !isBusy.value && !person.isFixed
+
+    /// Whether they can have another password: one's own takes no lock.
+    fn canSetPassword(_ person: Person) -> Bool => !person.isFixed && !isBusy.value && (person.isUser || isUnlocked.value)
+
+    public fn begin(_ next: Form) {
+        for field in [fullName, name, old, password, again, formProblem] {
+            field.value = ""
+        }
+
+        isAdministrator.value = false
+        isNameMade = true
+        if case .Change(let person) = next {
+            fullName.value = person.fullName
+            name.value = person.name
+            isAdministrator.value = person.isAdministrator
+        }
+
+        form.value = next
+        isFormOpen.value = true
+    }
+
+    var formTitle: String => match form.value {
+        case .Add               => "Add a Person"
+        case .Change(let who)   => Users.shown(who)
+        case .Password(let who) => who.isUser ? "Change Your Password" : "New Password for \(Users.shown(who))"
+    }
+
+    var formAnswer: String => match form.value {
+        case .Add         => "Add"
+        case .Change(_)   => "Save"
+        case .Password(_) => "Change"
+    }
+
+    fn typedFullName(_ text: String) {
+        fullName.value = text
+        if form.peek() == .Add && isNameMade { name.value = Users.name(from: text) }
+    }
+
+    fn typedName(_ text: String) {
+        // What was made is told as well, and is not somebody's own.
+        if text != Users.name(from: fullName.peek()) { isNameMade = false }
+        name.value = text
+    }
+
+    /// What is still missing in the form, to be said below it; empty where that is
+    /// plain to see, and none if it can be sent.
+    public var missing: String? {
+        get {
+            if case .Change(_) = form.value { return fullName.value.trimmed().isEmpty ? "" : none }
+            if case .Add = form.value {
+                if fullName.value.trimmed().isEmpty || name.value.isEmpty { return "" }
+                if !Users.isName(name.value) { return "An account name is a small letter, and then small letters, digits, - and _." }
+                if people.value.contains(where: { $0.name == name.value }) { return "There is an account “\(name.value)” already." }
+            }
+
+            if case .Password(let who) = form.value, who.isUser && old.value.isEmpty { return "" }
+            if password.value.isEmpty || again.value.isEmpty { return "" }
+            return password.value == again.value ? none : "The two passwords are not the same."
+        }
+    }
+
+    fn send() {
+        if missing != none || isBusy.peek() { return }
+        formProblem.value = ""
+        let (fullName, name, old, password) = (fullName.peek().trimmed(), name.peek(), old.peek(), password.peek())
+        let person = Person(name, fullName, isAdministrator: isAdministrator.peek())
+        let form = form.peek()
+        ask({ people in
+            match form {
+                case .Add               => try await people.add(person, password: password)
+                case .Change(_)         => try await people.change(person)
+                case .Password(let who) => try await people.setPassword(of: who.name, from: old, to: password)
+            }
+        }, then: [weak self] { problem in
+            guard let self else { return }
+            if let problem {
+                self.formProblem.value = Users.sentence(problem)
+            } else {
+                self.close()
+            }
+        })
+    }
+
+    /// Closes the form, and forgets the passwords that were typed.
+    fn close() {
+        isFormOpen.value = false
+        for field in [old, password, again] {
+            field.value = ""
+        }
+    }
+
+    fn wasOpened(_ isOpen: Bool) {
+        if !isOpen { close() }
+    }
+
+    public fn remove(_ person: Person) {
+        asks(person, [weak self] { withFiles in
+            guard let self, let withFiles else { return }
+            self.ask({ try await $0.remove(person.name, withFiles: withFiles) }, then: [weak self] { self?.tell($0) })
+        })
+    }
+
+    /// Whom a person sees.
+    static fn shown(_ person: Person) -> String => person.fullName.isEmpty ? person.name : person.fullName
+
+    /// As the service says it, for a person to read.
+    static fn sentence(_ error: SystemError) -> String => error.message.prefix(1).uppercased() + error.message.dropFirst(1) + "."
+
+    public static fn isName(_ name: String) -> Bool =>
+        name.count <= 31 && (name.first.map { $0 >= 'a' && $0 <= 'z' } ?? false) && name.allSatisfy { isPart($0) || $0 == '-' || $0 == '_' }
+
+    static fn isPart(_ letter: Char) -> Bool => (letter >= 'a' && letter <= 'z') || (letter >= '0' && letter <= '9')
+
+    /// "adalovelace" of "Ada Lovelace", as an account's name.
+    public static fn name(from fullName: String) -> String {
+        let letters = fullName.lowercased().filter { isPart($0) }.map { "\($0)" }.joined()
+        return String(letters.drop { $0 <= '9' }.prefix(31))
+    }
+}

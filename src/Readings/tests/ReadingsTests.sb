@@ -250,3 +250,15 @@ fn aGraphHasAsManyValuesAndSharesItsMost() {
     amounts.add(100, 100)
     expect(amounts.lower == [0.75, 0.25] && amounts.upper == [0.25, 0.25])
 }
+
+@test
+fn whatTheMachineIsIsRead() {
+    let known = MachineReading.read(.recorded([
+        "/proc/cpuinfo": "processor\t: 0\nmodel name\t: Some Chip: 9\n\nprocessor\t: 1\nmodel name\t: Some Chip: 9\n",
+        "/proc/meminfo": "MemTotal:        7969244 kB\n",
+        "/proc/sys/kernel/osrelease": "6.12.1\n",
+    ]))
+    expect(known.processorText == "Some Chip: 9, 2 cores" && known.gigabytes == 8 && known.kernel == "6.12.1", "\(known)")
+    let quiet = MachineReading.read(.recorded(["/proc/cpuinfo": "processor\t: 0\nBogoMIPS\t: 48\n"]))
+    expect(quiet.processorText == "1 core" && quiet.gigabytes == 0, "\(quiet)")
+}

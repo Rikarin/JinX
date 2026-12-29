@@ -1,0 +1,17 @@
+@component LinkRow
+@tag link-row
+@param settings: Settings
+@param pane: Pane
+<!-- A pane that another leads to. -->
+<style>
+    :host { @apply relative flex shrink-0 items-center border-b border-line; }
+    :host:last-child { border-width: 0px; }
+</style>
+<Button variant="subtle" class="@pane.word" label="@pane.title" icon="@pane.icon" on:click="@open"/>
+<Icon class="onward" name="mdi-chevron-right"/>
+
+@code {
+    fn open() {
+        settings.open(pane)
+    }
+}

@@ -9,6 +9,7 @@ import Anbu.Symbols
 final class SystemMenu {
     enum Choice {
         About
+        Settings
         ForceQuit
         Sleep
         Restart
@@ -18,8 +19,10 @@ final class SystemMenu {
     let menu: Menu
     let recent: Menu
     let sleep: MenuItem
+    let settings: MenuItem
     let forceQuit: MenuItem
     var chosen: (Choice) -> () = { _ in }
+    var names: [String: String] = [:]
     var launched: (String) -> () = { _ in }
     var cleared: () -> () = { }
 
@@ -28,12 +31,13 @@ final class SystemMenu {
         let about = menu.addItem("About This Computer")
         SystemMenu.mark(about, "laptop")
         menu.addSeparator()
-        // What is behind these is still to be made.
-        for (label, icon) in [("System Settings…", "cog-outline"), ("App Store…", "storefront-outline")] {
-            let item = menu.addItem(label)
-            item.isDisabled = true
-            SystemMenu.mark(item, icon)
-        }
+        settings = menu.addItem("System Settings…")
+        settings.isDisabled = true
+        SystemMenu.mark(settings, "cog-outline")
+        // Still to be made.
+        let store = menu.addItem("App Store…")
+        store.isDisabled = true
+        SystemMenu.mark(store, "storefront-outline")
 
         menu.addSeparator()
         recent = menu.addSubmenu("Recent Items")
@@ -55,7 +59,7 @@ final class SystemMenu {
             item.chord = KeyChord(.Q, modifiers)
         }
 
-        for (item, choice) in [(about, Choice.About), (forceQuit, .ForceQuit), (sleep, .Sleep), (restart, .Restart), (shutDown, .ShutDown)] {
+        for (item, choice) in [(about, Choice.About), (settings, .Settings), (forceQuit, .ForceQuit), (sleep, .Sleep), (restart, .Restart), (shutDown, .ShutDown)] {
             EventRouter.addHandler(ClickEvent.self, on: item, [weak self] { _, _ in self?.chosen?(choice) })
         }
     }
@@ -72,7 +76,7 @@ final class SystemMenu {
         recent.clearItems()
         recent.isDisabled = applications.isEmpty
         for application in applications {
-            let item = recent.addItem(TopBar.name(of: application))
+            let item = recent.addItem(TopBar.name(of: application, names))
             EventRouter.addHandler(ClickEvent.self, on: item, [weak self] { _, _ in self?.launched?(application) })
         }
 

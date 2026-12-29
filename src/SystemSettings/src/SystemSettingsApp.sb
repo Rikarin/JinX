@@ -1,0 +1,125 @@
+module SystemSettingsApp
+
+import Anbu
+import Anbu.Symbols
+import JinX
+import Readings
+import Sable.Concurrency
+import Theme
+
+/// The documents in `ui`, compiled with the program.
+@markupCode
+enum Views { }
+
+/// Its views, whose icons are Material Design Icons by "mdi-" and their name.
+public fn views() -> AppViews {
+    let icons = IconSet.standard()
+    icons.include(SymbolLibrary.material, prefix: "mdi-")
+    return AppViews(Views.markupFiles(), code: Views.markupCode(), components: Views.markupComponents(), types: ControlTypes.registry(icons: icons))
+}
+
+/// The window on this computer.
+public fn start(_ app: App) {
+    let wake = app.platform.waker
+    let settings = build(app, wake: { wake.wake() }, people: { try await SystemPeople.open() }, setDark: { try await SystemAppearance.setDark($0) })
+    settings.machine.value = Settings.facts(of: .read(.machine))
+    // What the user has room in; the system is read-only, but on a desktop
+    // that is not JinX there is no other.
+    let drive = (try? DriveInfo.of("/data")) ?? (try? DriveInfo.of("/"))
+    settings.volume.value = drive.map { Volume(used: $0.usedBytes, total: $0.totalBytes) }
+    let release: Mutex<SystemRelease?> = Mutex(none)
+    settings.users.errands.run({
+        let now = try await SystemRelease.current()
+        release.withLock { $0 = now }
+    }) { _ in
+        if let release = release.withLock({ $0 }) { settings.system.value = Settings.facts(of: release) }
+    }
+
+    settings.users.read()
+    if let pane = Pane.asked(Environment.arguments()) { settings.open(pane) }
+}
+
+/// The window, over whom it is given; a test gives its own.
+@discardable
+public fn build(
+    _ app: App, wake: @escaping @Sendable () -> (), people: @escaping @Sendable async () throws -> any People,
+    setDark: @escaping @Sendable async (Bool) throws -> ()) -> Settings {
+    let errands = Errands(wake)
+    let users = Users(errands, open: people)
+    let settings = Settings(users) { isDark, then in
+        errands.run({ try await setDark(isDark) }, then: then)
+    }
+
+    users.asks = { person, then in ask(app, person, then) }
+    app.reopened = { given in
+        if let pane = Pane.asked(given) { settings.open(pane) }
+    }
+
+    // Else the lock would stay open behind a window that is closed.
+    app.ended = { users.letGo() }
+    app.show("ui/settings.axml", "settings", settings)
+    addCommands(app, settings)
+    app.frame = { _ in
+        errands.turn()
+        settings.isDark.value = app.isDark
+        if settings.pane.peek() == .About {
+            let displays = Settings.facts(of: app.platform.displays.displays)
+            if displays != settings.displays.peek() { settings.displays.value = displays }
+        }
+    }
+
+    return settings
+}
+
+fn addCommands(_ app: App, _ settings: Settings) {
+    for (at, pane) in Pane.all.enumerated() {
+        let command = EditorCommand("view.\(pane.word)", title: pane.title, run: { settings.open(pane) })
+        command.checked = { settings.pane.peek() == pane }
+        app.add(command, KeyChord([KeyCode.Number1, .Number2, .Number3, .Number4, .Number5][at], .Control), to: "View")
+    }
+
+    let back = EditorCommand("view.back", title: "Back", run: { settings.back() })
+    back.enablement = { settings.pane.peek().parent != none }
+    app.add(back, KeyChord(.LeftBracket, .Control), to: "View")
+
+    app.separate(in: "View")
+    app.add(EditorCommand("view.search", title: "Search", run: {
+        guard let box = first("search-box", in: app.root) as? TextField else { return }
+        app.document.focus(box)
+        box.selectAll()
+    }), KeyChord(.F, .Control), to: "View")
+
+    let users = settings.users
+    let lock = EditorCommand("users.lock", title: "Unlocked", run: {
+        settings.pane.value = .Users
+        users.turnLock()
+    })
+
+    lock.checked = { users.isUnlocked.peek() }
+    app.add(lock, .unbound, to: "Users")
+    let add = EditorCommand("users.add", title: "Add a Person…", run: {
+        settings.pane.value = .Users
+        users.begin(.Add)
+    })
+
+    add.enablement = { users.isUnlocked.peek() && !users.isBusy.peek() }
+    app.add(add, .unbound, to: "Users")
+}
+
+fn first(_ tag: String, in element: Element) -> Element? {
+    if element.tag == tag { return element }
+    for child in element.children {
+        if let found = first(tag, in: child) { return found }
+    }
+
+    return none
+}
+
+fn ask(_ app: App, _ person: Person, _ then: @escaping (Bool?) -> ()) {
+    app.dialogs.show("Do you want to remove “\(Users.shown(person))”?", dismissed: none as Bool?, build: { session in
+        session.say("Files that are deleted with the account cannot be brought back.")
+        session.addButton("Cancel", result: { none })
+        session.addButton("Delete Files", result: { true }, variant: .Danger)
+        session.addButton("Keep Files", result: { false }, variant: .Primary)
+    }, then: then)
+}

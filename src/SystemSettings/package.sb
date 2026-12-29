@@ -1,0 +1,23 @@
+import Sable.Build
+
+// The settings of the computer, a pane for each service that has any. It asks them
+// through the SDK, as any application can.
+
+let manifest = Package {
+    name: "system-settings",
+    version: "0.1.0",
+    publish: false,
+    targets: [
+        // Apart from the program, so that the tests can build it.
+        .library(path: "src/SystemSettingsApp.sb"),
+        .executable("jinx-system-settings", path: "src/bin/jinx-system-settings.sb"),
+    ],
+    generatorInputs: ["ui/"],
+    dependencies: [
+        .path("jinx", "../JinX"),
+        .path("readings", "../Readings"),
+        .path("theme", "../Theme"),
+        // For @markupCode alone, at the commit jinx names: Rikarin/JinX#140
+        .git("anbu", "https://github.com/SableLang/Anbu", rev: "0189538902120967870a3c0b1244ae7a1553f950"),
+    ],
+}

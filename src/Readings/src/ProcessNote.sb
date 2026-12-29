@@ -40,6 +40,9 @@ public struct ProcessNote: Sendable {
     }
 
     /// The names of the users there are, by their numbers.
+    //
+    // Those whose account is a record of systemd's are missing, until the
+    // library can ask the system: https://github.com/Rikarin/Sable/issues/6642
     public static fn users(_ files: SystemFiles) -> [Int: String] {
         var all: [Int: String] = [:]
         for line in (files.read("/etc/passwd") ?? "").split(separator: '\n') {

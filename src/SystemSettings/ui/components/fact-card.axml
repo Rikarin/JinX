@@ -1,0 +1,34 @@
+@component FactCard
+@tag fact-card
+@param title: String
+@param icon: String
+@param facts: Fact[]
+<!-- What is known of one thing, below its name. There is none where nothing is. -->
+<style>
+    :host { @apply flex flex-col shrink-0 gap-2 pb-5; }
+    card-title { @apply font-semibold px-1; }
+    fact-line { @apply flex items-center gap-2.5 min-h-9 border-b border-line; }
+    fact-line:last-child { border-width: 0px; }
+    fact-line icon { width: 26px; height: 26px; color: var(--accent); }
+    fact-line icon.logo { color: var(--text); }
+    fact-name { @apply grow; }
+    fact-value { @apply text-muted; user-select: text; }
+</style>
+@if (!facts.isEmpty) {
+    @if (!title.isEmpty) {
+        <card-title>@title</card-title>
+    }
+    <pane-card>
+        @for (var fact in facts) {
+            <fact-line key="@fact.name" class="@(icon.isEmpty ? "" : "h-12")">
+                @if (icon == "logo") {
+                    <Icon class="logo" source="@Logo.path" fillRule="even-odd"/>
+                } else if (!icon.isEmpty) {
+                    <Icon name="@icon"/>
+                }
+                <fact-name>@fact.name</fact-name>
+                <fact-value>@fact.value</fact-value>
+            </fact-line>
+        }
+    </pane-card>
+}

@@ -15,9 +15,11 @@ fn anotherStartTellsTheFirst() {
 
     first.listen { }
     let started = first.started
-    let second = try! OneInstance.claim("io.jinx.Trial", in: folder)
+    let second = try! OneInstance.claim("io.jinx.Trial", in: folder, ["--pane=users", "a file"])
     expect(second == none)
-    expect(Thread.blockOn { await started.receive() } != none)
+    expect(Thread.blockOn { await started.receive() } == ["--pane=users", "a file"])
+    _ = try! OneInstance.claim("io.jinx.Trial", in: folder)
+    expect(Thread.blockOn { await started.receive() } == [])
     // Of another application there is none yet.
     let other = try! OneInstance.claim("io.jinx.Other", in: folder)
     expect(other != none)
