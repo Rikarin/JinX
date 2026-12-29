@@ -79,8 +79,10 @@ An application that lives in the bar, as the [Meters](../Meters) do, has no wind
 (`App.run(id, .MenuBar, …)`). `app.showStatusItems` puts its items there, each
 with a view that is drawn into the bar and one for the panel a press opens. In
 the bar the ink is `var(--status-text)`, never the theme's; the panel lets the
-desktop through, and the class `card` is on what groups things in it. Its menu,
-Settings and Quit, is made for it.
+desktop through, and the class `card` is on what groups things in it. A panel is
+as wide as the item says and as high as what is in it. Its menu, Settings and
+Quit, is made for it. It runs once: started again, as by its tile in the dock,
+the one that runs shows its settings, or what `app.reopened` does.
 
 **Icons are Material Design Icons,** from Anbu's symbols
 (`SymbolLibrary.material`, as in `src/Picker/src/PickerApp.sb`), and one is drawn

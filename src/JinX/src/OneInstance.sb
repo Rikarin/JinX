@@ -1,0 +1,56 @@
+module JinX
+
+import Sable.Concurrency
+import Sable.IO
+import Sable.Net
+
+/// That an application runs once: one that lives in the bar has no window for
+/// the desktop to go back to, so another start of it only tells the first.
+///
+/// A lock on a file says who is the first, which the system lets go of however
+/// that one ends, and a socket beside it is where it hears of the others.
+final class OneInstance {
+    // Held for as long as this is.
+    let lock: FileHandle // sable:allow unused_internal: the lock is the handle's
+
+    let socket: UnixDatagramSocket
+
+    /// Has something for each start since.
+    let started: Channel<Bool> = Channel()
+
+    init(_ lock: FileHandle, _ socket: UnixDatagramSocket) {
+        self.lock = lock
+        self.socket = socket
+    }
+
+    // What listens has only the socket, and ends with it.
+    deinit {
+        socket.close()
+    }
+
+    /// The first of an application, by its identifier; none where one is
+    /// running, which was told.
+    static fn claim(_ id: String, in folder: FilePath) throws -> OneInstance? {
+        let place = folder.appending("\(id).socket")
+        let lock = try File.open(folder.appending("\(id).lock"), options: .writing)
+        guard try lock.tryLock() else {
+            // One that is only just starting may not listen yet, and is about
+            // to be seen anyway.
+            _ = try? UnixDatagramSocket.unbound().trySend([1], to: place)
+            return none
+        }
+
+        return OneInstance(lock, try UnixDatagramSocket.bind(place, replacing: true))
+    }
+
+    /// Hears of the others from now on, and wakes the application for them.
+    fn listen(_ wake: @escaping @Sendable () -> ()) {
+        let (socket, started) = (socket, started)
+        _ = Task.detached {
+            while let _heard = try? await socket.receive(upTo: 1) {
+                started.trySend(true)
+                wake()
+            }
+        }
+    }
+}

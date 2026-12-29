@@ -57,6 +57,14 @@ public final class App {
     /// Run once, before the first frame.
     public var started: (UiApplication) -> () = { _ in }
 
+    /// Run when one that lives in the bar is started once more, which happens
+    /// by its icon in the dock: it runs once, and shows its settings unless this
+    /// says otherwise.
+    public var reopened: (() -> ())? = none
+
+    // What keeps it to one, and hears of the other starts.
+    var one: OneInstance? = none
+
     /// Opens another of this application, with a file or without one.
     var another: (FilePath?) -> () = { App.start($0) }
 
@@ -152,6 +160,16 @@ public final class App {
         wayland.identifier = id
         // Its settings close without it.
         wayland.quitsWithLastWindow = !kind.isInBar
+        var one: OneInstance? = none
+        if kind.isInBar, let folder = Environment.variables()["XDG_RUNTIME_DIR"] {
+            do {
+                one = try OneInstance.claim(id, in: FilePath(folder))
+                if one == none { return 0 }
+            } catch {
+                Console.writeErrorLine("\(id): it may be running already: \(error)")
+            }
+        }
+
         let platform: WaylandPlatform
         do {
             platform = try WaylandPlatform(wayland)
@@ -162,6 +180,7 @@ public final class App {
 
         let app = App(id, kind, views: views, on: platform)
         let given = Environment.arguments()
+        app.one = one
         app.options.read(given)
         app.arguments = given.filter { !$0.hasPrefix("-") }
         // It disposes the platform.
@@ -270,11 +289,19 @@ public final class App {
 
         guard let settingsPage else { return }
         let request = WindowRequest(title: "\(name) Settings", bounds: RectF(x: 120, y: 120, width: 460, height: 320), owner: root)
-        guard let window = document.openWindow(request) else { return }
+        guard var window = document.openWindow(request) else { return }
         let page = Element("settings-page")
         window.surface.root.append(page)
         listen(in: window.surface.root)
         settingsPage(page)
+        // As high as what is in it, where that is more than it opens with.
+        EffectScheduler.shared.flush()
+        document.update()
+        let height = App.height(of: page)
+        if height > window.bounds.height {
+            window.bounds = RectF(x: 120, y: 120, width: 460, height: height)
+        }
+
         settings = window
     }
 
@@ -321,12 +348,34 @@ public final class App {
         closePanel(of: item)
         guard let application, let at = items.firstIndex(where: { $0 === item }), let shown = application.statusItems?.items[items.count - 1 - at] else { return }
         let page = Element("status-panel", classes: ["window-glass"])
-        guard let window = application.openPanel(shown, page, title: item.description, width: F32(item.size.x), height: F32(item.size.y)) else { return }
+        // Laid out once before it is shown, for it to open as high as it is.
+        page.setStyle("position", "absolute")
+        page.setStyle("width", "\(item.width)px")
+        root.append(page)
+        let built = mount(item.panel, item.name, item.model, in: page)
+        EffectScheduler.shared.flush()
+        document.update()
+        let height = App.height(of: page)
+        page.removeFromParent()
+        page.removeStyle("position")
+        page.removeStyle("width")
+        guard let window = application.openPanel(shown, page, title: item.description, width: F32(item.width), height: height) else {
+            if let built { files?.unmount(built) }
+            return
+        }
+
         item.window = window
         item.page = page
-        item.pageBuilt = mount(item.panel, item.name, item.model, in: page)
+        item.pageBuilt = built
         listen(in: window.surface.root)
         item.isOpen(true)
+    }
+
+    // Down to the last thing in a panel, with the room there is above the first.
+    static fn height(of page: Element) -> F32 {
+        guard let first = page.children.first else { return 1 }
+        let last = page.children.map { $0.bounds.y + $0.bounds.height }.max() ?? 0
+        return (last - page.bounds.y + first.bounds.y - page.bounds.y).rounded(.Up)
     }
 
     // One that was closed by a press elsewhere lets go of its view.
@@ -393,6 +442,7 @@ public final class App {
         // answer, is shown at once.
         let waker = platform.waker
         EffectScheduler.shared.onWake { waker.wake() }
+        one?.listen { waker.wake() }
         application.showMenuBar(bar)
         if kind.isPanel { dragByContent(application) }
         inset(application)
@@ -454,6 +504,10 @@ public final class App {
             closePanel(of: item)
         }
 
+        while one?.started.tryReceive() != none {
+            if let reopened { reopened() } else { showSettings() }
+        }
+
         filing?.turn()
         frame(application)
         inset(application)
@@ -471,6 +525,12 @@ public final class App {
         for item in items {
             if let shown = item.window, let page = item.page, !shown.isClosed {
                 document.update()
+                // As high as what is in it now, such as a list that was filled.
+                let height = App.height(of: page)
+                if height != shown.bounds.height {
+                    shown.bounds = RectF(x: 0, y: 0, width: F32(item.width), height: height)
+                }
+
                 frost(shown.window, page, marking: page)
             }
         }

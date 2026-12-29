@@ -144,6 +144,24 @@ fn theSettingsAreInAWindowOfTheirOwn() {
 }
 
 @test
+fn theSettingsAreAsHighAsWhatIsInThem() {
+    let trial = AppTrial { app in
+        app.setSettings { page in
+            for _ in 0..<20 {
+                page.append(Switch(label: "Loud"))
+            }
+        }
+    }
+
+    trial.choose("Edit", "Settings…")
+    trial.turn()
+    let window = trial.running.host.windows[0]
+    let page = window.surface.root.children[0]
+    expect(window.bounds.height > 320 && page.children.last!.bounds.maxY <= window.bounds.height, "\(window.bounds), \(page.children.last!.bounds)")
+    trial.end()
+}
+
+@test
 fn preferencesOutlastIt() {
     let files = try! HeadlessFileSystemHost()
     let path = files.dataDirectory.appending("preferences.json")

@@ -25,6 +25,14 @@ final class Trial {
         base.end()
     }
 
+    // Where the parts of the first item in the bar are, for a test that fails.
+    fn places() -> String {
+        fn say(_ element: Element) -> String => "\(element.tag) \(element.bounds) [\(element.children.map { say($0) }.joined(separator: ", "))]"
+        return base.running.statusItems?.items.last?.content.map { say($0) } ?? "none"
+    }
+
+    static fn cards(in element: Element) -> Element[] => element.hasClass("card") ? [element] : element.children.flatMap { cards(in: $0) }
+
     static fn texts(in element: Element) -> String[] {
         var found = element.text.isEmpty ? [] : [element.text]
         for child in element.children {
@@ -113,7 +121,7 @@ fn everyLookOfEveryItemHasAView() {
     // The meters' own are not put back over the one that is tried.
     trial.base.app.frame = { _ in }
     for item in trial.meters.items {
-        let place = StatusItem(item.title, view: "ui/item.axml", panel: "ui/panels/\(item.meter.name).axml", size: item.meter.panelSize, "item", item)
+        let place = StatusItem(item.title, view: "ui/item.axml", panel: "ui/panels/\(item.meter.name).axml", "item", item)
         for look in item.meter.looks {
             item.setLook(look)
             trial.base.app.showStatusItems([place])
@@ -139,16 +147,19 @@ fn everyPanelOpensAndClosesAndLetsGo() {
     app.frame = { _ in }
     for item in trial.meters.items {
         var told: Bool[] = []
-        let place = StatusItem(item.title, view: "ui/item.axml", panel: "ui/panels/\(item.meter.name).axml", size: item.meter.panelSize, "item", item)
+        let place = StatusItem(item.title, view: "ui/item.axml", panel: "ui/panels/\(item.meter.name).axml", "item", item)
         place.isOpen = { told.append($0) }
         app.showStatusItems([place])
         trial.base.turn()
         trial.base.press(statusItem: item.title)
         let page = place.shownPage!
         expect(told == [true] && !Trial.texts(in: page).isEmpty, "\(item.title): \(Trial.texts(in: page))")
-        // All of it is in the panel.
-        for child in page.children {
-            expect(child.bounds.y + child.bounds.height <= F32(item.meter.panelSize.y), "\(item.title) is cut off: \(child.bounds)")
+        // The panel is as high as what is in it, and each card as wide as it.
+        let (first, last) = (page.children.first!.bounds, page.children.last!.bounds)
+        let below = page.bounds.y + page.bounds.height - last.y - last.height
+        expect((below - (first.y - page.bounds.y)).abs() <= 1, "\(item.title) has \(below) below")
+        for card in Trial.cards(in: page) {
+            expect(card.bounds.width == first.width, "\(item.title) has a card \(card.bounds.width) wide")
         }
 
         expect(app.viewProblems.isEmpty, "\(app.viewProblems)")
@@ -169,4 +180,38 @@ fn aRateIsShort(_ bytes: F64, _ said: String) {
 fn sizesAreOfTheirStep() {
     expect(Words.memory(1536) == "1.5 KB" && Words.memory(16 << 30) == "16 GB" && Words.disk(994_662_584_320) == "995 GB" && Words.disk(12) == "12 B")
     expect(Words.time(59) == "59 min" && Words.time(61) == "1:01 h" && Words.percent(0.555) == "56%")
+}
+
+@test
+fn theGraphInTheBarHasItsBars() {
+    let trial = Trial()
+    for _ in 0..<5 {
+        trial.meters.take(snapshot())
+        trial.base.turn()
+    }
+
+    let id = trial.base.platform.statusItems.first { $0.description == "Processor" }!.id
+    let picture = trial.base.platform.statusPictures[id]!
+    // The frame has the bar's ink, which has no color, and the bars have one.
+    var colored = 0
+    for y in 0..<picture.height {
+        for x in 0..<picture.width {
+            let at = picture[x, y]
+            if at.a > 128 && (at.r != at.g || at.g != at.b) { colored += 1 }
+        }
+    }
+
+    expect(colored > 20, "\(colored) of \(picture.width) x \(picture.height); \(trial.places())")
+    trial.end()
+}
+
+@test
+fn everyLookCanBeChosenInTheSettings() {
+    let trial = Trial()
+    trial.base.app.showSettings()
+    trial.base.turn()
+    let shown = Trial.texts(in: trial.base.running.host.windows.last!.surface.root)
+    let looks = trial.meters.items.flatMap { $0.meter.looks.map { $0.title } }
+    expect(shown.filter { ["Graph", "Text", "Icon"].contains($0) } == looks, "\(shown)")
+    trial.end()
 }

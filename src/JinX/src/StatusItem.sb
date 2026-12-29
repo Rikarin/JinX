@@ -3,7 +3,6 @@ module JinX
 import Anbu
 import Anbu.Markup
 import Platform.Ui
-import Sable.Math.Geometry
 
 /// An item of the application's in the desktop's bar, beside the clock: a
 /// document of its views drawn into the bar, and another in a panel below it,
@@ -14,7 +13,7 @@ import Sable.Math.Geometry
 /// second button opens a menu with Settings, where there are any, and Quit.
 ///
 /// ```sable ignore
-/// app.showStatusItems([StatusItem("Memory", view: "ui/item.axml", panel: "ui/panel.axml", size: Int2(300, 240), "memory", memory)])
+/// app.showStatusItems([StatusItem("Memory", view: "ui/item.axml", panel: "ui/panel.axml", "memory", memory)])
 /// ```
 public final class StatusItem {
     /// What it is, in words.
@@ -24,9 +23,8 @@ public final class StatusItem {
     let name: String
     let model: any Any
 
-    /// How large its panel is; one that changes is so from the next time it
-    /// is opened.
-    public var size: Int2
+    /// How wide its panel is; it is as high as what is in it.
+    public let width: Int
 
     /// Told when its panel opens, and when it is gone.
     public var isOpen: (Bool) -> () = { _ in }
@@ -43,11 +41,11 @@ public final class StatusItem {
     var window: PlatformUiWindow? = none
 
     /// An item, whose two views know `model` by a name.
-    public init(_ description: String, view: String, panel: String, size: Int2, _ name: String, _ model: any Any) {
+    public init(_ description: String, view: String, panel: String, width: Int = 300, _ name: String, _ model: any Any) {
         self.description = description
         self.view = view
         self.panel = panel
-        self.size = size
+        self.width = width
         self.name = name
         self.model = model
     }

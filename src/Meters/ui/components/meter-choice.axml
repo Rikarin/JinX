@@ -8,11 +8,13 @@
     segmented-control.off { opacity: 0.5; }
 </style>
 <Switch label="@item.title" bind:isChecked="@item.isOn" change:isChecked="@item.setOn"/>
-<SegmentedControl class="@(item.isOn.value ? "" : "off")" items="@titles" value="@item.look.value.title" change:value="@choose" name="@("Look of \(item.title)")"/>
+<SegmentedControl class="@(item.isOn.value ? "" : "off")" value="@item.look.value.title" change:value="@choose" name="@("Look of \(item.title)")">
+    @for (var look in item.meter.looks) {
+        <Segment key="@look.title" label="@look.title" value="@look.title"/>
+    }
+</SegmentedControl>
 
 @code {
-    var titles: String[] => item.meter.looks.map { $0.title }
-
     fn choose(_ title: String) {
         if let look = item.meter.looks.first(where: { $0.title == title }) { item.setLook(look) }
     }

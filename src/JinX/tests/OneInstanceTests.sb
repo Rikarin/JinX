@@ -1,0 +1,24 @@
+module JinX
+
+import Sable.Concurrency
+import Sable.IO
+import Sable.Testing
+
+@test
+fn anotherStartTellsTheFirst() {
+    let made = try! Temp.directory()
+    let folder = made.path
+    guard let first = try! OneInstance.claim("io.jinx.Trial", in: folder) else {
+        expect(false, "nobody was there")
+        return
+    }
+
+    first.listen { }
+    let started = first.started
+    let second = try! OneInstance.claim("io.jinx.Trial", in: folder)
+    expect(second == none)
+    expect(Thread.blockOn { await started.receive() } != none)
+    // Of another application there is none yet.
+    let other = try! OneInstance.claim("io.jinx.Other", in: folder)
+    expect(other != none)
+}

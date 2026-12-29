@@ -38,7 +38,7 @@ public fn build(_ app: App, reads: Bool = true) -> Meters {
     var places: (Meter, StatusItem)[] = []
     for item in meters.items {
         let meter = item.meter
-        let place = StatusItem(meter.title, view: "ui/item.axml", panel: "ui/panels/\(meter.name).axml", size: meter.panelSize, "item", item)
+        let place = StatusItem(meter.title, view: "ui/item.axml", panel: "ui/panels/\(meter.name).axml", "item", item)
         place.isOpen = { isOpen in
             if isOpen { meters.opened.value = meter } else if meters.opened.peek() == meter { meters.opened.value = none }
         }
