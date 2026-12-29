@@ -39,8 +39,16 @@ jinx_build() {
     make -j"$JOBS" "${args[@]}"
     make "${args[@]}" DESTDIR="$DESTDIR" install
 
-    # Manual pages and the bash completions have no reader in the image.
-    rm -rf "$DESTDIR/usr/share/man" "$DESTDIR/usr/share/bash-completion"
+    # Completions for a shell that the user does not have.
+    rm -rf "$DESTDIR/usr/share/bash-completion"
+
+    # Every page is installed, also those of the programs that were not built for
+    # want of libmnl. The page of `ip route` is ip-route.8.
+    local page program
+    for page in "$DESTDIR/usr/share/man/man8/"*; do
+        program="${page##*/}"
+        [ -e "$DESTDIR/usr/bin/${program%%[-.]*}" ] || rm "$page"
+    done
 }
 
 jinx_check() {

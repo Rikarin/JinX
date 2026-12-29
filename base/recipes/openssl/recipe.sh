@@ -24,7 +24,6 @@ jinx_build() {
         --libdir=lib \
         shared \
         no-tests \
-        no-docs \
         `# Protocols and ciphers nothing should still be speaking. Each one` \
         `# removed is code that cannot be reached by a downgrade attack.` \
         no-ssl3 \
@@ -33,12 +32,20 @@ jinx_build() {
         no-comp \
         enable-ktls
 
-    make -j"$JOBS"
+    # Not `make` alone, which would format every page there is.
+    make -j"$JOBS" build_sw
 
     # install_sw is the libraries, headers and the openssl(1) tool;
-    # install_ssldirs creates /etc/ssl and drops openssl.cnf. The full `install`
-    # target additionally writes man pages that no-docs already declined.
+    # install_ssldirs creates /etc/ssl and drops openssl.cnf.
     make DESTDIR="$DESTDIR" install_sw install_ssldirs
+
+    # Of the manual, what is about that tool and its files: the library's pages
+    # are some thousands, and the HTML is the same once more.
+    make DESTDIR="$DESTDIR" install_man_docs MANDOCS3= MANDOCS7= MANSUFFIX=
+    # `openssl passwd` is openssl-passwd(1). Its second name, passwd(1), is that of
+    # another program, and so with the others; openssl-cmds has all those names.
+    find "$DESTDIR/usr/share/man/man1" -type l ! -name 'openssl-*' -delete
+    rm "$DESTDIR/usr/share/man/man1/openssl-cmds.1"
 
     # The engines/modules directory is where a FIPS provider would go; empty
     # here, and an empty directory in an immutable image is just noise.
@@ -51,4 +58,8 @@ jinx_check() {
         [ -e "$DESTDIR/$required" ] || missing="$missing $required"
     done
     [ -z "$missing" ] || { echo "openssl: missing$missing" >&2; return 1; }
+    [ -s "$DESTDIR/usr/share/man/man1/openssl-passwd.1" ] \
+        || { echo 'openssl: no manual page openssl-passwd.1' >&2; return 1; }
+    [ ! -e "$DESTDIR/usr/share/man/man1/passwd.1" ] \
+        || { echo "openssl: its passwd.1 would hide shadow's" >&2; return 1; }
 }
