@@ -211,7 +211,13 @@ screenshot() {
     set -- "$(from_here "$1")"
     rm -f "$1"
     printf 'screendump "%s" -f png\n' "$1" | nc -U -w 1 "$monitor" >/dev/null
-    [ -s "$1" ] || die 'no picture was made'
+    # It is written while others work, and is whole with its last chunk.
+    local tries=0
+    until [ "$(tail -c 8 "$1" 2> /dev/null | head -c 4)" = IEND ]; do
+        tries=$((tries + 1))
+        [ "$tries" -lt 100 ] || die 'no picture was made'
+        sleep 0.2
+    done
 }
 
 mark=0
