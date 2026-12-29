@@ -77,8 +77,10 @@ fn anItemThatTheMachineHasNothingForIsNotThere() {
     meters.take(snapshot(battery: BatteryReading(charge: 0.5, isCharging: false, isPluggedIn: false, health: none, cycles: none, minutesLeft: 125)))
     expect(meters.shown.last!.meter == .Battery && meters.item(.Battery).low.value == "50%")
     expect(meters.battery.value.map { $0.text } == ["Battery", "2:05 h"])
+    expect(!meters.item(.Battery).isMissing.value)
     meters.take(snapshot())
     expect(meters.shown.map { $0.meter } == [.Processor, .Memory, .Network], "it was taken out")
+    expect(meters.item(.Battery).isMissing.value && !meters.item(.Sensors).isMissing.value, "only what was asked for is known")
     trial.end()
 }
 

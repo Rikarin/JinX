@@ -68,11 +68,20 @@ public final class TopBar {
     /// There is room for what a status item draws, so far from the left.
     public var placedStatus: (U32, Int) -> () = { _, _ in }
 
+    /// The user moved a status item: they are in this order now, the first
+    /// beside the clock.
+    public var arranged: (StatusItem[]) -> () = { _ in }
+
+    /// Whether Command is held down, with which a status item is moved: the bar
+    /// does not have the keyboard to know.
+    public var isCommandHeld = false
+
     let strip: Element
     let bar: MenuBar
 
     /// Those of applications, as they are in the bar: the last one leftmost.
     var status: StatusPart[] = []
+    var drag: StatusDrag? = none
     let clock: Element
     let system: SystemMenu
     let own: ApplicationMenu
@@ -362,6 +371,10 @@ public final class TopBar {
 
     /// Shows these at the right, the last one leftmost.
     public fn show(status items: StatusItem[]) {
+        if drag != none && items.reversed().map({ $0.id }).toArray() != status.map({ $0.item.id }) {
+            endDrag()
+        }
+
         for part in status where !items.contains(where: { $0.id == part.item.id }) {
             part.menu.close()
             part.title.removeFromParent()
@@ -386,6 +399,11 @@ public final class TopBar {
             // The second button opens the menu there is; the first is the
             // application's to answer where it wants that, or has no menu.
             EventRouter.addHandler(PointerEvent.self, on: part.title, strategy: .Tunnel, [weak self, weak part] { _, event in
+                if let self, let part, self.drags(part, event.args) {
+                    event.handled = true
+                    return
+                }
+
                 if let self, let part, event.args.phase == .Down {
                     let isSecond = event.args.button == .Secondary
                     if part.hasMenu && !isSecond && !part.item.isPressTold { return }
@@ -406,6 +424,46 @@ public final class TopBar {
 
         status = now
         placeStatus()
+    }
+
+    // Whether what the pointer does with one moves it.
+    fn drags(_ part: StatusPart, _ event: PointerEvent) -> Bool {
+        if event.phase == .Down {
+            guard isCommandHeld, event.button == .Primary, drag == none, let at = status.firstIndex(where: { $0 === part }) else { return false }
+            bar.current?.close()
+            drag = StatusDrag(part, at: at, of: status.map { $0.title.bounds }, x: event.x)
+            document?.capturePointer(part.title)
+            return true
+        }
+
+        guard drag?.part === part else { return false }
+        match event.phase {
+            case .Move => {
+                for (at, far) in (drag?.move(to: event.x) ?? []).enumerated() {
+                    status[at].title.setStyle("left", "\(far)px")
+                }
+            }
+            case .Up => {
+                let (from, to) = (drag!.index, drag!.place)
+                endDrag()
+                if from != to {
+                    status.insert(status.remove(at: from), at: to)
+                    placeStatus()
+                    arranged(status.reversed().map { $0.item }.toArray())
+                }
+            }
+            case .Cancel => endDrag()
+            case _       => ()
+        }
+
+        return true
+    }
+
+    fn endDrag() {
+        drag = none
+        for part in status {
+            part.title.removeStyle("left")
+        }
     }
 
     // Behind all menus, where the keys go from the last one on to them.

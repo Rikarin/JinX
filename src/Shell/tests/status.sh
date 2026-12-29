@@ -12,7 +12,13 @@ says() { wait_for "grep -q '$2' '$work/said-$1'"; }
 differs() { shot now; [ "$(pixel now "$1" "$2")" != "$(pixel bare "$1" "$2")" ]; }
 same() { shot now; [ "$(pixel now "$1" "$2")" = "$(pixel bare "$1" "$2")" ]; }
 
-"$2" --pictures "$3" --wallpaper harbor --time 12:00 > "$work/said-shell" 2>&1 &
+shell_program=$2 pictures=$3
+mkdir "$work/state"
+run() {
+    STATE_DIRECTORY=$work/state "$shell_program" --pictures "$pictures" --wallpaper harbor --time 12:00 >> "$work/said-shell" 2>&1 &
+    shell=$!
+}
+run
 says shell '^wallpaper harbor'
 wait_for 'shot bare; [ "$(pixel bare 640 4)" != "$(pixel bare 640 40)" ] && [ "$(pixel bare 640 4)" != "$desktop" ]'
 "$client" status > "$work/said-status" 2>&1 & item=$!
@@ -67,5 +73,26 @@ wait "$item" || fail 'the application that draws failed'
 [ "$(grep -c '^pressed' "$work/said-drawn")" = 2 ] || fail 'a press that closed the panel was told of'
 says shell '^status items: 0'
 
+# With Command held an item is moved, and not pressed. It stays there in the next
+# shell, whichever comes first.
+red_at() { shot now; od -An -v -tx1 -w3 -j $((16 + 14 * 1280 * 3)) -N 3840 "$work/now.ppm" | awk '$1 $2 $3 == "ff0000" && !at { at = NR } END { if (at) print at }'; }
+"$client" status-drawn > "$work/said-drawn" 2>&1 & item=$!
+wait_for '[ -n "$(red_at)" ]'
+first=$(red_at)
+"$client" status > "$work/said-status" 2>&1 & other=$!
+says shell '^status items: 2'
+[ "$(red_at)" = "$first" ] || fail 'one that comes moves the others'
+# Until the key is heard of, this only opens the menu of the other and closes it.
+wtype -M logo -s 60000 &
+wait_for '"$client" pointer "$((first - 30)),14" down "$((first + 60)),14" up 640,300; [ "$(red_at)" -lt "$first" ]'
+moved=$(red_at)
+"$client" pointer "$((moved + 5)),14" down up 640,300
+kill "$shell"
+wait "$shell" 2> /dev/null || true
+run
+wait_for '[ "$(red_at)" = "$moved" ]'
+! grep -q '^pressed' "$work/said-drawn" || fail 'what is moved was pressed'
+kill -KILL "$item" "$other"
+
 stop
-echo 'status: an item opened, chosen from and gone, over the desktop protocol'
+echo 'status: an item opened, chosen from, moved and gone, over the desktop protocol'

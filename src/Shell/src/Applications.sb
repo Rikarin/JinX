@@ -2,6 +2,7 @@ module Main
 
 import Bundle
 import Sable.IO
+import TopBar
 
 /// The applications there are, as they were when the shell started: a registry
 /// that notices another is to come.
@@ -23,6 +24,10 @@ final class Applications {
     var running: String[] = []
     let recentList: String?
 
+    /// How the user arranged the status items.
+    var order = StatusOrder()
+    let orderList: String?
+
     // What the user changed is in the state directory of the unit.
     let list: String?
 
@@ -32,6 +37,11 @@ final class Applications {
         self.socket = socket
         list = Environment.variables()["STATE_DIRECTORY"].map { "\($0)/dock" }
         recentList = Environment.variables()["STATE_DIRECTORY"].map { "\($0)/recent" }
+        orderList = Environment.variables()["STATE_DIRECTORY"].map { "\($0)/bar" }
+        if let orderList, let text = try? File.read(orderList) {
+            order = StatusOrder(text.split(separator: '\n').map { String($0) })
+        }
+
         for bundle in Bundle.all(in: folders, damaged: { say($0.message) }) {
             bundles[bundle.info.identifier] = bundle.path
             places[bundle.info.identifier] = "\((try? bundle.path.canonical()) ?? bundle.path)/"
@@ -73,6 +83,17 @@ final class Applications {
                 try File.write(recentList, applications.map { "\($0)\n" }.joined())
             } catch {
                 say("the recent applications are not kept: \(error)")
+            }
+        }
+    }
+
+    fn keep(order items: StatusItem[]) {
+        order.keep(items)
+        if let orderList {
+            do {
+                try File.write(orderList, order.keys.map { "\($0)\n" }.joined())
+            } catch {
+                say("the order in the bar is not kept: \(error)")
             }
         }
     }

@@ -39,6 +39,9 @@ union Heard: Sendable {
     Switching(String[], String, Int)
     Switched
 
+    /// Whether Command is held down.
+    Command(Bool)
+
     /// The status items there are.
     Status(StatusItem[])
 }
@@ -127,6 +130,10 @@ final class DesktopLink {
                                 }
 
                                 heard.trySend(.Status(status))
+                                waker.wake()
+                            }
+                            case .CommandHeld(let isHeld) => {
+                                heard.trySend(.Command(isHeld == 1))
                                 waker.wake()
                             }
                             case .StatusItemRemoved(let id) => {

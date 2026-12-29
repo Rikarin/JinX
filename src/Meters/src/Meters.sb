@@ -148,7 +148,7 @@ public final class Meters {
         }
 
         show(sample.sensors)
-        if let its = sample.battery { show(its) } else if question.wanted.battery { item(.Battery).isThere.value = false }
+        if let its = sample.battery { show(its) } else if question.wanted.battery { found(false, .Battery) }
     }
 
     fn show(_ flow: Flow, _ item: Item, _ first: Signal<String>, _ second: Signal<String>) {
@@ -159,9 +159,14 @@ public final class Meters {
         item.low.value = "↓ \(first.peek())"
     }
 
+    fn found(_ isThere: Bool, _ meter: Meter) {
+        item(meter).isThere.value = isThere
+        item(meter).isMissing.value = !isThere
+    }
+
     fn show(_ found: SensorReading[]) {
         let its = item(.Sensors)
-        if question.wanted.sensors { its.isThere.value = !found.isEmpty }
+        if question.wanted.sensors { self.found(!found.isEmpty, .Sensors) }
         guard !found.isEmpty else { return }
         // The hottest says how the machine is.
         let heat = found.filter { $0.kind == .Temperature }.reduce(0.0) { max($0, $1.value) }
@@ -176,7 +181,7 @@ public final class Meters {
 
     fn show(_ its: BatteryReading) {
         let item = item(.Battery)
-        item.isThere.value = true
+        found(true, .Battery)
         item.low.value = Words.percent(its.charge)
         charge.value = its.charge
         isCharging.value = its.isCharging

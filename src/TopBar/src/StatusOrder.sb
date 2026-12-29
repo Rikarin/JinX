@@ -1,0 +1,51 @@
+module TopBar
+
+/// The order of the status items, once the user has moved one. The first is
+/// beside the clock.
+///
+/// What is known of an item that is not there now is kept: it comes back to
+/// its place.
+public struct StatusOrder {
+    /// The items by `StatusItem.key`, for who keeps them.
+    public private(set) var keys: String[]
+
+    public init(_ keys: String[] = []) {
+        self.keys = keys
+    }
+
+    /// The items in their order. One that has no place yet is behind those that
+    /// have, so that none moves for it.
+    public fn arranged(_ items: StatusItem[]) -> StatusItem[] {
+        var all = keys.flatMap { key in
+            items.filter { $0.key == key }
+        }
+
+        for item in items where !keys.contains(item.key) {
+            all.append(item)
+        }
+
+        return all
+    }
+
+    /// Takes the order that the items there are have now.
+    public mutating fn keep(_ items: StatusItem[]) {
+        var now: String[] = []
+        for item in items where !now.contains(item.key) {
+            now.append(item.key)
+        }
+
+        var next = keys
+        for key in now where !next.contains(key) {
+            next.append(key)
+        }
+
+        // The places that they have between them, given out anew.
+        var given = 0
+        for at in 0..<next.count where now.contains(next[at]) {
+            next[at] = now[given]
+            given += 1
+        }
+
+        keys = next
+    }
+}

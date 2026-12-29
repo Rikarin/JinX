@@ -10,6 +10,9 @@ struct Desktop {
     var kept: Int[] = []
     var shells: JinxDesktopV1[] = []
 
+    /// Whether the shell was told that Command is held.
+    var isCommandHeld = false
+
     /// None of a menu bar that is gone: its object is answered no more.
     weak var menu: MenuBar? = none
     var application = ""
@@ -131,6 +134,17 @@ extension Compositor: JinxDesktopV1Requests {
         }
 
         shell.sendMenuBarDone()
+    }
+
+    /// Tells the shell whether Command is held, where that has changed.
+    fn tellCommand() {
+        let isHeld = (modifiers & JinxMenuV1.Modifier.logo) != 0
+        if isHeld != desktop.isCommandHeld {
+            desktop.isCommandHeld = isHeld
+            for shell in desktop.shells {
+                shell.sendCommandHeld(isHeld: isHeld ? 1 : 0)
+            }
+        }
     }
 
     /// Tells the shell of every window that is not as it last heard.

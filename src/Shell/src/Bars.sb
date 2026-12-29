@@ -104,6 +104,7 @@ final class Bars {
                 bar.top.choseContext = [weak self] { id in self?.chose(id) }
                 bar.top.show(recent: applications.recent)
                 bar.top.show(status: status)
+                bar.top.arranged = [weak self] { items in self?.arrange(items) }
                 bar.top.powered = [weak self] { request in self?.leave(request) }
                 bar.top.insisted = [weak self] { request in self?.ask(request) }
                 bar.top.launched = [weak self] { application in _ = self?.applications.open(application) }
@@ -123,6 +124,15 @@ final class Bars {
     fn showRecent() {
         for bar in all.values {
             bar.top.show(recent: applications.recent)
+        }
+    }
+
+    /// The user moved a status item, which is so on every display.
+    fn arrange(_ items: StatusItem[]) {
+        applications.keep(order: items)
+        status = applications.order.arranged(status)
+        for bar in all.values {
+            bar.top.show(status: status)
         }
     }
 
@@ -281,9 +291,9 @@ final class Bars {
             }
 
             if case .Status(let now) = heard {
-                status = now
+                status = applications.order.arranged(now)
                 for bar in all.values {
-                    bar.top.show(status: now)
+                    bar.top.show(status: status)
                 }
 
                 for dock in docks.values {
@@ -291,6 +301,12 @@ final class Bars {
                 }
 
                 say("status items: \(now.count)")
+            }
+
+            if case .Command(let isHeld) = heard {
+                for bar in all.values {
+                    bar.top.isCommandHeld = isHeld
+                }
             }
 
             if case .Switching(let applications, let output, let chosen) = heard {

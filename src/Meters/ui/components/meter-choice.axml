@@ -6,13 +6,18 @@
     :host { @apply flex items-center gap-3; }
     switch { @apply grow; }
     segmented-control.off { opacity: 0.5; }
+    no-meter { @apply text-xs text-muted; }
 </style>
 <Switch label="@item.title" bind:isChecked="@item.isOn" change:isChecked="@item.setOn"/>
-<SegmentedControl class="@(item.isOn.value ? "" : "off")" value="@item.look.value.title" change:value="@choose" name="@("Look of \(item.title)")">
-    @for (var look in item.meter.looks) {
-        <Segment key="@look.title" label="@look.title" value="@look.title"/>
-    }
-</SegmentedControl>
+@if (item.isMissing.value) {
+    <no-meter>None in this computer</no-meter>
+} else {
+    <SegmentedControl class="@(item.isOn.value ? "" : "off")" value="@item.look.value.title" change:value="@choose" name="@("Look of \(item.title)")">
+        @for (var look in item.meter.looks) {
+            <Segment key="@look.title" label="@look.title" value="@look.title"/>
+        }
+    </SegmentedControl>
+}
 
 @code {
     fn choose(_ title: String) {

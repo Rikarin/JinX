@@ -1,0 +1,75 @@
+module TopBarTests
+
+import Anbu.Input
+import Anbu.Testing
+import Sable.Testing
+import TopBar
+
+fn item(_ id: U32, _ description: String) -> StatusItem => StatusItem(id: id, text: description, description: description, program: "/a/meters")
+
+fn names(_ items: StatusItem[]) -> String => items.map { $0.description }.joined(separator: " ")
+
+@test
+fn theOrderOutlivesWhatIsInIt() {
+    let (one, two, three) = (item(1, "One"), item(2, "Two"), item(3, "Three"))
+    var order = StatusOrder()
+    expect(names(order.arranged([one, two, three])) == "One Two Three")
+    order.keep([three, one, two])
+    expect(names(order.arranged([one, two, three])) == "Three One Two")
+
+    // One that is gone comes back to its place, and one that is new is last.
+    expect(names(order.arranged([item(4, "New"), two, three])) == "Three Two New")
+    order.keep([two, three])
+    expect(names(order.arranged([one, two, three])) == "Two One Three")
+
+    // As it is read again.
+    expect(names(StatusOrder(order.keys).arranged([three, two, one])) == "Two One Three")
+}
+
+@test
+fn anItemIsMovedWithCommand() {
+    let (ui, top, said) = shown()
+    top.arranged = { said.lines.append(names($0)) }
+    top.pressedStatus = { id, _ in said.lines.append("pressed \(id)") }
+    // The last one leftmost.
+    let items = [item(1, "One"), item(2, "Second"), item(3, "Three")]
+    top.show(status: items)
+    ui.run(.Layout)
+    fn places() -> F32[] => ui.query(".status").elements.map { $0.bounds.x }
+    let rest = places()
+    let y: F32 = 14
+    let from = rest[0] + 5
+
+    // Without it that is a press.
+    ui.click(x: from, y: y)
+    expect(said.lines == ["pressed 3"], "\(said.lines)")
+    said.lines = []
+
+    top.isCommandHeld = true
+    ui.movePointer(x: from, y: y)
+    ui.press()
+    ui.movePointer(x: from + 20, y: y)
+    ui.run(.Layout)
+    expect((places()[0] - rest[0] - 20).abs() < 0.5 && !top.isOpen, "it is under the pointer: \(places()) \(rest)")
+
+    // Far over the end, below the bar as well: it stays in the bar.
+    ui.movePointer(x: from + 700, y: y + 60)
+    ui.run(.Layout)
+    expect(places()[1] == rest[0] && places()[0] > rest[1] && said.lines.isEmpty, "\(places()) \(rest)")
+    // An item that changes meanwhile ends nothing.
+    top.show(status: [item(1, "One"), item(2, "Second"), StatusItem(id: 3, text: "3", description: "Three", program: "/a/meters")])
+    ui.release()
+    ui.run(.Layout)
+    expect(said.lines == ["Three One Second"], "\(said.lines)")
+    expect(titles(ui).suffix(3).toArray() == ["Second", "One", "3"], "\(titles(ui))")
+    let now = places()
+    expect(now[0] == rest[0] && now[0] < now[1] && now[1] < now[2], "\(now) \(rest)")
+
+    // Put down where it was, nothing has changed.
+    let its = places()[0] + 5
+    ui.movePointer(x: its, y: y)
+    ui.press()
+    ui.movePointer(x: its + 3, y: y)
+    ui.release()
+    expect(said.lines.count == 1, "\(said.lines)")
+}

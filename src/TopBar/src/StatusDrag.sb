@@ -1,0 +1,69 @@
+module TopBar
+
+import Sable.Drawing
+import Sable.Math
+
+/// A status item that is dragged along the bar: it is under the pointer, and
+/// the others make room for it. They change places in the bar once it is put
+/// down, for the pointer is held by an element that has to stay where it is.
+struct StatusDrag {
+    let part: StatusPart
+
+    // Where all of them were, from the left, and which of them it is.
+    let places: RectF[]
+    let index: Int
+
+    // How far into it the pointer is.
+    let grabbed: F32
+
+    /// Where it would be put, from the left.
+    var place: Int
+
+    init(_ part: StatusPart, at index: Int, of places: RectF[], x: F32) {
+        self.part = part
+        self.index = index
+        self.places = places
+        grabbed = x - places[index].x
+        place = index
+    }
+
+    /// Follows the pointer; how far each is from where it was.
+    mutating fn move(to x: F32) -> F32[] {
+        let its = places[index]
+        let gap = places.count > 1 ? places[1].x - places[0].x - places[0].width : 0
+        let start = places[0].x
+        let end = places[places.count - 1].x + places[places.count - 1].width - its.width
+        let wanted = max(start, min(end, x - grabbed))
+
+        // Of the places that it can have the one it is nearest to.
+        var at = start
+        var nearest = (wanted - at).abs()
+        place = 0
+        var passed = 0
+        for (other, bounds) in places.enumerated() where other != index {
+            at += bounds.width + gap
+            passed += 1
+            if (wanted - at).abs() < nearest {
+                nearest = (wanted - at).abs()
+                place = passed
+            }
+        }
+
+        var moved: F32[] = []
+        var next = start
+        var count = 0
+        for (other, bounds) in places.enumerated() {
+            if other == index {
+                moved.append(wanted - its.x)
+                continue
+            }
+
+            if count == place { next += its.width + gap }
+            moved.append(next - bounds.x)
+            next += bounds.width + gap
+            count += 1
+        }
+
+        return moved
+    }
+}
