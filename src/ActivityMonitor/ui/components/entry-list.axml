@@ -1,0 +1,108 @@
+@component EntryList
+@tag entry-list
+@param activity: Activity
+<!-- The processes or the applications, a line each; the columns are those of
+     what is looked at. -->
+<style>
+    :host { @apply flex flex-col grow min-w-0 min-h-0; }
+    .entries { border-width: 0px; }
+    entry-name { @apply flex grow items-center min-w-0 gap-1.5; }
+    entry-text { @apply min-w-0 overflow-hidden whitespace-nowrap; text-overflow: ellipsis; }
+    entry-more { @apply shrink-0 text-muted; }
+    icon { @apply shrink-0 text-muted; }
+    .application icon { @apply text-accent; }
+    number { @apply grow text-right; }
+</style>
+<DataGrid ref="@grid" class="entries grow min-h-0" on:selectionchanged="@select" on:rowactivated="@open">
+    <DataGridColumn id="name" header="@heading" width="280">
+        <template slot="item" let:index>
+            <entry-name class="@(lookOf(index))"><Icon name="@(iconOf(index))"/><entry-text>@(entry(index)?.name ?? "")</entry-text><entry-more>@(moreOf(index))</entry-more></entry-name>
+        </template>
+    </DataGridColumn>
+    <DataGridColumn id="share" header="% CPU" width="80" isHidden="@hides("share")"/>
+    <DataGridColumn id="memory" header="Memory" width="100" isHidden="@hides("memory")"/>
+    <DataGridColumn id="energy" header="Energy Impact" width="120" isHidden="@hides("energy")"/>
+    <DataGridColumn id="writing" header="Written/s" width="90" isHidden="@hides("writing")"/>
+    <DataGridColumn id="reading" header="Read/s" width="90" isHidden="@hides("reading")"/>
+    <DataGridColumn id="written" header="Written" width="90" isHidden="@hides("written")"/>
+    <DataGridColumn id="read" header="Read" width="90" isHidden="@hides("read")"/>
+    <DataGridColumn id="time" header="CPU Time" width="100" isHidden="@hides("time")"/>
+    <DataGridColumn id="threads" header="Threads" width="80" isHidden="@hides("threads")"/>
+    <DataGridColumn id="id" header="PID" width="80" isHidden="@hides("id")"/>
+    <DataGridColumn id="user" header="User" width="110" isHidden="@hides("user")"/>
+</DataGrid>
+
+@code {
+    var grid: DataGrid? = none
+    var isFilling = false
+    var ordered: Page? = none
+
+    var heading: String => activity.scope.value == .Applications ? "Application" : "Process"
+    fn hides(_ column: String) -> Bool => !activity.page.value.columns.contains(column)
+
+    // A template's index comes with no type.
+    fn entry(_ index: any Any) -> Entry? {
+        _ = activity.version.value
+        return activity.entry(index as! Int)
+    }
+    fn lookOf(_ index: any Any) -> String => entry(index)?.isApplication ?? false ? "application" : ""
+    fn iconOf(_ index: any Any) -> String => entry(index)?.isApplication ?? false ? "mdi-application" : "mdi-cog-outline"
+    fn moreOf(_ index: any Any) -> String {
+        let count = entry(index)?.programs.count ?? 0
+        return count > 1 ? "\(count)" : ""
+    }
+
+    fn appeared(_ link: MarkupCodeLink) {
+        guard let grid else { return }
+        for column in grid.columns {
+            let id = grid.columns.isEmpty ? "" : ids[grid.index(of: column)!]
+            column.text = { index in activity.entry(index).map { Activity.text(id, of: $0) } ?? "" }
+            column.compare = { a, b in
+                guard let first = activity.entry(a), let second = activity.entry(b) else { return a - b }
+                return Activity.compare(id, first, second)
+            }
+        }
+
+        let menu = ContextMenu()
+        EventRouter.addHandler(ClickEvent.self, on: menu.addItem("Inspect")) { _, _ in activity.inform() }
+        menu.addSeparator()
+        EventRouter.addHandler(ClickEvent.self, on: menu.addItem("Quit…")) { _, _ in activity.quit() }
+        grid.contextMenu = menu
+        activity.listed = { fill() }
+        fill()
+    }
+
+    var ids: String[] => ["name", "share", "memory", "energy", "writing", "reading", "written", "read", "time", "threads", "id", "user"]
+
+    fn fill() {
+        guard let grid else { return }
+        isFilling = true
+        // The most first, until another heading is pressed.
+        if ordered != activity.page.peek(), let first = activity.page.peek().columns.first {
+            ordered = activity.page.peek()
+            grid.sort(by: grid.column(first), descending: true)
+        }
+
+        if grid.itemCount != activity.entries.count { grid.itemCount = activity.entries.count }
+        let chosen = activity.entries.indices.filter { activity.selection.contains(activity.entries[$0].key) }.toArray()
+        if chosen != grid.selection.sorted() {
+            grid.select(none)
+            for (at, line) in chosen.enumerated() {
+                grid.select(line, modifiers: at == 0 ? .None : .Meta)
+            }
+        }
+
+        grid.refresh()
+        isFilling = false
+        // The arrows go through the lines without a press on one first.
+        if let document = grid.document, document.focused == none { document.focus(grid) }
+    }
+
+    fn select() {
+        if !isFilling, let grid { activity.select(grid.selection) }
+    }
+
+    fn open(_ event: RoutedEvent<RowActivatedEvent>) {
+        activity.inform()
+    }
+}

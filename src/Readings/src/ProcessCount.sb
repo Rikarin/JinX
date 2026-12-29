@@ -20,6 +20,10 @@ public struct ProcessCount: Sendable {
     /// What it has in memory, in bytes, shared pages with it.
     public let memory: Int
 
+    /// The one that started it.
+    public var parent: Int = 0
+    public var threads: Int = 0
+
     /// Those there are. It opens a file for each, so it is for when somebody
     /// looks. The kernel's own have no memory and are left out.
     public static fn read(_ files: SystemFiles, pageSize: Int = Platform.pageSize) -> ProcessCount[] {
@@ -31,7 +35,10 @@ public struct ProcessCount: Sendable {
             let rest = words(line[line.index(after: to)...]).map { (try? Int.parse($0)) ?? 0 }
             // The third field, its state, is the first here.
             guard rest.count > 21 && rest[21] > 0 else { continue }
-            found.append(ProcessCount(id: id, name: String(line[line.index(after: from)..<to]), time: rest[11] + rest[12], started: rest[19], memory: rest[21] * pageSize))
+            var its = ProcessCount(id: id, name: String(line[line.index(after: from)..<to]), time: rest[11] + rest[12], started: rest[19], memory: rest[21] * pageSize)
+            its.parent = rest[1]
+            its.threads = rest[17]
+            found.append(its)
         }
 
         return found
@@ -50,6 +57,12 @@ public struct ProcessLoad: Sendable {
     /// In bytes.
     public let memory: Int
 
+    /// The rest as it was counted last.
+    public var time: Int = 0
+    public var started: Int = 0
+    public var parent: Int = 0
+    public var threads: Int = 0
+
     /// What each did since an earlier reading, while one processor did `ticks`.
     public static fn between(_ earlier: ProcessCount[], _ later: ProcessCount[], ticks: Int) -> ProcessLoad[] {
         var before: [Int: ProcessCount] = [:]
@@ -60,7 +73,12 @@ public struct ProcessLoad: Sendable {
         return later.map { now in
             let its = before[now.id].flatMap { $0.started == now.started ? $0 : none }
             let used = its.map { (now.time - $0.time).max(other: 0) } ?? 0
-            return ProcessLoad(id: now.id, name: now.name, share: ticks > 0 ? F64(used) / F64(ticks) : 0, memory: now.memory)
+            var load = ProcessLoad(id: now.id, name: now.name, share: ticks > 0 ? F64(used) / F64(ticks) : 0, memory: now.memory)
+            load.time = now.time
+            load.started = now.started
+            load.parent = now.parent
+            load.threads = now.threads
+            return load
         }
     }
 

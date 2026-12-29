@@ -1,0 +1,68 @@
+module ActivityMonitorApp
+
+import Readings
+import Sable.Collections
+import Sable.IO
+
+/// The machine at one time.
+public struct State: Sendable {
+    var sample: Sample = Sample()
+    package var programs: Program[] = []
+
+    /// How much went over each network since the machine started.
+    var networks: NetworkCount[] = []
+}
+
+/// Reads the machine again and again. What does not change of a process is read
+/// once, so that watching costs little.
+package struct Machine: Sendable {
+    let files: SystemFiles
+    var sampler: Sampler
+    var notes: [Int: (started: Int, note: ProcessNote)] = [:]
+    var disks: [Int: ProcessDisk] = [:]
+    var users: [Int: String] = [:]
+
+    package init(_ files: SystemFiles = .machine) {
+        self.files = files
+        sampler = Sampler(files)
+        users = ProcessNote.users(files)
+    }
+
+    /// Goes on from where another one is, which read other files: a test's
+    /// machine a while later.
+    package mutating fn follow(_ other: Machine) {
+        sampler.follow(other.sampler)
+        (notes, disks) = (other.notes, other.disks)
+    }
+
+    package mutating fn read(after seconds: F64) -> State {
+        var wanted = Wanted()
+        wanted.battery = false
+        wanted.sensors = false
+        wanted.processes = true
+        var state = State()
+        state.sample = sampler.sample(wanted, after: seconds)
+        state.networks = NetworkCount.read(files)
+        var (known, before) = (notes, disks)
+        notes = [:]
+        disks = [:]
+        for load in state.sample.processes {
+            let old = known[load.id].flatMap { $0.started == load.started ? $0.note : none }
+            // One that just began may not have become its program yet.
+            let note = old.flatMap { $0.arguments.isEmpty ? none : $0 } ?? ProcessNote.read(files, load)
+            notes[load.id] = (load.started, note)
+            var program = Program(load: load, note: note, user: users[note.user] ?? "\(note.user)")
+            if let now = ProcessDisk.read(files, load.id) {
+                disks[load.id] = now
+                program.total = now
+                if old != none, seconds > 0, let its = before[load.id] {
+                    program.disk = Flow(incoming: F64(now.read - its.read).max(other: 0) / seconds, outgoing: F64(now.written - its.written).max(other: 0) / seconds)
+                }
+            }
+
+            state.programs.append(program)
+        }
+
+        return state
+    }
+}

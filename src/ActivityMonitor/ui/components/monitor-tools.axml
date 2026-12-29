@@ -1,0 +1,30 @@
+@component MonitorTools
+@tag monitor-tools
+@param activity: Activity
+<!-- What can be done with what is selected, what is looked at, and the search.
+     It has the window's buttons at its left, and the window is dragged by it. -->
+<style>
+    :host { @apply flex items-center shrink-0 gap-2.5 px-4 h-12 border-b border-line; }
+    .pair { @apply flex items-center; }
+    tools-title { @apply grow min-w-0 text-[15px] font-semibold; }
+</style>
+<window-strip class="window-bar shrink-0 w-14 h-12"/>
+<tools-title class="window-drag">Activity Monitor</tools-title>
+<tool-pair class="pair bezel">
+    <IconButton variant="subtle" icon="close" label="Quit Process" isDisabled="@(!activity.hasChosen)" on:click="@activity.quit" use:help="Quit Process"/>
+    <IconButton variant="subtle" icon="mdi-information-outline" label="Inspect" isDisabled="@(!activity.hasChosen)" on:click="@activity.inform" use:help="Inspect"/>
+</tool-pair>
+<SegmentedControl class="self-center" value="@activity.page.value.title" change:value="@choose">
+    <Segment label="CPU" value="CPU"/>
+    <Segment label="Memory" value="Memory"/>
+    <Segment label="Energy" value="Energy"/>
+    <Segment label="Disk" value="Disk"/>
+    <Segment label="Network" value="Network"/>
+</SegmentedControl>
+<SearchBox class="w-40 shrink-0" placeholder="Search" bind:value="@activity.search" change:value="@activity.wasSearched"/>
+
+@code {
+    fn choose(_ title: String) {
+        if let page = Page.all.first(where: { $0.title == title }) { activity.setPage(page) }
+    }
+}

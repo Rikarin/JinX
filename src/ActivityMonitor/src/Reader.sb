@@ -1,0 +1,51 @@
+module ActivityMonitorApp
+
+import Sable.Concurrency
+import Sable.Time
+
+/// Reads the machine beside the frame loop, and wakes the loop with each answer.
+final class Reader {
+    let wake: @Sendable () -> ()
+    var interval: F64 = 0
+    var reading: Task<Void>? = none
+    let answer: Mutex<State?> = Mutex(none)
+    let machine: Mutex<(Machine, Instant?)> = Mutex((Machine(), none))
+
+    init(_ wake: @escaping @Sendable () -> ()) {
+        self.wake = wake
+    }
+
+    /// From now on so often, in seconds.
+    fn read(every interval: F64) {
+        if interval == self.interval { return }
+        self.interval = interval
+        reading?.cancel()
+        let (answer, machine) = (answer, machine)
+        let wake = wake
+        reading = Task.detached {
+            while !Task.isCanceled {
+                let state = machine.withLock { machine in
+                    let now = Instant.now()
+                    let seconds = machine.1.map { (now - $0).inSeconds } ?? 0
+                    machine.1 = now
+                    return machine.0.read(after: seconds)
+                }
+
+                answer.withLock { $0 = state }
+                wake()
+                do {
+                    // The first has nothing before it to compare with.
+                    try await Task.sleep(for: .milliseconds(state.sample.processor == none ? 500 : Int(interval * 1000)))
+                } catch {
+                    return
+                }
+            }
+        }
+    }
+
+    fn take() -> State? => answer.withLock { answer in
+        let taken = answer
+        answer = none
+        return taken
+    }
+}

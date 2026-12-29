@@ -144,10 +144,19 @@ only place in the bar an application can draw in.
 **The meters are an application, not a part of the bar.** `src/Meters` shows the
 processor, the memory, the network, disks, sensors and the battery as status
 items it draws, each with a panel, and has nothing the desktop would not give
-another application. What it reads is `src/Readings`, which Activity Monitor is
-to use too: it parses the kernel's text files and depends on no user interface,
+another application. What it reads is `src/Readings`, which Activity Monitor
+uses too: it parses the kernel's text files and depends on no user interface,
 and its tests give it recorded ones. Only what an item or an open panel shows is
 read, beside the frame loop; what the machine does not have has no item.
+
+**Activity Monitor groups by control group.** Each application is a unit of its
+own (`jinx-open@…`), so everything a program starts is under it, and quitting it
+asks all of that to end: SIGTERM first, SIGKILL when it is forced. A process is
+known by its number and when it was started, so that a signal never reaches
+another that was given the number since. The energy column is a model, not a
+measurement: the share of the processor, and what is read and written of the
+disk. What each process sends over the network is not shown, since Linux does not
+count it, and counting it takes more rights than an application has.
 
 **The SDK is one package and one import,** `jinx`, in `src/JinX`. An application
 writes `import JinX`, and Anbu and Platform come with it, at the commits the

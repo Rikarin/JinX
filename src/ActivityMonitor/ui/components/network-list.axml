@@ -1,0 +1,29 @@
+@component NetworkList
+@tag network-list
+@param activity: Activity
+<!-- Each network. How much a process sends is not told by the kernel. -->
+<style>
+    :host { @apply flex flex-col grow min-h-0; }
+    network-line { @apply flex shrink-0 items-center h-7 px-3 border-b border-line; }
+    network-line.heading { @apply h-[26px] bg-raised; }
+    network-name { @apply grow min-w-0 overflow-hidden whitespace-nowrap; text-overflow: ellipsis; }
+    network-text { @apply shrink-0 w-28 text-right; }
+</style>
+<network-line class="heading">
+    <network-name>Network</network-name>
+    <network-text>Received/s</network-text>
+    <network-text>Sent/s</network-text>
+    <network-text>Received</network-text>
+    <network-text>Sent</network-text>
+</network-line>
+<ScrollView class="grow min-h-0">
+    @for (var network in activity.networks) {
+        <network-line key="@network.name">
+            <network-name>@network.name</network-name>
+            <network-text>@network.incoming</network-text>
+            <network-text>@network.outgoing</network-text>
+            <network-text>@network.received</network-text>
+            <network-text>@network.sent</network-text>
+        </network-line>
+    }
+</ScrollView>

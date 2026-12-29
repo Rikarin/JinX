@@ -1,0 +1,45 @@
+module Readings
+
+import Sable.Math
+
+/// The last values of two things that are shown over one another, each from 0
+/// to 1, the newest last. There are always as many: before the first, nothing
+/// happened.
+public struct Recent {
+    public let count: Int
+
+    // Of what has no most, the least that fills a graph.
+    let least: F64?
+
+    // As they came, where what is the most is not known before.
+    var raw: (F64, F64)[] = []
+
+    /// Of shares; or with `least`, of amounts, each as a part of the largest
+    /// there is, or of that where all are less.
+    public init(_ count: Int, least: F64? = none) {
+        self.count = count
+        self.least = least
+    }
+
+    public mutating fn add(_ low: F64, _ high: F64) {
+        raw.append((low, high))
+        if raw.count > count { raw.remove(at: 0) }
+    }
+
+    public var lower: F64[] => filled { $0.0 }
+    public var upper: F64[] => filled { $0.1 }
+
+    fn filled(_ value: ((F64, F64)) -> F64) -> F64[] {
+        // Both are seen from the same end, so they share what is the most.
+        let most = least.map { least in
+            raw.reduce(least) { max($0, $1.0 + $1.1) }
+        } ?? 1
+
+        var all = F64[](repeating: 0, count: count - raw.count)
+        for each in raw {
+            all.append(value(each) / most)
+        }
+
+        return all
+    }
+}

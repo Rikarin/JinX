@@ -1,0 +1,178 @@
+module ActivityMonitorApp
+
+import Anbu
+import Anbu.Charts
+import Anbu.Controls.Advanced
+import Anbu.Symbols
+import JinX
+import Readings
+import Sable.Drawing
+import Sable.Process
+
+/// The documents in `ui`, compiled with the program.
+@markupCode
+enum Views { }
+
+/// Its views, whose icons are Material Design Icons by "mdi-" and their name.
+public fn views() -> AppViews {
+    let icons = IconSet.standard()
+    icons.include(SymbolLibrary.material, prefix: "mdi-")
+    var types = AdvancedTypes.registry(icons: icons)
+    ChartTypes.register(into: &types)
+    // A chart that is all plot: no room around it, and nothing said of a point.
+    types.register(directive: MarkupDirective("bare", Bool.self) { target, _ in
+        if let chart = target as? Chart {
+            chart.apply(ChartOptions(tooltip: [TooltipOptions(show: false)], grid: [GridOptions(box: ChartBox(left: .Pixels(0), top: .Pixels(0), right: .Pixels(0), bottom: .Pixels(0)))]))
+            chart.focusable = false
+        }
+
+        return MarkupAction(update: { _ in }, destroy: { })
+    })
+
+    return AppViews(Views.markupFiles(), code: Views.markupCode(), components: Views.markupComponents(), types: types)
+}
+
+/// The window on this machine, for its user.
+public fn start(_ app: App) {
+    let me = (try? Process.find(id: Process.id())).flatMap { $0 }?.user ?? ""
+    _ = build(app, me: me) { entry, isForced in endProcesses(entry, isForced) }
+}
+
+/// The window, on the machine; not for a test, which says what is read.
+@discardable
+public fn build(_ app: App, me: String, reads: Bool = true, end: @escaping (Entry, Bool) -> String?) -> Activity {
+    let activity = Activity(app.preferences, me: me, end: end)
+    app.show("ui/activity.axml", "activity", activity)
+    addCommands(app, activity)
+    activity.asks = { entries in ask(app, activity, entries) }
+    activity.informs = { entry in inform(app, entry) }
+    let waker = app.platform.waker
+    let reader = reads ? Reader { waker.wake() } : none
+    app.frame = { _ in
+        if let reader {
+            if let state = reader.take() { activity.take(state) }
+            reader.read(every: activity.interval.peek())
+        }
+    }
+
+    return activity
+}
+
+fn addCommands(_ app: App, _ activity: Activity) {
+    for (at, page) in Page.all.enumerated() {
+        let command = EditorCommand("view.\(page.title)", title: page.title, run: { activity.setPage(page) })
+        command.checked = { activity.page.peek() == page }
+        app.add(command, KeyChord([KeyCode.Number1, .Number2, .Number3, .Number4, .Number5][at], .Control), to: "View")
+    }
+
+    app.separate(in: "View")
+    for scope in Scope.all {
+        let command = EditorCommand("scope.\(scope.title)", title: scope.title, run: { activity.setScope(scope) })
+        command.checked = { activity.scope.peek() == scope }
+        app.add(command, .unbound, to: "View")
+    }
+
+    app.separate(in: "View")
+    for (title, seconds) in Activity.intervals {
+        let command = EditorCommand("update.\(Int(seconds))", title: "Update \(title)", run: { activity.setInterval(seconds) })
+        command.checked = { activity.interval.peek() == seconds }
+        app.add(command, .unbound, to: "View")
+    }
+
+    app.separate(in: "View")
+    let find = EditorCommand("view.find", title: "Find", run: {
+        guard let box = first("search-box", in: app.root) as? TextField else { return }
+        app.document.focus(box)
+        box.selectAll()
+    })
+
+    app.add(find, KeyChord(.F, .Control), to: "View")
+    let inspect = EditorCommand("process.info", title: "Inspect", run: { activity.inform() })
+    inspect.enablement = { activity.hasChosen }
+    app.add(inspect, KeyChord(.I, .Control), to: "View")
+    let quit = EditorCommand("process.quit", title: "Quit Process…", run: { activity.quit() })
+    quit.enablement = { activity.hasChosen }
+    app.add(quit, KeyChord(.Q, KeyModifiers.Control | .Alt), to: "View")
+}
+
+fn first(_ tag: String, in element: Element) -> Element? {
+    if element.tag == tag { return element }
+    for child in element.children {
+        if let found = first(tag, in: child) { return found }
+    }
+
+    return none
+}
+
+/// Whether what is selected is to end, and how.
+fn ask(_ app: App, _ activity: Activity, _ entries: Entry[]) {
+    let name = entries.count == 1 ? "“\(entries[0].name)”" : "these \(entries.count)"
+    app.dialogs.show("Do you want to quit \(name)?", dismissed: none as Bool?, build: { session in
+        session.say("What it has not saved may be lost if it is forced to quit.")
+        session.addButton("Cancel", result: { none })
+        session.addButton("Force Quit", result: { true })
+        session.addButton("Quit", result: { false }, variant: .Primary)
+    }, then: { isForced in
+        guard let isForced else { return }
+        let problems = entries.compactMap { activity.end($0, isForced) }
+        if !problems.isEmpty {
+            app.dialogs.choose("Not all of it could be ended.", message: problems.joined(separator: "\n"), choices: ["OK"]) { _ in }
+        }
+    })
+}
+
+/// Asks the processes of one to end, or ends them; why not, where that is not
+/// for this user to do.
+fn endProcesses(_ entry: Entry, _ isForced: Bool) -> String? {
+    var problem: String? = none
+    for program in entry.programs {
+        // Not another of that number since.
+        guard let process = (try? Process.find(id: program.load.id)).flatMap({ $0 }), process.startMark == program.load.started else { continue }
+        do {
+            try process.signal(isForced ? .Kill : .Terminate)
+        } catch {
+            problem = "“\(entry.name)” belongs to \(program.user)."
+        }
+    }
+
+    return problem
+}
+
+/// What there is to know of one.
+final class Details {
+    let entry: Entry
+    let lines: (String, String)[]
+
+    /// The files that it has open; none where that is not for this user to see.
+    let files: String[]?
+
+    init(_ entry: Entry) {
+        self.entry = entry
+        let program = entry.programs[0]
+        var lines = [("Process", "\(program.load.id)"), ("Started by", "\(program.load.parent)"), ("User", program.user), ("Group", program.note.group)]
+        if entry.programs.count > 1 {
+            lines.append(("With", entry.programs.dropFirst(1).map { "\($0.note.name) (\($0.load.id))" }.joined(separator: ", ")))
+        }
+
+        lines.append(("Processor", "\(Activity.tenths(entry.share * 100)) %, \(Activity.time(entry.time)) in all"))
+        lines.append(("Memory", Words.memory(entry.memory)))
+        lines.append(("Threads", "\(entry.threads)"))
+        if program.total != none { lines.append(("Disk", "\(Words.disk(entry.read)) read, \(Words.disk(entry.written)) written")) }
+        lines.append(("Command", program.note.arguments.joined(separator: " ")))
+        self.lines = lines
+        let folder = FilePath("/proc/\(program.load.id)/fd")
+        files = (try? Directory.list(folder)).map { names in
+            names.sorted { a, b in a.utf8.count != b.utf8.count ? a.utf8.count < b.utf8.count : a < b }.compactMap { name in
+                (try? File.readLink(folder.appending(name))).map { "\(name)  \($0)" }
+            }
+        }
+    }
+}
+
+fn inform(_ app: App, _ entry: Entry) {
+    let details = Details(entry)
+    guard let window = app.document.openWindow(WindowRequest(title: entry.name, bounds: RectF(x: 180, y: 120, width: 460, height: 420), owner: app.root)) else { return }
+    let page = Element("details-page")
+    window.surface.root.append(page)
+    app.show("ui/details.axml", "details", details, in: page)
+}

@@ -1,7 +1,7 @@
 module MetersApp
 
 import JinX
-import Sable.Math
+import Readings
 
 /// The last values of two things that are shown over one another, each from 0
 /// to 1, the newest last. There are always as many: before the first, nothing
@@ -18,33 +18,18 @@ public final class History {
     public let fewLower: Signal<F64[]> = Signal(F64[](repeating: 0, count: History.few))
     public let fewUpper: Signal<F64[]> = Signal(F64[](repeating: 0, count: History.few))
 
-    // As they came, where what is the most is not known before.
-    var raw: (F64, F64)[] = []
-    let least: F64?
+    var recent: Recent
 
-    /// One of shares; or with `least`, one of amounts, each as a part of the
-    /// largest there is, or of that where all are less.
+    /// One of shares; or with `least`, one of amounts.
     init(least: F64? = none) {
-        self.least = least
+        recent = Recent(History.all, least: least)
     }
 
     fn add(_ low: F64, _ high: F64) {
-        raw.append((low, high))
-        if raw.count > History.all { raw.remove(at: 0) }
-        // Both are seen from the same end, so they share what is the most.
-        let most = least.map { least in
-            raw.reduce(least) { max($0, $1.0 + $1.1) }
-        } ?? 1
-
-        lower.value = History.filled(raw.map { $0.0 / most }, History.all)
-        upper.value = History.filled(raw.map { $0.1 / most }, History.all)
+        recent.add(low, high)
+        lower.value = recent.lower
+        upper.value = recent.upper
         fewLower.value = lower.peek().suffix(History.few).toArray()
         fewUpper.value = upper.peek().suffix(History.few).toArray()
-    }
-
-    static fn filled(_ values: F64[], _ count: Int) -> F64[] {
-        var all = F64[](repeating: 0, count: count - values.count)
-        all.append(contentsOf: values)
-        return all
     }
 }

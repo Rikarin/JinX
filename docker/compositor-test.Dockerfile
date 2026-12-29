@@ -69,6 +69,7 @@ RUN cd /work/Calculator && sable fmt --check && sable test --locked --offline
 RUN cd /work/ChessEngine && sable fmt --check && sable test --locked --offline
 RUN cd /work/Chess && sable fmt --check && sable test --locked --offline
 RUN cd /work/Readings && sable fmt --check && sable test --locked --offline
+RUN cd /work/ActivityMonitor && sable fmt --check && sable test --locked --offline
 RUN cd /work/Meters && sable fmt --check && sable test --locked --offline
 RUN cd /work/Bundle && sable fmt --check && sable test --locked --offline && sable build --release --locked --offline && tests/open.sh target/release
 RUN cd /work/Folders && sable fmt --check && sable test --locked --offline

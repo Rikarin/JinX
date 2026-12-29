@@ -149,7 +149,9 @@ fn aProcessHasWhateverNameItLikes() {
     let odd = process(12, "a) b (c", 7, 3)
     let kernel = process(2, "kthreadd", 7, 0)
     let files = SystemFiles.recorded([odd.0: odd.1, kernel.0: kernel.1, "/proc/meminfo": "", "/proc/13/stat": "gone"])
-    expect(ProcessCount.read(files, pageSize: 4096) == [ProcessCount(id: 12, name: "a) b (c", time: 7, started: 9, memory: 12288)])
+    var its = ProcessCount(id: 12, name: "a) b (c", time: 7, started: 9, memory: 12288)
+    (its.parent, its.threads) = (1, 1)
+    expect(ProcessCount.read(files, pageSize: 4096) == [its])
 }
 
 @test
@@ -211,4 +213,40 @@ fn whatIsNotWantedIsNotRead() {
 fn theMachineItselfIsRead() {
     expect(MemoryReading.read(.machine)!.total > 0)
     expect(ProcessCount.read(.machine).contains { $0.memory > 0 })
+}
+
+@test
+fn whatAProcessIsIsReadOnce() {
+    let files = SystemFiles.recorded([
+        "/proc/12/cmdline": "/usr/bin/jinx-activity-monitor\0--page\0energy\0", "/proc/12/status": "Name:\tjinx-activity-m\nUid:\t1000\t1000\t1000\t1000\n",
+        "/proc/12/cgroup": "0::/user.slice/jinx-open@3.service\n", "/proc/13/cmdline": "/usr/bin/python3\0",
+        "/etc/passwd": "root:x:0:0::/root:/bin/bash\nada:x:1000:1000:Ada:/home/ada:/bin/zsh\n",
+    ])
+    fn load(_ id: Int, _ name: String) -> ProcessLoad => ProcessLoad(id: id, name: name, share: 0, memory: 1)
+    let its = ProcessNote.read(files, load(12, "jinx-activity-m"))
+    expect(its == ProcessNote(name: "jinx-activity-monitor", arguments: ["/usr/bin/jinx-activity-monitor", "--page", "energy"], user: 1000, group: "/user.slice/jinx-open@3.service"))
+    // It gave itself a name.
+    expect(ProcessNote.read(files, load(13, "gallery")).name == "gallery")
+    expect(ProcessNote.users(files) == [0: "root", 1000: "ada"])
+}
+
+@test
+fn whatAProcessDidToDisksIsRead() {
+    let files = SystemFiles.recorded(["/proc/12/io": "rchar: 900\nwchar: 800\nread_bytes: 4096\nwrite_bytes: 8192\ncancelled_write_bytes: 1\n"])
+    expect(ProcessDisk.read(files, 12) == ProcessDisk(read: 4096, written: 8192))
+    // Another user's.
+    expect(ProcessDisk.read(files, 13) == none)
+}
+
+@test
+fn aGraphHasAsManyValuesAndSharesItsMost() {
+    var shares = Recent(3)
+    shares.add(0.25, 0.5)
+    expect(shares.lower == [0, 0, 0.25] && shares.upper == [0, 0, 0.5])
+    var amounts = Recent(2, least: 100)
+    amounts.add(25, 50)
+    expect(amounts.lower == [0, 0.25] && amounts.upper == [0, 0.5])
+    amounts.add(300, 100)
+    amounts.add(100, 100)
+    expect(amounts.lower == [0.75, 0.25] && amounts.upper == [0.25, 0.25])
 }

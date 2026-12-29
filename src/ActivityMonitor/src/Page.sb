@@ -1,0 +1,46 @@
+module ActivityMonitorApp
+
+/// What of the machine is looked at.
+@derive(Equatable)
+enum Page {
+    Processor
+    Memory
+    Energy
+    Disk
+    Network
+
+    static let all: Page[] = [.Processor, .Memory, .Energy, .Disk, .Network]
+
+    var title: String => match self {
+        case .Processor => "CPU"
+        case .Memory    => "Memory"
+        case .Energy    => "Energy"
+        case .Disk      => "Disk"
+        case .Network   => "Network"
+    }
+
+    /// The columns beside the name, those with the most first.
+    var columns: String[] => match self {
+        case .Processor => ["share", "time", "threads", "id", "user"]
+        case .Memory    => ["memory", "threads", "id", "user"]
+        case .Energy    => ["energy", "share", "id", "user"]
+        case .Disk      => ["writing", "reading", "written", "read", "id", "user"]
+        case .Network   => []
+    }
+}
+
+/// Which processes are in the list.
+@derive(Equatable)
+enum Scope {
+    Applications
+    Mine
+    All
+
+    static let all: Scope[] = [.Applications, .Mine, .All]
+
+    var title: String => match self {
+        case .Applications => "By Application"
+        case .Mine         => "My Processes"
+        case .All          => "All Processes"
+    }
+}

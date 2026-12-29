@@ -1,0 +1,73 @@
+module Readings
+
+import Sable.IO
+
+/// What stays the same while a process runs, so that it is read once.
+@derive(Equatable)
+public struct ProcessNote: Sendable {
+    /// Its whole name, where it did not name itself otherwise.
+    public let name: String
+
+    /// The program and what it was started with; empty for what others may not
+    /// see.
+    public let arguments: String[]
+
+    /// The number of the user it runs as.
+    public let user: Int
+
+    /// Its control group, such as "/system.slice/dbus.service".
+    public let group: String
+
+    public static fn read(_ files: SystemFiles, _ process: ProcessLoad) -> ProcessNote {
+        let folder = "/proc/\(process.id)"
+        // Each ends with a zero, the last one too.
+        var arguments = (files.read("\(folder)/cmdline") ?? "").split(separator: '\0').map { String($0) }
+        if arguments.last == "" { arguments.popLast() }
+        let program = arguments.first.flatMap { FilePath($0).fileName } ?? ""
+        var user = 0
+        for line in (files.read("\(folder)/status") ?? "").split(separator: '\n') where line.hasPrefix("Uid:") {
+            let ids = line.dropFirst(4).split(separator: '\t')
+            user = ids.count > 1 ? (try? Int.parse(ids[1])) ?? 0 : 0
+        }
+
+        var group = "/"
+        for line in (files.read("\(folder)/cgroup") ?? "").split(separator: '\n') where line.hasPrefix("0::") {
+            group = String(line.dropFirst(3))
+        }
+
+        // The kernel kept 15 letters of it.
+        return ProcessNote(name: program.hasPrefix(process.name) ? program : process.name, arguments: arguments, user: user, group: group)
+    }
+
+    /// The names of the users there are, by their numbers.
+    public static fn users(_ files: SystemFiles) -> [Int: String] {
+        var all: [Int: String] = [:]
+        for line in (files.read("/etc/passwd") ?? "").split(separator: '\n') {
+            let parts = line.split(separator: ':')
+            if parts.count > 2, let id = try? Int.parse(parts[2]) { all[id] = "\(parts[0])" }
+        }
+
+        return all
+    }
+}
+
+/// What a process has read from disks and written to them since it started, in
+/// bytes; none for another user's.
+@derive(Equatable)
+public struct ProcessDisk: Sendable {
+    public let read: Int
+    public let written: Int
+
+    public static fn read(_ files: SystemFiles, _ id: Int) -> ProcessDisk? {
+        guard let text = files.read("/proc/\(id)/io") else { return none }
+        var (read, written) = (0, 0)
+        for line in text.split(separator: '\n') {
+            let parts = line.split(separator: ' ')
+            guard parts.count == 2, let bytes = try? Int.parse(parts[1]) else { continue }
+            if parts[0] == "read_bytes:" { read = bytes }
+            if parts[0] == "write_bytes:" { written = bytes }
+        }
+
+        return ProcessDisk(read: read, written: written)
+    }
+}

@@ -149,6 +149,7 @@ for essential in usr/lib/libwlroots-0.19.so \
                  usr/lib/jinx/applications/Chess.app/Contents/Bin/chess \
                  usr/lib/jinx/applications/Meters.app/Contents/Bin/meters \
                  usr/lib/jinx/applications/Files.app/Contents/Bin/files \
+                 "usr/lib/jinx/applications/Activity Monitor.app/Contents/Bin/activity-monitor" \
                  usr/bin/jinx-splash \
                  usr/lib/systemd/system/jinx-splash.service \
                  usr/bin/jinx-shell \

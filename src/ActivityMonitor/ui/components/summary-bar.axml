@@ -1,0 +1,39 @@
+@component SummaryBar
+@tag summary-bar
+@param activity: Activity
+<!-- The whole machine, of what is looked at: now, and the last while. -->
+<style>
+    :host { @apply flex shrink-0 items-stretch gap-4 px-4 py-3 h-[92px] border-t border-line bg-raised; }
+    summary-lines { @apply flex flex-col basis-0 grow justify-center gap-1 text-[12px]; }
+    summary-line { @apply flex items-center gap-2; }
+    line-dot { @apply w-2 h-2 shrink-0 rounded-full; }
+    line-dot.none { @apply hidden; }
+    line-dot.lower { background-color: var(--load-lower); }
+    line-dot.upper { background-color: var(--load-upper); }
+    line-name { @apply grow; }
+    line-text { @apply text-muted; }
+    summary-graph { @apply flex basis-0 grow p-[3px] rounded-md overflow-hidden bg-fill; }
+    chart { @apply grow; }
+</style>
+<summary-lines>
+    @for (var line in activity.lines) {
+        <summary-line key="@line.name"><line-dot class="@line.dot"/><line-name>@line.name</line-name><line-text>@line.text</line-text></summary-line>
+    }
+</summary-lines>
+<summary-graph>
+    <Chart use:bare="true">
+        <XAxis type="category" show="false"/>
+        <YAxis min="0" max="1" show="false"/>
+        <Series kind="bar" stack="all" data="@history.lower.value"/>
+        <Series kind="bar" stack="all" data="@history.upper.value"/>
+    </Chart>
+</summary-graph>
+<summary-lines>
+    @for (var line in activity.counts) {
+        <summary-line key="@line.name"><line-name>@line.name</line-name><line-text>@line.text</line-text></summary-line>
+    }
+</summary-lines>
+
+@code {
+    var history: History => activity.history(activity.page.value)
+}

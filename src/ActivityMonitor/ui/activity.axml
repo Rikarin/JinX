@@ -1,0 +1,11 @@
+@param activity: Activity
+<!-- The whole window. `activity` is src/Activity.sb. -->
+<page class="flex flex-col grow min-h-0 text-[13px] bg-surface">
+    <MonitorTools activity="@activity"/>
+    @if (activity.page.value == .Network) {
+        <NetworkList activity="@activity"/>
+    } else {
+        <EntryList activity="@activity"/>
+    }
+    <SummaryBar activity="@activity"/>
+</page>

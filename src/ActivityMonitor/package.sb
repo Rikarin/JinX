@@ -1,0 +1,22 @@
+import Sable.Build
+
+// What the machine does, and which application does it. What it reads is
+// `readings`'.
+
+let manifest = Package {
+    name: "activity-monitor",
+    version: "0.1.0",
+    publish: false,
+    targets: [
+        // Apart from the program, so that the tests can build it.
+        .library(path: "src/ActivityMonitorApp.sb"),
+        .executable("jinx-activity-monitor", path: "src/bin/jinx-activity-monitor.sb"),
+    ],
+    generatorInputs: ["ui/"],
+    dependencies: [
+        .path("jinx", "../JinX"),
+        .path("readings", "../Readings"),
+        // For @markupCode alone, at the commit jinx names: Rikarin/JinX#140
+        .git("anbu", "https://github.com/SableLang/Anbu", rev: "dc7b8460770aa5473db6a286765db5747a318d66"),
+    ],
+}

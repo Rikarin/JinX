@@ -1,0 +1,264 @@
+module ActivityMonitorApp
+
+import JinX
+import Readings
+import Sable.Collections
+
+/// Something and what is said of it.
+struct Line {
+    let name: String
+    let text: String
+
+    /// In the color it has in the graph.
+    var dot: String = "none"
+
+    init(_ name: String, _ text: String, dot: String = "none") {
+        self.name = name
+        self.text = text
+        self.dot = dot
+    }
+}
+
+/// What a graph shows, for the views.
+final class History {
+    static let count: Int = 60
+    let lower: Signal<F64[]> = Signal(F64[](repeating: 0, count: History.count))
+    let upper: Signal<F64[]> = Signal(F64[](repeating: 0, count: History.count))
+    var recent: Recent
+
+    init(least: F64? = none) {
+        recent = Recent(History.count, least: least)
+    }
+
+    fn add(_ low: F64, _ high: F64) {
+        recent.add(low, high)
+        lower.value = recent.lower
+        upper.value = recent.upper
+    }
+}
+
+/// The window, as its views show it.
+public final class Activity {
+    let preferences: Preferences
+
+    /// Whose processes "My Processes" are.
+    let me: String
+    let page: Signal<Page> = Signal(.Processor)
+    let scope: Signal<Scope>
+    let search: Signal<String> = Signal("")
+    let interval: Signal<F64>
+    static let intervals: (String, F64)[] = [("Often (2 sec)", 2), ("Normally (5 sec)", 5), ("Seldom (10 sec)", 10)]
+
+    private(set) var state: State = State()
+
+    /// What is in the list, by name; it orders them.
+    private(set) var entries: Entry[] = []
+    let version: Signal<Int> = Signal(0)
+
+    /// The lines that are selected, by their keys.
+    private(set) var selection: Set<String> = Set()
+
+    let histories: (page: Page, history: History)[] = [
+        (.Processor, History()), (.Memory, History()), (.Energy, History()), (.Disk, History(least: 1_000_000)), (.Network, History(least: 20_000)),
+    ]
+
+    /// Fills the list again.
+    var listed: () -> () = { }
+
+    /// Ends the first with what belongs to it, at once if so; why not, where it
+    /// cannot.
+    let end: (Entry, Bool) -> String?
+    var asks: (Entry[]) -> () = { _ in }
+    var informs: (Entry) -> () = { _ in }
+
+    public init(_ preferences: Preferences, me: String, end: @escaping (Entry, Bool) -> String?) {
+        self.preferences = preferences
+        self.me = me
+        self.end = end
+        interval = Signal(preferences.number("interval", 5))
+        let named = preferences.text("scope", "")
+        scope = Signal(Scope.all.first { $0.title == named } ?? .Applications)
+    }
+
+    // What changes.
+
+    package fn take(_ next: State) {
+        state = next
+        let sample = next.sample
+        if let load = sample.processor {
+            history(.Processor).add(load.system, load.user)
+            history(.Energy).add(load.total, 0)
+            history(.Disk).add(sample.disk.incoming, sample.disk.outgoing)
+            history(.Network).add(sample.network.incoming, sample.network.outgoing)
+        }
+
+        if let memory = sample.memory, memory.total > 0 { history(.Memory).add(memory.usedShare, 0) }
+        arrange()
+    }
+
+    fn history(_ page: Page) -> History => histories.first { $0.page == page }!.history
+
+    /// Makes the list anew of what was read.
+    fn arrange() {
+        let wanted = search.peek().trimmed().lowercased()
+        let all = match scope.peek() {
+            case .Applications => Entry.grouped(state.programs)
+            case .Mine         => state.programs.filter { $0.user == me }.map { Entry.alone($0) }
+            case .All          => state.programs.map { Entry.alone($0) }
+        }
+
+        entries = all.filter { entry in
+            wanted.isEmpty || entry.name.lowercased().contains(wanted) || entry.programs.contains { "\($0.load.id)" == wanted || $0.note.name.lowercased().contains(wanted) }
+        }
+
+        let there = Set(entries.map { $0.key })
+        selection = selection.filter { there.contains($0) }
+        version.value = version.peek() + 1
+        listed()
+    }
+
+    fn setPage(_ next: Page) {
+        page.value = next
+        version.value = version.peek() + 1
+        listed()
+    }
+
+    fn setScope(_ next: Scope) {
+        scope.value = next
+        preferences.set("scope", next.title)
+        arrange()
+    }
+
+    fn setInterval(_ seconds: F64) {
+        interval.value = seconds
+        preferences.set("interval", seconds)
+    }
+
+    fn wasSearched(_ text: String) => arrange()
+
+    // What is shown.
+
+    fn entry(_ index: Int) -> Entry? => entries.indices.contains(index) ? entries[index] : none
+
+    static fn text(_ column: String, of entry: Entry) -> String => match column {
+        case "share"   => tenths(entry.share * 100)
+        case "time"    => time(entry.time)
+        case "threads" => "\(entry.threads)"
+        case "id"      => "\(entry.id)"
+        case "user"    => entry.user
+        case "memory"  => Words.memory(entry.memory)
+        case "energy"  => tenths(entry.energy)
+        case "writing" => Words.rate(entry.writing)
+        case "reading" => Words.rate(entry.reading)
+        case "written" => entry.programs.contains { $0.total != none } ? Words.disk(entry.written) : "–"
+        case "read"    => entry.programs.contains { $0.total != none } ? Words.disk(entry.read) : "–"
+        case _         => entry.name
+    }
+
+    /// What it is ordered by.
+    static fn amount(_ column: String, of entry: Entry) -> F64 => match column {
+        case "share"   => entry.share
+        case "time"    => F64(entry.time)
+        case "threads" => F64(entry.threads)
+        case "id"      => F64(entry.id)
+        case "memory"  => F64(entry.memory)
+        case "energy"  => entry.energy
+        case "writing" => entry.writing
+        case "reading" => entry.reading
+        case "written" => F64(entry.written)
+        case "read"    => F64(entry.read)
+        case _         => 0
+    }
+
+    static fn compare(_ column: String, _ a: Entry, _ b: Entry) -> Int {
+        let isText = column == "name" || column == "user"
+        if isText {
+            let (first, second) = column == "name" ? (a.name.lowercased(), b.name.lowercased()) : (a.user, b.user)
+            return first == second ? 0 : (first < second ? -1 : 1)
+        }
+
+        let (first, second) = (amount(column, of: a), amount(column, of: b))
+        return first == second ? 0 : (first < second ? -1 : 1)
+    }
+
+    package static fn tenths(_ value: F64) -> String {
+        let tenths = Int((value * 10).rounded())
+        return "\(tenths / 10).\(tenths % 10)"
+    }
+
+    /// Of ticks, a hundred a second as Linux tells them: "1:02:03.45".
+    package static fn time(_ ticks: Int) -> String {
+        fn two(_ number: Int) -> String => number < 10 ? "0\(number)" : "\(number)"
+        let (seconds, minutes) = (ticks / 100, ticks / 6000)
+        let small = "\(two(seconds % 60)).\(two(ticks % 100))"
+        return minutes < 60 ? "\(minutes):\(small)" : "\(minutes / 60):\(two(minutes % 60)):\(small)"
+    }
+
+    /// What is below the list.
+    var lines: Line[] {
+        get {
+            _ = version.value
+            let sample = state.sample
+            return match page.value {
+                case .Processor => [
+                    Line("System", sample.processor.map { Words.percent($0.system) } ?? "–", dot: "lower"),
+                    Line("Programs", sample.processor.map { Words.percent($0.user) } ?? "–", dot: "upper"),
+                    Line("Idle", sample.processor.map { Words.percent(1 - $0.total) } ?? "–"),
+                ]
+                case .Memory  => memoryLines(sample.memory)
+                case .Energy  => [Line("Processor", sample.processor.map { Words.percent($0.total) } ?? "–", dot: "lower"), Line("Impact", "beside the others, no measurement")]
+                case .Disk    => [Line("Read", Words.rate(sample.disk.incoming), dot: "lower"), Line("Written", Words.rate(sample.disk.outgoing), dot: "upper")]
+                case .Network => [Line("Received", Words.rate(sample.network.incoming), dot: "lower"), Line("Sent", Words.rate(sample.network.outgoing), dot: "upper")]
+            }
+        }
+    }
+
+    fn memoryLines(_ memory: MemoryReading?) -> Line[] {
+        guard let memory else { return [] }
+        return [Line("Used", "\(Words.memory(memory.used)) of \(Words.memory(memory.total))", dot: "lower"), Line("Cached Files", Words.memory(memory.cached)), Line("Swap Used", Words.memory(memory.swapUsed))]
+    }
+
+    /// How many there are.
+    var counts: Line[] {
+        get {
+            _ = version.value
+            return [Line("Processes", "\(state.programs.count)"), Line("Threads", "\(state.programs.reduce(0) { $0 + $1.load.threads })")]
+        }
+    }
+
+    /// Each network: what a process sends is not told by Linux.
+    var networks: (name: String, incoming: String, outgoing: String, received: String, sent: String)[] {
+        get {
+            _ = version.value
+            return state.networks.map { count in
+                let flow = state.sample.networks.first { $0.name == count.name }?.flow ?? Flow()
+                return (count.name, Words.rate(flow.incoming), Words.rate(flow.outgoing), Words.disk(count.received), Words.disk(count.sent))
+            }
+        }
+    }
+
+    // What is selected.
+
+    package var chosen: Entry[] => entries.filter { selection.contains($0.key) }
+
+    /// Whether there is a list that something is selected in.
+    var hasChosen: Bool {
+        get {
+            _ = version.value
+            return page.value != .Network && !chosen.isEmpty
+        }
+    }
+
+    fn select(_ indices: Int[]) {
+        selection = Set(indices.compactMap { entry($0)?.key })
+        version.value = version.peek() + 1
+    }
+
+    fn quit() {
+        if hasChosen { asks(chosen) }
+    }
+
+    fn inform() {
+        if hasChosen, let first = chosen.first { informs(first) }
+    }
+}

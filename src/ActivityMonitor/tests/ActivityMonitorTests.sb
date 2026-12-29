@@ -1,0 +1,149 @@
+module ActivityMonitorTests
+
+import ActivityMonitorApp
+import Anbu.Controls.Advanced
+import Anbu.Input.{ KeyCode, KeyModifiers }
+import JinX
+import Readings
+import Sable.Testing
+
+/// The files of a process, in the control group of a unit.
+fn process(_ id: Int, _ command: String, group: String, user: Int = 1000, time: Int = 100, pages: Int = 256, written: Int = 0) -> [String: String] {
+    let name = FilePath(String(command.split(separator: ' ')[0])).fileName!.prefix(15)
+    return [
+        "/proc/\(id)/stat": "\(id) (\(name)) S 1 1 1 0 -1 4194304 1 0 0 0 \(time) 0 0 0 20 0 3 0 \(id) 1000 \(pages) 0",
+        "/proc/\(id)/cmdline": command.replacing(" ", with: "\0") + "\0",
+        "/proc/\(id)/status": "Name:\t\(name)\nUid:\t\(user)\t\(user)\t\(user)\t\(user)\n",
+        "/proc/\(id)/cgroup": "0::\(group)\n",
+        "/proc/\(id)/io": "rchar: 5\nread_bytes: 0\nwrite_bytes: \(written)\n",
+    ]
+}
+
+fn machine(_ clock: Int, _ processes: [String: String][]) -> SystemFiles {
+    var all = [
+        "/proc/stat": "cpu  \(clock) 0 0 \(clock) 0 0 0 0\ncpu0 \(clock) 0 0 \(clock) 0 0 0 0\n",
+        "/etc/passwd": "root:x:0:0::/root:/bin/bash\njinx:x:1000:1000::/home/jinx:/bin/zsh\n",
+    ]
+    for each in processes {
+        for (path, text) in each {
+            all[path] = text
+        }
+    }
+
+    return .recorded(all)
+}
+
+let chess = "/Applications/Chess.app/Contents/Bin/chess"
+
+fn then() -> SystemFiles => machine(1000, [
+    process(10, chess, group: "/system.slice/jinx-open@1.service"),
+    process(12, "\(chess) game", group: "/system.slice/jinx-open@2.service"),
+    process(11, "/usr/bin/helper-of-a-long-name", group: "/system.slice/jinx-open@1.service"),
+    process(5, "/usr/bin/dbus-daemon --system", group: "/system.slice/dbus.service", user: 0),
+])
+
+fn later() -> SystemFiles => machine(1100, [
+    process(10, chess, group: "/system.slice/jinx-open@1.service", time: 150),
+    process(12, "\(chess) game", group: "/system.slice/jinx-open@2.service", time: 120, written: 4_000_000),
+    process(11, "/usr/bin/helper-of-a-long-name", group: "/system.slice/jinx-open@1.service", time: 110),
+    process(5, "/usr/bin/dbus-daemon --system", group: "/system.slice/dbus.service", user: 0, pages: 2560),
+])
+
+/// The machine twice, two seconds apart.
+fn state() -> State {
+    var first = Machine(then())
+    _ = first.read(after: 0)
+    var second = Machine(later())
+    second.follow(first)
+    return second.read(after: 2)
+}
+
+fn near(_ a: F64, _ b: F64) -> Bool => a - b < 1e-9 && b - a < 1e-9
+
+@test
+fn anApplicationIsAllThatBelongsToIt() {
+    let entries = Entry.grouped(state().programs)
+    expect(entries.map { "\($0.name) \($0.programs.map { $0.load.id }) \($0.isApplication)" } == ["Chess [10, 11, 12] true", "dbus [5] false"], "\(entries.map { $0.name })")
+    // 80 of the 200 ticks that the processor had.
+    let chess = entries[0]
+    expect(near(chess.share, 0.4) && chess.threads == 9 && chess.writing == 2_000_000 && chess.user == "jinx")
+    expect(near(chess.energy, 42))
+    expect(chess.programs[1].note.name == "helper-of-a-long-name", "its whole name")
+}
+
+fn trial(_ body: (AppTrial, Activity, () -> String[]) -> ()) {
+    var ended: String[] = []
+    var made: Activity? = none
+    let trial = AppTrial(.InsetWindow(Int2(860, 560)), views: views()) { app in
+        made = build(app, me: "jinx", reads: false) { entry, isForced in
+            ended.append("\(entry.name) \(isForced)")
+            return entry.user == "root" ? "“\(entry.name)” belongs to root." : none
+        }
+    }
+
+    made!.take(state())
+    trial.turn()
+    body(trial, made!, { ended })
+    expect(trial.app.viewProblems.isEmpty, "\(trial.app.viewProblems)")
+    trial.end()
+}
+
+fn text(of element: Element) -> String => element.text + element.children.map { text(of: $0) }.joined()
+
+/// The names in the list, from the top.
+fn names(_ trial: AppTrial) -> String[] {
+    let grid = trial.first("data-grid") as! DataGrid
+    return (0..<grid.lineCount).map { line in text(of: grid.cell(for: grid.item(at: line)!, in: grid.columns[0])!) }.toArray()
+}
+
+@test
+fn theMostIsFirstOnEachPage() {
+    trial { trial, activity, ended in
+        expect(names(trial) == ["Chess3", "dbus"], "\(names(trial))")
+        trial.choose("View", "Memory")
+        expect(names(trial) == ["dbus", "Chess3"])
+        trial.choose("View", "All Processes")
+        expect(names(trial)[0] == "dbus-daemon" && names(trial).count == 4)
+        trial.choose("View", "My Processes")
+        expect(names(trial).count == 3 && !names(trial).contains("dbus-daemon"))
+        trial.type("helper", into: trial.first("search-box"))
+        trial.turn()
+        expect(names(trial) == ["helper-of-a-long-name"])
+        trial.choose("View", "Network")
+        expect(text(of: trial.first("network-list")).contains("Received/s"))
+    }
+}
+
+@test
+fn whatIsSelectedIsAskedAboutAndEnded() {
+    trial { trial, activity, ended in
+        let grid = trial.first("data-grid") as! DataGrid
+        expect(!trial.item("View", "Quit Process…").isEnabled)
+        trial.press(.Down, .None)
+        trial.turn()
+        // It stays that one, wherever it is by then.
+        activity.take(state())
+        trial.choose("View", "Memory")
+        expect(activity.chosen.map { $0.name } == ["Chess"])
+        trial.choose("View", "Quit Process…")
+        trial.click("Cancel")
+        expect(ended().isEmpty)
+        trial.choose("View", "Quit Process…")
+        trial.click("Quit")
+        trial.choose("View", "Quit Process…")
+        trial.click("Force Quit")
+        expect(ended() == ["Chess false", "Chess true"])
+
+        grid.select(grid.item(at: 0)!)
+        trial.choose("View", "Quit Process…")
+        trial.click("Quit")
+        expect(trial.app.dialogs.isOpen, "why it was not is told")
+        trial.click("OK")
+    }
+}
+
+@test
+fn timesAreReadable() {
+    expect(Activity.time(0) == "0:00.00" && Activity.time(6_123) == "1:01.23" && Activity.time(366_000 * 10) == "10:10:00.00")
+    expect(Activity.tenths(12.34) == "12.3")
+}

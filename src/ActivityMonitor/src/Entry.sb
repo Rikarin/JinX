@@ -1,0 +1,96 @@
+module ActivityMonitorApp
+
+import Readings
+import Sable.Collections
+import Sable.IO
+
+/// A process as it was read last.
+@derive(Equatable)
+public struct Program: Sendable {
+    package let load: ProcessLoad
+    package let note: ProcessNote
+    let user: String
+
+    /// Since the time before, and in all; none for what others may not see.
+    var disk: Flow = Flow()
+    var total: ProcessDisk? = none
+}
+
+/// A line of the list: a process, or an application with all that belong to it.
+@derive(Equatable)
+public struct Entry: Sendable {
+    /// The same line another time.
+    let key: String
+    public let name: String
+
+    /// The processes, the first the one it began with.
+    package let programs: Program[]
+    package let isApplication: Bool
+
+    package var share: F64 => programs.reduce(0.0) { $0 + $1.load.share }
+    package var memory: Int => programs.reduce(0) { $0 + $1.load.memory }
+    package var threads: Int => programs.reduce(0) { $0 + $1.load.threads }
+
+    /// The processor's time in all, in ticks.
+    package var time: Int => programs.reduce(0) { $0 + $1.load.time }
+    package var reading: F64 => programs.reduce(0.0) { $0 + $1.disk.incoming }
+    package var writing: F64 => programs.reduce(0.0) { $0 + $1.disk.outgoing }
+    package var read: Int => programs.reduce(0) { $0 + ($1.total?.read ?? 0) }
+    package var written: Int => programs.reduce(0) { $0 + ($1.total?.written ?? 0) }
+    package var id: Int => programs[0].load.id
+    package var user: String => programs[0].user
+
+    /// What it asks of the battery beside the others: a model and no
+    /// measurement. A processor for a second counts 100, and what goes over the
+    /// disk 1 for each megabyte.
+    package var energy: F64 => share * 100 + (reading + writing) / 1_000_000
+
+    static fn alone(_ program: Program) -> Entry =>
+        Entry(key: "\(program.load.id) \(program.load.started)", name: program.note.name, programs: [program], isApplication: Entry.bundle(of: program) != none)
+
+    /// Those that belong together as one. An application has a control group for
+    /// each window, and all of its windows are one here; a service is its group.
+    /// What is in no group of its own is alone.
+    package static fn grouped(_ programs: Program[]) -> Entry[] {
+        var groups: [String: Program[]] = [:]
+        for program in programs {
+            let group = program.note.group
+            groups[group == "/" ? "/\(program.load.id)" : group, default: []].append(program)
+        }
+
+        var entries: [String: (name: String, programs: Program[], isApplication: Bool)] = [:]
+        for (group, its) in groups {
+            let ordered = its.sorted { $0.load.started != $1.load.started ? $0.load.started < $1.load.started : $0.load.id < $1.load.id }
+            if let bundle = ordered.compactMap({ Entry.bundle(of: $0) }).first {
+                var its = entries[bundle] ?? (Entry.name(of: bundle), Program[](), true)
+                its.programs.append(contentsOf: ordered)
+                entries[bundle] = its
+            } else {
+                entries[group] = (its[0].note.group == "/" ? its[0].note.name : Entry.service(group), ordered, false)
+            }
+        }
+
+        return entries.keys.toArray().sorted().map { key in
+            let its = entries[key]!
+            return Entry(key: key, name: its.name, programs: its.programs, isApplication: its.isApplication)
+        }
+    }
+
+    /// The bundle that its program is in.
+    static fn bundle(of program: Program) -> String? {
+        guard let path = program.note.arguments.first, path.contains(".app/Contents/") else { return none }
+        return "\(path.split(".app/Contents/")[0]).app"
+    }
+
+    static fn name(of bundle: String) -> String => FilePath(bundle).stem ?? bundle
+
+    /// "dbus" for "/system.slice/dbus.service".
+    static fn service(_ group: String) -> String {
+        let last = FilePath(group).fileName ?? group
+        for ending in [".service", ".scope", ".slice"] {
+            if last.hasSuffix(ending) { return String(last.dropLast(ending.count)) }
+        }
+
+        return last
+    }
+}

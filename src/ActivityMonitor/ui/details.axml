@@ -1,0 +1,27 @@
+@param details: Details
+<!-- What there is to know of one process. `details` is of
+     src/ActivityMonitorApp.sb. -->
+<style>
+    detail-value { overflow-wrap: anywhere; }
+</style>
+<ScrollView class="grow min-h-0">
+    <detail-lines class="flex flex-col gap-2 p-4">
+        @for (var line in details.lines) {
+            <detail-line key="@line.0" class="flex gap-3">
+                <detail-key class="shrink-0 w-20 text-right text-muted">@line.0</detail-key>
+                <detail-value class="grow min-w-0">@line.1</detail-value>
+            </detail-line>
+        }
+        <detail-line class="flex gap-3">
+            <detail-key class="shrink-0 w-20 text-right text-muted">Open Files</detail-key>
+            <detail-value class="flex flex-col gap-1 grow min-w-0">
+                @if (details.files == none) {
+                    <detail-file>Not yours to see</detail-file>
+                }
+                @for (var file in details.files ?? []) {
+                    <detail-file key="@file">@file</detail-file>
+                }
+            </detail-value>
+        </detail-line>
+    </detail-lines>
+</ScrollView>
