@@ -82,3 +82,9 @@ RUN cd /work/Shell && ./generate.sh /protocol && sable fmt --check package.sb sr
  && for _ in 1 2 3; do for test in shell menus desktop dock application switch system status; do \
       tests/$test.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Compositor/target/release/compositor-test-client || exit 1; done; done \
  && tests/dark.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Settings/target/release/jinx-settings
+# With the checks of all recipes, which are written there. Last, since any change
+# to a recipe has it run again.
+COPY base/recipes /recipes
+RUN cd /work/Conformance && sable fmt --check && sable test --locked --offline && sable build --release --locked --offline \
+ && mkdir /promises && for file in /recipes/*/promises.json; do name=${file%/*}; cp "$file" "/promises/${name##*/}.json"; done \
+ && target/release/jinx-conformance --list /promises

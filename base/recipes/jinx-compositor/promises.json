@@ -1,0 +1,6 @@
+[
+  {"name": "runs", "promise": "The compositor runs, and not as root", "unit": "jinx-compositor.service", "has": {"ActiveState": "active", "User": "jinx", "NoNewPrivileges": "yes"}},
+  {"name": "session", "promise": "The session's folder is its user's alone", "file": "/run/user/1000", "is": "folder", "mode": "0700", "owner": "jinx:jinx"},
+  {"name": "socket", "promise": "Applications find the compositor at wayland-0", "file": "/run/user/1000/wayland-0", "is": "socket", "owner": "jinx:jinx"},
+  {"name": "no-testing", "promise": "A client cannot watch or type for another", "run": ["systemctl", "show", "--property=ExecStart", "jinx-compositor.service"], "lacks": "--testing"}
+]

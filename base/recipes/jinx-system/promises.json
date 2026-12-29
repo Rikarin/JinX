@@ -1,0 +1,28 @@
+[
+  {"name": "root", "promise": "The system is a read-only image", "mount": "/", "type": "ext4", "options": ["ro"]},
+  {"name": "usr", "promise": "Nothing can write to /usr", "refuses": "/usr"},
+  {"name": "etc", "promise": "Nothing can write to /etc", "refuses": "/etc"},
+  {"name": "boot", "promise": "The kernel and what starts it are mounted read-only", "mount": "/boot", "type": "vfat", "options": ["ro"]},
+
+  {"name": "data", "promise": "All that changes is on Btrfs, from its top level on, for snapshots", "mount": "/data", "type": "btrfs", "options": ["rw", "noatime", "compress=zstd:1", "discard=async", "subvolid=5"]},
+  {"name": "data-home", "promise": "Home folders are a subvolume of their own", "mount": "/data/home", "type": "btrfs", "options": ["rw", "noatime", "subvol=/@home"]},
+  {"name": "data-applications", "promise": "Installed applications are a subvolume of their own", "mount": "/data/Applications", "type": "btrfs", "options": ["rw", "noatime", "subvol=/@apps"]},
+  {"name": "data-var", "promise": "The system's state is a subvolume of its own", "mount": "/data/var", "type": "btrfs", "options": ["rw", "noatime", "subvol=/@var"]},
+  {"name": "data-containers", "promise": "What applications keep is a subvolume of its own", "mount": "/data/containers", "type": "btrfs", "options": ["rw", "noatime", "subvol=/@containers"]},
+  {"name": "tmp", "promise": "Temporary files are in memory, and none is a way to more rights", "mount": "/tmp", "type": "tmpfs", "options": ["nosuid", "nodev"]},
+
+  {"name": "var", "promise": "/var is on /data", "file": "/var", "to": "data/var"},
+  {"name": "home", "promise": "/home is on /data", "file": "/home", "to": "data/home"},
+  {"name": "root-home", "promise": "root's home is on /data", "file": "/root", "to": "data/root"},
+  {"name": "applications", "promise": "/Applications is on /data", "file": "/Applications", "to": "data/Applications"},
+  {"name": "time-zone", "promise": "The time zone can be set, though /etc cannot be written", "file": "/etc/localtime", "to": "../var/lib/jinx/localtime"},
+
+  {"name": "rescue-shell", "promise": "root keeps bash, so that a broken zsh can be repaired", "user": "root", "id": 0, "shell": "/usr/bin/bash"},
+  {"name": "user-shell", "promise": "zsh is the shell a user gets", "user": "jinx", "id": 1000, "shell": "/usr/bin/zsh"},
+  {"name": "shadow", "promise": "Only root reads what logins are checked against", "file": "/etc/shadow", "is": "file", "mode": "0600", "owner": "root:root"},
+  {"name": "private-home", "promise": "A home folder is its user's alone", "file": "/home/jinx", "is": "folder", "mode": "0700", "owner": "jinx:jinx"},
+  {"name": "private-root", "promise": "root's home is root's alone", "file": "/data/root", "is": "folder", "mode": "0700", "owner": "root:root"},
+
+  {"name": "desktop", "promise": "The system starts into the desktop", "unit": "graphical.target"},
+  {"name": "no-failed-unit", "promise": "The start is over and no unit has failed", "run": ["systemctl", "is-system-running"], "says": "running"}
+]

@@ -368,8 +368,11 @@ build_recipe() {
     # fragment and a package's patches are inputs to the build in exactly the
     # same way, and hashing only the script means editing one of those changes
     # nothing at all — which is a long afternoon of wondering why.
+    #
+    # All but its promises: they are no input of the build, and are installed
+    # each time (install_recipe), so that a new one does not compile a kernel.
     local key extra
-    key="$(find "$RECIPES_DIR/$name" -type f -exec sha256sum {} + | sort | sha256sum | cut -d' ' -f1)"
+    key="$(find "$RECIPES_DIR/$name" -type f ! -name promises.json -exec sha256sum {} + | sort | sha256sum | cut -d' ' -f1)"
     if [ -n "$source_name" ]; then
         key="$key $(jinx-fetch --version "$source_name")"
     fi
@@ -550,6 +553,12 @@ install_recipe() {
         rsync -aK "$destdir/" "$SYSROOT/"
     fi
     rsync -aK "$destdir/" "$ROOTFS/"
+
+    # What this component promises of a running system, for jinx-conformance.
+    if [ -f "$RECIPES_DIR/$name/promises.json" ]; then
+        install -D -m 644 "$RECIPES_DIR/$name/promises.json" \
+                          "$ROOTFS/usr/lib/jinx/conformance/$name.json"
+    fi
 }
 
 # ---------------------------------------------------------------------------
