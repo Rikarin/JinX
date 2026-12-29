@@ -1,0 +1,33 @@
+# What system this is: io.jinx.System on the system's D-Bus, which starts this.
+
+[Unit]
+Description=JinX system information
+Documentation=https://github.com/Rikarin/JinX
+
+[Service]
+# Ready once it has its name, which the call that started it waits for.
+Type=notify
+NotifyAccess=main
+ExecStart=/usr/bin/jinx-system-info
+
+# One of its own, which is who may have the name (io.jinx.System.conf).
+User=jinx-system-info
+Group=jinx-system-info
+
+NoNewPrivileges=yes
+MemoryDenyWriteExecute=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+
+# Not when it stops by itself, which is no failure.
+Restart=on-failure
+RestartSec=1

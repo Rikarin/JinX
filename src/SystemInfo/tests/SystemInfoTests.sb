@@ -1,0 +1,14 @@
+module SystemInfoTests
+
+import Sable.IO
+import Sable.Testing
+import SystemInfo
+
+@test
+fn itReadsWhatTheImageSays() async throws {
+    let file = "\(Environment.temporaryDirectory)/jinx-release-\(U64.random(in: 0...U64.max))"
+    try File.write(file, "NAME=\"JinX\"\n# VERSION_ID=9\n\nPRETTY_NAME=\"JinX 0.1 (First = Light)\"\nVERSION_ID=0.1\nIMAGE_VERSION='0.1.7'\nSUPPORT_END=\n")
+    let release = try await ReleaseFile(file).release()
+    try File.remove(file)
+    expect(release == Release { name: "JinX 0.1 (First = Light)", version: "0.1", build: "0.1.7" })
+}

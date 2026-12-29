@@ -27,6 +27,13 @@ public protocol ServedInterface: Sendable {
     fn attach(to connection: Connection, at path: String)
 }
 
+/// A contract that is served, as `@service` writes it: it says itself by which
+/// name and where.
+public protocol ServedContract: ServedInterface {
+    static var bus: String { get }
+    static var path: ObjectPath { get }
+}
+
 extension ServedInterface {
     nonisolated public fn answered(_ call: Message) { }
     nonisolated public fn attach(to connection: Connection, at path: String) { }

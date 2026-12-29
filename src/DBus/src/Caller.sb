@@ -15,10 +15,13 @@ public struct Caller: Sendable {
     /// lives.
     public let name: String
 
+    /// What it asks, "io.jinx.Settings.Choose": for a log.
+    public let method: String
+
     let connection: Connection
 
     /// One whose name is known, as of a call before.
-    public static fn named(_ name: String, on connection: Connection) -> Caller => Caller { name: name, connection: connection }
+    public static fn named(_ name: String, on connection: Connection) -> Caller => Caller { name: name, method: "", connection: connection }
 
     /// Its process and user, as the bus learned them of the kernel.
     public fn credentials() async throws -> Credentials {

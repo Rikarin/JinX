@@ -80,6 +80,19 @@ service's refusal. Who calls is told by the bus, never by an argument. The
 library is Sable down to the socket, without libdbus, and stays in this
 repository.
 
+**A service runs only while it is asked.** Each is a unit of its own with an
+account of its own, which no unit enables: the system's bus has systemd start it
+for the first call, and [`src/ServiceHost`](../src/ServiceHost/README.md) stops
+it once nobody has called for a time. As it stops it gives its name back first
+and then answers what was asked until there, so a call never falls in between.
+Its log goes to the journal as fields, and a line written while a call is
+answered says who asked for what. The first is `jinx-system-info`, which says
+what system this is.
+
+The session's bus cannot have systemd start anything, since the session's
+services are units of the system and not of a manager of the user's. What is
+served there, today only `jinx-settings`, stays for as long as the session.
+
 **Only the shell learns what others do.** The menus of the active application
 reach the shell through the compositor, by `jinx-desktop-v1`, and the shell says
 back which menu opens, what is chosen and when all are closed. An application

@@ -117,6 +117,7 @@ daemon:x:1:1:daemon:/usr/sbin:/usr/bin/false
 bin:x:2:2:bin:/bin:/usr/bin/false
 sys:x:3:3:sys:/dev:/usr/bin/false
 messagebus:x:18:18:D-Bus Message Bus:/nonexistent:/usr/bin/false
+jinx-system-info:x:30:30:JinX system information:/nonexistent:/usr/bin/false
 $JINX_USER:x:$JINX_USER_UID:$JINX_USER_UID:JinX User:/home/$JINX_USER:/usr/bin/zsh
 nobody:x:65534:65534:Nobody:/:/usr/bin/false
 EOF
@@ -153,6 +154,7 @@ kvm:x:19:
 sgx:x:20:
 systemd-journal:x:21:
 _seatd:x:22:$JINX_USER
+jinx-system-info:x:30:
 users:x:100:
 $JINX_USER:x:$JINX_USER_UID:
 nogroup:x:65534:
@@ -178,6 +180,7 @@ EOF
         printf 'bin:!*:20000::::::\n'
         printf 'sys:!*:20000::::::\n'
         printf 'messagebus:!*:20000::::::\n'
+        printf 'jinx-system-info:!*:20000::::::\n'
         printf '%s:%s:20000:0:99999:7:::\n' "$JINX_USER" "$user_hash"
         printf 'nobody:!*:20000::::::\n'
     } > "$DESTDIR/etc/shadow"

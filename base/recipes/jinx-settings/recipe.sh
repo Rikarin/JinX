@@ -4,7 +4,7 @@
 # jinx-picker.
 
 RECIPE_SOURCE=""
-RECIPE_SABLE="Settings Folders DBus"
+RECIPE_SABLE="Settings Folders DBus ServiceHost DBusTesting"
 RECIPE_DEPENDS="glibc-runtime llvm-runtime jinx-libraries dbus"
 
 jinx_build() {
@@ -30,7 +30,7 @@ jinx_check() {
 
     # It runs, up to where it finds no bus.
     said="$(env -u DBUS_SESSION_BUS_ADDRESS XDG_RUNTIME_DIR=/nonexistent \
-        "$QEMU" -L "$SYSROOT" "$binary" || true)"
-    [[ "$said" == *'no session: '* ]] \
+        "$QEMU" -L "$SYSROOT" "$binary" 2>&1 || true)"
+    [[ "$said" == *'a service did not start'* ]] \
         || { echo "jinx-settings: does not start: $said" >&2; return 1; }
 }

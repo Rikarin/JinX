@@ -28,13 +28,14 @@ Who has the service implements `Look` and lets it be called:
 
 ```sable
 let connection = try await Connection.session()
-connection.serve(LookServer(look), at: LookServer.path)
+connection.serve(LookServer(look))
 try await connection.take(name: "io.jinx.Settings")
 await connection.untilClosed()
 ```
 
 A program does not end while a connection is open: one that only asks something
-calls `connection.close()` after it.
+calls `connection.close()` after it. A service of the system has all of this from
+[`ServiceHost`](../ServiceHost/README.md).
 
 Who wants something of it has a `Look` too:
 

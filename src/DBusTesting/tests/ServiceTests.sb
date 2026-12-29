@@ -1,7 +1,7 @@
 module ServiceTests
 
 import DBus
-import Helpers
+import DBusTesting
 import Sable.Concurrency
 import Sable.IO
 import Sable.Testing
@@ -175,7 +175,8 @@ fn whatWasNotMeantToFailSaysNothingOfItself() async throws {
     try await party { it in
         let told = Mutex<String>("")
         it.host.onFailure { what, error in
-            told.withLock { $0 = "\(what): \(error)" }
+            let who = Caller.current?.name ?? "nobody"
+            told.withLock { $0 = "\(who) \(what): \(error)" }
         }
 
         do {
@@ -186,7 +187,7 @@ fn whatWasNotMeantToFailSaysNothingOfItself() async throws {
             expect(!error.message.contains("secret"))
         }
 
-        expect(told.withLock { $0 }.contains("io.jinx.Notes.Breaks") && told.withLock { $0 }.contains("secret"))
+        expect(told.withLock { $0 }.hasPrefix("\(it.guest.name) io.jinx.Notes.Breaks") && told.withLock { $0 }.contains("secret"))
     }
 }
 
@@ -382,6 +383,28 @@ fn whatWasPostedIsSentBeforeItCloses() async throws {
         for number in 0..<200 {
             expect(await heard.receive()?.number == U32(number))
         }
+    }
+}
+
+@test
+fn whoLeavesAnswersWhatWasAsked() async throws {
+    try await party { it in
+        let notes = it.notes
+        async let waiting = notes.waits()
+        _ = await it.service.entered.value()
+        expect(it.host.callsWhenIdle == none)
+        let host = it.host
+        async let leaving = host.leave()
+        // The name is gone, and the call is not.
+        while (try? await notes.title()) != none {
+            await Task.yield()
+        }
+
+        it.service.gate.succeed(true)
+        try await waiting
+        await leaving
+        await it.host.untilClosed()
+        expect(it.host.callsWhenIdle != none)
     }
 }
 

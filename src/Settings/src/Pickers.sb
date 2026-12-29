@@ -3,9 +3,11 @@ module Main
 import DBus
 import Folders
 import Sable.Concurrency
+import Sable.Diagnostics
 import Sable.IO
 import Sable.Net
 import Sable.Text
+import ServiceHost
 
 /// The questions of applications for a file, `org.freedesktop.portal.FileChooser`:
 /// each is a window of its own program, which systemd starts as its socket is
@@ -21,14 +23,16 @@ actor Pickers: ServedInterface {
     }
 
     let connection: Connection
+    let logger: Logger
     let socket: String
 
     /// Those that are open, by the object the portal has for each.
     var open: [String: Question] = [:]
     var count = 0
 
-    init(on connection: Connection, socket: String) {
-        self.connection = connection
+    init(of service: Service, socket: String) {
+        connection = service.connection
+        logger = service.logger("pickers")
         self.socket = socket
     }
 
@@ -199,7 +203,7 @@ actor Pickers: ServedInterface {
     fn tell(_ answer: PickAnswer?, of place: String) {
         guard let one = open[place] else { return }
         end(place)
-        if answer == none { say("no window for a file: \(socket)") }
+        if answer == none { logger.log(.Error, "no window for a file", [field("socket", socket)]) }
         let urls = answer?.urls ?? []
         let results: [String: Variant] = urls.isEmpty ? [:] : ["uris": .List("s", urls.map { Variant.Text($0) })]
         var told = Message.signal(place, PickerRequest.interface, "Response").with(U32(answer == none ? 2 : (urls.isEmpty ? 1 : 0))).with(results)

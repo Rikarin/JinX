@@ -1,7 +1,9 @@
 module Main
 
 import DBus
+import Sable.Diagnostics
 import Sable.IO
+import ServiceHost
 
 let appearance = "org.freedesktop.appearance"
 let key = "color-scheme"
@@ -10,20 +12,24 @@ let key = "color-scheme"
 /// asks for it as it starts and hears of a change; those that are not ours too.
 actor Appearance: Settings, ServedInterface {
     let connection: Connection
+    let logger: Logger
 
     /// Where the choice is kept; nowhere if systemd gives no place.
     let file: String?
     var scheme: Scheme = .Dark
 
-    init(on connection: Connection, file: String?) {
-        self.connection = connection
+    init(of service: Service, file: String?) {
+        connection = service.connection
+        logger = service.logger("appearance")
         self.file = file
         if let file, let kept = try? File.read(file).trimmed(), let scheme = Scheme.from(kept) {
             self.scheme = scheme
         }
     }
 
+    /// Says how it is, in the log and to who listens.
     fn tell() {
+        logger.log(.Info, "the desktop is \(scheme.word)", [field("scheme", scheme.word)])
         connection.post(Message.signal(SettingsServer.path.text, name, "SettingChanged").with(appearance).with(key).with(value))
     }
 
@@ -38,11 +44,10 @@ actor Appearance: Settings, ServedInterface {
                 try File.write("\(file).new", chosen.word)
                 try File.move(from: "\(file).new", to: file)
             } catch {
-                say("not kept: \(error)")
+                logger.log(.Error, "not kept", [field("error", "\(error)")])
             }
         }
 
-        say("the desktop is \(chosen.word)")
         tell()
     }
 

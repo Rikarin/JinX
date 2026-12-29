@@ -20,7 +20,7 @@ export XDG_RUNTIME_DIR=$work DBUS_SESSION_BUS_ADDRESS=unix:path=$work/bus JINX_P
 dbus-daemon --session --nofork --nopidfile --address="$DBUS_SESSION_BUS_ADDRESS" 2> "$work/said-bus" &
 wait_for '[ -S "$work/bus" ]'
 "$program" > "$work/said-portal" 2>&1 &
-wait_for 'grep -q "^the desktop is" "$work/said-portal"'
+wait_for 'grep -q "the desktop is" "$work/said-portal"'
 ask() { "$here/ask.py" "$@"; }
 
 # Nobody shows a window.

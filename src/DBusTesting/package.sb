@@ -1,0 +1,13 @@
+import Sable.Build
+
+// A bus for tests of what is asked over D-Bus, without a daemon: it runs in the
+// test's own process. The library's tests that need one are here too, since it
+// cannot depend on this.
+
+let manifest = Package {
+    name: "dbus-testing",
+    version: "0.1.0",
+    publish: false,
+    targets: [.library(path: "src/DBusTesting.sb")],
+    dependencies: [.path("dbus", "../DBus")],
+}

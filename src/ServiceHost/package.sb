@@ -1,0 +1,13 @@
+import Sable.Build
+
+// What every service of the system shares: it is started by a call, says when it
+// is ready, logs who asked for what, and stops when nobody asks any more.
+
+let manifest = Package {
+    name: "service-host",
+    version: "0.1.0",
+    publish: false,
+    targets: [.library(path: "src/ServiceHost.sb")],
+    dependencies: [.path("dbus", "../DBus")],
+    devDependencies: [.path("dbus-testing", "../DBusTesting")],
+}

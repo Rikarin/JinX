@@ -1,0 +1,206 @@
+module ServiceHostTests
+
+import DBus
+import DBusTesting
+import Sable.Concurrency
+import Sable.Diagnostics
+import Sable.Hosting
+import Sable.Testing
+import Sable.Time
+import ServiceHost
+
+@service("io.jinx.Echo", name: "io.jinx.Echo", path: "/io/jinx/Echo", version: 1)
+protocol Echo: Sendable {
+    fn say(_ text: String) async throws -> String
+    fn waits() async throws
+}
+
+@immutable
+final class Parrot: Echo {
+    let service: Service
+    let entered = Promise<Bool, Never>()
+    let gate = Promise<Bool, Never>()
+
+    init(_ service: Service) {
+        self.service = service
+    }
+
+    async fn say(_ text: String) throws -> String {
+        if text.isEmpty { throw BusError.Taken("a secret") }
+        service.logger("parrot").log(.Info, "said", [field("words", text)])
+        return text
+    }
+
+    async fn waits() throws {
+        entered.succeed(true)
+        _ = await gate.value()
+    }
+}
+
+/// Keeps what is logged.
+@immutable
+final class Notebook: LogSink {
+    let lines: Mutex<LogRecord[]> = Mutex([])
+
+    fn write(_ record: LogRecord) {
+        lines.withLock { $0.append(record) }
+    }
+
+    fn line(_ message: String) -> LogRecord? => lines.withLock { $0 }.first { $0.message == message }
+}
+
+struct Stage {
+    let bus: TestBus
+    let clock: TestClock<UtcDateTime>
+    let notebook: Notebook
+    let host: Host
+    let running: Task<Bool>
+    let parrot: Parrot
+    let guest: Connection
+
+    /// Whether anyone has the name.
+    async fn isServed() -> Bool => (try? await guest.ask(Message.call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetNameOwner").with("io.jinx.Echo"))) != none
+}
+
+/// A service that stops after a minute without a call.
+async fn stage(_ body: async (Stage) throws -> ()) throws {
+    let bus = try TestBus.start()
+    let clock = TestClock(at: UtcDateTime.unixEpoch)
+    let notebook = Notebook()
+    var service = ServiceHost(.At(bus.address), stopsAfter: .minutes(1))
+    service.clock = HostClock(clock)
+    service.sink = notebook
+    let made = Promise<Parrot, Never>()
+    let host = try await service.host { service in
+        let parrot = Parrot(service)
+        service.serve(EchoServer(parrot))
+        made.succeed(parrot)
+    }
+
+    let running = Task.detached {
+        do {
+            try await host.run()
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    let parrot = await made.value()
+    _ = await host.lifetime.started.cancellationRequested()
+    let guest = try await Connection.open(bus.address)
+    try await body(Stage { bus: bus, clock: clock, notebook: notebook, host: host, running: running, parrot: parrot, guest: guest })
+    host.lifetime.requestStop()
+    parrot.gate.succeed(true)
+    _ = await running.value
+    guest.close()
+    await bus.stop()
+}
+
+@test
+fn itStopsWhenNobodyAsks() async throws {
+    try await stage { it in
+        try await it.clock.waitForSleepers(1)
+        await it.clock.advance(by: .seconds(59))
+        expect(await it.isServed())
+        await it.clock.advance(by: .seconds(1))
+        expect(await it.running.value)
+        expect(!(await it.isServed()))
+        expect(it.notebook.line("nobody asks any more") != none)
+    }
+}
+
+@test
+fn aCallKeepsIt() async throws {
+    try await stage { it in
+        try await it.clock.waitForSleepers(1)
+        await it.clock.advance(by: .seconds(30))
+        expect(try await EchoClient(it.guest).say("a") == "a")
+        await it.clock.advance(by: .seconds(30))
+        // It was asked since, so there is another minute.
+        try await it.clock.waitForSleepers(1)
+        await it.clock.advance(by: .seconds(59))
+        expect(await it.isServed())
+        try await it.clock.waitForSleepers(1)
+        await it.clock.advance(by: .seconds(1))
+        expect(await it.running.value)
+    }
+}
+
+@test
+fn itDoesNotStopWhileItAnswers() async throws {
+    try await stage { it in
+        let guest = it.guest
+        async let waiting = EchoClient(guest).waits()
+        _ = await it.parrot.entered.value()
+        for _ in 0..<3 {
+            try await it.clock.waitForSleepers(1)
+            await it.clock.advance(by: .minutes(1))
+        }
+
+        try await it.clock.waitForSleepers(1)
+        expect(await it.isServed())
+        it.parrot.gate.succeed(true)
+        try await waiting
+    }
+}
+
+@test
+fn itAnswersBeforeItStops() async throws {
+    try await stage { it in
+        let guest = it.guest
+        async let waiting = EchoClient(guest).waits()
+        _ = await it.parrot.entered.value()
+        it.host.lifetime.requestStop()
+        while await it.isServed() {
+            await Task.yield()
+        }
+
+        it.parrot.gate.succeed(true)
+        try await waiting
+        expect(await it.running.value)
+    }
+}
+
+@test
+fn itsLinesSayWhoAskedForWhat() async throws {
+    try await stage { it in
+        let echo = EchoClient(it.guest)
+        _ = try await echo.say("hello")
+        let line = it.notebook.line("said")
+        expect(line?.name == "parrot" && line?.field("words") == "hello")
+        expect(line?.field("caller") == it.guest.name && line?.field("method") == "io.jinx.Echo.Say")
+        // What the caller is not told is there.
+        do {
+            _ = try await echo.say("")
+            expect(false, "it did not fail")
+        } catch let error as ServiceError {
+            expect(!error.message.contains("secret"))
+        }
+
+        let failure = it.notebook.line("io.jinx.Echo.Say failed")
+        expect(failure?.level == .Error && failure?.field("caller") == it.guest.name)
+        expect(failure?.field("error")?.contains("secret") == true)
+        // One of its own is no caller's.
+        expect(it.notebook.line("started")?.field("caller") == none)
+    }
+}
+
+@test
+fn aBusThatIsGoneIsAFailure() async throws {
+    try await stage { it in
+        await it.bus.stop()
+        expect(!(await it.running.value))
+    }
+}
+
+@test
+fn twoCannotServeTheSame() async throws {
+    try await stage { it in
+        let second = try await ServiceHost(.At(it.bus.address)).host { service in service.serve(EchoServer(it.parrot)) }
+        do {
+            try await second.run()
+            expect(false, "both serve")
+        } catch let error as HostError { }
+    }
+}

@@ -1,0 +1,59 @@
+module SystemInfo
+
+import DBus
+import Sable.IO
+
+/// The system that runs.
+@record
+@derive(Equatable)
+public struct Release {
+    /// What a person is shown, "JinX 0.1 (Name)".
+    public var name: String
+
+    /// What an application's lowest version is held against.
+    public var version: String
+
+    /// The image that was started, for a report of a bug.
+    public var build: String
+}
+
+/// It takes no permission: any program can read as much of the files.
+@service("io.jinx.System", name: "io.jinx.System", path: "/io/jinx/System", version: 1)
+public protocol System: Sendable {
+    fn release() async throws -> Release
+}
+
+/// Reads it of `/usr/lib/os-release`, which the image has.
+@immutable
+public final class ReleaseFile: System {
+    let file: String
+
+    public init(_ file: String = "/usr/lib/os-release") {
+        self.file = file
+    }
+
+    public async fn release() throws -> Release {
+        let fields = ReleaseFile.fields(of: try File.read(file))
+        return Release {
+            name: fields["PRETTY_NAME"] ?? "JinX",
+            version: fields["VERSION_ID"] ?? "",
+            build: fields["IMAGE_VERSION"] ?? "",
+        }
+    }
+
+    /// NAME=value a line, as a shell has it: a value may be quoted.
+    static fn fields(of text: String) -> [String: String] {
+        var fields: [String: String] = [:]
+        for line in text.split("\n") where !line.hasPrefix("#") {
+            guard let at = line.firstIndex(of: '=') else { continue }
+            var value = String(line[at...].dropFirst(1)).trimmed()
+            for quote in ["\"", "'"] where value.count > 1 && value.hasPrefix(quote) && value.hasSuffix(quote) {
+                value = String(value.dropFirst(1).dropLast(1))
+            }
+
+            fields[String(line[..<at])] = value
+        }
+
+        return fields
+    }
+}

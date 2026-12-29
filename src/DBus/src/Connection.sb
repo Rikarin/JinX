@@ -47,6 +47,14 @@ public final class Connection {
         /// The questions of who has a name, by their serial.
         var questions: [U32: String] = [:]
         var objects: [String: (any ServedInterface)[]] = [:]
+        var names: String[] = []
+
+        /// How many calls are being answered, and how many ever came.
+        var answering = 0
+        var calls = 0
+
+        /// Completed as the last of them is answered, once no more come.
+        var finished: Promise<Bool, Never>? = none
         var onFailure: @Sendable (String, any Error) -> () = { _, _ in () }
     }
 
@@ -245,6 +253,35 @@ public final class Connection {
         // DBUS_NAME_FLAG_DO_NOT_QUEUE; 1 is DBUS_REQUEST_NAME_REPLY_PRIMARY_OWNER.
         let answer = try await ask(Bus.call("RequestName").with(name).with(U32(4)))
         if try answer.value(U32.self) != 1 { throw BusError.Taken(name) }
+        state.withLock { $0.names.append(name) }
+    }
+
+    /// Gives its names back, answers what was asked by them until then, and
+    /// closes. A call that comes after is the bus's to start a service for, so
+    /// none is lost.
+    public async fn leave() {
+        for name in state.withLock({ $0.names }) {
+            _ = try? await ask(Bus.call("ReleaseName").with(name))
+        }
+
+        let finished = state.withLock { state -> Promise<Bool, Never>? in
+            state.names = []
+            if state.answering == 0 { return none }
+            let made = Promise<Bool, Never>()
+            state.finished = made
+            return made
+        }
+
+        _ = await finished?.value()
+        close()
+    }
+
+    /// How many calls came so far; none while one is still being answered.
+    public var callsWhenIdle: Int? => state.withLock { $0.answering == 0 ? $0.calls : none }
+
+    /// Serves a contract, where it says it is.
+    public fn serve<T: ServedContract>(_ contract: T) {
+        serve(contract, at: T.path)
     }
 
     /// Serves an interface of the object at a path.
@@ -265,6 +302,7 @@ public final class Connection {
 
     /// Hears of what a service did not mean to throw. The caller is told only
     /// that it failed: why is for the log, since a caller may not be a friend.
+    /// `Caller.current` is still who asked.
     public fn onFailure(_ told: @escaping @Sendable (String, any Error) -> ()) {
         state.withLock { $0.onFailure = told }
     }
@@ -327,6 +365,13 @@ public final class Connection {
             }
             case .Signal => hear(message)
             case .Call => {
+                // Here, and not in its task: who asks how many there are after
+                // an answer knows of all that came before it.
+                state.withLock { state in
+                    state.answering += 1
+                    state.calls += 1
+                }
+
                 let me = self
                 _ = Task.detached { await me.answer(message) }
             }
@@ -348,26 +393,33 @@ public final class Connection {
     }
 
     async fn answer(_ call: Message) {
-        let caller = Caller { name: call.sender, connection: self }
-        var answer: Message
-        do {
-            answer = try await Caller.answered.withValue(caller) { () async throws in try await self.found(call) }
-        } catch let error as ServiceError {
-            answer = call.refusal(error)
-        } catch let error as BusError {
-            if case .Malformed(let what) = error {
-                answer = call.refusal(ServiceError(ServiceError.invalidArguments, what))
-            } else {
-                answer = failed(call, error)
+        let caller = Caller { name: call.sender, method: "\(call.interface).\(call.member)", connection: self }
+        let answer = await Caller.answered.withValue(caller) { () async in await self.answered(call) }
+        if !call.isOneWay { post(answer) }
+        if answer.kind == .Answer {
+            for interface in state.withLock({ $0.objects[call.path] }) ?? [] where interface.name == call.interface {
+                interface.answered(call)
             }
-        } catch {
-            answer = failed(call, error)
         }
 
-        if !call.isOneWay { post(answer) }
-        if answer.kind != .Answer { return }
-        for interface in state.withLock({ $0.objects[call.path] }) ?? [] where interface.name == call.interface {
-            interface.answered(call)
+        let finished = state.withLock { state in
+            state.answering -= 1
+            return state.answering == 0 ? state.finished : none
+        }
+
+        finished?.succeed(true)
+    }
+
+    async fn answered(_ call: Message) -> Message {
+        do {
+            return try await found(call)
+        } catch let error as ServiceError {
+            return call.refusal(error)
+        } catch let error as BusError {
+            if case .Malformed(let what) = error { return call.refusal(ServiceError(ServiceError.invalidArguments, what)) }
+            return failed(call, error)
+        } catch {
+            return failed(call, error)
         }
     }
 

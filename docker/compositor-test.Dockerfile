@@ -78,6 +78,9 @@ RUN cd /work/Files && sable fmt --check && sable test --locked --offline
 RUN cd /work/TextEdit && sable fmt --check && sable test --locked --offline
 RUN cd /work/Picker && sable fmt --check && sable test --locked --offline
 RUN cd /work/DBus && sable fmt --check && sable test --locked --offline
+RUN cd /work/DBusTesting && sable fmt --check && sable test --locked --offline
+RUN cd /work/ServiceHost && sable fmt --check && sable test --locked --offline
+RUN cd /work/SystemInfo && sable fmt --check && sable test --locked --offline
 RUN cd /work/Settings && sable fmt --check && sable build --release --locked --offline && tests/settings.sh target/release/jinx-settings && tests/pick.sh target/release/jinx-settings
 RUN cd /work/Shell && ./generate.sh /protocol && sable fmt --check package.sb src/*.sb && sable build --release --locked --offline \
  && for _ in 1 2 3; do for test in shell menus desktop dock application switch system status; do \

@@ -1,0 +1,10 @@
+module Main
+
+import ServiceHost
+import SystemInfo
+
+async fn main() -> Never {
+    await ServiceHost(.System, stopsAfter: .seconds(30)).run { service in
+        service.serve(SystemServer(ReleaseFile()))
+    }
+}

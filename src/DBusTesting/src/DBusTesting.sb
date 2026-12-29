@@ -1,6 +1,6 @@
-module Helpers
+module DBusTesting
 
-import DBus
+public import DBus
 import Sable.Collections
 import Sable.Concurrency
 import Sable.IO
@@ -140,6 +140,11 @@ public actor TestBus {
                 let name = (try call.values())[0].text ?? ""
                 if owners[name] != none { return call.answer().with(U32(3)) }
                 owners[name] = guest.name
+                return call.answer().with(U32(1))
+            }
+            case "ReleaseName" => {
+                let name = try call.value(String.self)
+                if owners[name] == guest.name { owners[name] = none }
                 return call.answer().with(U32(1))
             }
             case "GetNameOwner" => {

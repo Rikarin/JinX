@@ -18,7 +18,7 @@ wait_for() {
 unset DBUS_SESSION_BUS_ADDRESS
 export XDG_RUNTIME_DIR=$work
 said=$("$program" light) && fail 'changed with no session'
-[[ "$said" == 'no session: '* ]] || fail "with no session it said: $said"
+[[ "$said" == 'not changed: '* ]] || fail "with no session it said: $said"
 dbus-daemon --session --nofork --nopidfile --address="unix:path=$work/bus" 2> "$work/said-bus" &
 wait_for '[ -S "$work/bus" ]'
 export DBUS_SESSION_BUS_ADDRESS=unix:path=$work/bus
@@ -31,7 +31,7 @@ scheme() { ask ReadOne string:org.freedesktop.appearance string:color-scheme; }
 mkdir "$work/state"
 serve() {
     STATE_DIRECTORY=$work/state "$program" > "$work/said-$1" 2>&1 & served=$!
-    wait_for "grep -q '^the desktop is' '$work/said-$1'"
+    wait_for "grep -q 'the desktop is' '$work/said-$1'"
     wait_for '[[ "$(scheme)" == *uint32* ]]'
 }
 serve first

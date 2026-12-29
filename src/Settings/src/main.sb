@@ -2,8 +2,8 @@ module Main
 
 import DBus
 import Folders
-import Sable.Hosting
 import Sable.IO
+import ServiceHost
 
 // The user's settings: today whether the desktop is dark, which it is until
 // told otherwise (`Appearance`).
@@ -22,47 +22,32 @@ async fn main() -> Int {
         return 2
     }
 
-    let connection: Connection
-    do {
-        connection = try await Connection.session()
-    } catch {
-        say("no session: \(error)")
-        return 1
-    }
-
-    defer {
-        connection.close()
-    }
-
-    if let chosen {
-        do {
-            try await SettingsClient(connection).setColorScheme(chosen)
-            return 0
-        } catch {
-            say("not changed: \(error)")
-            return 1
-        }
-    }
-
-    connection.onFailure { what, error in say("\(what): \(error)") }
-    let settings = Appearance(on: connection, file: variables["STATE_DIRECTORY"].map { "\($0)/color-scheme" })
-    let pickers = Pickers(on: connection, socket: variables["JINX_PICK"] ?? PickRequest.socket)
-    connection.serve(settings, at: SettingsServer.path)
-    connection.serve(SettingsServer(settings), at: SettingsServer.path)
-    connection.serve(pickers, at: SettingsServer.path)
-    do {
+    if let chosen { return await change(to: chosen) }
+    // For as long as the session: what asks for a file is a question that it
+    // has open.
+    await ServiceHost(.Session).run { service in
+        let settings = Appearance(of: service, file: variables["STATE_DIRECTORY"].map { "\($0)/color-scheme" })
+        let pickers = Pickers(of: service, socket: variables["JINX_PICK"] ?? PickRequest.socket)
+        service.serve(SettingsServer(settings))
+        service.connection.serve(settings, at: SettingsServer.path)
+        service.connection.serve(pickers, at: SettingsServer.path)
         try await pickers.watch()
-        try await connection.take(name: "org.freedesktop.portal.Desktop")
+        // For those that were there before.
+        service.onServed { await settings.tell() }
+    }
+}
+
+async fn change(to scheme: Scheme) -> Int {
+    do {
+        let connection = try await Connection.session()
+        defer {
+            connection.close()
+        }
+
+        try await SettingsClient(connection).setColorScheme(scheme)
+        return 0
     } catch {
-        say("not served: \(error)")
+        say("not changed: \(error)")
         return 1
     }
-
-    say("the desktop is \(await settings.scheme.word)")
-    // For those that were there before.
-    await settings.tell()
-    Systemd.notify("READY=1")
-    await connection.untilClosed()
-    say("the session has ended")
-    return 1
 }

@@ -38,9 +38,10 @@ public final class SampleClient: Sample {
     }
 }
 
-/// Has a 'Sample' answer calls: 'connection.serve(SampleServer(it), at: SampleServer.path)'.
+/// Has a 'Sample' answer calls: 'connection.serve(SampleServer(it))'.
 @immutable
-public final class SampleServer: ServedInterface {
+public final class SampleServer: ServedContract {
+    public static var bus: String => "io.jinx.Test"
     public static var path: ObjectPath => ObjectPath.from("/io/jinx/Sample")!
     let service: any Sample
 

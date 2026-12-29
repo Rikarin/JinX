@@ -97,7 +97,7 @@ fn service(_ declaration: Declaration, into output: inout Output) {
     let body = TextBuilder()
     client(body, contract, access, interface: interface, bus: bus, path: path, version: version, asked, told, &types)
     body.appendLine()
-    server(body, contract, access, interface: interface, path: path, version: version, asked, told, &types)
+    server(body, contract, access, interface: interface, bus: bus, path: path, version: version, asked, told, &types)
     output.add(file: file(declaration, "service"), types.importLines() + "\n" + body.build())
 }
 
@@ -199,10 +199,11 @@ fn client(_ body: TextBuilder, _ contract: String, _ access: String, interface: 
     body.appendLine("}")
 }
 
-fn server(_ body: TextBuilder, _ contract: String, _ access: String, interface: String, path: String, version: String, _ asked: Asked[], _ told: Told[], _ types: inout TypeWriter) {
-    body.appendLine("/// Has a '\(contract)' answer calls: 'connection.serve(\(contract)Server(it), at: \(contract)Server.path)'.")
+fn server(_ body: TextBuilder, _ contract: String, _ access: String, interface: String, bus: String, path: String, version: String, _ asked: Asked[], _ told: Told[], _ types: inout TypeWriter) {
+    body.appendLine("/// Has a '\(contract)' answer calls: 'connection.serve(\(contract)Server(it))'.")
     body.appendLine("@immutable")
-    body.appendLine("\(access)final class \(contract)Server: ServedInterface {")
+    body.appendLine("\(access)final class \(contract)Server: ServedContract {")
+    body.appendLine("    \(access)static var bus: String => \"\(bus)\"")
     body.appendLine("    \(access)static var path: ObjectPath => ObjectPath.from(\"\(path)\")!")
     body.appendLine("    let service: any \(contract)")
     body.appendLine()

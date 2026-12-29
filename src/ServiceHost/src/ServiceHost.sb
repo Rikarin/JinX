@@ -1,0 +1,228 @@
+module ServiceHost
+
+public import DBus
+import Sable.Concurrency
+import Sable.Configuration
+public import Sable.Diagnostics
+public import Sable.Hosting
+import Sable.Process
+public import Sable.Time
+
+/// Where a service is asked.
+public union Place {
+    /// The system's bus, for what is there without anyone logged in.
+    System
+
+    /// The bus of the user's session.
+    Session
+
+    /// The one at an address.
+    At(String)
+
+    async fn connect() throws -> Connection => match self {
+        case .System          => try await Connection.system()
+        case .Session         => try await Connection.session()
+        case .At(let address) => try await Connection.open(address)
+    }
+}
+
+/// A service of the system: contracts, and what they need to run as a unit.
+///
+///     async fn main() -> Never {
+///         await ServiceHost(.System, stopsAfter: .seconds(30)).run { service in
+///             service.serve(SystemServer(SystemInfo()))
+///         }
+///     }
+public struct ServiceHost {
+    let place: Place
+
+    /// How long without a call it stays; none is for as long as the bus.
+    let stopsAfter: Duration?
+
+    /// The time it goes by, which a test turns itself.
+    public var clock: HostClock = .system
+
+    /// Where the lines of its log go: to the journal under systemd, and to
+    /// standard error elsewhere.
+    public var sink: any LogSink
+
+    /// A service that is stopped has no state but what it wrote down, and no work
+    /// left that a call began: what goes on after its answer is not waited for.
+    public init(_ place: Place, stopsAfter: Duration? = none) {
+        self.place = place
+        self.stopsAfter = stopsAfter
+        sink = Systemd.isActive ? JournalLogSink() : ConsoleSink()
+    }
+
+    /// Runs it until it is told to stop or nobody asks any more, and ends the
+    /// program: with an error if it could not serve or the bus went away.
+    public fn run(_ prepare: @escaping @Sendable async (Service) throws -> ()) async -> Never {
+        do {
+            await (try await host(prepare)).runToExit()
+        } catch {
+            print("not started: \(error)")
+            Process.exit(1)
+        }
+    }
+
+    /// The same as a host, for who runs it otherwise.
+    public async fn host(_ prepare: @escaping @Sendable async (Service) throws -> ()) throws -> Host {
+        let builder = ApplicationBuilder()
+        // A unit sets what is to be set, by its environment. Files beside the
+        // program are read-only, and there is no folder that a service is in.
+        builder.configuration = ConfigurationBuilder()
+        builder.configuration.addEnvironment()
+        builder.options.reloadOnChange = false
+        builder.options.onHangup = .Stop
+        builder.clock = clock
+        builder.logging.sinks = [CallerSink(sink)]
+        builder.useSystemd()
+        let (place, stopsAfter) = (place, stopsAfter)
+        builder.services.add("bus") { context in BusService(context, place, stopsAfter, prepare) }
+        return try await builder.build()
+    }
+}
+
+struct Action {
+    let run: @Sendable async () -> ()
+}
+
+/// What a service is given as it starts.
+@immutable
+public final class Service {
+    public let connection: Connection
+    let context: HostContext
+    let names: Mutex<String[]> = Mutex([])
+    let served: Mutex<Action[]> = Mutex([])
+
+    init(_ connection: Connection, _ context: HostContext) {
+        self.connection = connection
+        self.context = context
+    }
+
+    /// Answers a contract, by the name and the path that it says.
+    public fn serve<T: ServedContract>(_ contract: T) {
+        connection.serve(contract)
+        names.withLock { names in
+            if !names.contains(T.bus) { names.append(T.bus) }
+        }
+    }
+
+    /// Does something once it has its names, such as to send a signal, which
+    /// nobody hears from it before.
+    public fn onServed(_ action: @escaping @Sendable async () -> ()) {
+        served.withLock { $0.append(Action { run: action }) }
+    }
+
+    /// A logger: `LOGGER=` in the journal. A line that is written while a call is
+    /// answered says whose and which besides, `CALLER=` and `METHOD=`.
+    public fn logger(_ name: String) -> Logger => context.logging.logger(name)
+}
+
+/// Its connection, from the first name taken to the last call answered.
+@immutable
+final class BusService: HostedService {
+    let context: HostContext
+    let place: Place
+    let stopsAfter: Duration?
+    let prepare: @Sendable async (Service) throws -> ()
+    let connection: Mutex<Connection?> = Mutex(none)
+
+    init(_ context: HostContext, _ place: Place, _ stopsAfter: Duration?, _ prepare: @escaping @Sendable async (Service) throws -> ()) {
+        self.context = context
+        self.place = place
+        self.stopsAfter = stopsAfter
+        self.prepare = prepare
+    }
+
+    async fn start(cancellation: CancellationToken) throws {
+        let connection = try await place.connect()
+        do {
+            let logging = context.logging
+            connection.onFailure { what, error in
+                logging.logger("bus").log(.Error, "\(what) failed", [field("error", "\(error)")])
+            }
+
+            let service = Service(connection, context)
+            try await prepare(service)
+            // Last: who called for it is waiting for the name, and all of it is
+            // there then.
+            for name in service.names.withLock({ $0 }) {
+                try await connection.take(name: name)
+            }
+
+            self.connection.withLock { $0 = connection }
+            for action in service.served.withLock({ $0 }) {
+                await action.run()
+            }
+        } catch {
+            connection.close()
+            throw error
+        }
+    }
+
+    async fn run(cancellation: CancellationToken) throws {
+        guard let connection = connection.withLock({ $0 }) else { return }
+        let ended = Promise<Bool, Never>()
+        let telling = cancellation.register { ended.succeed(false) }
+        let watching = Task.detached {
+            await connection.untilClosed()
+            ended.succeed(true)
+        }
+
+        let waiting = Task.detached { await self.stopWhenIdle(connection, cancellation) }
+        let isGone = await ended.value()
+        waiting.cancel()
+        watching.cancel()
+        _ = telling
+        if isGone { throw BusError.Closed }
+    }
+
+    /// It stops after the time once and twice over, by when the last call came.
+    async fn stopWhenIdle(_ connection: Connection, _ cancellation: CancellationToken) {
+        guard let stopsAfter else { return }
+        var before: Int? = none
+        while true {
+            let calls = connection.callsWhenIdle
+            if calls != none && calls == before {
+                context.logging.logger("bus").log(.Info, "nobody asks any more", [])
+                context.lifetime.requestStop()
+                return
+            }
+
+            before = calls
+            guard (try? await context.sleep(for: stopsAfter, cancellation: cancellation)) != none else { return }
+        }
+    }
+
+    // systemd knows by now that it is stopping, and starts it anew for a call
+    // that comes from here on.
+    async fn stop(cancellation: CancellationToken) throws {
+        await connection.withLock { $0 }?.leave()
+    }
+}
+
+/// Says in each line which call it was written for.
+struct CallerSink: LogSink {
+    let inner: any LogSink
+
+    init(_ inner: any LogSink) {
+        self.inner = inner
+    }
+
+    fn write(_ record: LogRecord) {
+        guard let caller = Caller.current else {
+            inner.write(record)
+            return
+        }
+
+        var fields = record.fields
+        fields.append(field("caller", caller.name))
+        fields.append(field("method", caller.method))
+        inner.write(LogRecord(level: record.level, name: record.name, message: record.message, fields: fields, time: record.time, template: record.template))
+    }
+
+    fn flush() {
+        inner.flush()
+    }
+}
