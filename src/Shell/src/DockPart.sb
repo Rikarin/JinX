@@ -2,12 +2,12 @@ module Main
 
 import Anbu
 import Dock
-import GlassStyle
 import Platform
 import Platform.Ui
 import Platform.Wayland
 import Sable.Drawing
 import Sable.Math.Geometry
+import Theme
 
 /// One display's dock.
 final class DockPart {
@@ -44,7 +44,7 @@ final class DockPart {
         options.renderer = .Software
         options.clock = [platform] { platform.asked }
         options.ground = Color(r: 0, g: 0, b: 0, a: 0)
-        options.styles = [Glass.sheet, Dock.sheet]
+        options.styles = Look.sheets(with: Dock.sheet)
         application = UiApplication(options, platform: platform, window: window)
         dock = Dock(in: application.document)
         dock.install(applications.icons)

@@ -4,9 +4,9 @@ import Anbu
 import Anbu.Controls
 import Anbu.Input
 import Anbu.Testing
-import GlassStyle
 import Sable.Drawing
 import Sable.Testing
+import Theme
 import TopBar
 
 final class Said {
@@ -17,8 +17,10 @@ final class Said {
 fn shown() -> (TestDocument, TopBar, Said) {
     let ui = TestDocument(width: 800, height: 400)
     ControlTheme.install(in: ui.document)
-    ui.load(Glass.sheet)
-    ui.load(TopBar.sheet)
+    for sheet in Look.sheets(with: TopBar.sheet) {
+        ui.load(sheet)
+    }
+
     let bar = TopBar(in: ui.document)
     let said = Said()
     bar.opened = { said.lines.append("opened \($0)") }

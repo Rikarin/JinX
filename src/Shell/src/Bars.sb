@@ -3,7 +3,6 @@ module Main
 import Anbu
 import Anbu.Input
 import Dock
-import GlassStyle
 import Platform
 import Platform.Ui
 import Platform.Wayland
@@ -11,6 +10,7 @@ import Sable.Collections
 import Sable.Drawing
 import Sable.Math.Geometry
 import Sable.Time
+import Theme
 import TopBar
 
 /// The bar at the top of every display with the menus in it, and the dock at
@@ -279,7 +279,7 @@ final class Bar {
         options.clock = [platform] { platform.asked }
         // The rest of the screen shows through while a menu is open.
         options.ground = Color(r: 0, g: 0, b: 0, a: 0)
-        options.styles = [Glass.sheet, TopBar.sheet]
+        options.styles = Look.sheets(with: TopBar.sheet)
         // Command is written as on a mac.
         options.editingKeymap = .MacOs
         application = UiApplication(options, platform: platform, window: window)

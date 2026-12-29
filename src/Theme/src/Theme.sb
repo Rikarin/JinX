@@ -1,0 +1,18 @@
+module Theme
+
+/// The look that the desktop and its applications share, as style sheets for
+/// Anbu's documents. A color is written here and nowhere else.
+public enum Look {
+    /// The colors, for light and dark, as variables: the accent, what buttons
+    /// are made of, and glass.
+    public static let colors: String = #embed("Colors.css")
+
+    /// Buttons, pop-up lists and dialogs.
+    public static let controls: String = #embed("Controls.css")
+
+    /// Menus.
+    public static let menus: String = #embed("Menus.css")
+
+    /// All of it, and then a part's own, which goes over it.
+    public static fn sheets(with own: String) -> String[] => [colors, controls, menus, own]
+}

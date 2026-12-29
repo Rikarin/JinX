@@ -4,7 +4,7 @@
 
 RECIPE_SOURCE=""
 RECIPE_EXTRA_SOURCES="anbu platform"
-RECIPE_SABLE="Picker JinX Folders"
+RECIPE_SABLE="Picker JinX Theme Folders"
 # Platform opens the libraries it needs as it runs.
 RECIPE_DEPENDS="glibc-runtime llvm-runtime wayland libxkbcommon dbus inter jetbrains-mono dejavu-fonts"
 

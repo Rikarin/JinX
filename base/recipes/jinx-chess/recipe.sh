@@ -3,7 +3,7 @@
 
 RECIPE_SOURCE=""
 RECIPE_EXTRA_SOURCES="anbu platform"
-RECIPE_SABLE="Chess ChessEngine JinX"
+RECIPE_SABLE="Chess ChessEngine JinX Theme"
 # Platform opens the libraries it needs as it runs. The font is the one it
 # looks for.
 RECIPE_DEPENDS="glibc-runtime llvm-runtime wayland libxkbcommon dbus jinx-open inter jetbrains-mono dejavu-fonts"

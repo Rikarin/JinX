@@ -1,0 +1,77 @@
+/* Every color that the desktop and its applications share, for light and for
+   dark. What only one part has is in that part's sheet. */
+:root {
+    /* The blue of what is chosen or the default, and what warns. */
+    --accent: #007aff;
+    --accent-text: #ffffff;
+    --danger: #e0352b;
+    --warning: #c98a00;
+
+    /* What is filled rather than outlined, and what is marked beside what is
+       selected. */
+    --fill: rgba(0, 0, 0, 0.06);
+    --mark: rgba(0, 0, 0, 0.1);
+
+    /* What a button is made of: Den's (ui/theme.acss there). */
+    --bezel-top: #ffffff;
+    --bezel-bottom: #ececee;
+    --bezel-border: #00000033;
+    --bezel-hover-top: #ffffff;
+    --bezel-hover-bottom: #f4f4f6;
+    --bezel-pressed-top: #d4d4d8;
+    --bezel-pressed-bottom: #e0e0e3;
+    --bezel-highlight: #ffffffd9;
+    --bezel-drop: #00000024;
+
+    /* Glass: menus, the dock and the system's panels. Where what is behind is
+       not blurred it lets less through, for the text to be read; where it is
+       (the class 'frosted'), more than Den's, or the blur is hardly seen. */
+    --glass: rgba(255, 255, 255, 0.92);
+    --glass-edge: rgba(0, 0, 0, 0.12);
+    --glass-highlight: rgba(255, 255, 255, 0.8);
+    --glass-text: #262628;
+    --glass-muted: #77777c;
+    --glass-selection: #0071e3;
+    /* A list or a menu within a window, which blurs what is behind it itself. */
+    --glass-list: #ffffffb3;
+    /* A whole window of glass, and a dialog over one. */
+    --window-glass: rgb(236, 236, 238);
+    --panel: #ffffff80;
+    --panel-glass: blur(10px) saturate(2);
+}
+:root.frosted { --glass: rgba(255, 255, 255, 0.55); --glass-muted: rgba(0, 0, 0, 0.5); }
+:root.frosted, .frosted { --window-glass: rgba(240, 240, 243, 0.7); }
+
+@media (prefers-color-scheme: dark) {
+    :root {
+        --accent: #0a84ff;
+        --danger: #ff5b52;
+        --warning: #f5c344;
+
+        --fill: rgba(255, 255, 255, 0.09);
+        --mark: rgba(255, 255, 255, 0.14);
+
+        --bezel-top: #4c4c51;
+        --bezel-bottom: #3b3b3f;
+        --bezel-border: #000000b3;
+        --bezel-hover-top: #56565b;
+        --bezel-hover-bottom: #444448;
+        --bezel-pressed-top: #262628;
+        --bezel-pressed-bottom: #303033;
+        --bezel-highlight: #ffffff12;
+        --bezel-drop: #00000059;
+
+        --glass: rgba(46, 46, 49, 0.92);
+        --glass-edge: rgba(255, 255, 255, 0.12);
+        --glass-highlight: rgba(255, 255, 255, 0.1);
+        --glass-text: #e6e6e8;
+        --glass-muted: #98989d;
+        --glass-selection: #0a84ff;
+        --glass-list: #2e2e31b3;
+        --window-glass: rgb(38, 39, 43);
+        --panel: #3c3c428c;
+        --panel-glass: blur(10px) saturate(2) brightness(1.35);
+    }
+    :root.frosted { --glass: rgba(46, 46, 49, 0.55); --glass-muted: rgba(255, 255, 255, 0.5); }
+    :root.frosted, .frosted { --window-glass: rgba(34, 34, 39, 0.62); }
+}

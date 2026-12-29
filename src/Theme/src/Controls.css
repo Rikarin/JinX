@@ -1,0 +1,140 @@
+/* Den's buttons (ui/controls.acss there): raised, in two tones under a
+   highlight along the top, and sunk while pressed. In the layer of Anbu's own,
+   which ':root' has them win over, state by state, so that an application's
+   utilities and sheets still go over them. One that is to be flat is
+   variant="subtle". */
+@layer components {
+    /* What holds several controls and looks like one button. */
+    :root .bezel, :root segmented-control, :root button, :root toggle-button, :root icon-button, :root select {
+        border-width: 1px;
+        border-style: solid;
+        border-color: var(--bezel-border);
+        border-radius: 6px;
+        background-color: transparent;
+        background-image: linear-gradient(180deg, var(--bezel-top), var(--bezel-bottom));
+        box-shadow: inset 0px 1px 0px var(--bezel-highlight), 0px 1px 1px var(--bezel-drop);
+        color: var(--text);
+    }
+    :root button, :root toggle-button { padding: 3px 12px; }
+    :root icon-button { padding: 3px; }
+    :root select { --chevron-shape: pop-up; padding: 3px 8px 3px 10px; }
+    :root select:invalid { border-color: var(--danger); }
+    :root button:hover:not(:disabled), :root toggle-button:hover:not(:disabled), :root icon-button:hover:not(:disabled), :root select:hover:not(:disabled) {
+        background-color: transparent;
+        background-image: linear-gradient(180deg, var(--bezel-hover-top), var(--bezel-hover-bottom));
+    }
+    :root button:active:not(:disabled), :root toggle-button:active:not(:disabled), :root toggle-button:checked, :root icon-button:active:not(:disabled), :root select:active:not(:disabled) {
+        border-color: var(--bezel-border);
+        background-color: transparent;
+        background-image: linear-gradient(180deg, var(--bezel-pressed-top), var(--bezel-pressed-bottom));
+        box-shadow: inset 0px 1px 2px #00000059;
+        color: var(--text);
+    }
+    :root button:disabled, :root toggle-button:disabled, :root icon-button:disabled { opacity: 0.5; }
+
+    /* The default button, and the others of a color, under a gloss. One that
+       cannot be pressed has no color. */
+    :root button.variant-primary:not(:disabled), :root button.variant-danger:not(:disabled), :root button.variant-success:not(:disabled), :root button.variant-warning:not(:disabled) {
+        border-color: #00000073;
+        background-color: var(--accent);
+        background-image: linear-gradient(180deg, #ffffff29, #ffffff00);
+        box-shadow: inset 0px 1px 0px #ffffff33, 0px 1px 1px var(--bezel-drop);
+        color: var(--accent-text);
+    }
+    :root button.variant-primary:hover:not(:disabled), :root button.variant-danger:hover:not(:disabled), :root button.variant-success:hover:not(:disabled), :root button.variant-warning:hover:not(:disabled) {
+        background-image: linear-gradient(180deg, #ffffff3d, #ffffff0a);
+    }
+    :root button.variant-primary:active:not(:disabled), :root button.variant-danger:active:not(:disabled), :root button.variant-success:active:not(:disabled), :root button.variant-warning:active:not(:disabled) {
+        background-image: linear-gradient(180deg, #00000033, #00000014);
+        box-shadow: inset 0px 1px 2px #00000059;
+    }
+    :root button.variant-danger:not(:disabled), :root button.variant-danger:hover:not(:disabled), :root button.variant-danger:active:not(:disabled) { background-color: var(--danger); }
+    :root button.variant-success:not(:disabled), :root button.variant-success:hover:not(:disabled), :root button.variant-success:active:not(:disabled) { background-color: var(--success); }
+    :root button.variant-warning:not(:disabled), :root button.variant-warning:hover:not(:disabled), :root button.variant-warning:active:not(:disabled) { background-color: var(--warning); }
+
+    /* What a pop-up button opens: glass with a highlight along its top, and the
+       row the pointer or the keys are on in blue. The one that is chosen has
+       its tick. */
+    :root popover.select-list {
+        padding: 5px;
+        border-color: var(--glass-edge);
+        border-radius: 8px;
+        background-color: var(--glass-list);
+        backdrop-filter: blur(24px) saturate(1.8);
+        box-shadow: inset 0px 1px 0px var(--bezel-highlight), 0px 10px 30px #00000073;
+    }
+    :root option { gap: 6px; padding: 3px 10px 3px 6px; border-radius: 4px; font-size: 13px; color: var(--text); }
+    :root option:hover:not(:disabled), :root option:focus, :root option:checked:hover:not(:disabled), :root option:checked:focus {
+        background-color: var(--glass-selection);
+        color: #ffffff;
+    }
+    :root option:disabled { color: var(--text-muted); }
+
+    /* Buttons of which one is chosen share one bezel, and the chosen one has the
+       color of the default button. */
+    :root segment { padding: 3px 12px; border-color: var(--bezel-border); background-color: transparent; color: var(--text); }
+    :root segment:first-child { border-radius: 5px 0px 0px 5px; }
+    :root segment:last-child { border-radius: 0px 5px 5px 0px; }
+    :root segment:hover:not(:disabled) {
+        background-color: transparent;
+        background-image: linear-gradient(180deg, var(--bezel-hover-top), var(--bezel-hover-bottom));
+    }
+    :root segment:active:not(:disabled) {
+        background-image: linear-gradient(180deg, var(--bezel-pressed-top), var(--bezel-pressed-bottom));
+    }
+    :root segment:checked, :root segment:checked:hover:not(:disabled), :root segment:checked:active:not(:disabled) {
+        background-color: var(--accent);
+        background-image: linear-gradient(180deg, #ffffff29, #ffffff00);
+        box-shadow: inset 0px 1px 0px #ffffff33;
+        color: var(--accent-text);
+    }
+
+    /* A quiet button is a toolbar's: nothing until the pointer is on it. */
+    :root button.variant-subtle, :root toggle-button.variant-subtle, :root icon-button.variant-subtle,
+    :root button.variant-subtle:active:not(:disabled), :root toggle-button.variant-subtle:active:not(:disabled), :root icon-button.variant-subtle:active:not(:disabled) {
+        border-color: transparent;
+        background-image: none;
+        box-shadow: none;
+    }
+    :root button.variant-subtle:hover:not(:disabled), :root toggle-button.variant-subtle:hover:not(:disabled), :root icon-button.variant-subtle:hover:not(:disabled) {
+        background-color: var(--fill);
+        background-image: none;
+    }
+    :root button.variant-subtle:active:not(:disabled), :root toggle-button.variant-subtle:active:not(:disabled), :root icon-button.variant-subtle:active:not(:disabled) { background-color: var(--mark); }
+
+    :root button:focus-visible, :root toggle-button:focus-visible, :root icon-button:focus-visible, :root select:focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 1px;
+    }
+}
+
+/* A dialog is a panel of glass over a window that is a little darker. One with answers
+   is a question, as the Mac's: what is asked in bold, what there is to know
+   about it, and the answers side by side, without a close button, since Escape
+   and Cancel are that. One without answers keeps it. */
+@layer components {
+    :root dialog-backdrop { background-color: #00000026; }
+    :root dialog-surface {
+        border-color: var(--glass-edge);
+        border-radius: 12px;
+        background-color: var(--panel);
+        backdrop-filter: var(--panel-glass);
+        box-shadow: inset 0px 1px 0px var(--bezel-highlight), 0px 24px 64px #00000073, 0px 2px 6px #00000033;
+        font-size: 13px;
+    }
+    :root dialog-header, :root dialog-footer { border-width: 0px; }
+    :root dialog-title { font-size: 13px; font-weight: 600; }
+
+    :root dialog:has(dialog-footer > button) dialog-surface { width: 300px; min-width: 0px; padding: 20px 16px 16px 16px; }
+    :root dialog:has(dialog-footer > button) dialog-header { justify-content: center; padding: 0px; }
+    :root dialog:has(dialog-footer > button) dialog-header icon-button { display: none; }
+    :root dialog:has(dialog-footer > button) dialog-title { text-align: center; overflow-wrap: anywhere; }
+    :root dialog:has(dialog-footer > button) dialog-body { align-items: stretch; gap: 10px; padding: 6px 0px 0px 0px; font-size: 12px; text-align: center; }
+    :root dialog-body > textbox { align-self: stretch; }
+    :root dialog-footer:has(> button) { gap: 12px; padding: 24px 0px 0px 0px; }
+    :root dialog-footer > button { flex: 1 1 0px; min-width: 0px; height: 28px; justify-content: center; font-size: 13px; }
+
+    /* No ring on the answer that has the focus as it opens, until Tab says that
+       the keyboard is what it is answered with (App.listen). */
+    :root dialog:not(.tabbed) button:focus-visible { outline: none; }
+}

@@ -32,7 +32,7 @@ Platform. It is tested by itself, in seconds, and something else can use it.
 - **Style is utility classes in the markup:** `class="flex gap-2 p-4 text-muted"`.
   Classes that belong together, or that hang on a state, go into the component's
   `<style>` by `@apply`. A sheet of its own is the exception.
-- **Colors are tokens,** from [`ui/theme.acss`](ui/theme.acss): `bg-surface`,
+- **Colors are tokens,** from [`src/Theme`](../Theme/src/Colors.css): `bg-surface`,
   `bg-raised`, `text-fg`, `text-muted`, `border-line`, `bg-accent`. A color
   written out is wrong in one of the two themes. One that only this application
   has (the squares of a board) is a variable with a value for light and for dark.
@@ -86,7 +86,7 @@ Settings and Quit, is made for it.
 (`SymbolLibrary.material`, as in `src/Picker/src/PickerApp.sb`), and one is drawn
 only where there is none. The recipe ships their license.
 
-**Buttons have Den's look** from the theme (`src/JinX/ui/theme.acss`), and so has
+**Buttons have Den's look** from the theme (`src/Theme/src/Controls.css`), and so has
 a `Select` with its list. The default one is `variant="primary"`, one that loses something
 `danger`, and a flat one, as in a list, a grid or a toolbar, `subtle`. The class
 `bezel` is on what holds several controls and looks like one button.

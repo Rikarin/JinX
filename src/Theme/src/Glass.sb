@@ -1,14 +1,11 @@
-module GlassStyle
+module Theme
 
 import Sable.Drawing
 
-/// Glass: what lets through what is behind it, blurred by the compositor.
+/// Glass: what lets through what is behind it, blurred by the compositor. A
+/// document whose root has the class 'frosted' lets more through: there it is
+/// blurred.
 public enum Glass {
-    /// Its colors, for the document it is in, and the look of menus. A document
-    /// whose root has the class 'frosted' lets more through: there it is
-    /// blurred.
-    public static let sheet: String = #embed("Glass.css")
-
     /// `--glass-text`, as 0xAARRGGBB, for what others draw beside it.
     public static fn text(isDark: Bool) -> U32 => isDark ? 0xffe6_e6e8 : 0xff26_2628
 

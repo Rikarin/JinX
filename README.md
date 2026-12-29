@@ -29,6 +29,7 @@ PowerShell. JinX keeps its build system and its base, and does the rest again.
 | `src/Shell/` | The desktop shell: so far the wallpaper and the bar at the top, on every screen |
 | `src/Splash/` | The bar under the logo while the system starts |
 | `src/TopBar/` | That bar: the system's menu, the active application's, one under its name, Help with its search, and the clock |
+| `src/Theme/` | The look that the desktop and its applications share: colors, buttons, menus, dialogs and glass, for light and dark |
 | `src/Wire/` | A small Wayland client, for the protocols that are JinX's own |
 | `src/Wallpaper/` | The wallpapers, which change their colors with the time of day; `wallpaper-image` draws one into a file |
 | [`src/JinX/`](src/JinX/README.md) | The SDK, the one package an application is written with: Anbu, Platform, and what every application shares: its menus and shortcuts, light and dark, a window of settings, a document and its file |

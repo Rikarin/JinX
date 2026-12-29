@@ -14,6 +14,7 @@ import Platform.Wayland
 import Sable.Drawing
 import Sable.IO
 import Sable.Math.Geometry
+import Theme
 
 /// An application: one window with what is its own in it, or its items in the
 /// desktop's bar, and around that what
@@ -218,7 +219,10 @@ public final class App {
     fn load(_ document: Document) {
         let host = HotReloadHost(document: document, types: views?.types ?? ControlTypes.registry(), utilities: true)
         files = host
-        host.loadStyleSheet(FilePath("app/theme.acss"), #embed("../ui/theme.acss"))
+        host.loadStyleSheet(FilePath("theme/colors.css"), Look.colors)
+        host.loadStyleSheet(FilePath("theme/controls.css"), Look.controls)
+        host.loadStyleSheet(FilePath("theme/menus.css"), Look.menus)
+        host.loadStyleSheet(FilePath("jinx/theme.acss"), #embed("../ui/theme.acss"))
         guard let views else { return }
         for sheet in views.files.styleSheets {
             host.loadStyleSheet(sheet)

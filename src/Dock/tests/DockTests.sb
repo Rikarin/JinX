@@ -5,8 +5,8 @@ import Anbu.Controls
 import Anbu.Input
 import Anbu.Testing
 import Dock
-import GlassStyle
 import Sable.Testing
+import Theme
 
 final class Said {
     var lines: String[] = []
@@ -21,8 +21,10 @@ let icon: String = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'><r
 fn shown() -> (TestDocument, Dock, Said) {
     let ui = TestDocument(width: 800, height: F32(Dock.height))
     ControlTheme.install(in: ui.document)
-    ui.load(Glass.sheet)
-    ui.load(Dock.sheet)
+    for sheet in Look.sheets(with: Dock.sheet) {
+        ui.load(sheet)
+    }
+
     let dock = Dock(in: ui.document)
     let said = Said()
     said.dock = dock

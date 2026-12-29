@@ -158,6 +158,12 @@ and the shell, and Sable takes one package out of a repository by its address.
 Its version is `0.x` until the first release: what it hands out may change, but
 not unseen.
 
+**There is one look, in `src/Theme`.** The colors, buttons, menus, dialogs and
+glass are three style sheets there, which the shell loads for the bar and the
+dock and the SDK for every application, each with its own small sheet after them.
+A color is written in one place. Once the packages are shared libraries, a new
+look reaches every program by one file.
+
 **What applications share is in it:** a File and an Edit menu
 that are the same everywhere, commands that run by menu and by shortcut alike,
 light and dark with the desktop, a window for the settings and what was chosen
