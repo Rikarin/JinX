@@ -1,0 +1,14 @@
+module FilesApp
+
+import JinX
+
+/// What the user chose for the windows of Files, each of which begins with it.
+public struct FilesSettings {
+    public let look: Setting<Look>
+    public let showsHidden: Setting<Bool>
+
+    public init(_ preferences: Preferences) {
+        look = preferences.setting("look", .Icons, of: [.Icons, .List, .Columns], named: { $0.name }, "How a folder is shown")
+        showsHidden = preferences.setting("hidden", false, "Whether hidden files are shown")
+    }
+}

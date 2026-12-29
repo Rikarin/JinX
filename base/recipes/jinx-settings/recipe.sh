@@ -3,15 +3,18 @@
 # too, and shown by jinx-picker.
 
 RECIPE_SOURCE=""
-RECIPE_SABLE="Settings Services Folders DBus ServiceHost DBusTesting"
-RECIPE_DEPENDS="glibc-runtime llvm-runtime jinx-libraries dbus"
+RECIPE_EXTRA_SOURCES="clients"
+RECIPE_SABLE="Settings SettingsStore Services Folders DBus ServiceHost DBusTesting"
+RECIPE_DEPENDS="glibc-runtime llvm-runtime jinx-libraries dbus sqlite"
 
 jinx_build() {
+    jinx_sable_packages clients=https://github.com/SableLang/Clients
     jinx_sable_build Settings jinx-settings
     # It is enabled by the jinx-system recipe.
     install -d "$DESTDIR/usr/lib/systemd/user" "$DESTDIR/usr/share/dbus-1/services"
     install -m 644 "$RECIPE_DIR/jinx-settings.service" "$DESTDIR/usr/lib/systemd/user/"
     install -m 644 "$RECIPE_DIR/org.freedesktop.portal.Desktop.service" \
+                   "$RECIPE_DIR/io.jinx.Settings.service" \
                    "$DESTDIR/usr/share/dbus-1/services/"
 }
 

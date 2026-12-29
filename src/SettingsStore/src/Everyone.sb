@@ -1,0 +1,57 @@
+module SettingsStore
+
+import Sable.IO
+import Sable.Serialize.Json
+
+/// What an administrator set for everyone who uses the computer: a file that
+/// root alone writes, which holds an object of each domain.
+@immutable
+public final class Everyone: Sendable {
+    public static let path = "/data/settings/everyone.json"
+
+    public let file: String
+
+    public init(_ file: String = Everyone.path) {
+        self.file = file
+    }
+
+    /// All that it says, by domain and name; nothing where there is no file, and
+    /// an error where there is one that is not such a file.
+    public fn read() throws -> [String: [String: JsonValue]] {
+        guard File.exists(file) else { return [:] }
+        guard let domains = try JsonValue.parse(try File.read(file)).members else { throw NoSettings(file: file) }
+        var all: [String: [String: JsonValue]] = [:]
+        for domain in domains {
+            guard let members = domain.value.members else { throw NoSettings(file: file) }
+            var values: [String: JsonValue] = [:]
+            for member in members {
+                values[member.key] = member.value
+            }
+
+            all[domain.key] = values
+        }
+
+        return all
+    }
+
+    /// Sets one, or with none forgets it. A file that cannot be read is left alone.
+    public fn set(_ domain: String, _ name: String, _ value: JsonValue?) throws {
+        var all = try read()
+        var values = all[domain] ?? [:]
+        values[name] = value
+        all[domain] = values.isEmpty ? none : values
+        let members = all.keys.toArray().sorted().map { domain in
+            Member(domain, .Object(members: all[domain]!.keys.toArray().sorted().map { Member($0, all[domain]![$0]!) }))
+        }
+
+        // Whole or not at all.
+        try File.write("\(file).new", JsonValue.Object(members: members).text() + "\n")
+        try File.move(from: "\(file).new", to: file)
+    }
+}
+
+struct NoSettings: Error {
+    let file: String
+
+    public fn description() -> String => "\(file) does not hold an object of each domain"
+}

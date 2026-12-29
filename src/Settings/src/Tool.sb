@@ -1,0 +1,157 @@
+module Main
+
+import DBus
+import Sable.IO
+import Sable.Process
+import Sable.Serialize.Json
+import Services
+import SettingsStore
+
+/// The command line: 0 where it was done, 1 where not, and 2 where what was
+/// written makes no sense.
+struct Tool {
+    static let usage = """
+        usage: jinx-settings list [<domain>]
+               jinx-settings read <domain> <name>
+               jinx-settings write [--everyone] <domain> <name> <value>...
+               jinx-settings reset [--everyone] <domain> [<name>...]
+        """
+
+    struct Wrong: Error {
+        let why: String
+
+        public fn description() -> String => why
+    }
+
+    async fn run(_ arguments: String[]) -> Int {
+        var given = arguments.dropFirst(1).toArray()
+        let verb = arguments[0]
+        // Only there: a value may begin with a hyphen.
+        let isForEveryone = given.first == "--everyone" && (verb == "write" || verb == "reset")
+        if isForEveryone { given = given.dropFirst(1).toArray() }
+        do {
+            match (verb, given.count) {
+                case ("list", 0)                  => try await domains()
+                case ("list", 1)                  => try await list(given[0])
+                case ("read", 2)                  => try await read(given[0], given[1])
+                case ("write", let n) where n > 2 => try await write(given[0], given[1], given[2...].toArray(), isForEveryone)
+                case ("reset", let n) where n > 0 => try await reset(given[0], given[1...].toArray(), isForEveryone)
+                case ("keep-for-everyone", 2)     => try Everyone().set(given[0], given[1], none)
+                case ("keep-for-everyone", 3)     => try Everyone().set(given[0], given[1], try JsonValue.parse(given[2]))
+                case _ => {
+                    Console.writeErrorLine(Tool.usage)
+                    return 2
+                }
+            }
+
+            return 0
+        } catch let error as ServiceError {
+            Console.writeErrorLine("jinx-settings: \(error.message)")
+        } catch {
+            Console.writeErrorLine("jinx-settings: \(error)")
+        }
+
+        return 1
+    }
+
+    async fn asked<T: Sendable>(_ work: @Sendable async (SettingsClient) throws -> T) throws -> T {
+        let connection = try await Connection.session()
+        defer {
+            connection.close()
+        }
+
+        return try await work(SettingsClient(connection))
+    }
+
+    async fn domains() throws {
+        for domain in try await asked({ try await $0.domains() }) {
+            print(domain)
+        }
+    }
+
+    async fn all(_ domain: String) throws -> SettingState[] {
+        let states = try await asked { try await $0.list(domain) }
+        // An application says what it has as it runs.
+        if states.isEmpty { throw Wrong(why: "'\(domain)' has no settings, or was never opened") }
+        return states
+    }
+
+    async fn one(_ domain: String, _ name: String) throws -> SettingState {
+        guard let state = (try await all(domain)).first(where: { $0.declaration.name == name }) else { throw Wrong(why: "'\(domain)' has no setting '\(name)'") }
+        return state
+    }
+
+    async fn list(_ domain: String) throws {
+        let states = try await all(domain)
+        for state in states {
+            let from = match state.layer {
+                case .Standard => ""
+                case .Everyone => " (for everyone)"
+                case .User     => " (chosen)"
+            }
+
+            print("\(state.declaration.name) = \(SettingText.json(state.value).text())\(from)")
+            let may = Tool.may(state.declaration)
+            print("    \(state.declaration.summary)\(may.isEmpty ? "" : ": \(may)")")
+        }
+    }
+
+    /// What a value may be, for who is to write one.
+    static fn may(_ declared: SettingDeclaration) -> String {
+        if !declared.choices.isEmpty { return declared.choices.joined(separator: ", ") }
+        if declared.limits.count == 2 {
+            let ends = declared.limits.map { SettingText.shown(declared.standard.type == "x" ? .Long(Int($0)) : .Real($0)) }
+            return "\(ends[0]) to \(ends[1])"
+        }
+
+        return ""
+    }
+
+    async fn read(_ domain: String, _ name: String) throws {
+        print(SettingText.shown((try await one(domain, name)).value))
+    }
+
+    async fn write(_ domain: String, _ name: String, _ words: String[], _ isForEveryone: Bool) throws {
+        let declared = (try await one(domain, name)).declaration
+        guard let value = SettingText.typed(words, declared.standard.type), declared.takes(value) else {
+            let may = Tool.may(declared)
+            throw Wrong(why: "'\(name)' cannot be '\(words.joined(separator: " "))'\(may.isEmpty ? "" : ", but \(may)")")
+        }
+
+        if isForEveryone {
+            try await keep([domain, name, SettingText.json(value).text()])
+        } else {
+            try await asked { try await $0.write(domain, [name: value]) }
+        }
+    }
+
+    async fn reset(_ domain: String, _ names: String[], _ isForEveryone: Bool) throws {
+        let all = try await all(domain).map { $0.declaration.name }
+        for name in names where !all.contains(name) {
+            throw Wrong(why: "'\(domain)' has no setting '\(name)'")
+        }
+
+        let which = names.isEmpty ? all : names
+        if !isForEveryone {
+            try await asked { try await $0.reset(domain, which) }
+            return
+        }
+
+        for name in which {
+            try await keep([domain, name])
+        }
+    }
+
+    /// What is for everyone is root's to write, which 'sudo' asks an administrator
+    /// for. It was held against the declaration before, which root has none of.
+    async fn keep(_ words: String[]) throws {
+        if (try File.metadata("/proc/self")).uid == 0 {
+            let file = Environment.variables()["JINX_SETTINGS_EVERYONE"].map { Everyone($0) } ?? Everyone()
+            try file.set(words[0], words[1], words.count > 2 ? try JsonValue.parse(words[2]) : none)
+            return
+        }
+
+        let status = try await Command("sudo").arguments(["jinx-settings", "keep-for-everyone"]).arguments(words).status()
+        if !status.success { throw Wrong(why: "not set for everyone") }
+    }
+}

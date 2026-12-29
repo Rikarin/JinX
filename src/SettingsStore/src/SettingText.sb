@@ -1,0 +1,51 @@
+module SettingsStore
+
+import DBus
+import Sable.Serialize.Json
+
+/// A value of a setting as text: JSON in files, and as a person types it.
+public enum SettingText {
+    public static fn json(_ value: Variant) -> JsonValue => match value {
+        case .Flag(let flag)    => .Bool(value: flag)
+        case .Long(let whole)   => JsonValue.integer(whole)
+        case .Real(let number)  => .Number(value: number)
+        case .Text(let text)    => .Text(value: text)
+        case .List(_, let held) => .Array(items: held.map { JsonValue.Text(value: $0.text ?? "") })
+        case _                  => .Null
+    }
+
+    /// The value of a kind, by its type on the bus; none for JSON that is not one.
+    public static fn value(_ text: String, _ kind: String) -> Variant? => (try? JsonValue.parse(text)).flatMap { value(of: $0, kind) }
+
+    public static fn value(of json: JsonValue, _ kind: String) -> Variant? {
+        match kind {
+            case "b" => return json.bool.map { .Flag($0) }
+            case "x" => return json.int.map { .Long($0) }
+            case "d" => return json.float.map { .Real($0) }
+            case "s" => return json.string.map { Variant.Text($0) }
+            case "as" => {
+                guard let items = json.items else { return none }
+                let texts = items.compactMap { $0.string }
+                return texts.count == items.count ? .List("s", texts.map { Variant.Text($0) }) : none
+            }
+            case _ => return none
+        }
+    }
+
+    /// What was typed for a kind: a list is a word for each of its texts.
+    public static fn typed(_ words: String[], _ kind: String) -> Variant? {
+        if kind == "as" {
+            return .List("s", words.map { Variant.Text($0) })
+        }
+
+        guard words.count == 1 else { return none }
+        return kind == "s" ? .Text(words[0]) : value(words[0], kind)
+    }
+
+    /// How a person reads it: text as it is, a list a line each.
+    public static fn shown(_ value: Variant) -> String => match value {
+        case .Text(let text)    => text
+        case .List(_, let held) => held.map { $0.text ?? "" }.joined(separator: "\n")
+        case _                  => json(value).text()
+    }
+}

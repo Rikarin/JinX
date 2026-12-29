@@ -4,16 +4,18 @@ import JinX
 
 /// What Hello shows, which its views read, bind and call.
 final class Hello {
-    let preferences: Preferences
     let typed: Signal<String> = Signal("")
-    let isLarge: Signal<Bool>
+    let isLarge: Setting<Bool>
     let headingClass: Signal<String> = Signal("")
     var clicks: Int = 0
 
+    /// Asks a question that changes nothing.
+    var ask: () -> () = { }
+
     init(_ preferences: Preferences) {
-        self.preferences = preferences
-        isLarge = Signal(preferences.bool("large-heading", true))
+        isLarge = preferences.setting("large-heading", true, "Whether the heading is large")
         headingClass.value = Hello.size(isLarge.value)
+        isLarge.changed = [weak self] { isOn in self?.showLarge(isOn) }
     }
 
     static fn size(_ isLarge: Bool) -> String => isLarge ? "text-[28px]" : "text-lg"
@@ -36,9 +38,12 @@ final class Hello {
 
     /// Chosen in the menu or in the settings, and kept.
     fn setLarge(_ isOn: Bool) {
-        if isOn == preferences.bool("large-heading", true) { return }
-        preferences.set("large-heading", isOn)
+        if isOn == isLarge.peek() { return }
         isLarge.value = isOn
+        showLarge(isOn)
+    }
+
+    fn showLarge(_ isOn: Bool) {
         headingClass.value = Hello.size(isOn)
         say("heading \(isOn ? "large" : "small")")
     }

@@ -16,6 +16,6 @@ public enum SystemAppearance {
             connection.close()
         }
 
-        try await SettingsClient(connection).setColorScheme(isDark ? .Dark : .Light)
+        try await SettingsClient(connection).write(DesktopSettings.domain, [DesktopSettings.appearance: .Text(isDark ? "dark" : "light")])
     }
 }

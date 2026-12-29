@@ -324,9 +324,33 @@ console, and the rescue entry has them on the screen.
 on the session's D-Bus by the desktop portal's own interface
 (`org.freedesktop.portal.Settings`), so whatever knows how to ask a Linux desktop
 follows it, and hears of a change: Platform does for our applications, and
-JinX has no protocol of its own for it. `jinx-settings light` changes it. The
-rest of the settings are to come from the same place
-([#34](https://github.com/Rikarin/JinX/issues/34)).
+JinX has no protocol of its own for it. It is one of the settings below, which the
+portal only tells of: `jinx-settings write io.jinx.Desktop appearance light`
+changes it.
+
+**Settings are declared, typed, and in one place**
+([#34](https://github.com/Rikarin/JinX/issues/34)). `jinx-settings` keeps them for
+the user's session in a SQLite database, through the database clients of Sable
+([Clients](https://github.com/SableLang/Clients)), and answers by `io.jinx.Settings`
+on the session's D-Bus. A setting belongs to an application by its identifier, or to
+the desktop as `io.jinx.Desktop`. What it is comes from three layers, each over the
+one before:
+
+1. the standard one, which the application declares with the kind, what it may be,
+   and a line for people;
+2. what an administrator set for everyone, `/data/settings/everyone.json`, which
+   only root can write;
+3. what the user chose.
+
+Only what was declared can be set, and only to what it may be, so an application
+finds nothing that it did not foresee; a value of a former version that no longer
+fits counts as none. An administrator's is a default, not a rule: the user goes over
+it. A change is told to every program that watches, with the same value for all.
+Applications have it through the SDK (`app.preferences.setting`), and people through
+`jinx-settings list`, `read`, `write` and `reset`, as `defaults` is on macOS. Any
+program of the user's can read and write them all, as with a user's files: secrets
+do not belong here. A sandbox will have to narrow that
+([#57](https://github.com/Rikarin/JinX/issues/57)).
 
 **A screen has a number of pixels to a unit,** a whole one. Places and sizes are
 in units, and what is drawn has all the pixels: text, corners, blur, shadows and

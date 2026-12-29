@@ -3,52 +3,60 @@ module Main
 import DBus
 import Folders
 import Sable.IO
+import Sable.Process
 import ServiceHost
 import Services
+import SettingsStore
 
-// The user's settings: today whether the desktop is dark, which it is until
-// told otherwise (`Appearance`).
+// The user's settings, and what the desktop portal answers of them.
 //
-// The same name on the bus answers for files (`Pickers`), so this one does.
+//   jinx-settings                               answers, for as long as the session lasts
+//   jinx-settings list [<domain>]               who has settings, or all of one
+//   jinx-settings read <domain> <name>
+//   jinx-settings write <domain> <name> <value>...
+//   jinx-settings reset <domain> [<name>...]    to what they are for everyone
 //
-//   jinx-settings                answers, for as long as the session lasts
-//   jinx-settings dark | light   changes it
+// With --everyone, 'write' and 'reset' are for all who use the computer, which
+// takes an administrator. What a user chose goes over it.
+//
+// The portal's name on the bus answers for files as well (`Pickers`), so this
+// program does.
 
 async fn main() -> Int {
     let arguments = Environment.arguments()
-    let variables = Environment.variables()
-    let chosen = arguments.count == 1 ? Scheme.from(arguments[0]) : none
-    if !arguments.isEmpty && chosen == none {
-        say("usage: jinx-settings [dark | light]")
-        return 2
-    }
+    if !arguments.isEmpty { return await Tool().run(arguments) }
 
-    if let chosen { return await change(to: chosen) }
+    let variables = Environment.variables()
     // For as long as the session: what asks for a file is a question that it
     // has open.
     await ServiceHost(.Session).run { service in
-        let settings = Appearance(of: service, file: variables["STATE_DIRECTORY"].map { "\($0)/color-scheme" })
+        let everyone = variables["JINX_SETTINGS_EVERYONE"].map { Everyone($0) } ?? Everyone()
+        let logger = service.logger("settings")
+        let store = try await SettingsStore.open(variables["STATE_DIRECTORY"].map { "\($0)/settings.db" }, everyone, logger)
+        let appearance = Appearance(of: service, store)
+        try await appearance.begin()
         let pickers = Pickers(of: service, socket: variables["JINX_PICK"] ?? PickRequest.socket)
-        service.serve(SettingsServer(settings))
-        service.connection.serve(settings, at: SettingsServer.path)
-        service.connection.serve(pickers, at: SettingsServer.path)
+        service.serve(SettingsServer(store))
+        service.serve(appearance, at: Appearance.path, as: Appearance.bus)
+        service.serve(pickers, at: Appearance.path, as: Appearance.bus)
         try await pickers.watch()
+        watch(everyone, store)
         // For those that were there before.
-        service.onServed { await settings.tell() }
+        service.onServed { await appearance.tell() }
     }
 }
 
-async fn change(to scheme: Scheme) -> Int {
-    do {
-        let connection = try await Connection.session()
-        defer {
-            connection.close()
-        }
+/// Hears of what an administrator sets, for as long as the service runs.
+fn watch(_ everyone: Everyone, _ store: SettingsStore) {
+    let folder = FilePath(everyone.file).parent ?? FilePath("/")
+    guard let watcher = try? FileWatcher.watch(folder, recursive: false) else {
+        say("what is set for everyone is read only as this starts: \(folder) cannot be watched")
+        return
+    }
 
-        try await SettingsClient(connection).setColorScheme(scheme)
-        return 0
-    } catch {
-        say("not changed: \(error)")
-        return 1
+    _ = Task.detached {
+        for await event in watcher where event.kind == .Rescan || event.path.fileName == FilePath(everyone.file).fileName {
+            await store.everyoneChanged()
+        }
     }
 }

@@ -38,6 +38,13 @@ enum Scope {
 
     static let all: Scope[] = [.Applications, .Mine, .All]
 
+    /// What its setting keeps.
+    var name: String => match self {
+        case .Applications => "applications"
+        case .Mine         => "mine"
+        case .All          => "all"
+    }
+
     var title: String => match self {
         case .Applications => "By Application"
         case .Mine         => "My Processes"

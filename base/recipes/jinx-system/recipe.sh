@@ -554,6 +554,9 @@ d /data/root         0700 root root -
 d /data/srv          0755 root root -
 d /data/opt          0755 root root -
 d /data/Applications 0755 root root -
+# What an administrator set for everyone (src/SettingsStore). It is there from the
+# start, since the settings are told of a change by watching it.
+d /data/settings     0755 root root -
 
 # The first user's home. It cannot be shipped in the image — /home is a symlink
 # onto the partition that does not exist until first boot — so tmpfiles creates

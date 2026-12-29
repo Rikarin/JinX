@@ -1,0 +1,91 @@
+module SettingsStore
+
+import Db
+import Db.Migrations
+import DBus
+import Sable.Data
+import Sable.Serialize
+import Sable.Serialize.Json
+import Services
+
+/// A setting that was declared.
+@entity(table: "settings")
+@derive(Serializable)
+struct DeclaredRow {
+    @key
+    var domain: String
+
+    @key
+    var name: String
+
+    /// The type of its value, as D-Bus writes types.
+    var kind: String
+
+    // These three are JSON.
+    var standard: String
+    var limits: String
+    var choices: String
+    var summary: String
+}
+
+/// What the user chose.
+@entity(table: "choices")
+@derive(Serializable)
+struct ChosenRow {
+    @key
+    var domain: String
+
+    @key
+    var name: String
+
+    /// JSON.
+    var value: String
+}
+
+let migrations: Migration[] = [
+    Migration("20261229000000", "settings", sql: """
+        CREATE TABLE settings (
+            domain TEXT NOT NULL,
+            name TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            standard TEXT NOT NULL,
+            limits TEXT NOT NULL,
+            choices TEXT NOT NULL,
+            summary TEXT NOT NULL,
+            PRIMARY KEY (domain, name)
+        ) WITHOUT ROWID;
+        CREATE TABLE choices (
+            domain TEXT NOT NULL,
+            name TEXT NOT NULL,
+            value TEXT NOT NULL,
+            PRIMARY KEY (domain, name),
+            FOREIGN KEY (domain, name) REFERENCES settings (domain, name) ON DELETE CASCADE
+        ) WITHOUT ROWID;
+        """),
+]
+
+extension DeclaredRow {
+    static fn of(_ domain: String, _ declared: SettingDeclaration) -> DeclaredRow => DeclaredRow {
+        domain: domain,
+        name: declared.name,
+        kind: declared.standard.type,
+        standard: SettingText.json(declared.standard).text(),
+        limits: JsonValue.Array(items: declared.limits.map { JsonValue.Number(value: $0) }).text(),
+        choices: JsonValue.Array(items: declared.choices.map { JsonValue.Text(value: $0) }).text(),
+        summary: declared.summary,
+    }
+
+    /// None for a row that says nothing sensible.
+    var declaration: SettingDeclaration? {
+        get {
+            guard let standard = SettingText.value(standard, kind) else { return none }
+            return SettingDeclaration {
+                name: name,
+                standard: standard,
+                limits: ((try? JsonValue.parse(limits))?.items ?? []).compactMap { $0.float },
+                choices: ((try? JsonValue.parse(choices))?.items ?? []).compactMap { $0.string },
+                summary: summary,
+            }
+        }
+    }
+}

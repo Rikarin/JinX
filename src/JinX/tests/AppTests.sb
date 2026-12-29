@@ -14,6 +14,7 @@ import Sable.IO
 import Sable.Math.Geometry
 import Sable.Testing
 import Sable.Text
+import Sable.Time
 
 /// A text in a file; "bad" cannot be read or written.
 final class Note: FileDocument {
@@ -160,24 +161,6 @@ fn theSettingsAreAsHighAsWhatIsInThem() {
     let page = window.surface.root.children[0]
     expect(window.bounds.height > 320 && page.children.last!.bounds.maxY <= window.bounds.height, "\(window.bounds), \(page.children.last!.bounds)")
     trial.end()
-}
-
-@test
-fn preferencesOutlastIt() {
-    let files = try! HeadlessFileSystemHost()
-    let path = files.dataDirectory.appending("preferences.json")
-    let first = Preferences(in: path)
-    expect(first.bool("loud", true) && first.number("size", 12) == 12 && first.text("name", "?") == "?")
-    first.set("loud", false)
-    first.set("size", 14.5)
-    first.set("name", "a \"b\"")
-    let second = Preferences(in: path)
-    expect(!second.bool("loud", true) && second.number("size", 12) == 14.5 && second.text("name", "?") == "a \"b\"")
-    // One that is something else is as if it were not there.
-    expect(second.number("name", 3) == 3)
-    try! File.write(path, "{ not")
-    expect(Preferences(in: path).bool("loud", true))
-    try! files.remove()
 }
 
 @test
@@ -411,4 +394,35 @@ fn whatItSaysIsNoTextToSelect() {
     trial.turn()
     expect(trial.running.host.windows.isEmpty && trial.running.isRunning)
     trial.end()
+}
+
+/// What clears a field comes with what there is to clear; it stays as tall.
+@test
+fn aFieldIsAsTallWithWhatClearsItAsWithout() {
+    let search = SearchBox()
+    let date = DatePicker()
+    date.placeholder = "A date"
+    let trial = AppTrial { app in
+        app.root.append(search)
+        app.root.append(date)
+    }
+
+    trial.turn()
+    let before = (search.bounds.height, date.bounds.height)
+    trial.type("jinx", into: search)
+    date.value = Date.of(year: 2026, month: 12, day: 24)
+    trial.turn()
+    expect(search.clearButton.bounds.height > 0 && date.clearButton.bounds.height > 0)
+    expect(search.bounds.height == before.0, "a search of \(before.0) grew to \(search.bounds.height)")
+    expect(date.bounds.height == before.1, "a date of \(before.1) grew to \(date.bounds.height)")
+    trial.end()
+}
+
+/// Left alone, one opens on January 1970.
+@test
+fn aCalendarInMarkupKnowsTheDay() {
+    let views = AppViews(MarkupCompiledFiles(documents: [], styleSheets: []), code: [], components: [])
+    let date = views.types.type(named: "DatePicker")!.make() as! DatePicker
+    let calendar = views.types.type(named: "Calendar")!.make() as! MonthCalendar
+    expect(date.today.year > 1970 && calendar.today.year > 1970, "\(date.today), \(calendar.today)")
 }

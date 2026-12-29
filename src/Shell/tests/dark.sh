@@ -15,13 +15,13 @@ dbus-daemon --session --nofork --nopidfile --address="unix:path=$XDG_RUNTIME_DIR
 wait_for '[ -S "$XDG_RUNTIME_DIR/bus" ]'
 "$settings" > "$work/said-settings" 2>&1 &
 # Refused until there is one that answers.
-wait_for '"$settings" dark > "$work/said-dark" 2>&1'
+wait_for '"$settings" write io.jinx.Desktop appearance dark > "$work/said-dark" 2>&1'
 "$2" --pictures "$3" --wallpaper harbor --time 12:00 > "$work/said-shell" 2>&1 &
 wait_for 'grep -q "^wallpaper harbor" "$work/said-shell"'
 wait_for '[ "$(bright)" -lt 380 ]'
-"$settings" light
+"$settings" write io.jinx.Desktop appearance light
 wait_for '[ "$(bright)" -gt 500 ]'
-"$settings" dark
+"$settings" write io.jinx.Desktop appearance dark
 wait_for '[ "$(bright)" -lt 380 ]'
 stop
 echo 'dark: as the settings say, at first and when they change'

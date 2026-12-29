@@ -152,6 +152,7 @@ fn refuse(_ running: UiApplication, _ isRefused: Bool) {
 }
 
 fn addCommands(_ app: App, _ files: Files) {
+    let chosen = FilesSettings(app.preferences)
     fn add(_ id: String, _ title: String, _ chord: KeyChord = .unbound, to menu: String, if can: @escaping () -> Bool = { true }, on: (() -> Bool)? = none, run: @escaping () -> ()) {
         let command = EditorCommand(id, title: title, run: run)
         command.enablement = can
@@ -195,7 +196,7 @@ fn addCommands(_ app: App, _ files: Files) {
     for (look, title, key) in [(Look.Icons, "as Icons", KeyCode.Number1), (.List, "as List", .Number2), (.Columns, "as Columns", .Number3)] {
         add("view.\(look.name)", title, KeyChord(key, .Control), to: "View", on: { files.now.look == look }) {
             files.setLook(look)
-            app.preferences.set("look", look.name)
+            chosen.look.value = look
         }
     }
 
@@ -208,7 +209,7 @@ fn addCommands(_ app: App, _ files: Files) {
     add("view.hidden", "Show Hidden Files", KeyChord(.Period, shift), to: "View", on: { files.now.showsHidden }) {
         let shows = !files.now.showsHidden
         files.setHidden(shows)
-        app.preferences.set("hidden", shows)
+        chosen.showsHidden.value = shows
     }
 
     add("view.next-tab", "Show Next Tab", KeyChord(.RightBracket, shift), to: "View", if: { files.panes.count > 1 }) { files.step(1) }

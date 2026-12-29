@@ -1,0 +1,169 @@
+@param hello: Hello
+<!-- Every control, to look at the theme in light and in dark. Nothing here does
+     anything. -->
+<window-bar class="window-bar flex items-center justify-center text-sm font-semibold">Controls</window-bar>
+<page class="flex flex-col gap-4 px-6 pb-6">
+    <Tabs>
+        <TabItem label="Buttons">
+            <view-page class="flex flex-col gap-4 pt-4">
+                <view-row class="flex items-center gap-3">
+                    <Button label="Default"/>
+                    <Button label="Primary" variant="primary"/>
+                    <Button label="Delete" variant="danger"/>
+                    <Button label="Success" variant="success"/>
+                    <Button label="Warning" variant="warning"/>
+                    <Button label="Subtle" variant="subtle"/>
+                    <Button label="Disabled" isDisabled="true"/>
+                </view-row>
+                <view-row class="flex items-center gap-3">
+                    <Button label="Small" size="small"/>
+                    <Button label="Large" size="large"/>
+                    <ToggleButton label="Toggle"/>
+                    <ToggleButton label="Toggled" isChecked="true"/>
+                    <IconButton icon="search" label="Search"/>
+                    <IconButton icon="search" label="Search, disabled" isDisabled="true"/>
+                    <Link>A link</Link>
+                </view-row>
+                <Separator/>
+                <view-row class="flex items-center gap-6">
+                    <CheckBox label="Off"/>
+                    <CheckBox label="On" isChecked="true"/>
+                    <CheckBox label="Mixed" isIndeterminate="true"/>
+                    <CheckBox label="Disabled" isDisabled="true"/>
+                    <CheckBox label="On, disabled" isChecked="true" isDisabled="true"/>
+                </view-row>
+                <RadioGroup class="flex-row gap-6" value="m">
+                    <RadioButton value="s" label="Small"/>
+                    <RadioButton value="m" label="Medium"/>
+                    <RadioButton value="l" label="Large"/>
+                    <RadioButton value="x" label="Disabled" isDisabled="true"/>
+                </RadioGroup>
+                <view-row class="flex items-center gap-6">
+                    <Switch label="Off"/>
+                    <Switch label="On" isChecked="true"/>
+                    <Switch label="Disabled" isDisabled="true"/>
+                    <Switch label="On, disabled" isChecked="true" isDisabled="true"/>
+                </view-row>
+                <Separator/>
+                <view-row class="flex items-center gap-4">
+                    <SegmentedControl value="b">
+                        <Segment value="a" label="Left"/>
+                        <Segment value="b" label="Middle"/>
+                        <Segment value="c" label="Right"/>
+                    </SegmentedControl>
+                    <Pagination pageCount="9" currentPage="4"/>
+                </view-row>
+                <Breadcrumb>
+                    <BreadcrumbItem value="a">Home</BreadcrumbItem>
+                    <BreadcrumbItem value="b">Documents</BreadcrumbItem>
+                    <BreadcrumbItem value="c">Letters</BreadcrumbItem>
+                </Breadcrumb>
+            </view-page>
+        </TabItem>
+        <TabItem label="Fields">
+            <view-page class="flex flex-col gap-4 pt-4">
+                <view-row class="flex items-center gap-3">
+                    <TextBox class="w-44" placeholder="A text field"/>
+                    <TextBox class="w-44" value="With text"/>
+                    <TextBox class="w-44" value="Disabled" isDisabled="true"/>
+                </view-row>
+                <view-row class="flex items-center gap-3">
+                    <SearchBox class="w-44" placeholder="Search"/>
+                    <SecureTextBox class="w-44" placeholder="Password"/>
+                    <NumericInput class="w-28" value="12"/>
+                    <Stepper value="3"/>
+                </view-row>
+                <view-row class="flex items-center gap-3">
+                    <Select class="w-44" value="Weekly">
+                        <Option value="Daily" label="Daily"/>
+                        <Option value="Weekly" label="Weekly"/>
+                        <Option value="Never" label="Never"/>
+                        <Option value="Other" label="Disabled" isDisabled="true"/>
+                    </Select>
+                    <Select class="w-44" value="" placeholder="Choose…">
+                        <Option value="a" label="One"/>
+                        <Option value="b" label="Two"/>
+                    </Select>
+                    <ComboBox class="w-44" placeholder="Type or choose" items="@(["Brno", "Oslo", "Porto"])"/>
+                </view-row>
+                <view-row class="flex items-center gap-3">
+                    <DatePicker class="w-44" placeholder="A date"/>
+                    <ColorInput class="w-44"/>
+                    <MultiSelect class="w-44" placeholder="Several"/>
+                </view-row>
+                <TextArea class="h-20 self-stretch" placeholder="A text area"/>
+            </view-page>
+        </TabItem>
+        <TabItem label="Values">
+            <view-page class="flex flex-col gap-4 pt-4">
+                <view-row class="flex items-center gap-6">
+                    <Slider class="w-44" value="40" maximum="100"/>
+                    <Slider class="w-44" value="40" maximum="100" isDisabled="true"/>
+                    <RangeSlider class="w-44" maximum="100" low="20" high="70"/>
+                </view-row>
+                <view-row class="flex items-center gap-6">
+                    <ProgressBar class="w-44" value="60" maximum="100"/>
+                    <ProgressBar class="w-44" isIndeterminate="true"/>
+                    <Spinner/>
+                </view-row>
+                <view-row class="flex items-center gap-6">
+                    <LevelIndicator class="w-44" value="7" maximum="10" segments="10" warning="@(6.0)" critical="@(9.0)"/>
+                    <Gauge value="60" maximum="100"/>
+                    <Gauge value="90" maximum="100" warning="@(70.0)" critical="@(85.0)"/>
+                </view-row>
+                <Calendar/>
+            </view-page>
+        </TabItem>
+        <TabItem label="Content">
+            <view-page class="flex flex-col gap-4 pt-4">
+                <Alert title="Something to know" message="What there is to say about it."/>
+                <view-row class="flex gap-3">
+                    <Alert class="grow basis-0" variant="primary" title="Primary" message="A note."/>
+                    <Alert class="grow basis-0" variant="success" title="Success" message="It went well."/>
+                    <Alert class="grow basis-0" variant="warning" title="Warning" message="Look out."/>
+                    <Alert class="grow basis-0" variant="danger" title="Danger" message="It failed."/>
+                </view-row>
+                <view-row class="flex items-center gap-3">
+                    <Badge text="New"/>
+                    <Badge text="Primary" variant="primary"/>
+                    <Badge text="Done" variant="success"/>
+                    <Badge text="Late" variant="warning"/>
+                    <Badge text="3" variant="danger"/>
+                    <Avatar name="Ada Lovelace"/>
+                    <Skeleton class="w-32 h-4"/>
+                    <view-tip class="text-muted" use:help="This is a tooltip">Point here for a tooltip</view-tip>
+                </view-row>
+                <view-row class="flex gap-4">
+                    <GroupBox class="grow basis-0" title="A group"><CheckBox label="In a group"/></GroupBox>
+                    <Card class="grow basis-0"><view-title slot="header">A card</view-title>What is in it.</Card>
+                    <Panel class="grow basis-0">A panel</Panel>
+                </view-row>
+                <Expander title="More of it" isExpanded="true"><view-text class="text-muted">What was folded away.</view-text></Expander>
+                <LabeledContent label="A label" description="What it is for"><Switch label=""/></LabeledContent>
+                <KeyValueList>
+                    <KeyValueRow label="Kind" value="Folder"/>
+                    <KeyValueRow label="Size" value="12 KB"/>
+                </KeyValueList>
+                <EmptyState title="Nothing here" description="And what to do about it."/>
+            </view-page>
+        </TabItem>
+        <TabItem label="Menus">
+            <view-page class="flex flex-col gap-4 pt-4">
+                <menu-target class="flex items-center justify-center h-20 rounded-md border border-line text-muted" use:context-menu="@menu">Right-click here for a menu</menu-target>
+                <view-row class="flex items-center gap-3"><Button label="Ask a question" on:click="@hello.ask"/></view-row>
+            </view-page>
+        </TabItem>
+    </Tabs>
+</page>
+<ContextMenu ref="@menu">
+    <Menu label="New">
+        <MenuItem label="Folder"/>
+        <MenuItem label="Text"/>
+    </Menu>
+    <MenuItem label="Open"/>
+    <Separator/>
+    <MenuItem label="Copy" chord="Ctrl+C"/>
+    <MenuItem label="Paste" chord="Ctrl+V" isDisabled="true"/>
+    <Separator/>
+    <MenuItem label="Delete"/>
+</ContextMenu>

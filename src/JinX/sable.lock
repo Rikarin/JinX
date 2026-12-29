@@ -12,16 +12,26 @@ version = "0.1.0"
 source = "path+../DBus"
 
 [[package]]
+name = "dbus-testing"
+version = "0.1.0"
+source = "path+../DBusTesting"
+dependencies = [
+    "dbus 0.1.0",
+]
+
+[[package]]
 name = "jinx"
 version = "0.1.0"
 source = "path+."
 dependencies = [
     "anbu 0.1.0",
+    "dbus-testing 0.1.0",
     "platform 0.1.0",
     "platform-headless 0.1.0",
     "platform-ui 0.1.0",
     "platform-wayland 0.1.0",
     "services 0.1.0",
+    "settings-store 0.1.0",
     "theme 0.1.0",
 ]
 
@@ -80,11 +90,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "sable-db"
+version = "0.1.0"
+source = "git+https://github.com/SableLang/Clients?rev=edc68c41156a5ad4d429713cdb1be32c3f271532#edc68c41156a5ad4d429713cdb1be32c3f271532"
+
+[[package]]
+name = "sable-sqlite"
+version = "0.1.0"
+source = "git+https://github.com/SableLang/Clients?rev=edc68c41156a5ad4d429713cdb1be32c3f271532#edc68c41156a5ad4d429713cdb1be32c3f271532"
+
+[[package]]
 name = "services"
 version = "0.1.0"
 source = "path+../Services"
 dependencies = [
     "dbus 0.1.0",
+]
+
+[[package]]
+name = "settings-store"
+version = "0.1.0"
+source = "path+../SettingsStore"
+dependencies = [
+    "sable-db 0.1.0",
+    "sable-sqlite 0.1.0",
+    "services 0.1.0",
 ]
 
 [[package]]

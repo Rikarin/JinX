@@ -72,7 +72,8 @@ for path in pathlib.Path("src").glob("*/package.sb"):
             problems.append(f"{path} takes {url} at {rev}, which is not pinned")
 
 # A recipe is given the folders it names and no others, so all that its packages
-# take by path are among them.
+# take by path are among them. What a package has for its tests alone is asked for
+# only where it is the one that is built, which is named first.
 for path in pathlib.Path("base/recipes").glob("*/recipe.sh"):
     given = value(path.read_text(), "RECIPE_SABLE")
     for name in given:
@@ -80,7 +81,10 @@ for path in pathlib.Path("base/recipes").glob("*/recipe.sh"):
         if not manifest.is_file():
             problems.append(f"{path.parent.name} names src/{name}, which is no package")
             continue
-        for needed in re.findall(r'\.path\("[^"]*",\s*"\.\./([^"/]*)"', manifest.read_text()):
+        written = manifest.read_text()
+        if name != given[0]:
+            written = re.sub(r"devDependencies: \[[^\]]*\]", "", written)
+        for needed in re.findall(r'\.path\("[^"]*",\s*"\.\./([^"/]*)"', written):
             if needed not in given:
                 problems.append(f"{path.parent.name} builds src/{name}, which needs src/{needed}: it is not in RECIPE_SABLE")
 

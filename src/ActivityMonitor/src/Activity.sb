@@ -39,14 +39,12 @@ final class History {
 
 /// The window, as its views show it.
 public final class Activity {
-    let preferences: Preferences
-
     /// Whose processes "My Processes" are.
     let me: String
     let page: Signal<Page> = Signal(.Processor)
-    let scope: Signal<Scope>
+    let scope: Setting<Scope>
     let search: Signal<String> = Signal("")
-    let interval: Signal<F64>
+    let interval: Setting<F64>
     static let intervals: (String, F64)[] = [("Often (2 sec)", 2), ("Normally (5 sec)", 5), ("Seldom (10 sec)", 10)]
 
     private(set) var state: State = State()
@@ -76,12 +74,11 @@ public final class Activity {
     var informs: (Entry) -> () = { _ in }
 
     public init(_ preferences: Preferences, me: String, end: @escaping (Entry, Bool) -> String?) {
-        self.preferences = preferences
         self.me = me
         self.end = end
-        interval = Signal(preferences.number("interval", 5))
-        let named = preferences.text("scope", "")
-        scope = Signal(Scope.all.first { $0.title == named } ?? .Applications)
+        interval = preferences.setting("interval", 5.0, in: 1.0...60.0, "The seconds between two readings")
+        scope = preferences.setting("scope", .Applications, of: Scope.all, named: { $0.name }, "Whose processes are listed")
+        scope.changed = [weak self] { _ in self?.arrange() }
     }
 
     // What changes.
@@ -138,13 +135,11 @@ public final class Activity {
 
     fn setScope(_ next: Scope) {
         scope.value = next
-        preferences.set("scope", next.title)
         arrange()
     }
 
     fn setInterval(_ seconds: F64) {
         interval.value = seconds
-        preferences.set("interval", seconds)
     }
 
     fn wasSearched(_ _text: String) => arrange()

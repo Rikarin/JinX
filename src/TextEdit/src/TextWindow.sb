@@ -6,9 +6,8 @@ import JinX
 /// The window on a text, as its views show it.
 public final class TextWindow {
     let file: TextFile
-    let preferences: Preferences
-    let wraps: Signal<Bool>
-    let size: Signal<Int>
+    let wraps: Setting<Bool>
+    let size: Setting<Int>
     let showsPreview: Signal<Bool> = Signal(true)
 
     /// Counts what changes the styles of what is selected.
@@ -22,11 +21,11 @@ public final class TextWindow {
 
     init(_ file: TextFile, _ preferences: Preferences) {
         self.file = file
-        self.preferences = preferences
-        wraps = Signal(preferences.bool("wraps", true))
-        size = Signal(Int(preferences.number("size", 14)))
+        wraps = preferences.setting("wraps", true, "Whether long lines go on in the next")
+        size = preferences.setting("size", 14, in: TextWindow.sizes.first!...TextWindow.sizes.last!, "The size of the text")
         file.styles = [weak self] { self?.styles ?? [:] }
         file.show = [weak self] { styles in self?.show(styles) }
+        size.changed = [weak self] { _ in self?.applySize() }
     }
 
     /// The editor the window has: the styles it was not there for are shown.
@@ -120,12 +119,10 @@ public final class TextWindow {
 
     fn setWraps(_ next: Bool) {
         wraps.value = next
-        preferences.set("wraps", next)
     }
 
     fn setSize(_ next: Int) {
         size.value = next
-        preferences.set("size", next as F64)
         applySize()
     }
 

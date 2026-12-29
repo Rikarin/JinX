@@ -2,55 +2,56 @@ module Main
 
 import DBus
 import Sable.Diagnostics
-import Sable.IO
 import ServiceHost
 import Services
+import SettingsStore
 
 let appearance = "org.freedesktop.appearance"
 let key = "color-scheme"
 
-/// The choice, and `org.freedesktop.portal.Settings`, by which every application
-/// asks for it as it starts and hears of a change; those that are not ours too.
-actor Appearance: Settings, ServedInterface {
+/// The desktop portal's settings, by which every application asks whether the
+/// desktop is dark as it starts and hears of a change; those that are not ours
+/// too. It has nothing of its own: it tells what the store has.
+actor Appearance: ServedInterface {
+    static let bus = "org.freedesktop.portal.Desktop"
+    static let path: ObjectPath = ObjectPath.from("/org/freedesktop/portal/desktop")!
+
+    static let declaration = SettingDeclaration {
+        name: DesktopSettings.appearance, standard: .Text("dark"), limits: [], choices: ["dark", "light"], summary: "Whether the desktop and its applications are dark or light",
+    }
+
     let connection: Connection
     let logger: Logger
+    let store: SettingsStore
 
-    /// Where the choice is kept; nowhere if systemd gives no place.
-    let file: String?
-    var scheme: Scheme = .Dark
-
-    init(of service: Service, file: String?) {
+    init(of service: Service, _ store: SettingsStore) {
         connection = service.connection
         logger = service.logger("appearance")
-        self.file = file
-        if let file, let kept = try? File.read(file).trimmed(), let scheme = Scheme.from(kept) {
-            self.scheme = scheme
+        self.store = store
+    }
+
+    /// Declares it, and tells of each change from then on.
+    async fn begin() throws {
+        try await store.declare(DesktopSettings.domain, [Appearance.declaration])
+        let changes = try await store.changed.values()
+        _ = Task.detached {
+            for await change in changes where change.domain == DesktopSettings.domain && change.values[DesktopSettings.appearance] != none {
+                await self.tell()
+            }
         }
     }
 
     /// Says how it is, in the log and to who listens.
-    fn tell() {
-        logger.log(.Info, "the desktop is \(scheme.word)", [field("scheme", scheme.word)])
-        connection.post(Message.signal(SettingsServer.path.text, name, "SettingChanged").with(appearance).with(key).with(value))
+    async fn tell() {
+        let word = await word()
+        logger.log(.Info, "the desktop is \(word)", [field("scheme", word)])
+        connection.post(Message.signal(Appearance.path.text, name, "SettingChanged").with(appearance).with(key).with(Appearance.number(word)))
     }
 
-    var value: Variant => .Number(scheme as U32)
+    async fn word() -> String => (await store.value(DesktopSettings.domain, DesktopSettings.appearance))?.text ?? "dark"
 
-    fn setColorScheme(_ chosen: Scheme) async throws {
-        if chosen == scheme { return }
-        scheme = chosen
-        if let file {
-            do {
-                // Whole or not at all.
-                try File.write("\(file).new", chosen.word)
-                try File.move(from: "\(file).new", to: file)
-            } catch {
-                logger.log(.Error, "not kept", [field("error", "\(error)")])
-            }
-        }
-
-        tell()
-    }
+    /// The portal's.
+    static fn number(_ word: String) -> Variant => .Number(word == "light" ? 2 : 1)
 
     nonisolated var name: String => "org.freedesktop.portal.Settings"
     nonisolated var properties: String[] => ["version"]
@@ -68,6 +69,7 @@ actor Appearance: Settings, ServedInterface {
     fn property(_ name: String) async throws -> Variant? => name == "version" ? .Number(2) : none
 
     fn answer(_ call: Message) async throws -> Message {
+        let value = Appearance.number(await word())
         match call.member {
             case "ReadAll" => {
                 let all: [String: [String: Variant]] = Appearance.isAsked(by: try call.value(String[].self)) ? [appearance: [key: value]] : [:]

@@ -1,0 +1,249 @@
+module SettingsStore
+
+import Db
+import Db.Migrations
+import Sable.Concurrency
+import Sable.Data
+import Sable.Diagnostics
+import Sable.IO
+import Sable.Serialize.Json
+import Sable.Text
+public import Services
+import Sqlite
+
+/// The settings, by their contract.
+///
+/// All that was declared and chosen is in the database, and is read from it once:
+/// nobody else writes there. A value that no longer suits its declaration, as
+/// after an update of the application, is left where it is and counts for
+/// nothing.
+public actor SettingsStore: Settings {
+    /// More of them, or of a value, is no setting.
+    static let mostOfDomain: Int = 1000
+    static let mostOfValue: Int = 64 * 1024
+
+    let source: DataSource
+    let logger: Logger
+    let everyone: Everyone
+
+    // One change after the other: what is known is then what was written last.
+    nonisolated let changing: AsyncMutex = AsyncMutex()
+    var declared: [String: [String: SettingDeclaration]] = [:]
+    var chosen: [String: [String: Variant]] = [:]
+    var forEveryone: [String: [String: JsonValue]] = [:]
+    nonisolated public let changed: Signal<SettingsChange> = Signal()
+
+    init(_ source: DataSource, _ everyone: Everyone, _ logger: Logger) {
+        self.source = source
+        self.everyone = everyone
+        self.logger = logger
+    }
+
+    /// Those in a file, which is made where there is none; in memory without one.
+    /// One that is no database is put aside.
+    public static async fn open(_ file: String?, _ everyone: Everyone, _ logger: Logger) throws -> SettingsStore {
+        do {
+            return try await opened(file, everyone, logger)
+        } catch let error as DataError {
+            guard let file, File.exists(file), isBroken(file) else { throw error }
+            logger.log(.Error, "the settings cannot be read, and begin anew", [field("error", "\(error)"), field("kept", "\(file).broken")])
+            try File.move(from: file, to: "\(file).broken")
+            return try await opened(file, everyone, logger)
+        }
+    }
+
+    // A disk that is full, or a lock, is no reason to put the settings aside.
+    static fn isBroken(_ file: String) -> Bool {
+        guard let bytes = try? File.readBytes(file) else { return false }
+        return !bytes.isEmpty && !bytes.starts(with: "SQLite format 3\0".utf8Bytes())
+    }
+
+    static async fn opened(_ file: String?, _ everyone: Everyone, _ logger: Logger) throws -> SettingsStore {
+        var settings = ConnectionString()
+        settings["Data Source"] = file ?? ":memory:"
+        // One connection: a database in memory is that connection's.
+        settings["Maximum Pool Size"] = "1"
+        settings["Minimum Pool Size"] = "1"
+        let store = SettingsStore(try DataSource(driver: SqliteDriver(), connectionString: settings), everyone, logger)
+        do {
+            try await store.load()
+        } catch {
+            store.source.close()
+            throw error
+        }
+
+        return store
+    }
+
+    async fn load() throws {
+        _ = try await Migrator(migrations).migrate(source)
+        for row in try await from(DeclaredRow.self).rows().all(on: source) {
+            guard let one = row.declaration else { continue }
+            var known = declared[row.domain] ?? [:]
+            known[row.name] = one
+            declared[row.domain] = known
+        }
+
+        for row in try await from(ChosenRow.self).rows().all(on: source) {
+            if let one = declared[row.domain]?[row.name], let value = SettingText.value(row.value, one.standard.type) {
+                choose(row.domain, row.name, value)
+            }
+        }
+
+        readEveryone()
+    }
+
+    public fn close() {
+        source.close()
+    }
+
+    fn readEveryone() {
+        do {
+            forEveryone = try everyone.read()
+        } catch {
+            // What it said before holds.
+            logger.log(.Error, "what is set for everyone cannot be read", [field("error", "\(error)")])
+        }
+    }
+
+    /// Reads again what is set for everyone, and tells of what that changes.
+    public fn everyoneChanged() {
+        let before = states()
+        readEveryone()
+        for (domain, values) in states() {
+            tell(domain, values.filter { name, value in before[domain]?[name] != value })
+        }
+    }
+
+    fn states() -> [String: [String: Variant]] {
+        var all: [String: [String: Variant]] = [:]
+        for (domain, settings) in declared {
+            for (name, one) in settings {
+                all[domain, default: [:]][name] = state(domain, one).value
+            }
+        }
+
+        return all
+    }
+
+    fn state(_ domain: String, _ one: SettingDeclaration) -> SettingState {
+        if let value = chosen[domain]?[one.name], one.takes(value) {
+            return SettingState { declaration: one, value: value, layer: .User }
+        }
+
+        if let json = forEveryone[domain]?[one.name], let value = SettingText.value(of: json, one.standard.type), one.takes(value) {
+            return SettingState { declaration: one, value: value, layer: .Everyone }
+        }
+
+        return SettingState { declaration: one, value: one.standard, layer: .Standard }
+    }
+
+    fn choose(_ domain: String, _ name: String, _ value: Variant?) {
+        var known = chosen[domain] ?? [:]
+        known[name] = value
+        chosen[domain] = known
+    }
+
+    fn tell(_ domain: String, _ values: [String: Variant]) {
+        if !values.isEmpty { changed.send(SettingsChange { domain: domain, values: values }) }
+    }
+
+    /// What a setting is now; none where it was not declared.
+    public fn value(_ domain: String, _ name: String) -> Variant? => declared[domain]?[name].map { state(domain, $0).value }
+
+    public async fn domains() throws -> String[] => declared.keys.toArray().sorted()
+
+    public async fn list(_ domain: String) throws -> SettingState[] {
+        let settings = declared[domain] ?? [:]
+        return settings.keys.toArray().sorted().map { state(domain, settings[$0]!) }
+    }
+
+    public async fn declare(_ domain: String, _ settings: SettingDeclaration[]) throws {
+        try await changing.withLock { () async throws in try await self.take(domain, settings) }
+    }
+
+    async fn take(_ domain: String, _ settings: SettingDeclaration[]) throws {
+        guard isDomain(domain) else { throw invalid("'\(domain)' is no domain: that is an identifier such as io.jinx.Chess") }
+        var next = declared[domain] ?? [:]
+        var news: DeclaredRow[] = []
+        for one in settings {
+            guard isName(one.name) else { throw invalid("'\(one.name)' is no name of a setting: those have small letters, digits, hyphens and dots") }
+            guard one.takes(one.standard) else { throw invalid("the standard value of '\(one.name)' is none that it may have") }
+            if next[one.name] == one { continue }
+            let row = DeclaredRow.of(domain, one)
+            if [row.standard, row.limits, row.choices, row.summary].contains(where: { $0.utf8.count > SettingsStore.mostOfValue }) { throw invalid("'\(one.name)' is too long") }
+            next[one.name] = one
+            news.append(row)
+        }
+
+        if news.isEmpty { return }
+        guard next.count <= SettingsStore.mostOfDomain else { throw invalid("'\(domain)' has more than \(SettingsStore.mostOfDomain) settings") }
+        let rows = news
+        try await source.transaction { transaction in
+            for row in rows {
+                _ = try await upsert(row).run(on: transaction.connection)
+            }
+        }
+
+        declared[domain] = next
+    }
+
+    public async fn write(_ domain: String, _ values: [String: Variant]) throws {
+        var rows: ChosenRow[] = []
+        for (name, value) in values {
+            guard let one = declared[domain]?[name] else { throw invalid("'\(domain)' has no setting '\(name)'") }
+            guard one.takes(value) else { throw invalid("'\(name)' cannot be \(SettingText.json(value).text())") }
+            let row = ChosenRow { domain: domain, name: name, value: SettingText.json(value).text() }
+            guard row.value.utf8.count <= SettingsStore.mostOfValue else { throw invalid("the value of '\(name)' is too long") }
+            rows.append(row)
+        }
+
+        let checked = rows
+        try await changing.withLock { () async throws in try await self.change(domain, values.keys.toArray(), values, checked) }
+    }
+
+    public async fn reset(_ domain: String, _ names: String[]) throws {
+        for name in names where declared[domain]?[name] == none {
+            throw invalid("'\(domain)' has no setting '\(name)'")
+        }
+
+        try await changing.withLock { () async throws in try await self.change(domain, names, [:], []) }
+    }
+
+    async fn change(_ domain: String, _ names: String[], _ values: [String: Variant], _ rows: ChosenRow[]) throws {
+        if names.isEmpty { return }
+        try await source.transaction { transaction in
+            for row in rows {
+                _ = try await upsert(row).run(on: transaction.connection)
+            }
+
+            if rows.isEmpty {
+                _ = try await from(ChosenRow.self).filter { $0.domain == domain && names.contains($0.name) }.delete().run(on: transaction.connection)
+            }
+        }
+
+        var told: [String: Variant] = [:]
+        for name in names {
+            guard let one = declared[domain]?[name] else { continue }
+            let before = state(domain, one).value
+            choose(domain, name, values[name])
+            let after = state(domain, one).value
+            if after != before { told[name] = after }
+        }
+
+        tell(domain, told)
+    }
+
+    nonisolated fn invalid(_ why: String) -> ServiceError => ServiceError(ServiceError.invalidArguments, why)
+
+    nonisolated fn isDomain(_ text: String) -> Bool {
+        let parts = text.split(".")
+        return text.utf8.count <= 255 && parts.count > 1 && parts.allSatisfy { part in
+            !part.isEmpty && part.allSatisfy { isPlain($0) || $0.isAscii && $0.isLetter || $0 == '_' }
+        }
+    }
+
+    nonisolated fn isName(_ text: String) -> Bool => !text.isEmpty && text.utf8.count <= 255 && text.allSatisfy { isPlain($0) || $0 == '.' }
+
+    nonisolated fn isPlain(_ letter: Char) -> Bool => letter == '-' || letter.isAscii && (letter.isDigit || letter.isLetter && letter.isLowercase)
+}

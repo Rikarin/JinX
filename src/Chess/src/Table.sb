@@ -13,8 +13,8 @@ public final class Table: FileDocument {
     public let seats: Signal<Seats>
 
     /// Which of `Level.all` the computer plays at.
-    public let level: Signal<Int>
-    public let showsMoves: Signal<Bool>
+    public let level: Setting<Int>
+    public let showsMoves: Setting<Bool>
     public let isThinking: Signal<Bool> = Signal(false)
 
     /// The side at the bottom of the board.
@@ -37,7 +37,8 @@ public final class Table: FileDocument {
     // What a drag from the board carries, which nothing else does.
     static let piece: String = "jinx-chess-piece"
 
-    let preferences: Preferences
+    // Who a new game is for; the one on the board has its own.
+    package let usual: Setting<Seats>
     let seed: U64
     let wake: @Sendable () -> ()
 
@@ -51,15 +52,15 @@ public final class Table: FileDocument {
 
     /// `wake` has the frame loop turn, for `turn` to hear an answer.
     init(_ preferences: Preferences, seed: U64, wake: @escaping @Sendable () -> ()) {
-        let seats = Seats.named(preferences.text("seats", ""))
-        self.preferences = preferences
+        usual = preferences.setting("seats", .White, of: [.White, .Black, .Both], named: { $0.name }, "Whom a person plays")
+        let seats = usual.peek()
         self.seed = seed
         self.wake = wake
         self.seats = Signal(seats)
         near = Signal(seats.near)
         cursor = Signal(Square(file: 4, rank: seats == .Black ? 6 : 1))
-        level = Signal((preferences.number("level", 2) as Int).clamped(to: 0...Level.all.count - 1))
-        showsMoves = Signal(preferences.bool("shows-moves", true))
+        level = preferences.setting("level", 2, in: 0...Level.all.count - 1, "How well the computer plays")
+        showsMoves = preferences.setting("shows-moves", true, "Whether the squares a piece can go to are marked")
         super.init()
         write(seats)
     }
@@ -240,7 +241,7 @@ public final class Table: FileDocument {
     /// Who plays which side, from now on; the board is seen from there.
     public fn setSeats(_ next: Seats) {
         guard next != seats.peek() else { return }
-        preferences.set("seats", next.name)
+        usual.value = next
         seats.value = next
         near.value = next.near
         letGo()
@@ -251,13 +252,11 @@ public final class Table: FileDocument {
 
     public fn setLevel(_ next: Int) {
         guard next != level.peek() && Level.all.indices.contains(next) else { return }
-        preferences.set("level", next as F64)
         level.value = next
         if isThinking.peek() { think() }
     }
 
     public fn setShowsMoves(_ isOn: Bool) {
-        preferences.set("shows-moves", isOn)
         showsMoves.value = isOn
     }
 

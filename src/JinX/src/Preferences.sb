@@ -1,50 +1,171 @@
 module JinX
 
+import Anbu.Reactive.{ Signal }
 import Sable.IO
-import Sable.Serialize.Json
+import Services
 
-/// What the user has chosen in an application, by name, kept in a file of its
-/// own until there is a store of all settings
-/// (https://github.com/Rikarin/JinX/issues/34).
+/// What the user has chosen in an application: settings of the desktop's store,
+/// which keeps them from one start to the next, has them in every window of the
+/// application at once, and lets an administrator say what they are for
+/// everyone. `jinx-settings list` shows them.
+///
+/// ```sable ignore
+/// let wraps = app.preferences.setting("wraps", true, "Whether long lines go on in the next")
+/// let level = app.preferences.setting("level", 2, in: 0...5, "How well the computer plays")
+/// wraps.value = false
+/// ```
 public final class Preferences {
-    let path: FilePath
-    var values: [String: JsonValue] = [:]
+    let link: SettingsLink?
 
-    /// Those in a file; none where it is not there or cannot be read.
-    public init(in path: FilePath) {
-        self.path = path
-        if let text = try? File.read(path), let members = (try? JsonValue.parse(text))?.members {
-            for member in members {
-                values[member.key] = member.value
+    /// What is known of each, also of those that nothing here has asked for.
+    var values: [String: Variant]
+    var made: [String: AnySetting] = [:]
+
+    /// Of an application by its identifier, from the desktop's store. Without
+    /// one, as on a desktop that is not JinX, they last as long as this does.
+    init(of application: String) {
+        do {
+            let opened = try SettingsLink.open(application)
+            link = opened.link
+            values = opened.values
+        } catch {
+            Console.writeErrorLine("\(application): its settings are not kept: \(error)")
+            link = none
+            values = [:]
+        }
+    }
+
+    /// Some that nobody keeps, for a test.
+    public init() {
+        link = none
+        values = [:]
+    }
+
+    // Over a store of a test's.
+    package init(_ link: SettingsLink, _ values: [String: Variant]) {
+        self.link = link
+        self.values = values
+    }
+
+    public fn setting(_ name: String, _ standard: Bool, _ summary: String) -> Setting<Bool> =>
+        make(SettingDeclaration { name: name, standard: .Flag(standard), limits: [], choices: [], summary: summary }, standard, { .Flag($0) }) { $0.isTrue }
+
+    /// A whole number, within what it may be.
+    public fn setting(_ name: String, _ standard: Int, in range: ClosedRange<Int>? = none, _ summary: String) -> Setting<Int> {
+        let limits = range.map { [F64($0.lowerBound), F64($0.upperBound)] } ?? []
+        return make(SettingDeclaration { name: name, standard: .Long(standard), limits: limits, choices: [], summary: summary }, standard, { .Long($0) }) { $0.number }
+    }
+
+    public fn setting(_ name: String, _ standard: F64, in range: ClosedRange<F64>? = none, _ summary: String) -> Setting<F64> {
+        let limits = range.map { [$0.lowerBound, $0.upperBound] } ?? []
+        return make(SettingDeclaration { name: name, standard: .Real(standard), limits: limits, choices: [], summary: summary }, standard, { .Real($0) }) { value in
+            if case .Real(let number) = value { return number }
+            return none
+        }
+    }
+
+    public fn setting(_ name: String, _ standard: String, _ summary: String) -> Setting<String> =>
+        make(SettingDeclaration { name: name, standard: .Text(standard), limits: [], choices: [], summary: summary }, standard, { .Text($0) }) { $0.text }
+
+    /// One of several, each by a name that stays the same: it is what is kept.
+    public fn setting<T: Equatable>(_ name: String, _ standard: T, of all: T[], named: @escaping (T) -> String, _ summary: String) -> Setting<T> =>
+        make(SettingDeclaration { name: name, standard: .Text(named(standard)), limits: [], choices: all.map(named), summary: summary }, standard, { .Text(named($0)) }) { value in
+            all.first { named($0) == value.text }
+        }
+
+    // One name is one setting, whoever asks for it.
+    fn make<T: Equatable>(_ declared: SettingDeclaration, _ standard: T, _ write: @escaping (T) -> Variant, _ read: @escaping (Variant) -> T?) -> Setting<T> {
+        if let there = made[declared.name] {
+            guard let same = there as? Setting<T> else { fatalError("the setting '\(declared.name)' is two of different kinds") }
+            return same
+        }
+
+        let now = values[declared.name].flatMap { declared.takes($0) ? read($0) : none }
+        let setting = Setting<T>(declared, now ?? standard, write, read, [weak self] { value in self?.keep(declared.name, value) })
+        made[declared.name] = setting
+        link?.declare(declared)
+        return setting
+    }
+
+    fn keep(_ name: String, _ value: Variant) {
+        values[name] = value
+        link?.write(name, value)
+    }
+
+    /// Wakes the application as something is changed elsewhere.
+    package fn listen(_ wake: @escaping @Sendable () -> ()) {
+        link?.listen(wake)
+    }
+
+    /// Takes over what was changed elsewhere since the last time.
+    package fn turn() {
+        guard let link else { return }
+        // Only the last of each: those before it are over.
+        var last: [String: Variant] = [:]
+        while let change = link.heard.tryReceive() {
+            for (name, value) in change {
+                last[name] = value
             }
         }
-    }
 
-    public fn bool(_ name: String, _ otherwise: Bool) -> Bool => values[name]?.bool ?? otherwise
-
-    public fn number(_ name: String, _ otherwise: F64) -> F64 => values[name]?.float ?? otherwise
-
-    public fn text(_ name: String, _ otherwise: String) -> String => values[name]?.string ?? otherwise
-
-    public fn set(_ name: String, _ value: Bool) {
-        keep(name, .Bool(value: value))
-    }
-
-    public fn set(_ name: String, _ value: F64) {
-        keep(name, .Number(value: value))
-    }
-
-    public fn set(_ name: String, _ value: String) {
-        keep(name, .Text(value: value))
-    }
-
-    fn keep(_ name: String, _ value: JsonValue) {
-        values[name] = value
-        let members = values.keys.toArray().sorted().map { Member($0, values[$0]!) }
-        do {
-            try File.replaceContents(path, JsonValue.Object(members: members).text())
-        } catch {
-            Console.writeErrorLine("the preferences are not kept: \(error)")
+        for (name, value) in last where !link.isWriting(name) {
+            values[name] = value
+            made[name]?.take(value)
         }
+    }
+
+    /// Waits for what was written to be kept, and lets go of the store.
+    package fn close() {
+        link?.close()
+    }
+}
+
+/// A setting of an application (`Preferences`): what a view shows of it follows,
+/// also where another window or an administrator changes it.
+public class AnySetting {
+    let declared: SettingDeclaration
+
+    init(_ declared: SettingDeclaration) {
+        self.declared = declared
+    }
+
+    open fn take(_ _value: Variant) { }
+}
+
+public final class Setting<T: Equatable>: AnySetting {
+    let signal: Signal<T>
+    let write: (T) -> Variant
+    let read: (Variant) -> T?
+    let keep: (Variant) -> ()
+
+    /// Told of what was changed elsewhere, for what is more than a view.
+    public var changed: (T) -> () = { _ in }
+
+    init(_ declared: SettingDeclaration, _ now: T, _ write: @escaping (T) -> Variant, _ read: @escaping (Variant) -> T?, _ keep: @escaping (Variant) -> ()) {
+        signal = Signal(now)
+        self.write = write
+        self.read = read
+        self.keep = keep
+        super.init(declared)
+    }
+
+    /// What it is. One that it may not be changes nothing.
+    public var value: T {
+        get => signal.value
+        set {
+            let next = write(newValue)
+            if newValue == signal.peek() || !declared.takes(next) { return }
+            signal.value = newValue
+            keep(next)
+        }
+    }
+
+    /// The same, without a view following it.
+    public fn peek() -> T => signal.peek()
+
+    override fn take(_ value: Variant) {
+        guard declared.takes(value), let next = read(value), next != signal.peek() else { return }
+        signal.value = next
+        changed(next)
     }
 }

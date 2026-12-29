@@ -12,6 +12,7 @@ import Sable.Math.Geometry
 import Anbu.{ Clipboard, Surface, Window }
 import Anbu.Input.{ KeyEvent, KeyModifiers }
 import Platform.{ Key }
+JinX/AnySetting	public class AnySetting
 JinX/App	public final class App
 JinX/App/add	public fn add(_ command: EditorCommand, _ chord: KeyChord = .unbound, to menu: String)
 JinX/App/addPictures	public fn addPictures(_ pictures: (path: String, bytes: U8[])[])
@@ -100,13 +101,16 @@ JinX/Person/isFixed	public let isFixed: Bool
 JinX/Person/isUser	public let isUser: Bool
 JinX/Person/name	public let name: String
 JinX/Preferences	public final class Preferences
-JinX/Preferences/bool	public fn bool(_ name: String, _ otherwise: Bool) -> Bool
-JinX/Preferences/init	public init(in path: FilePath)
-JinX/Preferences/number	public fn number(_ name: String, _ otherwise: F64) -> F64
-JinX/Preferences/set	public fn set(_ name: String, _ value: Bool)
-JinX/Preferences/set-2	public fn set(_ name: String, _ value: F64)
-JinX/Preferences/set-3	public fn set(_ name: String, _ value: String)
-JinX/Preferences/text	public fn text(_ name: String, _ otherwise: String) -> String
+JinX/Preferences/init	public init()
+JinX/Preferences/setting	public fn setting(_ name: String, _ standard: Bool, _ summary: String) -> Setting<Bool>
+JinX/Preferences/setting-2	public fn setting(_ name: String, _ standard: Int, in range: ClosedRange<Int>? = none, _ summary: String) -> Setting<Int>
+JinX/Preferences/setting-3	public fn setting(_ name: String, _ standard: F64, in range: ClosedRange<F64>? = none, _ summary: String) -> Setting<F64>
+JinX/Preferences/setting-4	public fn setting(_ name: String, _ standard: String, _ summary: String) -> Setting<String>
+JinX/Preferences/setting-5	public fn setting<T: Equatable>(_ name: String, _ standard: T, of all: T[], named: @escaping (T) -> String, _ summary: String) -> Setting<T>
+JinX/Setting	public final class Setting<T: Equatable>: AnySetting
+JinX/Setting/changed	public var changed: (T) -> Void
+JinX/Setting/peek	public fn peek() -> T
+JinX/Setting/value	public var value: T { get set }
 JinX/StatusItem	public final class StatusItem
 JinX/StatusItem/description	public let description: String
 JinX/StatusItem/init	public init(_ description: String, view: String, panel: String, width: Int = 300, _ name: String, _ model: any Any)

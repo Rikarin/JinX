@@ -34,12 +34,17 @@ fn middle(_ tag: String, in element: Element) -> String? {
 /// smallest application there is on JinX, and what the graphics check runs.
 public fn build(_ app: App) {
     let hello = Hello(app.preferences)
+    hello.ask = [weak app] {
+        app?.dialogs.confirm("Do you want to replace “Letter”?", message: "Nothing happens, whatever you answer.", confirm: "Replace", danger: true) { _ in }
+    }
+
     app.show("ui/hello.axml", "hello", hello)
     app.setSettings("ui/settings.axml", "hello", hello)
     app.add(EditorCommand("field.clear", title: "Clear", run: { hello.clear() }), KeyChord(.K, .Control), to: "Edit")
     let large = EditorCommand("heading.large", title: "Large Heading", run: { hello.setLarge(!hello.isLarge.value) })
     large.checked = { hello.isLarge.value }
     app.add(large, to: "View")
+    app.add(EditorCommand("view.controls", title: "Every Control", run: { app.openWindow("Controls", width: 720, "ui/controls.axml", "hello", hello) }), KeyChord(.E, .Control), to: "View")
 
     app.started = { running in
         say("menus in the \(running.menuBar == none ? "window" : "desktop")")

@@ -57,8 +57,12 @@ made again:
   binds its shortcut. Everything a user can do is a command, so that Help's
   search finds it. Write `.Control` in a chord: it is ⌘ on the desktop.
 - **Settings.** `app.setSettings("ui/settings.axml", …)` makes the window and the
-  entry. A setting works at once; there is no OK. It is kept with
-  `app.preferences`.
+  entry. A setting works at once; there is no OK. It is made once, by
+  `app.preferences.setting(name, standard, summary)`, with what it may be: a range,
+  or one of several. Its `value` is what views show, and is the same in every window
+  of the application; `changed` is for what more there is to do as it is changed
+  elsewhere. `jinx-settings list io.jinx.<Name>` shows them, so the summary is for
+  people. A test's `AppTrial` keeps none.
 - **Documents.** Derive from `FileDocument`, call `touch` with each change, and
   `app.hold(document)`. New, Open, Save, Save As and the question before
   something is lost are then there. One whose `savesItself` is true is saved

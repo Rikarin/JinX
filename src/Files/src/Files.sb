@@ -83,7 +83,7 @@ public final class Files {
     var shownFree: (FilePath, Int?)? = none
 
     public init(
-        _ folder: FilePath, places: Place[], trash: Trash, look: String = "", showsHidden: Bool = false, favorites: FolderList? = none, docked: FolderList? = none,
+        _ folder: FilePath, places: Place[], trash: Trash, look: Look = .Icons, showsHidden: Bool = false, favorites: FolderList? = none, docked: FolderList? = none,
         bundles: @escaping () -> Bundle[], launch: @escaping (FilePath, FilePath[]) -> String?, wake: @escaping @Sendable () -> ()
     ) {
         self.places = [places, [Place("Trash", trash.folder, icon: "trash-can-outline")]].flatMap { $0 }.toArray()
@@ -95,7 +95,7 @@ public final class Files {
         self.launch = launch
         self.wake = wake
         reader = Reader(trash: trash, wake)
-        panes = [Pane(folder, look: .of(look), showsHidden: showsHidden)]
+        panes = [Pane(folder, look: look, showsHidden: showsHidden)]
         reader.read(folder)
         reader.watch(Set([folder]))
     }

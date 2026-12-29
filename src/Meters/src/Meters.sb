@@ -12,7 +12,7 @@ public final class Meters {
     public private(set) var items: Item[] = []
 
     /// The seconds between two readings.
-    public let interval: Signal<F64>
+    public let interval: Setting<F64>
     static let intervals: (String, F64)[] = [("Every second", 1), ("Every 2 seconds", 2), ("Every 5 seconds", 5)]
 
     /// The panel that is open.
@@ -47,7 +47,7 @@ public final class Meters {
 
     public init(_ preferences: Preferences) {
         self.preferences = preferences
-        interval = Signal(preferences.number("interval", 1))
+        interval = preferences.setting("interval", 1.0, in: 1.0...60.0, "The seconds between two readings")
         // A rate has no most; below these a graph would make much of nothing.
         items = Meter.cases().map { meter in
             return match meter {
@@ -90,8 +90,6 @@ public final class Meters {
     }
 
     public fn setInterval(_ seconds: F64) {
-        guard seconds != interval.peek() else { return }
-        preferences.set("interval", seconds)
         interval.value = seconds
     }
 

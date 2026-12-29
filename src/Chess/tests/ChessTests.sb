@@ -299,9 +299,9 @@ fn whatIsChosenIsKept() {
     trial.press(.Comma, with: .Meta)
     trial.turn()
     expect(trial.app.viewProblems.isEmpty, "\(trial.app.viewProblems)")
-    expect(trial.app.preferences.number("level", 0) == 3 && trial.app.preferences.text("seats", "") == "black")
+    expect(trial.table.level.value == 3 && trial.table.usual.value == .Black)
     trial.choose("View", "Show Legal Moves")
-    expect(!trial.app.preferences.bool("shows-moves", true))
+    expect(!trial.table.showsMoves.value)
     trial.end()
 }
 

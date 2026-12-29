@@ -1,0 +1,103 @@
+module Services
+
+import DBus
+
+/// A setting as who has it declares it: what it may be, what it is where nobody
+/// said, and what it is for.
+///
+/// A value is a flag, a whole number, a number, text or a list of texts, and the
+/// standard one says which of them.
+@record
+@derive(Equatable)
+public struct SettingDeclaration: Sendable {
+    /// "shows-moves": lower case, digits, hyphens and dots.
+    public var name: String
+
+    public var standard: Variant
+
+    /// The lowest and the highest number; empty for any.
+    public var limits: F64[]
+
+    /// All that a text may be; empty for any.
+    public var choices: String[]
+
+    /// For who lists the settings.
+    public var summary: String
+
+    /// Whether it may be this.
+    public fn takes(_ value: Variant) -> Bool {
+        if value.type != standard.type || !SettingDeclaration.kinds.contains(value.type) { return false }
+        match value {
+            case .Long(let whole)  => return isWithin(F64(whole))
+            case .Real(let number) => return number.isFinite && isWithin(number)
+            case .Text(let text)   => return choices.isEmpty || choices.contains(text)
+            case _                 => return true
+        }
+    }
+
+    fn isWithin(_ number: F64) -> Bool => limits.count != 2 || number >= limits[0] && number <= limits[1]
+
+    /// As D-Bus writes types.
+    public static let kinds: String[] = ["b", "x", "d", "s", "as"]
+}
+
+/// Who said what a setting is. Each goes over the one before it.
+@record
+@derive(Equatable)
+public enum SettingLayer: U32 {
+    /// Nobody: it is the standard one.
+    Standard = 0
+
+    /// An administrator, for everyone who uses the computer.
+    Everyone = 1
+    User = 2
+}
+
+/// A setting and what it is now.
+@record
+@derive(Equatable)
+public struct SettingState: Sendable {
+    public var declaration: SettingDeclaration
+    public var value: Variant
+    public var layer: SettingLayer
+}
+
+/// What came of one write: all that it changed at once.
+@record
+@derive(Equatable)
+public struct SettingsChange: Sendable {
+    public var domain: String
+    public var values: [String: Variant]
+}
+
+/// The user's settings, those of the desktop and of every application. A domain
+/// is who has them, by its identifier: "io.jinx.Chess".
+///
+/// What was declared is known from then on, so that others can list and change it
+/// while the application does not run. What nobody declared cannot be set.
+@service("io.jinx.Settings", name: "io.jinx.Settings", path: "/io/jinx/Settings", version: 1)
+public protocol Settings: Sendable {
+    /// Those that have settings.
+    fn domains() async throws -> String[]
+    fn declare(_ domain: String, _ settings: SettingDeclaration[]) async throws
+
+    /// All of a domain, by name; none for one that is not known.
+    fn list(_ domain: String) async throws -> SettingState[]
+
+    /// Sets some for the user, all or none.
+    fn write(_ domain: String, _ values: [String: Variant]) async throws
+
+    /// Forgets what the user said.
+    fn reset(_ domain: String, _ names: String[]) async throws
+
+    /// Something is another than it was. A write that changes nothing is none.
+    var changed: Signal<SettingsChange> { get }
+}
+
+/// The desktop's own settings, which the settings service declares.
+public enum DesktopSettings {
+    public static let domain = "io.jinx.Desktop"
+
+    /// "dark" or "light".
+    public static let appearance = "appearance"
+}

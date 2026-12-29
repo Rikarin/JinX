@@ -8,9 +8,9 @@ public final class Item {
     public unowned let meters: Meters
 
     /// Whether the user wants it, and whether the machine has what it shows.
-    public let isOn: Signal<Bool>
+    public let isOn: Setting<Bool>
     public let isThere: Signal<Bool> = Signal(true)
-    public let look: Signal<Look>
+    public let look: Setting<Look>
 
     /// Whether the machine was asked and has nothing for it to show.
     public let isMissing: Signal<Bool> = Signal(false)
@@ -25,9 +25,8 @@ public final class Item {
         self.meters = meters
         top = Signal(title)
         history = History(least: least)
-        isOn = Signal(meters.preferences.bool("\(meter.name).is-on", meter.startsOn))
-        let kept = meters.preferences.text("\(meter.name).look", "")
-        look = Signal(meter.looks.first { $0.title == kept } ?? meter.looks[0])
+        isOn = meters.preferences.setting("\(meter.name).is-on", meter.startsOn, "Whether \(meter.title) is in the bar")
+        look = meters.preferences.setting("\(meter.name).look", meter.looks[0], of: meter.looks, named: { $0.name }, "How \(meter.title) looks in the bar")
     }
 
     public var isShown: Bool => isOn.value && isThere.value
@@ -35,14 +34,10 @@ public final class Item {
     public var icon: String => meter.icon
 
     public fn setOn(_ next: Bool) {
-        guard next != isOn.peek() else { return }
-        meters.preferences.set("\(meter.name).is-on", next)
         isOn.value = next
     }
 
     public fn setLook(_ next: Look) {
-        guard next != look.peek() else { return }
-        meters.preferences.set("\(meter.name).look", next.title)
         look.value = next
     }
 }

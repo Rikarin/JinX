@@ -1,0 +1,220 @@
+module SettingsStoreTests
+
+import DBus
+import DBusTesting
+import Sable.Diagnostics
+import Sable.IO
+import Sable.Testing
+import SettingsStore
+
+let chess = "io.jinx.Chess"
+
+fn declared(_ name: String, _ standard: Variant, limits: F64[] = [], choices: String[] = []) -> SettingDeclaration =>
+    SettingDeclaration { name: name, standard: standard, limits: limits, choices: choices, summary: "What \(name) is for" }
+
+let ours: SettingDeclaration[] = [
+    declared("level", .Long(2), limits: [0, 5]),
+    declared("shows-moves", .Flag(true)),
+    declared("seats", .Text("white"), choices: ["white", "black", "both"]),
+    declared("speed", .Real(1.5)),
+    declared("recent", .List("s", [])),
+]
+
+/// Files of its own, and the store on them.
+struct Trial {
+    let temp: TempDirectory = try! Temp.directory()
+    var file: String => "\(temp.path)/settings.db"
+    var everyone: Everyone => Everyone("\(temp.path)/everyone.json")
+
+    async fn open() throws -> SettingsStore => try await SettingsStore.open(file, everyone, Logger("settings"))
+
+    async fn opened() throws -> SettingsStore {
+        let store = try await open()
+        try await store.declare(chess, ours)
+        return store
+    }
+}
+
+async fn refusal(_ asked: async () throws -> ()) -> String {
+    do {
+        try await asked()
+        return "it was done"
+    } catch {
+        return (error as? ServiceError)?.name ?? "\(error)"
+    }
+}
+
+@test
+async fn whatIsWrittenIsThereTheNextTime() throws {
+    let trial = Trial()
+    let store = try await trial.opened()
+    expect(await store.value(chess, "level") == .Long(2))
+    let names: Variant = .List("s", [.Text("a \"b\""), .Text("ž")])
+    try await store.write(chess, ["level": .Long(4), "shows-moves": .Flag(false), "seats": .Text("both"), "speed": .Real(2), "recent": names])
+    await store.close()
+
+    let again = try await trial.open()
+    expect(try await again.domains() == [chess])
+    let all = try await again.list(chess)
+    expect(all.map { $0.declaration.name } == ["level", "recent", "seats", "shows-moves", "speed"])
+    expect(all.map { $0.value } == [.Long(4), names, .Text("both"), .Flag(false), .Real(2)])
+    expect(all.allSatisfy { $0.layer == .User } && all[0].declaration == ours[0])
+    try await again.reset(chess, ["level"])
+    expect(await again.value(chess, "level") == .Long(2))
+    await again.close()
+}
+
+@test
+async fn oneThatIsRefusedTakesTheOthersWithIt() throws {
+    let trial = Trial()
+    let store = try await trial.opened()
+    let changes = try await store.changed.values()
+    let wrong: (String, Variant)[] = [
+        ("level", .Long(6)), ("level", .Real(3)), ("level", .Text("3")), ("seats", .Text("nobody")), ("speed", .Real(F64.nan)), ("other", .Flag(true)),
+        ("recent", .List("x", [.Long(1)])), ("recent", .List("s", [.Text("x".repeated(70_000))])),
+    ]
+    for (name, value) in wrong {
+        expect(await refusal { try await store.write(chess, ["shows-moves": .Flag(false), name: value]) } == ServiceError.invalidArguments, "\(name) \(value)")
+    }
+
+    expect(await refusal { try await store.write("io.jinx.Nobody", ["level": .Long(1)]) } == ServiceError.invalidArguments)
+    expect(await refusal { try await store.reset(chess, ["level", "other"]) } == ServiceError.invalidArguments)
+    expect(await store.value(chess, "shows-moves") == .Flag(true))
+    await store.close()
+    expect(await (try await trial.open()).value(chess, "shows-moves") == .Flag(true))
+    expect(changes.tryReceive() == none)
+}
+
+@test
+async fn whatIsNoDeclarationIsRefused() throws {
+    let trial = Trial()
+    let store = try await trial.open()
+    for domain in ["", "chess", "io..jinx", "io.jinx/../x", "io.jinx.", "a.".repeated(200) + "a"] {
+        expect(await refusal { try await store.declare(domain, ours) } == ServiceError.invalidArguments, domain)
+    }
+
+    let wrong = [
+        declared("", .Flag(true)), declared("Level", .Flag(true)), declared("a b", .Flag(true)), declared("a", .Byte(1)), declared("a", .List("x", [])),
+        declared("a", .Long(9), limits: [0, 5]), declared("a", .Text("c"), choices: ["a", "b"]),
+    ]
+    for one in wrong {
+        expect(await refusal { try await store.declare(chess, [ours[0], one]) } == ServiceError.invalidArguments, "\(one)")
+    }
+
+    let many = (0...1000).map { declared("n\($0)", .Flag(true)) }
+    expect(await refusal { try await store.declare(chess, many) } == ServiceError.invalidArguments)
+    expect(try await store.domains().isEmpty)
+}
+
+@test
+async fn eachLayerGoesOverTheOneBelow() throws {
+    let trial = Trial()
+    try trial.everyone.set(chess, "level", .Number(value: 3))
+    // None that the setting may have: as if it were not there.
+    try trial.everyone.set(chess, "seats", .Text(value: "nobody"))
+    let store = try await trial.opened()
+    let first = try await store.list(chess)
+    expect(first[0].value == .Long(3) && first[0].layer == .Everyone)
+    expect(first[2].value == .Text("white") && first[2].layer == .Standard)
+
+    try await store.write(chess, ["level": .Long(5)])
+    expect(try await store.list(chess)[0].layer == .User)
+    // To what the administrator said, not to the standard one.
+    try await store.reset(chess, ["level"])
+    expect(await store.value(chess, "level") == .Long(3))
+}
+
+@test
+async fn aChangeIsToldOnceAndOnlyIfThereIsOne() throws {
+    let trial = Trial()
+    let store = try await trial.opened()
+    let changes = try await store.changed.values()
+    try await store.write(chess, ["level": .Long(4), "seats": .Text("black"), "shows-moves": .Flag(true)])
+    expect(changes.tryReceive() == SettingsChange { domain: chess, values: ["level": .Long(4), "seats": .Text("black")] })
+    try await store.write(chess, ["level": .Long(4)])
+    try await store.reset(chess, ["speed"])
+    expect(changes.tryReceive() == none)
+    try await store.reset(chess, ["level"])
+    expect(changes.tryReceive() == SettingsChange { domain: chess, values: ["level": .Long(2)] })
+
+    // For everyone, under what the user chose and beside it.
+    try trial.everyone.set(chess, "seats", .Text(value: "both"))
+    try trial.everyone.set(chess, "speed", .Number(value: 3))
+    await store.everyoneChanged()
+    expect(changes.tryReceive() == SettingsChange { domain: chess, values: ["speed": .Real(3)] })
+    // Gibberish changes nothing.
+    try File.write(trial.everyone.file, "{ not")
+    await store.everyoneChanged()
+    expect(changes.tryReceive() == none && await store.value(chess, "speed") == .Real(3))
+}
+
+@test
+async fn anotherDeclarationIsHeldToFromThenOn() throws {
+    let trial = Trial()
+    let store = try await trial.opened()
+    try await store.write(chess, ["level": .Long(5)])
+    try await store.declare(chess, [declared("level", .Long(1), limits: [0, 3])])
+    expect(await store.value(chess, "level") == .Long(1))
+    try await store.declare(chess, [declared("level", .Text("easy"))])
+    expect(await store.value(chess, "level") == .Text("easy"))
+    await store.close()
+    expect(await (try await trial.open()).value(chess, "level") == .Text("easy"))
+}
+
+@test
+async fn aFileThatIsNoDatabaseIsPutAside() throws {
+    let trial = Trial()
+    try File.write(trial.file, "gibberish that is long enough to be taken for a header")
+    let store = try await trial.opened()
+    try await store.write(chess, ["level": .Long(4)])
+    expect(try File.read("\(trial.file).broken").hasPrefix("gibberish"))
+    await store.close()
+    expect(await (try await trial.open()).value(chess, "level") == .Long(4))
+}
+
+@test
+async fn manyWriteAtOnce() throws {
+    let trial = Trial()
+    let store = try await trial.opened()
+    await withTaskGroup(of: Void.self) { group in
+        for number in 0..<60 {
+            group.spawn { try! await store.write(chess, ["level": .Long(number % 6)]) }
+        }
+    }
+
+    // What it knows is what it wrote last.
+    let last = await store.value(chess, "level")
+    await store.close()
+    expect(await (try await trial.open()).value(chess, "level") == last)
+}
+
+@test
+async fn itIsAskedByItsContract() throws {
+    let bus = try TestBus.start()
+    let host = try await Connection.open(bus.address)
+    let trial = Trial()
+    let store = try await trial.opened()
+    host.serve(SettingsServer(store))
+    try await host.take(name: SettingsServer.bus)
+    let guest = try await Connection.open(bus.address)
+    let settings = SettingsClient(guest)
+    try await settings.requireVersion()
+    let changes = try await settings.changed.values()
+    try await settings.write(chess, ["level": .Long(5)])
+    expect(await changes.receive() == SettingsChange { domain: chess, values: ["level": .Long(5)] })
+    expect(try await settings.list(chess) == (try await store.list(chess)))
+    guest.close()
+    host.close()
+    await bus.stop()
+}
+
+@test
+fn whatIsTypedIsReadByItsKind() {
+    expect(SettingText.typed(["3"], "x") == .Long(3) && SettingText.typed(["3"], "d") == .Real(3) && SettingText.typed(["3"], "s") == .Text("3"))
+    expect(SettingText.typed(["true"], "b") == .Flag(true) && SettingText.typed(["a", "b"], "as") == .List("s", [.Text("a"), .Text("b")]))
+    for (words, kind) in [(["yes"], "b"), (["1.5"], "x"), (["a", "b"], "s"), ([], "x"), (["\"3\""], "x")] as (String[], String)[] {
+        expect(SettingText.typed(words, kind) == none, "\(words) \(kind)")
+    }
+
+    expect(SettingText.shown(.List("s", [.Text("a"), .Text("b")])) == "a\nb" && SettingText.shown(.Real(2)) == "2")
+}

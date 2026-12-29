@@ -17,6 +17,15 @@ fn whatIsTypedIsTheModelsAndTheOtherWayRound() {
 }
 
 @test
+fn everyControlIsShown() {
+    let trial = AppTrial(views: views(), build: build)
+    trial.choose("View", "Every Control")
+    trial.turn()
+    expect(trial.app.viewProblems.isEmpty, "\(trial.app.viewProblems)")
+    trial.end()
+}
+
+@test
 fn theHeadingFollowsTheMenuAndTheSettings() {
     let trial = AppTrial(views: views(), build: build)
     let heading = trial.first("heading")

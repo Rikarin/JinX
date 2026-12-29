@@ -137,12 +137,12 @@ public final class App {
     var filing: Filing? = none
 
     // An application on a platform.
-    package init(_ id: String, _ kind: AppKind, views: AppViews? = none, on platform: any Platform) {
+    package init(_ id: String, _ kind: AppKind, views: AppViews? = none, preferences: Preferences? = none, on platform: any Platform) {
         self.id = id
         self.views = views
         self.platform = platform
         self.kind = kind
-        preferences = Preferences(in: platform.fileSystem.dataDirectory.appending("preferences.json"))
+        self.preferences = preferences ?? Preferences()
         options.title = name
         options.application = name
         options.organization = "JinX"
@@ -204,13 +204,14 @@ public final class App {
             return 1
         }
 
-        let app = App(id, kind, views: views, on: platform)
+        let app = App(id, kind, views: views, preferences: Preferences(of: id), on: platform)
         app.one = one
         app.options.read(given)
         app.arguments = given.filter { !$0.hasPrefix("-") }
         // It disposes the platform.
         let code = UiApplication.run(app.hooked(build)) { _ in platform }
         app.ended()
+        app.preferences.close()
         app.one?.close()
         return code
     }
@@ -477,6 +478,7 @@ public final class App {
         let waker = platform.waker
         EffectScheduler.shared.onWake { waker.wake() }
         one?.listen { waker.wake() }
+        preferences.listen { waker.wake() }
         application.showMenuBar(bar)
         if kind.isPanel { dragByContent(application) }
         inset(application)
@@ -524,6 +526,7 @@ public final class App {
 
     fn turn(_ application: UiApplication) {
         follow(application)
+        preferences.turn()
         for view in showing where !scrolled.contains(where: { $0 === view }) {
             view.removeClass("scrolling")
         }

@@ -1,0 +1,20 @@
+import Sable.Build
+
+// The user's settings, as `io.jinx.Settings` of src/Services answers them: kept in
+// a SQLite database, over what an administrator set for everyone. The service
+// itself is src/Settings.
+//
+// SQLite is the system's, which the image has.
+
+let manifest = Package {
+    name: "settings-store",
+    version: "0.1.0",
+    publish: false,
+    targets: [.library(path: "src/SettingsStore.sb")],
+    dependencies: [
+        .path("services", "../Services"),
+        .git("sable-db", "https://github.com/SableLang/Clients", rev: "edc68c41156a5ad4d429713cdb1be32c3f271532"),
+        .git("sable-sqlite", "https://github.com/SableLang/Clients", rev: "edc68c41156a5ad4d429713cdb1be32c3f271532", features: ["system"]),
+    ],
+    devDependencies: [.path("dbus-testing", "../DBusTesting")],
+}

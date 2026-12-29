@@ -1,0 +1,111 @@
+module JinX
+
+import Sable.Concurrency
+import Sable.IO
+import Sable.Time
+import Services
+
+/// An application's settings in the desktop's store. What it writes goes there
+/// after it, one after the other, so that a frame never waits.
+@immutable
+package final class SettingsLink {
+    union Step {
+        Declare(SettingDeclaration)
+        Write(String, Variant)
+    }
+
+    let connection: Connection
+    let settings: SettingsClient
+    let domain: String
+    let steps: Channel<Step> = Channel()
+
+    /// What was changed, by whoever.
+    let heard: Channel<[String: Variant]> = Channel()
+    let changes: Channel<SettingsChange>
+
+    /// How many writes of each are on their way: until then what is heard of it is
+    /// older than what the user sees.
+    let writing: Mutex<[String: Int]> = Mutex([:])
+    let done: Promise<Bool, Never> = Promise()
+
+    init(_ connection: Connection, _ settings: SettingsClient, _ domain: String, _ changes: Channel<SettingsChange>) {
+        self.connection = connection
+        self.settings = settings
+        self.domain = domain
+        self.changes = changes
+    }
+
+    /// The store on the session's bus, and what it has. Waits for it, though not
+    /// for long: what is shown first is to be right.
+    static fn open(_ domain: String) throws -> (link: SettingsLink, values: [String: Variant]) =>
+        try Thread.blockOn { () async throws in try await SettingsLink.open(domain, on: try await Connection.session()) }
+
+    package static async fn open(_ domain: String, on connection: Connection) throws -> (link: SettingsLink, values: [String: Variant]) {
+        let settings = SettingsClient(connection, patience: .seconds(5))
+        do {
+            // Before it is read, or a change in between is missed.
+            let changes = try await settings.changed.values()
+            var values: [String: Variant] = [:]
+            for state in try await settings.list(domain) where state.layer != .Standard {
+                values[state.declaration.name] = state.value
+            }
+
+            let link = SettingsLink(connection, settings, domain, changes)
+            _ = Task.detached { await link.send() }
+            return (link: link, values: values)
+        } catch {
+            connection.close()
+            throw error
+        }
+    }
+
+    async fn send() {
+        for await step in steps {
+            do {
+                match step {
+                    case .Declare(let one) => try await settings.declare(domain, [one])
+                    case .Write(let name, let value) => {
+                        defer {
+                            writing.withLock { $0[name] = ($0[name] ?? 1) - 1 }
+                        }
+
+                        try await settings.write(domain, [name: value])
+                    }
+                }
+            } catch {
+                Console.writeErrorLine("\(domain): a setting is not kept: \(error)")
+            }
+        }
+
+        done.succeed(true)
+    }
+
+    fn declare(_ one: SettingDeclaration) {
+        steps.trySend(.Declare(one))
+    }
+
+    fn write(_ name: String, _ value: Variant) {
+        writing.withLock { $0[name] = ($0[name] ?? 0) + 1 }
+        steps.trySend(.Write(name, value))
+    }
+
+    fn isWriting(_ name: String) -> Bool => writing.withLock { ($0[name] ?? 0) > 0 }
+
+    fn listen(_ wake: @escaping @Sendable () -> ()) {
+        let (changes, heard, domain) = (changes, heard, domain)
+        _ = Task.detached {
+            for await change in changes where change.domain == domain {
+                heard.trySend(change.values)
+                wake()
+            }
+        }
+    }
+
+    fn close() {
+        steps.close()
+        let done = done
+        _ = Thread.blockOn { () async in await done.value() }
+        changes.close()
+        connection.close()
+    }
+}

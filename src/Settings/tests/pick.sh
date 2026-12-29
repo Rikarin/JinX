@@ -61,7 +61,7 @@ wait_for '[ -f "$work/asked-2" ]'
 [[ "$(cat "$work/said-second")" =~ /jinx[0-9]+$ ]] || fail 'a word that is none was taken'
 # The colors are still answered for while a user thinks, and nobody closes
 # another's question.
-"$program" light || fail 'it does not answer while a window is open'
+"$program" write io.jinx.Desktop appearance light || fail 'it does not answer while a window is open'
 [ "$(ask x x --close-of "$(cut -d' ' -f2 "$work/said-first")")" = refused ] || fail "one closed another's"
 echo '{"urls": ["file:///tmp/new.txt"]}' > "$work/answer-2"
 wait "$second"

@@ -20,7 +20,7 @@ RUN apt-get update -qq \
       `# the clients of the test` \
       foot foot-terminfo fonts-dejavu-core grim wtype unzip \
       `# the settings, and a bus for their test` \
-      libdbus-1-dev dbus-daemon dbus-bin \
+      libdbus-1-dev dbus-daemon dbus-bin libsqlite3-dev \
       `# what checks a password` \
       libcrypt-dev libpam0g-dev \
  && rm -rf /var/lib/apt/lists/*
@@ -52,9 +52,9 @@ COPY base/recipes/jinx-wl-demo/src/demo.c /demo.c
 COPY src /work
 RUN /work/Compositor/tests/run.sh /protocol /demo.c
 
-# Platform and Anbu where Sable keeps what it fetched from git, as
+# Platform, Anbu and Clients where Sable keeps what it fetched from git, as
 # jinx_sable_packages in base/scripts/build-base.sh puts them.
-RUN for name in Platform Anbu; do \
+RUN for name in Platform Anbu Clients; do \
       url=https://github.com/SableLang/$name pin=${name,}; \
       dir=~/.sable/cache/git/checkouts/$name-$(printf '%s' $url | sha256sum | cut -c1-16)/$(jinx-fetch --version $pin); \
       archive=$(jinx-fetch $pin); \
@@ -87,6 +87,7 @@ RUN cd /work/Services && sable fmt --check && cd ../SystemInfo && sable fmt --ch
 RUN cd /work/Accounts && sable fmt --check && sable test --locked --offline
 RUN cd /work/Approval && sable fmt --check && cd ../Approvals && sable fmt --check && sable test --locked --offline && sable build --locked --offline
 RUN cd /work/ApprovalDialog && sable fmt --check && sable test --locked --offline
+RUN cd /work/SettingsStore && sable fmt --check && sable test --locked --offline
 RUN cd /work/Settings && sable fmt --check && sable build --release --locked --offline && tests/settings.sh target/release/jinx-settings && tests/pick.sh target/release/jinx-settings
 RUN cd /work/Shell && ./generate.sh /protocol && sable fmt --check package.sb src/*.sb && sable build --release --locked --offline \
  && for _ in 1 2 3; do for test in shell menus desktop dock application switch system status approval; do \

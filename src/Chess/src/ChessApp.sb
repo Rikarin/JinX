@@ -11,10 +11,10 @@ public fn views() -> AppViews => AppViews(Views.markupFiles(), code: Views.marku
 /// start to the next, by how often it was started.
 @discardable
 public fn build(_ app: App) -> ChessApp {
-    let starts = app.preferences.number("starts", 0) + 1
-    app.preferences.set("starts", starts)
+    let starts = app.preferences.setting("starts", 0, "How often it was started, by which the computer varies its openings")
+    starts.value = starts.peek() + 1
     let waker = app.platform.waker
-    let table = Table(app.preferences, seed: starts as U64) { waker.wake() }
+    let table = Table(app.preferences, seed: U64(starts.peek())) { waker.wake() }
     let chess = ChessApp(app, table)
     app.addPictures(ChessApp.pieces)
     app.document.undoManager = table.undone

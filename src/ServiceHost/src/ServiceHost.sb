@@ -120,6 +120,15 @@ public final class Service {
         }
     }
 
+    /// Answers an interface that others wrote, at the path and by the name that
+    /// they say.
+    public fn serve(_ interface: any ServedInterface, at path: ObjectPath, as bus: String) {
+        connection.serve(interface, at: path)
+        names.withLock { names in
+            if !names.contains(bus) { names.append(bus) }
+        }
+    }
+
     /// Does something once it has its names, such as to send a signal, which
     /// nobody hears from it before.
     public fn onServed(_ action: @escaping @Sendable async () -> ()) {

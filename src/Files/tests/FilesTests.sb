@@ -16,7 +16,7 @@ final class Opened {
 
 /// A folder with "a.png", "b.txt", "c.txt" and "d" with "e.txt" in it, a Trash,
 /// and the window on it.
-fn trial(_ look: String, _ body: (AppTrial, Files, FilePath, Opened) -> ()) {
+fn trial(_ look: Look, _ body: (AppTrial, Files, FilePath, Opened) -> ()) {
     let made = try! Temp.directory()
     let whole = try! made.path.canonical()
     let folder = whole.appending("home")
@@ -45,7 +45,7 @@ fn trial(_ look: String, _ body: (AppTrial, Files, FilePath, Opened) -> ()) {
     }
 
     let its = files!
-    trial.turn(until: { !names(trial).isEmpty || look == "list" && (trial.first("data-grid") as! DataGrid).itemCount > 0 })
+    trial.turn(until: { !names(trial).isEmpty || look == .List && (trial.first("data-grid") as! DataGrid).itemCount > 0 })
     expect(trial.app.viewProblems.isEmpty, "\(trial.app.viewProblems)")
     body(trial, its, folder, opened)
     expect(trial.app.viewProblems.isEmpty, "\(trial.app.viewProblems)")
@@ -95,7 +95,7 @@ fn click(_ trial: AppTrial, _ name: String, _ modifiers: Anbu.Input.KeyModifiers
 
 @test
 fn iconsAreSelectedByPressesAndKeys() {
-    trial("icons") { trial, files, folder, opened in
+    trial(.Icons) { trial, files, folder, opened in
         expect(names(trial) == "a.png b.txt c.txt d")
         click(trial, "b.txt")
         expect(names(trial) == "a.png [b.txt] c.txt d")
@@ -124,7 +124,7 @@ fn iconsAreSelectedByPressesAndKeys() {
 
 @test
 fn aFolderIsGoneIntoAndBack() {
-    trial("icons") { trial, files, folder, opened in
+    trial(.Icons) { trial, files, folder, opened in
         click(trial, "d", count: 2)
         trial.turn(until: { names(trial) == "e.txt" })
         expect(files.folder == folder.appending("d"))
@@ -141,7 +141,7 @@ fn aFolderIsGoneIntoAndBack() {
 
 @test
 fn columnsAreBesideEachOther() {
-    trial("columns") { trial, files, folder, opened in
+    trial(.Columns) { trial, files, folder, opened in
         click(trial, "d")
         trial.turn(until: { names(trial) == "a.png b.txt c.txt [d] | e.txt" })
         trial.press(.Right, .None)
@@ -162,7 +162,7 @@ fn columnsAreBesideEachOther() {
 
 @test
 fn theListIsSortedAndOpened() {
-    trial("list") { trial, files, folder, opened in
+    trial(.List) { trial, files, folder, opened in
         let grid = trial.first("data-grid") as! DataGrid
         expect(grid.itemCount == 4)
         trial.running.document.focus(grid)
@@ -175,7 +175,7 @@ fn theListIsSortedAndOpened() {
 /// A file nothing opens is told about, which shows that it was to be.
 @test
 fn aFileIsOpenedByTwoClicks() {
-    for look in ["icons", "columns"] {
+    for look in [Look.Icons, .Columns] {
         trial(look) { trial, files, folder, opened in
             click(trial, "b.txt")
             expect(!trial.app.dialogs.isOpen)
@@ -190,7 +190,7 @@ fn aFileIsOpenedByTwoClicks() {
 
 @test
 fn whatIsDoneIsUndone() {
-    trial("icons") { trial, files, folder, opened in
+    trial(.Icons) { trial, files, folder, opened in
         click(trial, "a.png")
         click(trial, "b.txt", .Meta)
         trial.choose("File", "Move to Trash")
@@ -217,7 +217,7 @@ fn whatIsDoneIsUndone() {
 
 @test
 fn aNewFolderIsNamedInItsPlace() {
-    trial("icons") { trial, files, folder, opened in
+    trial(.Icons) { trial, files, folder, opened in
         trial.choose("File", "New Folder")
         trial.turn(until: { names(trial).contains("…") })
         trial.type("Work", into: trial.running.document.commandFocus!)
@@ -242,7 +242,7 @@ fn aNewFolderIsNamedInItsPlace() {
 
 @test
 fn copiedFilesArePastedAndAskedAbout() {
-    trial("icons") { trial, files, folder, opened in
+    trial(.Icons) { trial, files, folder, opened in
         click(trial, "b.txt")
         click(trial, "c.txt", .Meta)
         trial.choose("Edit", "Copy")
@@ -269,7 +269,7 @@ fn select(all trial: AppTrial) => (trial.first("search-box") as! TextField).sele
 
 @test
 fn aSearchFindsWhatIsBelow() {
-    trial("icons") { trial, files, folder, opened in
+    trial(.Icons) { trial, files, folder, opened in
         trial.type("TXT", into: trial.first("search-box"))
         trial.turn(until: { names(trial) == "b.txt c.txt e.txt" })
         select(all: trial)
@@ -283,7 +283,7 @@ fn aSearchFindsWhatIsBelow() {
 
 @test
 fn whatOthersDoIsSeen() {
-    trial("icons") { trial, files, folder, opened in
+    trial(.Icons) { trial, files, folder, opened in
         click(trial, "c.txt")
         try! File.write(folder.appending("new.txt"), "")
         trial.turn(until: { names(trial) == "a.png b.txt [c.txt] d new.txt" })
@@ -294,7 +294,7 @@ fn whatOthersDoIsSeen() {
 
 @test
 fn tabsAreEachInAFolder() {
-    trial("icons") { trial, files, folder, opened in
+    trial(.Icons) { trial, files, folder, opened in
         trial.choose("File", "New Tab")
         files.open(folder.appending("d"))
         trial.turn(until: { names(trial) == "e.txt" })
@@ -311,7 +311,7 @@ fn tabsAreEachInAFolder() {
 
 @test
 fn theMenuAtThePointerIsForWhatIsThere() {
-    trial("icons") { trial, files, folder, opened in
+    trial(.Icons) { trial, files, folder, opened in
         fn labels() -> String => all("menu-item", in: all("context-menu", in: trial.running.document.root).last!).map { ($0 as! MenuItem).label }.joined(separator: ", ")
         click(trial, "b.txt", button: .Secondary)
         expect(names(trial) == "a.png [b.txt] c.txt d")
@@ -326,7 +326,7 @@ fn theMenuAtThePointerIsForWhatIsThere() {
 
 @test
 fn whatIsDraggedToAFolderIsInIt() {
-    trial("icons") { trial, files, folder, opened in
+    trial(.Icons) { trial, files, folder, opened in
         let root = trial.running.document.root
         fn middle(_ name: String) -> (x: F32, y: F32) {
             let its = all("tile-face", in: root).first { FilesTests.name(in: $0) == name }!.bounds
@@ -347,8 +347,8 @@ fn whatIsDraggedToAFolderIsInIt() {
     }
 }
 
-@test(arguments: ["icons", "list", "columns"])
-fn anEmptyFolderSaysSoInTheMiddle(_ look: String) {
+@test(arguments: [Look.Icons, .List, .Columns])
+fn anEmptyFolderSaysSoInTheMiddle(_ look: Look) {
     trial(look) { trial, files, folder, _ in
         let empty = folder.appending("d/none")
         try! Directory.create(empty)
@@ -356,7 +356,7 @@ fn anEmptyFolderSaysSoInTheMiddle(_ look: String) {
         trial.turn(until: { !all("note-text", in: trial.running.document.root).isEmpty })
         trial.turn()
         let root = trial.running.document.root
-        let (note, view) = (trial.first("note-text"), all(look == "icons" ? "icon-view" : (look == "list" ? "file-list" : "file-column"), in: root).last!)
+        let (note, view) = (trial.first("note-text"), all(look == .Icons ? "icon-view" : (look == .List ? "file-list" : "file-column"), in: root).last!)
         expect(text(of: note) == "This folder is empty", text(of: note))
         let aside = note.bounds.x + note.bounds.width / 2 - view.bounds.x - view.bounds.width / 2
         let above = note.bounds.y + note.bounds.height / 2 - view.bounds.y - view.bounds.height / 2
@@ -379,7 +379,7 @@ fn anEmptyFolderSaysSoInTheMiddle(_ look: String) {
 
 @test
 fn aFolderIsGoneToByItsPath() {
-    trial("icons") { trial, files, folder, _ in
+    trial(.Icons) { trial, files, folder, _ in
         fn go(_ path: String) {
             trial.app.commands.execute("go.to", in: trial.app.document)
             trial.turn(until: { trial.app.dialogs.isOpen })
@@ -401,7 +401,7 @@ fn aFolderIsGoneToByItsPath() {
 
 @test
 fn getInfoSaysAndChangesWhatAFileIs() {
-    trial("icons") { trial, files, folder, _ in
+    trial(.Icons) { trial, files, folder, _ in
         files.informs([folder.appending("b.txt")])
         trial.turn()
         let page = trial.first("window-page")
@@ -432,7 +432,7 @@ fn getInfoSaysAndChangesWhatAFileIs() {
 
 @test
 fn getInfoFollowsAFolderToItsNewName() {
-    trial("icons") { trial, files, folder, _ in
+    trial(.Icons) { trial, files, folder, _ in
         files.informs([folder.appending("d")])
         trial.turn()
         let page = trial.first("window-page")
@@ -457,7 +457,7 @@ fn bytesAreInGroups() {
 
 @test
 fn thePlacesAtTheSideHaveAMenu() {
-    trial("icons") { trial, files, folder, _ in
+    trial(.Icons) { trial, files, folder, _ in
         let root = trial.running.document.root
         fn side() -> String => all("place-row", in: root).map { row in all("textbox", in: row).isEmpty ? text(of: row) : "[]" }.joined(separator: " ")
         fn menu() -> MenuItem[] => all("menu-item", in: all("context-menu", in: root).last!).map { $0 as! MenuItem }
@@ -531,7 +531,7 @@ fn thePlacesAtTheSideHaveAMenu() {
 
 @test
 fn aFolderIsPinnedByBeingDragged() {
-    trial("icons") { trial, files, folder, _ in
+    trial(.Icons) { trial, files, folder, _ in
         let root = trial.running.document.root
         fn side() -> String => all("place-row", in: root).map { text(of: $0) }.joined(separator: " ")
         fn middle(_ name: String) -> (x: F32, y: F32) {
@@ -601,7 +601,7 @@ fn aFolderIsPinnedByBeingDragged() {
 
 @test
 fn aFolderOpensForWhatIsHeldOverIt() {
-    trial("icons") { trial, files, folder, _ in
+    trial(.Icons) { trial, files, folder, _ in
         files.springDelay = .zero
         let document = trial.running.document
         let root = document.root
@@ -653,7 +653,7 @@ fn aFolderOpensForWhatIsHeldOverIt() {
 
 @test
 fn theButtonsAtAMousesSideGoBackAndForward() {
-    trial("icons") { trial, files, folder, _ in
+    trial(.Icons) { trial, files, folder, _ in
         let inner = folder.appending("d")
         files.open(inner)
         trial.turn(until: { names(trial) == "e.txt" })
@@ -677,7 +677,7 @@ fn theButtonsAtAMousesSideGoBackAndForward() {
 
 @test
 fn aFileIsDraggedInTheList() {
-    trial("list") { trial, files, folder, _ in
+    trial(.List) { trial, files, folder, _ in
         let document = trial.running.document
         fn row(_ name: String) -> (x: F32, y: F32) {
             let its = all("data-row", in: document.root).first { !$0.hasClass("parked") && text(of: $0).contains(name) }!.bounds

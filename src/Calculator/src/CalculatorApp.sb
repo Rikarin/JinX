@@ -41,11 +41,29 @@ public fn calculatorSize(_ mode: Mode, showsHistory: Bool, converts: Bool) -> In
     return Int2(I32(width + (showsHistory ? 220 : 0)), I32(height + (converts && mode != .Programmer ? 128 : 0)))
 }
 
+/// What the calculator keeps, by the names that it has for it.
+fn settings(_ preferences: Preferences) -> [String: Setting<String>] {
+    var all: [String: Setting<String>] = [:]
+    fn add(_ name: String, _ choices: String[], _ summary: String) {
+        all[name] = preferences.setting(name, choices[0], of: choices, named: { $0 }, summary)
+    }
+
+    add("mode", Mode.all.map { $0.name }, "Which calculator it is")
+    add("thousands", ["yes", "no"], "Whether thousands are set apart")
+    add("angles", ["degrees", "radians"], "What angles are in")
+    add("shows-history", ["no", "yes"], "Whether the history is beside it")
+    add("base", ["10", "2", "8", "16"], "The base of the programmer's numbers")
+    add("width", ["64", "8", "16", "32"], "The bits of the programmer's numbers")
+    add("signed", ["yes", "no"], "Whether the programmer's numbers have a sign")
+    all["history"] = preferences.setting("history", "", "What was calculated before")
+    return all
+}
+
 /// Puts the calculator in an application's window, with its menus and its keys.
 @discardable
 public fn build(_ app: App) -> Calculator {
-    let preferences = app.preferences
-    let calculator = Calculator(kept: { preferences.text($0, "") }, keep: { preferences.set($0, $1) })
+    let chosen = settings(app.preferences)
+    let calculator = Calculator(kept: { chosen[$0]!.peek() }, keep: { chosen[$0]!.value = $1 })
     app.show("ui/calculator.axml", "calculator", calculator)
     addCommands(app, calculator)
     listen(app, calculator)

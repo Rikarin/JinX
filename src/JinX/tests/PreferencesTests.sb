@@ -1,0 +1,120 @@
+module PreferencesTests
+
+import DBusTesting
+import JinX
+import Sable.Concurrency
+import Sable.Diagnostics
+import Sable.Testing
+import Services
+import SettingsStore
+
+let domain = "io.jinx.Trial"
+
+/// The store on a bus of its own, and windows that ask it.
+final class Desktop {
+    let bus: TestBus
+    let host: Connection
+    let store: SettingsStore
+
+    async init() throws {
+        bus = try TestBus.start()
+        host = try await Connection.open(bus.address)
+        store = try await SettingsStore.open(none, Everyone("/nowhere/everyone.json"), Logger("settings"))
+        host.serve(SettingsServer(store))
+        try await host.take(name: SettingsServer.bus)
+    }
+
+    async fn window() throws -> Window {
+        let opened = try await SettingsLink.open(domain, on: try await Connection.open(bus.address))
+        return Window(Preferences(opened.link, opened.values))
+    }
+
+    async fn end() {
+        host.close()
+        await store.close()
+        await bus.stop()
+    }
+}
+
+final class Window {
+    let preferences: Preferences
+    let woken: Channel<Bool> = Channel()
+
+    init(_ preferences: Preferences) {
+        self.preferences = preferences
+        let woken = woken
+        preferences.listen { woken.trySend(true) }
+    }
+
+    /// Turns until something is so, each time that it is woken.
+    async fn turn(until isSo: () -> Bool) {
+        preferences.turn()
+        while !isSo() {
+            _ = await woken.receive()
+            preferences.turn()
+        }
+    }
+}
+
+@derive(Equatable)
+enum Side {
+    Left
+    Right
+}
+
+fn side(_ preferences: Preferences) -> Setting<Side> => preferences.setting("side", .Left, of: [.Left, .Right], named: { $0 == .Left ? "left" : "right" }, "The side")
+
+@test
+fn aSettingIsWhatItMayBe() {
+    let preferences = Preferences()
+    let level = preferences.setting("level", 2, in: 0...5, "The level")
+    let speed = preferences.setting("speed", 1.5, "The speed")
+    level.value = 9
+    speed.value = F64.nan
+    expect(level.value == 2 && speed.value == 1.5)
+    level.value = 5
+    // The same one, whoever asks.
+    expect(preferences.setting("level", 2, in: 0...5, "The level").value == 5 && side(preferences).value == .Left)
+}
+
+@test
+async fn itIsThereTheNextTimeAndInEveryWindow() throws {
+    let desktop = try await Desktop()
+    let first = try await desktop.window()
+    let second = try await desktop.window()
+    let loud = first.preferences.setting("loud", true, "Whether it is loud")
+    let there = side(second.preferences)
+    var told: Side[] = []
+    there.changed = { told.append($0) }
+    side(first.preferences).value = .Right
+    loud.value = false
+    loud.value = true
+    loud.value = false
+    await second.turn(until: { there.peek() == .Right })
+    expect(told == [.Right])
+
+    // What it wrote last holds, whatever it hears of what it wrote before.
+    first.preferences.close()
+    first.preferences.turn()
+    expect(!loud.peek())
+    second.preferences.close()
+    let third = try await desktop.window()
+    expect(!third.preferences.setting("loud", true, "Whether it is loud").value && side(third.preferences).value == .Right)
+    third.preferences.close()
+    await desktop.end()
+}
+
+@test
+async fn aValueOfAnotherKindIsNone() throws {
+    let desktop = try await Desktop()
+    let old = try await desktop.window()
+    old.preferences.setting("size", "large", "The size").value = "small"
+    old.preferences.close()
+    let new = try await desktop.window()
+    let size = new.preferences.setting("size", 12, "The size")
+    expect(size.value == 12)
+    size.value = 14
+    new.preferences.close()
+    expect(await desktop.store.value(domain, "size") == .Long(14))
+    await desktop.end()
+}

@@ -1,14 +1,15 @@
 import Sable.Build
 
-// The user's settings, for every application to ask for and hear of: over
-// D-Bus, by the desktop portal's interface, which Platform, GTK, Qt and the
-// browsers know. The portal's other half, choosing files, is answered here too,
-// and shown by src/Picker.
+// The user's settings, for every application to ask for, change and hear of:
+// `io.jinx.Settings` on the session's bus, kept by src/SettingsStore. Whether the
+// desktop is dark is told by the desktop portal's interface too, which Platform,
+// GTK, Qt and the browsers know. The portal's other half, choosing files, is
+// answered here as well, and shown by src/Picker.
 
 let manifest = Package {
     name: "settings",
     version: "0.1.0",
     publish: false,
     targets: [.executable("jinx-settings", path: "src/main.sb")],
-    dependencies: [.path("dbus", "../DBus"), .path("folders", "../Folders"), .path("service-host", "../ServiceHost"), .path("services", "../Services")],
+    dependencies: [.path("dbus", "../DBus"), .path("folders", "../Folders"), .path("service-host", "../ServiceHost"), .path("services", "../Services"), .path("settings-store", "../SettingsStore")],
 }

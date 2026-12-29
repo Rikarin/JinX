@@ -1,0 +1,44 @@
+# sable.lock: written by sable, to be read by sable. Do not edit it by hand.
+version = 1
+
+[[package]]
+name = "dbus"
+version = "0.1.0"
+source = "path+../DBus"
+
+[[package]]
+name = "dbus-testing"
+version = "0.1.0"
+source = "path+../DBusTesting"
+dependencies = [
+    "dbus 0.1.0",
+]
+
+[[package]]
+name = "sable-db"
+version = "0.1.0"
+source = "git+https://github.com/SableLang/Clients?rev=edc68c41156a5ad4d429713cdb1be32c3f271532#edc68c41156a5ad4d429713cdb1be32c3f271532"
+
+[[package]]
+name = "sable-sqlite"
+version = "0.1.0"
+source = "git+https://github.com/SableLang/Clients?rev=edc68c41156a5ad4d429713cdb1be32c3f271532#edc68c41156a5ad4d429713cdb1be32c3f271532"
+
+[[package]]
+name = "services"
+version = "0.1.0"
+source = "path+../Services"
+dependencies = [
+    "dbus 0.1.0",
+]
+
+[[package]]
+name = "settings-store"
+version = "0.1.0"
+source = "path+."
+dependencies = [
+    "dbus-testing 0.1.0",
+    "sable-db 0.1.0",
+    "sable-sqlite 0.1.0",
+    "services 0.1.0",
+]
