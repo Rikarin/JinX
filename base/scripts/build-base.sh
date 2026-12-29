@@ -615,4 +615,13 @@ for dir in var home root srv opt Applications; do
     ln -sfn "data/$dir" "$ROOTFS/$dir"
 done
 
+# ---------------------------------------------------------------------------
+# The index of the manual, which man, apropos and whatis read. It covers the
+# pages of every recipe, and the running system has nowhere to write it.
+# ---------------------------------------------------------------------------
+if [ -x "$ROOTFS/usr/bin/makewhatis" ]; then
+    log 'Indexing the manual'
+    "$QEMU" -L "$ROOTFS" "$ROOTFS/usr/bin/makewhatis" "$ROOTFS/usr/share/man"
+fi
+
 log "Base build complete for $JINX_ARCH: $(du -sh "$ROOTFS" | cut -f1) in $ROOTFS"
