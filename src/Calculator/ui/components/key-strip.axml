@@ -3,11 +3,12 @@
 @param row: KeyRow
 @param columns: String
 @event pressed: Action
-<!-- A row of keys, all of the same width but for a wide one. -->
+<!-- A row of keys, all of the same width but for a wide one. What is between
+     them, and over them, is the ground. -->
 <style>
-    :host { @apply flex grow basis-0 min-h-0; }
+    :host { @apply flex grow basis-0 min-h-0 pt-px; background-color: var(--key-line); }
 </style>
-<key-grid class="grid grow min-w-0 gap-2 @columns">
+<key-grid class="grid grow min-w-0 gap-px @columns">
     @for (var one in row.keys) {
         <KeyCap key="@one.id" class="@(one.isWide ? "col-span-2" : "")" face="@one" on:pressed="@pressed"/>
     }

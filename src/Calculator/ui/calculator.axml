@@ -1,27 +1,32 @@
 @param calculator: Calculator
 <!-- The whole window. `calculator` is src/Calculator.sb. -->
 <calculator-page class="flex grow min-h-0 min-w-0">
-    <calculator-face class="window-drag flex flex-col grow min-w-0 min-h-0 gap-2 p-3 pt-0">
-        <window-strip class="window-bar shrink-0 h-7 -mx-3 -mb-2"/>
-        <EntryArea class="flex flex-col shrink-0 h-[84px] justify-end items-end min-w-0 px-1 rounded-md">
-            <entry-trail class="max-w-full overflow-hidden whitespace-nowrap text-[13px] @trailClass">@calculator.trail.value</entry-trail>
-            <entry-line class="max-w-full overflow-hidden whitespace-nowrap text-fg @lineClass">@calculator.shown.value</entry-line>
-        </EntryArea>
-        @if (calculator.conversion.isOn.value && calculator.mode.value != .Programmer) {
-            <ConversionPane conversion="@calculator.conversion"/>
-        }
-        @if (calculator.mode.value == .Programmer) {
-            <BitPane calculator="@calculator"/>
-        }
-        <key-pad class="no-drag flex grow min-h-0 gap-2">
+    <calculator-face class="flex flex-col grow min-w-0 min-h-0">
+        <calculator-top class="window-glass window-drag flex flex-col shrink-0">
+            <window-strip class="window-bar shrink-0 h-7"/>
+            <EntryArea class="relative flex flex-col shrink-0 h-[62px] -mt-2 justify-end items-end min-w-0 px-3.5">
+                <entry-trail class="max-w-full overflow-hidden whitespace-nowrap text-[12px] @trailClass">@calculator.trail.value</entry-trail>
+                <entry-line class="max-w-full overflow-hidden whitespace-nowrap font-light text-fg @lineClass">@(calculator.prefix.value + calculator.shown.value)</entry-line>
+                @if (calculator.mode.value == .Programmer) {
+                    <entry-characters class="absolute left-3.5 bottom-1.5 text-[12px] font-mono text-fg">@calculator.characters.value</entry-characters>
+                }
+            </EntryArea>
+            @if (calculator.conversion.isOn.value && calculator.mode.value != .Programmer) {
+                <ConversionPane conversion="@calculator.conversion"/>
+            }
+            @if (calculator.mode.value == .Programmer) {
+                <BitPane calculator="@calculator"/>
+            }
+        </calculator-top>
+        <key-pad class="no-drag flex grow min-h-0">
             @if (!calculator.functionRows.value.isEmpty) {
-                <key-block class="flex flex-col grow-[6] basis-0 min-w-0 gap-2">
+                <key-block class="functions flex flex-col basis-0 min-w-0 pr-px">
                     @for (var row in calculator.functionRows.value) {
                         <KeyStrip key="@row.id" row="@row" columns="grid-cols-6" on:pressed="@calculator.press"/>
                     }
                 </key-block>
             }
-            <key-block class="flex flex-col grow-[4] basis-0 min-w-0 gap-2">
+            <key-block class="flex flex-col basis-0 min-w-0">
                 @for (var row in calculator.rows.value) {
                     <KeyStrip key="@row.id" row="@row" columns="@columns" on:pressed="@calculator.press"/>
                 }
@@ -34,7 +39,7 @@
 </calculator-page>
 
 @code {
-    var columns: String => calculator.mode.value == .Programmer ? "grid-cols-6" : "grid-cols-4"
+    var columns: String => calculator.mode.value == .Programmer ? "grid-cols-7" : "grid-cols-4"
     var trailClass: String => calculator.hasFailed.value ? "text-danger" : "text-muted"
     var lineClass: String => match calculator.size.value {
         case "medium" => "text-[26px]"

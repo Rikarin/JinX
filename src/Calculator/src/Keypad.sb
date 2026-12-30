@@ -2,9 +2,9 @@ module CalculatorApp
 
 /// The keys of each mode, a row an array.
 struct Keypad {
-    static let erase: Key = Key("erase", "⌫", "Delete", .Function, .Erase)
-    static let clear: Key = Key("erase", "AC", "All Clear", .Function, .Clear)
-    static let negate: Key = Key("negate", "±", "Negate", .Function, .Negate)
+    static let clearEntry: Key = Key("clear", "C", "Clear", .Function, .ClearEntry)
+    static let clear: Key = Key("clear", "AC", "All Clear", .Function, .Clear)
+    static let negate: Key = Key("negate", "⁺⁄₋", "Negate", .Function, .Negate)
     static let divide: Key = Key("divide", "÷", "Divide", .Operator, .Operate("÷", "÷"))
     static let multiply: Key = Key("multiply", "×", "Multiply", .Operator, .Operate("×", "×"))
     static let subtract: Key = Key("subtract", "−", "Subtract", .Operator, .Operate("−", "-"))
@@ -43,9 +43,9 @@ struct Keypad {
             isSecond ? wrap("power-10", "2ˣ", "Power of Two", "2^", "2^") : wrap("power-10", "10ˣ", "Power of Ten", "10^", "10^"),
         ],
         [
-            Key("reciprocal", "1/x", "Reciprocal", .Function, .Follow("⁻¹", "^(-1)")),
-            wrap("sqrt", "√x", "Square Root", "√", "sqrt"),
-            wrap("cbrt", "∛x", "Cube Root", "∛", "cbrt"),
+            Key("reciprocal", "¹⁄ₓ", "Reciprocal", .Function, .Follow("⁻¹", "^(-1)")),
+            wrap("sqrt", "²√x", "Square Root", "√", "sqrt"),
+            wrap("cbrt", "³√x", "Cube Root", "∛", "cbrt"),
             Key("root", "ʸ√x", "Root", .Function, .Operate("ʸ√", "yroot")),
             wrap("ln", "ln", "Natural Logarithm"),
             isSecond ? wrap("log", "log₂", "Binary Logarithm", "log₂", "log2") : wrap("log", "log₁₀", "Common Logarithm", "log"),
@@ -59,12 +59,12 @@ struct Keypad {
             Key("exponent", "EE", "Exponent", .Function, .Exponent),
         ],
         [
-            Key("random", "Rand", "Random Number", .Function, .Random),
+            Key("radians", "Rad", "Radians", .Function, .Radians),
             angle("sinh", "Hyperbolic Sine", isSecond),
             angle("cosh", "Hyperbolic Cosine", isSecond),
             angle("tanh", "Hyperbolic Tangent", isSecond),
             Key("pi", "π", "Pi", .Function, .Constant("π", "pi")),
-            Key("radians", "Rad", "Radians", .Function, .Radians),
+            Key("random", "Rand", "Random Number", .Function, .Random),
         ],
     ]
 
@@ -74,16 +74,15 @@ struct Keypad {
 
     static fn word(_ id: String, _ label: String, _ name: String) -> Key => Key(id, label, name, .Function, .Operate(label, label))
 
+    // The last operand is changed at once.
+    static fn change(_ id: String, _ label: String, _ name: String, _ action: Action, isWide: Bool = false) -> Key => Key(id, label, name, .Function, action, isWide: isWide)
+
     static let programmer: Key[][] = [
-        [word("and", "AND", "And"), word("or", "OR", "Or"), .digit("D"), .digit("E"), .digit("F"), clear],
-        [word("xor", "XOR", "Exclusive Or"), word("nor", "NOR", "Nor"), .digit("A"), .digit("B"), .digit("C"), divide],
-        [Key("not", "NOT", "Not", .Function, .Invert), word("mod", "MOD", "Remainder"), .digit("7"), .digit("8"), .digit("9"), multiply],
-        [
-            Key("shift-left", "<<", "Shift Left", .Function, .Operate("<<", "<<")),
-            Key("shift-right", ">>", "Shift Right", .Function, .Operate(">>", ">>")),
-            .digit("4"), .digit("5"), .digit("6"), subtract,
-        ],
-        [word("rotate-left", "ROL", "Rotate Left"), word("rotate-right", "ROR", "Rotate Right"), .digit("1"), .digit("2"), .digit("3"), add],
-        [Key("swap-bytes", "flip₈", "Swap Bytes", .Function, .SwapBytes), Key("swap-halves", "flip½", "Swap Halves", .Function, .SwapHalves), negate, .digit("0"), .digit("00"), equals],
+        [word("and", "AND", "And"), word("or", "OR", "Or"), .digit("D"), .digit("E"), .digit("F"), Key("all-clear", "AC", "All Clear", .Function, .Clear), clearEntry],
+        [word("nor", "NOR", "Nor"), word("xor", "XOR", "Exclusive Or"), .digit("A"), .digit("B"), .digit("C"), change("rotate-left", "RoL", "Rotate Left", .RotateLeft), change("rotate-right", "RoR", "Rotate Right", .RotateRight)],
+        [change("shift-left", "<<", "Shift Left", .ShiftLeft), change("shift-right", ">>", "Shift Right", .ShiftRight), .digit("7"), .digit("8"), .digit("9"), change("negate", "2's", "Two's Complement", .Negate), change("not", "1's", "One's Complement", .Invert)],
+        [Key("shift-left-by", "X<<Y", "Shift Left by", .Function, .Operate("<<", "<<")), Key("shift-right-by", "X>>Y", "Shift Right by", .Function, .Operate(">>", ">>")), .digit("4"), .digit("5"), .digit("6"), divide, subtract],
+        [change("swap-bytes", "byte flip", "Swap Bytes", .SwapBytes, isWide: true), .digit("1"), .digit("2"), .digit("3"), multiply, add],
+        [change("swap-halves", "word flip", "Swap Halves", .SwapHalves, isWide: true), .digit("FF"), .digit("0"), .digit("00"), Key("equals", "=", "Equals", .Equals, .Equals, isWide: true)],
     ]
 }

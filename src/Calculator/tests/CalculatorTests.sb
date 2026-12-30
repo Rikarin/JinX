@@ -208,3 +208,33 @@ fn itConverts() {
     _ = type("_40~", calculator)
     expect(conversion.shown.value == "−40 °F")
 }
+
+@test
+fn aProgrammersNumberIsCharactersToo() {
+    let calculator = Calculator()
+    calculator.setMode(.Programmer)
+    calculator.setRadix(16)
+    for digits in ["4", "A", "5", "B"] { calculator.press(.Digits(digits)) }
+    expect(calculator.prefix.value == "0x" && calculator.characters.value == "J[")
+    calculator.setUnicode(true)
+    expect(calculator.characters.value == "䩛", "\(calculator.characters.value)")
+    // What is no character, or draws nothing, is not shown.
+    calculator.press(.Clear)
+    calculator.press(.Digits("20"))
+    expect(calculator.characters.value.isEmpty)
+    calculator.press(.Operate("+", "+"))
+    expect(calculator.prefix.value.isEmpty)
+}
+
+@test
+fn itsBitsAreShiftedByOne() {
+    let calculator = Calculator()
+    calculator.setMode(.Programmer)
+    calculator.setRadix(16)
+    calculator.setFormat(WordFormat(bits: 8, isSigned: false))
+    calculator.press(.Digits("81"))
+    for (action, shown) in [(Action.RotateLeft, "3"), (.RotateRight, "81"), (.ShiftRight, "40"), (.ShiftLeft, "80"), (.ShiftLeft, "0")] {
+        calculator.press(action)
+        expect(calculator.shown.value == shown, "\(calculator.shown.value), not \(shown)")
+    }
+}

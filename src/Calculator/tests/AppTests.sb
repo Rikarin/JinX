@@ -90,9 +90,10 @@ fn itsKeysArePressedWithThePointer() {
     expect(trial.calculator.shown.value == "51")
     trial.click("AC")
     expect(trial.calculator.shown.value == "0")
-    trial.type("12")
-    trial.click("⌫")
-    expect(trial.calculator.shown.value == "1")
+    // Once there is something to clear, C takes the last number out.
+    trial.type("12+34")
+    trial.click("C")
+    expect(trial.calculator.shown.value.trimmed() == "12 +", "\(trial.calculator.shown.value)")
     trial.end()
 }
 
@@ -138,12 +139,12 @@ fn eachModeHasItsKeysAndItsWindow() {
     expect(trial.calculator.shown.value == "30")
 
     trial.press(.Number3, command)
-    expect(trial.buttons.count == 36 && trial.button("F").isDisabled)
+    expect(trial.buttons.count == 40 && trial.button("F").isDisabled)
     trial.choose("Integer", "Hexadecimal")
     expect(!trial.button("F").isDisabled && trial.item("Integer", "Hexadecimal").mark == .Checked)
     trial.press(.Escape)
     trial.type("ff")
-    trial.click("NOT")
+    trial.click("1's")
     expect(trial.calculator.shown.value == "FFFF FFFF FFFF FF00")
     trial.choose("Integer", "8-Bit")
     expect(trial.calculator.shown.value == "0")
@@ -162,7 +163,7 @@ fn theWindowIsMovedByWhatIsAroundTheKeys() {
     expect(!trial.base.isDragged(at: middle(trial.button("5"))))
     // Nor the room between two keys, which is missed by a pixel.
     let five = trial.button("5").bounds
-    expect(!trial.base.isDragged(at: Vector2(five.x + five.width + 4, five.y + 4)))
+    expect(!trial.base.isDragged(at: Vector2(five.x + five.width + 0.5, five.y + 4)))
     trial.end()
 }
 
@@ -178,7 +179,7 @@ fn everyKeyIsInTheWindowAndHasAName() {
             let size = trial.running.window.size
             for button in trial.buttons {
                 let its = button.bounds
-                expect(its.width >= 26 && its.height >= 26 || button.label == "⇄" || button.label == "Clear", "\(mode) \(button.label) \(its)")
+                expect(its.width >= 26 && its.height >= 26 || ["Hide Binary", "⇄"].contains(button.label) || button.label == "Clear", "\(mode) \(button.label) \(its)")
                 expect(its.x >= 0 && its.y >= 0 && its.x + its.width <= F32(size.x) && its.y + its.height <= F32(size.y), "\(mode) \(button.label) \(its)")
                 expect(!(button.accessibleName ?? "").isEmpty)
             }
@@ -202,6 +203,11 @@ fn aBitIsTurnedOver() {
     trial.running.document.dispatch(PointerEvent(phase: .Up, x: bounds.x + 4, y: bounds.y + 4, button: .Primary))
     trial.turn()
     expect(trial.calculator.shown.value == "4")
+    // Hidden, the window is lower by as much.
+    let before = trial.running.window.size
+    trial.click("Hide Binary")
+    expect(Trial.all(Element.self, in: trial.app.root).filter { $0.tag == "bit-cell" }.isEmpty)
+    expect(trial.running.window.size.y == before.y - 72 && trial.button("Show Binary").bounds.y > 0)
     trial.end()
 }
 

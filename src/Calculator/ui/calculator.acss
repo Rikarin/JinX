@@ -1,7 +1,16 @@
-/* A key's face, which only a calculator has: of a digit, and of what is done
-   with one. */
-root { --key: #f0f1f4; --key-hover: #e7e9ed; --key-held: #d5d8de; --function: #dce0e6; --function-hover: #d1d5dd; --function-held: #c0c5ce; --well: #eceef2; }
+/* The keys, edge to edge with a hairline between them: of a digit, and of what is
+   done with one. An operator has the accent. */
+root { --key: #f7f7f9; --key-hover: #ececef; --key-held: #d8d8dd; --function: #e3e3e7; --function-hover: #d8d8dd; --function-held: #c5c5cc; --key-line: #c3c3ca; --top: #ededf0; --top-line: #0000001f; }
 
 @media (prefers-color-scheme: dark) {
-    root { --key: #3a3e46; --key-hover: #444953; --key-held: #555b67; --function: #2a2d33; --function-hover: #343840; --function-held: #434852; --well: #141619; }
+    root { --key: #67676b; --key-hover: #737378; --key-held: #8c8c92; --function: #4b4b4f; --function-hover: #57575c; --function-held: #707076; --key-line: #37373a; --top: #3d3d41; --top-line: #ffffff24; }
 }
+
+/* Four columns beside the six of the functions, and every key as wide. */
+key-block { flex-grow: 243; }
+key-block.functions { flex-grow: 365; background-color: var(--key-line); }
+
+/* What is over the keys lets more through than a sidebar does. */
+calculator-top { background-color: var(--top); }
+root.frosted calculator-top { background-color: rgba(240, 240, 243, 0.6); }
+@media (prefers-color-scheme: dark) { root.frosted calculator-top { background-color: rgba(44, 44, 48, 0.65); } }

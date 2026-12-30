@@ -1,43 +1,60 @@
 @component BitPane
 @tag bit-pane
 @param calculator: Calculator
-<!-- A programmer's number: its bits, each of which a press turns over, its
-     base and its width. -->
+<!-- A programmer's number: how its characters are read, its base, and its bits,
+     each of which a press turns over. The base 2, the width and the sign are in
+     the menu Integer. -->
 <style>
-    :host { @apply flex flex-col shrink-0 gap-2; }
-    bit-rows { @apply flex flex-col gap-1 p-2 rounded-lg; background-color: var(--well); }
+    :host { @apply flex flex-col shrink-0; }
+    pane-choices { @apply flex shrink-0 items-center justify-between px-3.5 h-10; border-top: 1px solid var(--top-line); }
+    bit-rows { @apply flex flex-col shrink-0 h-[72px] px-6 gap-1; }
     bit-row { @apply flex justify-between; }
-    pane-choices { @apply flex items-center justify-between gap-2; }
+    bit-group { @apply flex; }
+    bit-places { @apply flex justify-between text-[10px] text-fg; line-height: 12px; }
+    /* The second half starts under the fifth of the eight groups. */
+    bit-places > .low { @apply flex justify-between; width: 156px; }
+    segmented-control { @apply self-center; }
+    segmented-control segment { @apply px-2 text-[11px]; }
+    button { @apply px-2 text-[11px] whitespace-nowrap; }
 </style>
-<bit-rows>
-    @for (var cells in calculator.bits.value) {
-        <bit-row>
-            @for (var cell in cells) {
-                <BitDigit cell="@cell" on:turned="@calculator.turnBit"/>
-            }
-        </bit-row>
-    }
-</bit-rows>
 <pane-choices>
+    <SegmentedControl value="@characters" use:name="Characters" change:value="@chooseCharacters">
+        <Segment label="ASCII" value="ascii"/>
+        <Segment label="Unicode" value="unicode"/>
+    </SegmentedControl>
+    <Button label="@(calculator.showsBits.value ? "Hide Binary" : "Show Binary")" size="small" class="self-center" on:click="@turnBits"/>
     <SegmentedControl value="@base" use:name="Base" change:value="@chooseBase">
-        <Segment label="2" value="2"/>
         <Segment label="8" value="8"/>
         <Segment label="10" value="10"/>
         <Segment label="16" value="16"/>
     </SegmentedControl>
-    <Select class="w-24" value="@width" use:name="Width" change:value="@chooseWidth">
-        <Option value="8" label="8-bit"/>
-        <Option value="16" label="16-bit"/>
-        <Option value="32" label="32-bit"/>
-        <Option value="64" label="64-bit"/>
-    </Select>
-    <Switch class="self-center" label="Signed" isChecked="@isSigned" change:isChecked="@setSigned"/>
 </pane-choices>
+@if (calculator.showsBits.value) {
+    <bit-rows>
+        @for (var half in calculator.bits.value) {
+            <bit-row>
+                @for (var four in half.groups) {
+                    <bit-group>
+                        @for (var cell in four.cells) {
+                            <BitDigit cell="@cell" on:turned="@calculator.turnBit"/>
+                        }
+                    </bit-group>
+                }
+            </bit-row>
+            <bit-places>
+                <bit-place>@("\(half.first)")</bit-place>
+                <bit-half class="low">
+                    <bit-place>@("\(half.first - 16)")</bit-place>
+                    <bit-place>@("\(half.first - 31)")</bit-place>
+                </bit-half>
+            </bit-places>
+        }
+    </bit-rows>
+}
 
 @code {
     var base: String => "\(calculator.radix.value)"
-    var width: String => "\(calculator.format.value.bits)"
-    var isSigned: Bool => calculator.format.value.isSigned
+    var characters: String => calculator.isUnicode.value ? "unicode" : "ascii"
 
     fn chooseBase(_ value: String) {
         if let base = value.toInt(), base != calculator.radix.value {
@@ -45,15 +62,11 @@
         }
     }
 
-    fn chooseWidth(_ value: String) {
-        if let bits = value.toInt(), bits != calculator.format.value.bits {
-            calculator.setFormat(WordFormat(bits: bits, isSigned: isSigned))
-        }
+    fn chooseCharacters(_ value: String) {
+        if !value.isEmpty { calculator.setUnicode(value == "unicode") }
     }
 
-    fn setSigned(_ isOn: Bool) {
-        if isOn != isSigned {
-            calculator.setFormat(WordFormat(bits: calculator.format.value.bits, isSigned: isOn))
-        }
+    fn turnBits() {
+        calculator.setShowsBits(!calculator.showsBits.value)
     }
 }

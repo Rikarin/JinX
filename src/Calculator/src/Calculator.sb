@@ -2,6 +2,7 @@ module CalculatorApp
 
 import CalculatorEngine
 import JinX
+import Sable.Text
 
 /// The calculator: what was put in, what it came to, and what its views show
 /// of that. It knows nothing of a window.
@@ -20,7 +21,16 @@ public final class Calculator {
     /// The keys beside the basic ones, in scientific mode.
     let functionRows: Signal<KeyRow[]> = Signal([])
     let rows: Signal<KeyRow[]> = Signal([])
-    let bits: Signal<BitCell[][]> = Signal([])
+    let bits: Signal<BitRow[]> = Signal([])
+
+    /// What says the base of a number that is alone, 0x in base 16.
+    public let prefix: Signal<String> = Signal("")
+
+    /// The characters that a programmer's number is, a byte for each or as the
+    /// number of one in Unicode.
+    public let characters: Signal<String> = Signal("")
+    public let isUnicode: Signal<Bool> = Signal(false)
+    public let showsBits: Signal<Bool> = Signal(true)
     public let mode: Signal<Mode> = Signal(.Basic)
     public let history: Signal<HistoryEntry[]> = Signal([])
     public let showsHistory: Signal<Bool> = Signal(false)
@@ -54,6 +64,8 @@ public final class Calculator {
         groups = kept("thousands") != "no"
         usesRadians.value = kept("angles") == "radians"
         showsHistory.value = kept("shows-history") == "yes"
+        isUnicode.value = kept("characters") == "unicode"
+        showsBits.value = kept("shows-bits") != "no"
         past = History(text: kept("history"))
         history.value = past.entries
         if let base = kept("base").toInt(), Calculator.bases.contains(base) { radix.value = base }
@@ -86,6 +98,7 @@ public final class Calculator {
             case .Equals                         => equals()
             case .Erase                          => isResult ? clear() : line.erase()
             case .Clear                          => clear()
+            case .ClearEntry                     => isResult ? clear() : line.removeOperand()
             case .Random                         => anew { $0.append(Piece(.Exact(Rational(.random(in: 0..<1_000_000_000_000), 1_000_000_000_000)))) }
             case .Second                         => isSecond = !isSecond
             case .Radians                        => setRadians(!usesRadians.value)
@@ -97,9 +110,13 @@ public final class Calculator {
                     anew { $0.append(Piece(memory)) }
                 }
             }
-            case .Invert     => apply { $0.inverted }
-            case .SwapBytes  => apply { $0.byteSwapped }
-            case .SwapHalves => apply { $0.halfSwapped }
+            case .Invert      => apply { $0.inverted }
+            case .ShiftLeft   => apply { (try? $0.applying(.ShiftLeft, Word(1, $0.format))) ?? $0 }
+            case .ShiftRight  => apply { (try? $0.applying(.ShiftRight, Word(1, $0.format))) ?? $0 }
+            case .RotateLeft  => apply { $0.rotatedLeft(by: 1) }
+            case .RotateRight => apply { $0.rotatedRight(by: 1) }
+            case .SwapBytes   => apply { $0.byteSwapped }
+            case .SwapHalves  => apply { $0.halfSwapped }
         }
 
         refresh()
@@ -334,6 +351,17 @@ public final class Calculator {
         keep("shows-history", isOn ? "yes" : "no")
     }
 
+    public fn setUnicode(_ isOn: Bool) {
+        isUnicode.value = isOn
+        keep("characters", isOn ? "unicode" : "ascii")
+        refresh()
+    }
+
+    public fn setShowsBits(_ isOn: Bool) {
+        showsBits.value = isOn
+        keep("shows-bits", isOn ? "yes" : "no")
+    }
+
     /// The numbers that were typed are the same in another base.
     public fn setRadix(_ base: Int) {
         settle()
@@ -459,21 +487,38 @@ public final class Calculator {
         shown.value = text
         size.value = text.count <= (mode.value == .Basic ? 9 : 22) ? "" : text.count <= (mode.value == .Basic ? 14 : 34) ? "medium" : "small"
         hasMemory.value = memory != none
-        let canErase = !line.isEmpty && !isResult
+        let canClear = !line.isEmpty && !isResult
         let keys = mode.value == .Programmer ? Keypad.programmer : Keypad.basic
-        set(rows, keys.map { $0.map { state($0.id == "erase" && canErase ? Keypad.erase : $0) } })
+        set(rows, keys.map { $0.map { state($0.id == "clear" && canClear ? Keypad.clearEntry : $0) } })
         set(functionRows, mode.value == .Scientific ? Keypad.scientific(isSecond: isSecond).map { $0.map { state($0) } } : [])
+        prefix.value = mode.value == .Programmer && radix.value == 16 && line.pieces.count < 2 ? "0x" : ""
         let current = current
         conversion.follow(current ?? .zero, groups: groups)
         guard mode.value == .Programmer else { return }
         let word = Word(current ?? .zero, format.value)
         let used = format.value.bits
-        // The highest first, in four rows of sixteen.
-        let cells = (0..<4).map { row in
-            (0..<16).map { column in 63 - row * 16 - column }.map { BitCell(index: $0, isSet: $0 < used && word.bit($0), isUsed: $0 < used) }
+        // The highest first, in two rows of eight times four.
+        let rows = [63, 31].map { first in
+            BitRow(first: first, groups: (0..<8).map { group in
+                BitGroup(cells: (0..<4).map { first - group * 4 - $0 }.map { BitCell(index: $0, isSet: $0 < used && word.bit($0), isUsed: $0 < used) })
+            })
         }
 
-        if cells != bits.value { bits.value = cells }
+        if rows != bits.value { bits.value = rows }
+        characters.value = Calculator.characters(of: word, isUnicode: isUnicode.value)
+    }
+
+    /// What there is to show of the characters a number is: those of ASCII that
+    /// are drawn, the highest byte first, or the one that Unicode has for it.
+    static fn characters(of word: Word, isUnicode: Bool) -> String {
+        let pattern = word.pattern
+        if isUnicode {
+            guard pattern > 0x20 && pattern <= 0x10_ffff, let one = Char.fromCodePoint(value: Int(pattern)), !one.isWhitespace else { return "" }
+            return "\(one)"
+        }
+
+        let bytes = (0..<8).map { pattern >> U64(56 - $0 * 8) & 0xff }.filter { $0 > 0x20 && $0 < 0x7f }
+        return .fromUtf8Lossy(bytes.map { U8($0) }.toArray())
     }
 
     fn set(_ signal: Signal<KeyRow[]>, _ keys: Key[][]) {

@@ -5,17 +5,18 @@
 <!-- A key. Its color says what it is: a digit, a function or an operator. -->
 <style>
     :host { @apply flex min-w-0 min-h-0; }
-    button { @apply grow self-stretch min-w-0 p-0 rounded-lg border-0 text-[13px] text-fg; background-color: var(--function); }
+    button { @apply grow self-stretch min-w-0 p-0 rounded-none border-0 text-[14px] text-fg; background-color: var(--function); }
     button:hover:not(:disabled) { background-color: var(--function-hover); }
     button:active:not(:disabled) { background-color: var(--function-held); }
-    button.digit { @apply text-[18px]; background-color: var(--key); }
+    button:focus-visible { outline-offset: -3px; }
+    button.digit { @apply text-[19px]; background-color: var(--key); }
     button.digit:hover:not(:disabled) { background-color: var(--key-hover); }
     button.digit:active:not(:disabled) { background-color: var(--key-held); }
-    button.operator { @apply text-[20px] text-accent; }
-    button.equals, button.on { @apply bg-accent text-on-accent; }
-    button.equals { @apply text-[20px]; }
-    button.equals:hover:not(:disabled), button.on:hover:not(:disabled) { @apply bg-accent/90; }
-    button:disabled { @apply opacity-40; }
+    button.operator, button.equals { @apply text-[23px]; }
+    button.operator, button.equals, button.on { @apply bg-accent text-on-accent; }
+    button.operator:hover:not(:disabled), button.equals:hover:not(:disabled), button.on:hover:not(:disabled) { background-color: color-mix(in oklab, var(--accent) 88%, white); }
+    button.operator:active:not(:disabled), button.equals:active:not(:disabled), button.on:active:not(:disabled) { background-color: color-mix(in oklab, var(--accent) 75%, black); }
+    button:disabled { @apply opacity-100; color: color-mix(in oklab, var(--text) 35%, transparent); }
 </style>
 <Button variant="subtle" class="@classes" label="@label" isDisabled="@isDisabled" use:name="@name" on:click="@press"/>
 

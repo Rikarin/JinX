@@ -131,6 +131,12 @@ struct Line {
         }
     }
 
+    /// Takes the last operand out, with the signs after it, or what is at the end
+    /// where that is none.
+    mutating fn removeOperand() {
+        if let start = operandStart { pieces.removeLast(pieces.count - start) } else { pieces.popLast() }
+    }
+
     /// Without an operator or a function at the end that has nothing after it,
     /// and with every parenthesis closed.
     mutating fn finish() {

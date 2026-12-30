@@ -23,22 +23,21 @@ public fn views() -> AppViews {
     return AppViews(Views.markupFiles(), code: Views.markupCode(), components: Views.markupComponents(), types: types)
 }
 
-/// How large the window is for a mode, with what is open in it and the strip
-/// with its buttons.
-public fn calculatorSize(_ mode: Mode, showsHistory: Bool, converts: Bool) -> Int2 {
+/// How large the window is for a mode: what is over the keys, with what is open
+/// there, and the keys with a hairline before each row and between two.
+public fn calculatorSize(_ mode: Mode, showsHistory: Bool, converts: Bool, showsBits: Bool = true) -> Int2 {
     let width = match mode {
-        case .Basic      => converts ? 360 : 240
-        case .Scientific => 600
-        case .Programmer => 420
+        case .Basic      => converts ? 359 : 239
+        case .Scientific => 609
+        case .Programmer => 384
     }
 
-    let height = match mode {
-        case .Basic      => 416
-        case .Scientific => 416
-        case .Programmer => 576
+    let top = match mode {
+        case .Programmer => 82 + 40 + (showsBits ? 72 : 0)
+        case _           => 82 + (converts ? 128 : 0)
     }
 
-    return Int2(I32(width + (showsHistory ? 220 : 0)), I32(height + (converts && mode != .Programmer ? 128 : 0)))
+    return Int2(I32(width + (showsHistory ? 220 : 0)), I32(top + (mode == .Programmer ? 6 * 45 : 5 * 49)))
 }
 
 /// What the calculator keeps, by the names that it has for it.
@@ -55,6 +54,8 @@ fn settings(_ preferences: Preferences) -> [String: Setting<String>] {
     add("base", ["10", "2", "8", "16"], "The base of the programmer's numbers")
     add("width", ["64", "8", "16", "32"], "The bits of the programmer's numbers")
     add("signed", ["yes", "no"], "Whether the programmer's numbers have a sign")
+    add("characters", ["ascii", "unicode"], "What characters the programmer's numbers are read as")
+    add("shows-bits", ["yes", "no"], "Whether the bits of the programmer's numbers are shown")
     all["history"] = preferences.setting("history", "", "What was calculated before")
     return all
 }
@@ -72,7 +73,7 @@ public fn build(_ app: App) -> Calculator {
     // another size: it changes only with what is shown.
     var fitted: Int2? = none
     app.frame = { running in
-        let wanted = calculatorSize(calculator.mode.value, showsHistory: calculator.showsHistory.value, converts: calculator.conversion.isOn.value)
+        let wanted = calculatorSize(calculator.mode.value, showsHistory: calculator.showsHistory.value, converts: calculator.conversion.isOn.value, showsBits: calculator.showsBits.value)
         if fitted != wanted {
             fitted = wanted
             running.window.minimumSize = wanted
@@ -175,6 +176,10 @@ fn addCommands(_ app: App, _ calculator: Calculator) {
         calculator.setFormat(WordFormat(bits: calculator.format.value.bits, isSigned: !calculator.format.value.isSigned))
     }
 
+    let remainder = EditorCommand("integer.remainder", title: "Remainder", run: { calculator.press(.Operate("MOD", "MOD")) })
+    remainder.enablement = isProgrammer
+    app.separate(in: "Integer")
+    app.add(remainder, to: "Integer")
     let clearing = EditorCommand("edit.clear-history", title: "Clear History", run: { calculator.clearHistory() })
     clearing.enablement = { !calculator.history.value.isEmpty }
     app.add(clearing, to: "Edit")
