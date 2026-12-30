@@ -451,3 +451,24 @@ fn aCalendarInMarkupKnowsTheDay() {
     let calendar = views.types.type(named: "Calendar")!.make() as! MonthCalendar
     expect(date.today.year > 1970 && calendar.today.year > 1970, "\(date.today), \(calendar.today)")
 }
+
+@test
+fn whateverOpensOverAWindowIsGlass() {
+    let trial = AppTrial { _ in }
+    let document = trial.running.document
+    for each in [Menu(), ContextMenu(), Popover()] as Overlay[] {
+        document.root.append(each)
+    }
+
+    trial.turn()
+    let menu = trial.first("menu")
+    for other in [trial.first("context-menu"), trial.first("popover")] {
+        for part in ["background-color", "backdrop-filter", "border-top-left-radius", "border-top-color"] {
+            expect(document.styleText(of: other, part) == document.styleText(of: menu, part), "\(part) of \(other.tag)")
+        }
+    }
+
+    expect((document.styleText(of: menu, "backdrop-filter") ?? "none") != "none")
+    expect(document.styleText(of: trial.first("context-menu"), "font-size") == document.styleText(of: menu, "font-size"))
+    trial.end()
+}
