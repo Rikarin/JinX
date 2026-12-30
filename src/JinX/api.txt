@@ -16,6 +16,8 @@ JinX/AnySetting	public class AnySetting
 JinX/App	public final class App
 JinX/App/add	public fn add(_ command: EditorCommand, _ chord: KeyChord = .unbound, to menu: String)
 JinX/App/addPictures	public fn addPictures(_ pictures: (path: String, bytes: U8[])[])
+JinX/App/addSettings	public fn addSettings(_ title: String, icon: String, _ view: String, _ name: String, _ model: any Any)
+JinX/App/addSettings-2	public fn addSettings(_ title: String, icon: String, page: @escaping (Element) -> Void)
 JinX/App/application	public private(set) var application: UiApplication?
 JinX/App/arguments	public internal(set) var arguments: String[]
 JinX/App/closesFirst	public var closesFirst: () -> Bool
@@ -40,17 +42,17 @@ JinX/App/reopened	public var reopened: ((String[]) -> Void)?
 JinX/App/root	public var root: Element { get }
 JinX/App/run	public static fn run(_ id: String, _ kind: AppKind, runsOnce: Bool = false, views: AppViews? = none, build: @escaping (App) -> Void) -> Int
 JinX/App/separate	public fn separate(in menu: String)
-JinX/App/setSettings	public fn setSettings(_ page: @escaping (Element) -> Void)
-JinX/App/setSettings-2	public fn setSettings(_ view: String, _ name: String, _ model: any Any)
 JinX/App/show	public fn show(_ view: String, _ name: String, _ model: any Any, in parent: Element? = none)
 JinX/App/showSettings	public fn showSettings()
 JinX/App/showStatusItems	public fn showStatusItems(_ next: StatusItem[])
 JinX/App/started	public var started: (UiApplication) -> Void
+JinX/App/themes	public var themes: (light: Theme, dark: Theme)
 JinX/App/viewProblems	public var viewProblems: String[] { get }
 JinX/AppKind	public union AppKind
 JinX/AppKind/InsetWindow	case InsetWindow(Int2)
 JinX/AppKind/MenuBar	case MenuBar
 JinX/AppKind/Panel	case Panel(Int2)
+JinX/AppKind/Question	case Question(Int2)
 JinX/AppKind/Window	case Window(Int2)
 JinX/AppTrial	public final class AppTrial
 JinX/AppTrial/app	public let app: App
@@ -73,7 +75,7 @@ JinX/AppTrial/turn	public fn turn()
 JinX/AppTrial/turn-2	public fn turn(until isSo: () -> Bool)
 JinX/AppTrial/type	public fn type(_ text: String, into field: Element)
 JinX/AppViews	public struct AppViews
-JinX/AppViews/init	public init(_ files: MarkupCompiledFiles, code: MarkupCompiledCode[], components: MarkupCompiledComponent[], types: ElementTypes = ControlTypes.registry())
+JinX/AppViews/init	public init(_ files: MarkupCompiledFiles, code: MarkupCompiledCode[], components: MarkupCompiledComponent[], types: ElementTypes? = none, icons: IconSet = .standard())
 JinX/FileDocument	public open class FileDocument: EditableDocument
 JinX/FileDocument/hasUnsavedChanges	public override var hasUnsavedChanges: Bool { get }
 JinX/FileDocument/init	public init()
