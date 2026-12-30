@@ -1,0 +1,44 @@
+module Main
+
+import Sable.Interop
+import Wlroots
+
+/// How the keys of a keyboard are read: as xkeyboard-config's default has it, but
+/// that the keypad always has its digits, as on a mac, whatever Num Lock says.
+enum Keymap {
+    static let options: String = "numpad:mac"
+
+    /// Null where xkeyboard-config is not there. It is the caller's to give back.
+    static unsafe fn make(in context: RawPtr<xkb_context>) -> RawPtr<xkb_keymap> {
+        return options.withCString { options in
+            var names = xkb_rule_names()
+            names.options = options.pointer
+            return Memory.withPointer(to: &names) { xkb_keymap_new_from_names(context, $0, xkb_keymap_compile_flags(rawValue: 0)) }
+        }
+    }
+
+    /// What the keypad types on a keyboard that was only just plugged in, by the
+    /// numbers its keys have in evdev: from 7 to the point.
+    static fn keypad() -> String {
+        var typed = ""
+        unsafe {
+            let context = xkb_context_new(xkb_context_flags(rawValue: 0))
+            let keymap = make(in: context)
+            if !keymap.isNull {
+                let state = xkb_state_new(keymap)
+                for key in 71...83 {
+                    // evdev's numbers are 8 below xkb's.
+                    let character = xkb_keysym_to_utf32(xkb_state_key_get_one_sym(state, (key + 8) as U32))
+                    typed += "\(character == 0 ? '?' : Char.fromCodePoint(value: Int(character)) ?? '?')"
+                }
+
+                xkb_state_unref(state)
+                xkb_keymap_unref(keymap)
+            }
+
+            xkb_context_unref(context)
+        }
+
+        return typed
+    }
+}

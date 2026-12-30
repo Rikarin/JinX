@@ -15,6 +15,7 @@ for profile in dev release; do
     echo "== $profile"
     program=target/$profile/jinx-compositor client=target/$profile/compositor-test-client
     PROTOCOLS=$1 tests/layout.sh "$program"
+    tests/keypad.sh "$program"
     # More than once: a client may ask for the keyboard late.
     for _ in 1 2 3 4 5; do
         # Each has a compositor of its own. Not all at once: their pictures are

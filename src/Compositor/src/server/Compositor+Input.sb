@@ -59,7 +59,7 @@ extension Compositor {
                 case .WLR_INPUT_DEVICE_KEYBOARD => {
                     let keyboard = wlr_keyboard_from_input_device(device)
                     let context = xkb_context_new(xkb_context_flags(rawValue: 0))
-                    let keymap = xkb_keymap_new_from_names(context, .null, xkb_keymap_compile_flags(rawValue: 0))
+                    let keymap = Keymap.make(in: context)
                     if keymap.isNull {
                         say("no keymap: is xkeyboard-config installed?")
                     } else {
