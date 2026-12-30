@@ -468,14 +468,19 @@ group of its own, none can pass for the shell, and the shell needs no right to
 start anything. `open` in a terminal and the dock do the same. What the user keeps in the dock
 is in the shell's state directory until there are settings.
 
-**An application that crashes is said to have.** `open` waits for the process it
-started, and for one that ended by a trap or a fault, not one that was asked or
-made to end, there is a window: what quit, how it ended and the last lines it
-wrote, with Reopen and OK. Reopen asks at the socket again, so it is verified as at
-any start. What an application writes to its standard error goes through `open` to
-the journal for that. Another window of an application is a process that it started
-itself, and of those a crash is not seen. The shell and the compositor have no
-such window: systemd starts them again.
+**Every program that crashes leaves a report,** which systemd-coredump puts in the
+journal, with what was in its memory in `/var/lib/systemd/coredump`, for root
+alone: `coredumpctl` lists them. It has no stack, which would take elfutils.
+
+**Of an application's there is a window as well:** what quit, how it ended and the
+last lines it wrote, with Reopen and OK. `jinx-crash-reports` follows the journal
+for that. An application is told by the file the kernel says it ran and the unit it
+was opened in, so any of its windows is one, and what somebody runs in a terminal
+is not. A service has no window, since systemd starts it again. The journal is not
+for the user's own programs, so that one has a user of its own, may do nothing but
+read, and says at a socket that only it can open which application it was; `open`
+on the other side shows the window as the desktop's user. Reopen asks at the socket
+for opening, so it is verified as at any start.
 
 **What the system asks is in the middle of the screen,** wherever that window was
 left before. It is the window of `io.jinx.Open`, which the compositor knows by name.

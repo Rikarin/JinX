@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
 # `open` with a socket as systemd's: what is asked for starts, with its files, and
 # nothing does that is not an application, not signed, not whole, not wanted or
-# not trusted any more.
+# not trusted any more. And one that crashes is told of.
 # usage: open.sh <folder of open> <folder of jinx-bundle>
 #   (in a container: it takes /run/jinx, /usr/share/jinx/pki, /var/lib/jinx-pki and
 #   /usr/lib/jinx/applications)
 set -euo pipefail
-open=$(realpath "$1")/open tool=$(realpath "$2")/jinx-bundle work=$(mktemp -d) server=
+open=$(realpath "$1")/open tool=$(realpath "$2")/jinx-bundle work=$(mktemp -d) server='' reports=''
 pki=/usr/share/jinx/pki machine=/var/lib/jinx-pki system=/usr/lib/jinx/applications
-for each in /run/jinx/open "$pki" "$machine" "$system"; do
+for each in /run/jinx/open /run/jinx/crashed "$pki" "$machine" "$system"; do
     [ ! -e "$each" ] || { echo "open: $each is there already, and would be lost" >&2; exit 1; }
 done
-trap '[ -z "$server" ] || kill "$server"; rm -rf "$work" /run/jinx/open "$pki" "$machine" "$system"' EXIT
+trap '[ -z "$server$reports" ] || kill $server $reports; rm -rf "$work" /run/jinx/{open,crashed} "$pki" "$machine" "$system"' EXIT
 fail() { echo "open: $*" >&2; exit 1; }
 # <what is expected in ran, a line each>
 ran() {
@@ -65,18 +65,20 @@ export WORK=$work JINX_OPEN_DIALOG=$work/dialog
 refuses 'was not opened' -a notes
 rm -f /run/jinx/open
 python3 -c '
-import socket, subprocess, sys
-server = socket.socket(socket.AF_UNIX)
-server.bind("/run/jinx/open")
-server.listen()
-print("listening", flush=True)
-while True:
-    asked = server.accept()[0]
-    subprocess.Popen([sys.argv[1], "--serve"], stdin=asked)
-    asked.close()
+import socket, subprocess, sys, threading
+def serve(name, option):
+    server = socket.socket(socket.AF_UNIX)
+    server.bind("/run/jinx/" + name)
+    server.listen()
+    while True:
+        asked = server.accept()[0]
+        subprocess.Popen([sys.argv[1], option], stdin=asked)
+        asked.close()
+threading.Thread(target=serve, args=("crashed", "--crashed")).start()
+threading.Thread(target=serve, args=("open", "--serve")).start()
 ' "$open" > listens 2> journal &
 server=$!
-until grep -q listening listens; do sleep 0.1; done
+until [ -S /run/jinx/open ] && [ -S /run/jinx/crashed ]; do sleep 0.1; done
 
 # The first start of what did not come with the system asks, until there is a yes.
 refuses 'you did not agree' -a notes
@@ -160,6 +162,41 @@ refuses 'does not trust' -a notes
 make Folders ', "opensFolders": true' home/Applications ours
 refuses 'not one of the applications' home/Applications/Folders.app
 
+# One that crashes, by what the journal says: a window tells of it, with the last
+# it wrote, and it is opened again if that is wanted.
+restore
+mkdir bin
+cat > bin/journalctl <<'JOURNAL'
+#!/bin/sh
+case "$*" in
+    *--follow*) exec tail -n +1 -f "$WORK/entries" ;;
+    *'_SYSTEMD_UNIT=jinx-open@7.service'*) echo "the last words" ;;
+esac
+JOURNAL
+chmod +x bin/journalctl
+: > entries
+PATH=$work/bin:$PATH "${open%/*}/jinx-crash-reports" &
+reports=$!
+# <program> <unit> <signal>
+crash() { printf '{"COREDUMP_EXE": "%s", "COREDUMP_UNIT": "%s", "COREDUMP_SIGNAL_NAME": "%s"}\n' "$@" >> entries; }
+rm -f asked
+touch agrees
+crash /usr/bin/jinx-shell jinx-shell.service SIGSEGV
+crash "$work/home/Applications/Notes.app/Contents/Bin/it" jinx-open@7.service SIGQUIT
+crash "$work/home/Applications/Notes.app/Contents/Bin/it" jinx-open@7.service SIGSEGV
+all+=('Notes.app ')
+ran "${all[@]}"
+[ "$(grep -c '"crashed".*"Notes".*SIGSEGV.*the last words' asked)" = 1 ] && [ "$(grep -c kind asked)" = 1 ] || fail "it was told: $(cat asked)"
+# Not without a yes. Once that is over it is told of again.
+rm agrees
+for _ in $(seq 100); do
+    crash "$work/home/Applications/Notes.app/Contents/Bin/it" jinx-open@7.service SIGABRT
+    ! grep -q SIGABRT asked || break
+    sleep 0.1
+done
+grep -q SIGABRT asked || fail "it was told once: $(cat asked)"
+ran "${all[@]}"
+
 # What was trusted and is revoked.
 restore
 "$open" -a notes
@@ -170,36 +207,6 @@ mkdir -p "$machine/revoked"
 refuses 'was revoked' -a notes
 grep -q 'Do not use it' said || fail "it does not say what can be done: $(cat said)"
 ran "${all[@]}"
-
-# One that quits by an error of its own: a window says so, with the last it wrote,
-# and it starts again if that is wanted. One that ends otherwise has none.
-# <how it ends>
-ends() {
-    printf '#!/bin/sh\necho "${JINX_BUNDLE##*/} $*" >> %s/ran\necho "the last words" >&2\n%s\n' "$work" "$1" > program
-    make Notes ", $text" home/Applications ours
-}
-touch agrees
-# shellcheck disable=SC2016
-ends '[ ! -e "$WORK/once" ] || rm "$WORK/agrees"; touch "$WORK/once"; kill -SEGV $$'
-rm -f asked
-"$open" -a notes
-all+=('Notes.app ' 'Notes.app ')
-ran "${all[@]}"
-for _ in $(seq 100); do [ "$(grep -c crashed asked)" -lt 2 ] || break; sleep 0.1; done
-[ "$(grep -c '"crashed".*"Notes".*SEGV.*the last words' asked)" = 2 ] || fail "it was told: $(cat asked)"
-grep -q 'the last words' journal || fail 'what it wrote is not in the journal'
-# shellcheck disable=SC2016
-for how in 'exit 3' 'kill -TERM $$' 'kill -KILL $$'; do
-    ends "$how"
-    touch agrees
-    rm -f asked
-    "$open" -a notes
-    all+=('Notes.app ')
-    ran "${all[@]}"
-done
-# The one after it has nothing to wait for but the ones before.
-until ! pgrep -f "$open --serve" > /dev/null; do sleep 0.1; done
-! grep -q crashed asked 2> /dev/null || fail "it did not crash: $(cat asked)"
 
 # Without a root there is no telling, and nothing starts.
 rm "$pki/roots/ours.pem"

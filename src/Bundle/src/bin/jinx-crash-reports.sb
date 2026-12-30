@@ -1,0 +1,91 @@
+module Main
+
+import Bundle
+import Sable.Concurrency
+import Sable.Net
+import Sable.Process
+
+let usage: String = """
+usage: jinx-crash-reports [<socket>]
+
+Follows the journal, and says at the socket which application crashed.
+"""
+
+/// Has the user told of each application that crashes. systemd-coredump keeps a
+/// report of whatever does; this only reads those of applications, and may do no
+/// more than that: the window is another's, at the socket.
+fn main() async -> Int {
+    let arguments = Environment.arguments()
+    if arguments.count > 1 || arguments.first?.hasPrefix("-") == true {
+        Console.writeErrorLine(usage)
+        return 2
+    }
+
+    let teller = Teller(socket: arguments.first ?? "/run/jinx/crashed")
+    do {
+        let journal = try Command("journalctl")
+            .arguments(["--follow", "--lines=0", "--output=json", "--output-fields=\(CrashEntry.fields)", "MESSAGE_ID=\(CrashEntry.message)"])
+            .stdin(.Null)
+            .stdout(.Piped)
+            .spawn()
+        for try await line in journal.stdout!.lines() {
+            guard let entry = CrashEntry.parse(line), let application = entry.application else { continue }
+            _ = Task.spawn { await teller.tell(application, entry) }
+        }
+
+        Console.writeErrorLine("jinx-crash-reports: the journal ended")
+    } catch {
+        Console.writeErrorLine("jinx-crash-reports: \(error)")
+    }
+
+    return 1
+}
+
+@immutable
+final class Teller: Sendable {
+    let socket: String
+
+    /// Those the user is being told of. One with several windows may crash in each
+    /// of them at once.
+    let told: Mutex<String[]> = Mutex([])
+
+    init(socket: String) {
+        self.socket = socket
+    }
+
+    fn tell(_ application: String, _ entry: CrashEntry) async {
+        let isNew = told.withLock { told in
+            if told.contains(application) { return false }
+            told.append(application)
+            return true
+        }
+
+        if !isNew { return }
+        do {
+            let last = await lines(of: entry.unit)
+            // A task of its own, as in OpenRequest.send:
+            // https://github.com/Rikarin/JinX/issues/146
+            let stream = try await withTimeout(.seconds(30)) { try await UnixStream.connect(socket) }
+            defer {
+                stream.close()
+            }
+
+            try await stream.write("\(CrashReport(application, "\(entry.signal)\n\(last)").text())\n".utf8.toArray())
+            // Until they answered.
+            while !(try await stream.read(upTo: 64)).isEmpty { }
+        } catch {
+            Console.writeErrorLine("jinx-crash-reports: \(application) crashed, and nobody was told: \(error)")
+        }
+
+        told.withLock { told in told.removeAll { $0 == application } }
+    }
+
+    /// What the unit wrote last: a trap says there what it was.
+    fn lines(of unit: String) async -> String {
+        do {
+            return (try await Command("journalctl").arguments(["--boot", "--lines=40", "--output=cat", "_SYSTEMD_UNIT=\(unit)"]).stdin(.Null).output()).output.trimmed()
+        } catch {
+            return ""
+        }
+    }
+}

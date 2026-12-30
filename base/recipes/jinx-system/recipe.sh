@@ -119,6 +119,8 @@ bin:x:2:2:bin:/bin:/usr/bin/false
 sys:x:3:3:sys:/dev:/usr/bin/false
 messagebus:x:18:18:D-Bus Message Bus:/nonexistent:/usr/bin/false
 jinx-system-info:x:30:30:JinX system information:/nonexistent:/usr/bin/false
+systemd-coredump:x:31:31:systemd Core Dumper:/nonexistent:/usr/bin/false
+jinx-crash-reports:x:32:32:JinX crash reports:/nonexistent:/usr/bin/false
 $JINX_USER:x:$JINX_USER_UID:$JINX_USER_UID:JinX User:/home/$JINX_USER:/usr/bin/zsh
 nobody:x:65534:65534:Nobody:/:/usr/bin/false
 EOF
@@ -156,6 +158,8 @@ sgx:x:20:
 systemd-journal:x:21:
 _seatd:x:22:$JINX_USER
 jinx-system-info:x:30:
+systemd-coredump:x:31:
+jinx-crash-reports:x:32:
 users:x:100:
 $JINX_USER:x:$JINX_USER_UID:
 nogroup:x:65534:
@@ -182,6 +186,8 @@ EOF
         printf 'sys:!*:20000::::::\n'
         printf 'messagebus:!*:20000::::::\n'
         printf 'jinx-system-info:!*:20000::::::\n'
+        printf 'systemd-coredump:!*:20000::::::\n'
+        printf 'jinx-crash-reports:!*:20000::::::\n'
         printf '%s:%s:20000:0:99999:7:::\n' "$JINX_USER" "$user_hash"
         printf 'nobody:!*:20000::::::\n'
     } > "$DESTDIR/etc/shadow"
@@ -464,11 +470,15 @@ _units() {
     install -d "$DESTDIR/etc/systemd/user/default.target.wants"
     ln -sfn /usr/lib/systemd/user/jinx-settings.service \
             "$DESTDIR/etc/systemd/user/default.target.wants/jinx-settings.service"
-    # How an application is opened, and how it asks for a file.
-    for unit in jinx-open jinx-picker; do
+    # How an application is opened, how it asks for a file, and how the user is
+    # told that one crashed.
+    for unit in jinx-open jinx-picker jinx-crashed; do
         ln -sfn "/usr/lib/systemd/system/$unit.socket" \
                 "$DESTDIR/etc/systemd/system/graphical.target.wants/$unit.socket"
     done
+
+    ln -sfn /usr/lib/systemd/system/jinx-crash-reports.service \
+            "$DESTDIR/etc/systemd/system/graphical.target.wants/jinx-crash-reports.service"
 
     # The bar under the logo, as early as can be.
     install -d "$DESTDIR/etc/systemd/system/sysinit.target.wants"
@@ -604,6 +614,7 @@ jinx_check() {
                     etc/systemd/user/default.target.wants/jinx-settings.service \
                     etc/systemd/system/graphical.target.wants/jinx-open.socket \
                     etc/systemd/system/graphical.target.wants/jinx-picker.socket \
+                    etc/systemd/system/graphical.target.wants/jinx-crash{ed.socket,-reports.service} \
                     etc/systemd/system/graphical.target.wants/jinx-power@{reboot,poweroff,suspend}.socket; do
         [ -L "$DESTDIR/$required" ] || missing="$missing $required"
     done

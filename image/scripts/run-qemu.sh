@@ -777,6 +777,11 @@ if [ "$check" -eq 1 ]; then
                     await 'OPEN-NOT-CHANGED' 60 || verdict="$verdict open-changed"
                     echo "screendump $images/dock-$arch.ppm" >&5
                     sleep 2
+                    # One that crashes is said to have, by a window. The dump of it
+                    # is written first, which takes a while in here.
+                    # shellcheck disable=SC2016
+                    type_line 'm=CRASH; systemctl kill -s SEGV "jinx-open@*"; until [[ $(journalctl -u jinx-compositor -o cat --no-pager) == *"window io.jinx.Open "* ]]; do sleep 1; done; echo "$m-TOLD"; systemctl stop "jinx-crashed@*"'
+                    await 'CRASH-TOLD' 120 || { verdict="$verdict crash-report"; printf '\003' >&3; type_line 'coredumpctl --no-pager; journalctl -u "jinx-crash*" -u "systemd-coredump*" -o cat --no-pager'; sleep 5; }
                 else
                     verdict="$verdict dock"
                     printf '\003' >&3

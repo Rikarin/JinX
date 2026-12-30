@@ -180,6 +180,7 @@ for essential in usr/lib/libwlroots-0.19.so \
                  usr/bin/jinx-bundle \
                  usr/share/jinx/pki/roots/jinx.pem \
                  usr/lib/systemd/system/jinx-open.socket \
+                 usr/lib/systemd/system/jinx-crash-reports.service \
                  usr/bin/jinx-picker \
                  usr/lib/systemd/system/jinx-picker.socket \
                  usr/lib/jinx/applications/Hello.app/Contents/Bin/hello \

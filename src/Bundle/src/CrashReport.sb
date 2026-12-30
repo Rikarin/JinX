@@ -1,0 +1,61 @@
+module Bundle
+
+import Sable.Serialize.Json
+
+/// That a program of an application crashed, for the user to be told.
+@derive(Equatable)
+public struct CrashReport: Sendable {
+    /// The signals that end a program for an error of its own: a trap, or memory
+    /// that is not its. Not one that asks it to end, such as SIGQUIT, though that
+    /// leaves a dump as well.
+    static let faults: String[] = ["SIGABRT", "SIGBUS", "SIGFPE", "SIGILL", "SIGSEGV", "SIGSYS", "SIGTRAP"]
+
+    /// Where the application is.
+    public let bundle: String
+
+    /// How it ended and what was written last, a line each.
+    public var details: String
+
+    public init(_ bundle: String, _ details: String) {
+        self.bundle = bundle
+        self.details = details
+    }
+
+    /// One line.
+    public fn text() -> String => JsonValue.Object(members: [Member("bundle", .Text(value: bundle)), Member("details", .Text(value: details))]).text()
+
+    public static fn parse(_ text: String) -> CrashReport? {
+        guard let json = try? JsonValue.parse(text), let bundle = json["bundle"]?.string else { return none }
+        return CrashReport(bundle, json["details"]?.string ?? "")
+    }
+}
+
+/// What systemd-coredump says in the journal of a program that crashed.
+public struct CrashEntry: Sendable {
+    /// What marks one there.
+    public static let message: String = "fc2e22bc6ee647b6b90729ab34a250b1"
+
+    /// The fields of one that are read here.
+    public static let fields: String = "COREDUMP_EXE,COREDUMP_UNIT,COREDUMP_SIGNAL_NAME"
+
+    /// The unit it was in, whose lines in the journal are its.
+    public let unit: String
+    public let signal: String
+    let program: String
+
+    /// A line of `journalctl --output=json`.
+    public static fn parse(_ line: String) -> CrashEntry? {
+        guard let json = try? JsonValue.parse(line), let program = json["COREDUMP_EXE"]?.string, let signal = json["COREDUMP_SIGNAL_NAME"]?.string else { return none }
+        return CrashEntry(unit: json["COREDUMP_UNIT"]?.string ?? "", signal: signal, program: program)
+    }
+
+    /// The application whose program it was, by the file the kernel says it ran
+    /// and the unit it was opened in. None for all else: a service that is started
+    /// again, and what somebody ran in a terminal.
+    public var application: String? {
+        get {
+            guard unit.hasPrefix("jinx-open@") && CrashReport.faults.contains(signal), let inside = program.firstRange(of: ".app/Contents/Bin/") else { return none }
+            return "\(program[..<inside.lowerBound]).app"
+        }
+    }
+}

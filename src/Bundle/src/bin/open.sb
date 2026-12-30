@@ -1,7 +1,6 @@
 module Main
 
 import Bundle
-import Sable.Concurrency
 import Sable.IO
 import Sable.Process
 
@@ -14,6 +13,7 @@ usage: open <file, folder, link or application.app> ...
 fn main() async -> Int {
     let arguments = Environment.arguments()
     if arguments == ["--serve"] { return await serve() }
+    if arguments == ["--crashed"] { return await crashed() }
     guard let first = arguments.first, first != "--help" && first != "-h" else {
         Console.writeErrorLine(usage)
         return 2
@@ -106,27 +106,9 @@ fn serve() async -> Int {
             .arguments(request.arguments)
             .environment("JINX_BUNDLE", "\(bundle.path)")
             .stdin(.Null)
-            .stderr(.Piped)
             .spawn()
         answer("opened", isHeard: request.isHeard)
-        let said = LastLines()
-        let errors = child.stderr
-        let reads = Task.spawn { await said.pass(errors) }
-        let status = try await child.wait()
-        if status.isCrash {
-            // Its last lines may still be on their way, and another window of it
-            // may keep them from ending.
-            _ = try? await withTimeout(.seconds(1)) { try await said.ended() }
-            Console.writeErrorLine("open: \(name) quit unexpectedly: \(status.description())")
-            if await dialog.reopens(name, "\(status.description())\n\(said.text)") {
-                // As if it was opened now, so that it is looked at again.
-                try OpenRequest(request.bundle, request.arguments).send(waits: false)
-            }
-        }
-
-        // Its other windows are processes too, which go on writing to this one.
-        await reads.value
-        return status.code ?? 1
+        return (try await child.wait()).code ?? 1
     } catch let error as BundleError {
         answer("\(error.reason)\(error.advice.map { ". \($0)" } ?? "")", isHeard: request.isHeard)
         if !request.isHeard {
@@ -137,6 +119,29 @@ fn serve() async -> Int {
     }
 
     return 1
+}
+
+/// The other side of the socket at which jinx-crash-reports says that an
+/// application crashed: the user is told, and it is opened again if they want.
+/// Nothing is said back, and the end of this is that they answered.
+fn crashed() async -> Int {
+    guard let line = try? Console.readLine(), let report = CrashReport.parse(line) else {
+        Console.writeErrorLine("open: that is no report")
+        return 2
+    }
+
+    let name = (try? Bundle(at: FilePath(report.bundle)))?.info.name ?? String(FilePath(report.bundle).fileName?.dropLast(4) ?? "")
+    if await Dialog().reopens(name, report.details) {
+        do {
+            // Asked for as any, so that it is verified again.
+            try OpenRequest(report.bundle).send(waits: false)
+        } catch {
+            Console.writeErrorLine("open: \(error.message)")
+            return 1
+        }
+    }
+
+    return 0
 }
 
 /// To the journal, and to who asked if they wait for it.
@@ -151,51 +156,6 @@ fn systemVersion() -> String? {
     let lines = ((try? File.read("/usr/lib/os-release")) ?? "").split(separator: '\n')
     guard let line = lines.first(where: { $0.hasPrefix("VERSION_ID=") }) else { return none }
     return String(line.dropFirst(11)).split("\"").first.map { String($0) }
-}
-
-extension ExitStatus {
-    /// Whether it ended by an error of its own: a trap, or memory that is not
-    /// its. Not one that was asked to end, or was made to.
-    var isCrash: Bool => match signal {
-        case .Some(.Abort | .SegmentationFault) => true
-        // SIGILL, SIGTRAP, SIGBUS, SIGFPE and SIGSYS
-        case .Some(.Other(let number)) => [4, 5, 7, 8, 31].contains(number)
-        default => false
-    }
-}
-
-/// What an application writes to its standard error goes on to the journal, and
-/// the end of it is kept: a trap says there what it was.
-@immutable
-final class LastLines: Sendable {
-    let kept: Mutex<String[]> = Mutex([])
-    let end: OnceCell<Bool> = OnceCell()
-
-    var text: String => kept.withLock { $0.joined(separator: "\n") }
-
-    fn pass(_ errors: ChildOutput?) async {
-        if let errors {
-            do {
-                for try await line in errors.lines() {
-                    Console.writeErrorLine(line)
-                    kept.withLock { kept in
-                        kept.append(String(line.prefix(400)))
-                        if kept.count > 40 { kept.remove(at: 0) }
-                    }
-                }
-            } catch {
-                Console.writeErrorLine("open: \(error)")
-            }
-        }
-
-        _ = end.getOrInit { true }
-    }
-
-    fn ended() async throws {
-        while end.get() == none {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-    }
 }
 
 /// The window that asks or tells, a program of its own: this one is to stay small.

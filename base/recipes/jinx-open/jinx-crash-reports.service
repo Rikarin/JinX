@@ -1,0 +1,34 @@
+# Has the user told of applications that crash. systemd-coredump keeps a report of
+# every program that does, for `coredumpctl`; a service is started again and needs
+# no window.
+
+[Unit]
+Description=Crash reports
+Documentation=https://github.com/Rikarin/JinX
+Requires=jinx-crashed.socket
+After=jinx-crashed.socket
+
+[Service]
+ExecStart=/usr/bin/jinx-crash-reports
+# One of its own, since the whole journal is not for the desktop's user, and so
+# not for a program of theirs.
+User=jinx-crash-reports
+Group=jinx-crash-reports
+SupplementaryGroups=systemd-journal
+
+NoNewPrivileges=yes
+MemoryDenyWriteExecute=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+
+Restart=always
+RestartSec=1

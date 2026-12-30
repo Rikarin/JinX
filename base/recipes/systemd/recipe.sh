@@ -82,6 +82,10 @@ jinx_build() {
         `# Asks over D-Bus whether someone who is not root may do it, under` \
         `# polkit's name, and needs no library of its: jinx-approval answers.` \
         -Dpolkit=enabled \
+        `# A report of every program that crashes, in the journal, and its` \
+        `# memory in /var/lib/systemd/coredump. Without elfutils there is no` \
+        `# stack in it; the memory is there for a debugger.` \
+        -Dcoredump=true \
         \
         `# --- Declined: security frameworks the base image does not have ---` \
         -Dselinux=disabled \
@@ -106,7 +110,6 @@ jinx_build() {
         -Dimportd=disabled \
         -Doomd=false \
         -Dremote=disabled \
-        -Dcoredump=false \
         -Dpstore=false \
         -Dhwdb=false \
         -Dlocaled=false \
@@ -188,7 +191,10 @@ jinx_check() {
                     usr/share/polkit-1/actions/org.freedesktop.systemd1.policy usr/bin/run0 \
                     usr/bin/systemd-cryptenroll usr/lib/systemd/systemd-cryptsetup \
                     usr/lib/cryptsetup/libcryptsetup-token-systemd-tpm2.so \
-                    usr/lib/cryptsetup/libcryptsetup-token-systemd-fido2.so; do
+                    usr/lib/cryptsetup/libcryptsetup-token-systemd-fido2.so \
+                    usr/lib/systemd/systemd-coredump usr/bin/coredumpctl \
+                    usr/lib/sysctl.d/50-coredump.conf \
+                    usr/lib/systemd/system/sockets.target.wants/systemd-coredump.socket; do
         [ -e "$DESTDIR/$required" ] || missing="$missing $required"
     done
     [ -z "$missing" ] || { echo "systemd: missing$missing" >&2; return 1; }

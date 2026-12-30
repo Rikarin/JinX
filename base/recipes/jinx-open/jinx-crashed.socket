@@ -1,0 +1,15 @@
+# Where jinx-crash-reports says that an application crashed, and nobody else can.
+
+[Unit]
+Description=Tells of applications that crash
+Documentation=https://github.com/Rikarin/JinX
+
+[Socket]
+ListenStream=/run/jinx/crashed
+Accept=yes
+SocketUser=jinx-crash-reports
+SocketGroup=jinx-crash-reports
+SocketMode=0600
+
+[Install]
+WantedBy=graphical.target
