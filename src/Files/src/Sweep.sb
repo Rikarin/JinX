@@ -1,0 +1,119 @@
+module FilesApp
+
+import Folders
+import JinX
+import Sable.Collections
+import Sable.Drawing
+
+/// Several files being selected by dragging beside them: what is between where
+/// the pointer went down and where it is. Past the edge the files scroll by, so
+/// all of it is in the files' own space and not in the window's.
+final class Sweep {
+    let files: Files
+    let scroller: ScrollView
+
+    /// What was selected before and stays so: with Shift what is swept over
+    /// comes to it, and with Command it changes.
+    let kept: Set<FilePath>
+    let changes: Bool
+
+    // The files that are in an area.
+    let within: (RectF) -> FolderItem[]
+    let shows: (Set<FilePath>) -> ()
+    let fromX: F32
+    let fromY: F32
+    var x: F32
+    var y: F32
+
+    init(_ files: Files, _ event: DragEvent, in scroller: ScrollView, over before: Set<FilePath>, within: @escaping (RectF) -> FolderItem[], shows: @escaping (Set<FilePath>) -> ()) {
+        self.files = files
+        self.scroller = scroller
+        self.within = within
+        self.shows = shows
+        changes = event.modifiers.contains(.Meta) || event.modifiers.contains(.Control)
+        kept = changes || event.modifiers.contains(.Shift) ? before : Set()
+        x = event.x
+        y = event.y
+        // It is a drag only once it has gone some way.
+        fromX = event.x - event.totalX - scroller.bounds.x + scroller.scrollLeft
+        fromY = event.y - event.totalY - scroller.bounds.y + scroller.scrollTop
+    }
+
+    /// What is swept over, in the files' space.
+    var area: RectF {
+        get {
+            let toX = x - scroller.bounds.x + scroller.scrollLeft
+            let toY = y - scroller.bounds.y + scroller.scrollTop
+            return RectF(
+                x: fromX < toX ? fromX : toX,
+                y: fromY < toY ? fromY : toY,
+                width: (toX - fromX).abs(),
+                height: (toY - fromY).abs(),
+            )
+        }
+    }
+
+    /// How far to scroll in a frame: more the further the pointer is past the
+    /// edge.
+    var pull: F32 {
+        get {
+            let view = scroller.bounds
+            let past = y < view.y ? y - view.y : (y > view.y + view.height ? y - view.y - view.height : 0)
+            return past < -96 ? -24 : (past > 96 ? 24 : past / 4)
+        }
+    }
+
+    fn move(_ event: DragEvent) {
+        x = event.x
+        y = event.y
+        update()
+    }
+
+    /// Once in each frame.
+    fn turn() {
+        let pull = pull
+        if pull == 0 { return }
+        let before = scroller.scrollTop
+        scroller.scrollTo(top: before + pull, left: scroller.scrollLeft)
+        if scroller.scrollTop != before { update() }
+        files.waits()
+    }
+
+    fn update() {
+        var chosen = kept
+        for item in within(area) {
+            if !changes || !kept.contains(item.path) {
+                chosen.insert(item.path)
+            } else {
+                chosen.remove(item.path)
+            }
+        }
+
+        shows(chosen)
+        if pull != 0 { files.waits() }
+    }
+}
+
+/// The lines that an area reaches, of a number of them that are as high.
+fn linesIn(_ area: RectF, of count: Int, high: F32) -> Range<Int> {
+    let first = Int((area.y / high).floor())
+    let end = Int(((area.y + area.height) / high).floor()) + 1
+    let from = first < 0 ? 0 : (first > count ? count : first)
+    let to = end < from ? from : (end > count ? count : end)
+    return from..<to
+}
+
+/// Whether an element is one of those tags, or in one.
+fn isOn(_ source: Element, _ tags: String[]) -> Bool {
+    var at: Element? = source
+    while let one = at {
+        if tags.contains(one.tag) { return true }
+        at = one.parent
+    }
+
+    return false
+}
+
+/// Whether a drag may select: a finger's scrolls, and that of a scroll bar, of a
+/// heading or of a name being typed is theirs.
+fn canSweep(_ event: RoutedEvent<DragEvent>) -> Bool => event.args.device != .Touch && !isOn(event.source, ["scrollbar", "data-header", "textbox"])

@@ -5,13 +5,16 @@
 <style>
     :host { @apply flex flex-col grow min-w-0 min-h-0; }
     virtualizing-grid { @apply grow min-h-0 m-2; --tile-width: 116px; --tile-height: 122px; }
+    sweep-frame { @apply absolute border border-muted bg-mark; display: none; pointer-events: none; }
+    sweep-frame.shown { display: block; }
 </style>
-<file-area class="relative flex flex-col grow min-h-0" on:click="@files.selectNone" on:pointerdown="@menu" on:dragover="@hover" on:drop="@drop">
+<file-area class="relative flex flex-col grow min-h-0 overflow-hidden" on:dragstart="@begin" on:drag="@files.sweep" on:dragend="@files.sweep" on:click="@files.selectNone" on:pointerdown="@menu" on:dragover="@hover" on:drop="@drop">
     <VirtualizingGrid ref="@grid" itemCount="@files.items.count">
         <template slot="item" let:index>
             <FileTile files="@files" index="@(number(index))"/>
         </template>
     </VirtualizingGrid>
+    <sweep-frame ref="@frame" class="@(files.framing.value ? "shown" : "")"/>
     @if (!files.note.isEmpty) {
         <empty-note class="absolute inset-0 flex items-center justify-center p-6 text-center text-muted"><note-text>@files.note</note-text></empty-note>
     }
@@ -19,6 +22,47 @@
 
 @code {
     var grid: VirtualizingGrid? = none
+    var frame: Element? = none
+
+    // Puts the frame where it is seen: with the icons, as they scroll.
+    fn place(_ area: RectF) {
+        guard let grid, let frame, let outer = frame.parent else { return }
+        frame.setStyle("left", "\(area.x - grid.scroller.scrollLeft + grid.scroller.bounds.x - outer.bounds.x)px")
+        frame.setStyle("top", "\(area.y - grid.scroller.scrollTop + grid.scroller.bounds.y - outer.bounds.y)px")
+        frame.setStyle("width", "\(area.width)px")
+        frame.setStyle("height", "\(area.height)px")
+    }
+
+    // Draws a frame, which selects what it touches.
+    fn begin(_ event: RoutedEvent<DragEvent>) {
+        if event.handled || !canSweep(event) { return }
+        guard let grid else { return }
+        event.handled = true
+        files.sweeping = Sweep(files, event.args, in: grid.scroller, over: files.now.selection, within: { touched(by: $0) }, shows: { chosen in
+            if let area = files.sweeping?.area { place(area) }
+            files.framing.value = true
+            files.select(swept: chosen)
+        })
+        files.sweeping?.update()
+    }
+
+    // An icon's picture and the first line of its name, as in file-tile.
+    fn touched(by area: RectF) -> FolderItem[] {
+        guard let grid else { return [] }
+        let items = files.now.items
+        let side = (grid.tileWidth - 72) / 2
+        let lines = linesIn(area, of: (items.count + grid.columns - 1) / grid.columns, high: grid.tileHeight)
+        var found: FolderItem[] = []
+        for at in lines.lowerBound * grid.columns..<lines.upperBound * grid.columns where at < items.count {
+            let left = F32(at % grid.columns) * grid.tileWidth + side
+            let top = F32(at / grid.columns) * grid.tileHeight + 6
+            if area.x < left + 72 && area.x + area.width > left && area.y < top + 91 && area.y + area.height > top {
+                found.append(items[at])
+            }
+        }
+
+        return found
+    }
 
     fn number(_ index: any Any) -> Int => index as! Int
 

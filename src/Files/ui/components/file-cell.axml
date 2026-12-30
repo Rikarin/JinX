@@ -7,10 +7,10 @@
 <style>
     :host { @apply flex px-1.5; }
     cell { @apply flex grow items-center min-w-0 gap-1.5 px-1.5 rounded-md; }
-    cell-name { @apply grow min-w-0 overflow-hidden whitespace-nowrap; text-overflow: ellipsis; }
+    cell-name { @apply min-w-0 overflow-hidden whitespace-nowrap; text-overflow: ellipsis; }
     icon { @apply shrink-0 text-muted; }
     image.kind { @apply shrink-0; width: 18px; height: 18px; }
-    icon.into { width: 12px; height: 12px; }
+    icon.into { @apply ml-auto; width: 12px; height: 12px; }
     cell.chosen { @apply bg-mark; }
     cell.key, cell.drop { @apply bg-accent text-on-accent; }
     cell.key > icon, cell.drop > icon { @apply text-on-accent; }
@@ -64,6 +64,8 @@
 
     fn drag(_ event: RoutedEvent<DragEvent>) {
         guard let item, !files.isNaming(item) else { return }
+        // Beside its picture and its name it is the column that selects.
+        if !files.isChosen(item, of: place) && !isOn(event.source, ["image", "cell-name"]) { return }
         event.handled = true
         if place < files.chain.count - 1 { files.open(files.chain[place], asPlace: false) }
         files.drag(item, from: event.source)

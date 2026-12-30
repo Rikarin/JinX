@@ -140,6 +140,7 @@ public final class Files {
     public fn turn() {
         endNaming()
         turnSpring()
+        sweeping?.turn()
         var isOther = false
         for reading in reader.take() {
             for pane in panes {
@@ -212,7 +213,7 @@ public final class Files {
     /// The folder that is open.
     public var folder: FilePath => pane.folder
     var look: Look => pane.look
-    var items: FolderItem[] => pane.items
+    package var items: FolderItem[] => pane.items
 
     var isInTrash: Bool {
         get {
@@ -372,7 +373,7 @@ public final class Files {
 
     /// What is dragged from here, by its kind.
     static let dragged: String = "jinx-files"
-    var held: FilePath[] = []
+    package var held: FilePath[] = []
 
     // The folder that was open as it was picked up, and since when it is held
     // over another, which then opens for it to be dropped in there.
@@ -390,6 +391,16 @@ public final class Files {
 
     /// The same of a place at the side, which may be a folder that is shown too.
     let droppingAtSide: Signal<FilePath?> = Signal(none)
+
+    /// Files being selected by dragging beside them, and whether a frame is
+    /// drawn around those, as over the icons.
+    var sweeping: Sweep? = none // sable:allow reference_cycle: emptied as the drag ends
+    let framing: Signal<Bool> = Signal(false)
+
+    /// What was selected before the press, and whether that was on a picture or
+    /// a name: the table selects at once, and makes the line anew.
+    var selectedBefore: Set<FilePath> = Set()
+    var isOnName = false
 
     fn openMenu(_ event: PointerEvent, on element: Element) {
         guard let document = element.document else { return }
@@ -500,12 +511,31 @@ public final class Files {
     // What is selected.
 
     /// The lines of the list that are selected.
-    var selected: Int[] => now.chosen
+    package var selected: Int[] => now.chosen
 
     fn select(_ indices: Int[]) {
         let items = now.items
         now.select(Set(indices.filter { items.indices.contains($0) }.map { items[$0].path }))
         version.value = version.peek() + 1
+    }
+
+    /// The same while they are swept over, which scrolls to none of them.
+    fn select(swept paths: Set<FilePath>) {
+        if paths == now.selection { return }
+        now.select(paths)
+        version.value = version.peek() + 1
+    }
+
+    /// The next of a drag that selects; none of another's.
+    fn sweep(_ event: RoutedEvent<DragEvent>) {
+        guard let its = sweeping, event.args.phase != .Started else { return }
+        event.handled = true
+        if event.args.phase == .Updated {
+            its.move(event.args)
+        } else {
+            sweeping = none
+            framing.value = false
+        }
     }
 
     fn selectAll() {

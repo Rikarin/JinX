@@ -50,10 +50,57 @@
     }
 
     fn drag(_ event: RoutedEvent<DragEvent>) {
-        if event.handled || event.args.phase != .Started { return }
-        guard let item = pointed(event.source), !files.isNaming(item) else { return }
+        if event.args.phase != .Started {
+            files.sweep(event)
+            return
+        }
+
+        if event.handled || !canSweep(event) { return }
+        guard let item = pointed(event.source), files.selectedBefore.contains(item.path) || files.isOnName else {
+            sweep(event)
+            return
+        }
+
         event.handled = true
+        if files.selectedBefore.contains(item.path) && files.selectedBefore != files.now.selection {
+            // All of them, and not the one that was pressed.
+            files.now.select(files.selectedBefore)
+            files.change(isOther: true)
+        }
+
         files.drag(item, from: event.source)
+    }
+
+    // Selects the lines it goes over.
+    fn sweep(_ event: RoutedEvent<DragEvent>) {
+        guard let grid else { return }
+        event.handled = true
+        files.sweeping = Sweep(files, event.args, in: grid.scroller, over: files.selectedBefore, within: { area in
+            linesIn(area, of: grid.lineCount, high: grid.panel.rowHeight).compactMap { grid.item(at: $0) }.map { files.item($0) }.toArray()
+        }, shows: { chosen in
+            if chosen == files.now.selection { return }
+            files.select(swept: chosen)
+            isFilling = true
+            grid.select(none)
+            mark(files.selected)
+            isFilling = false
+        })
+        files.sweeping?.update()
+    }
+
+    // Selects them in the table, a run of lines at once.
+    fn mark(_ items: Int[]) {
+        guard let grid else { return }
+        let lines = items.compactMap { grid.line(of: $0) }.sorted()
+        guard let first = lines.first, let last = lines.last else { return }
+        if last - first == lines.count - 1 {
+            grid.select(grid.item(at: first))
+            if last > first { grid.select(grid.item(at: last), modifiers: .Shift) }
+        } else {
+            for (at, line) in lines.enumerated() {
+                grid.select(grid.item(at: line), modifiers: at == 0 ? .None : .Meta)
+            }
+        }
     }
 
     // Beside the folders it is for the one that is shown.
@@ -90,6 +137,12 @@
             files.menus(event.args.menu)
         }
 
+        EventRouter.addHandler(PointerEvent.self, on: grid, strategy: .Tunnel) { _, event in
+            if event.args.phase != .Down { return }
+            files.selectedBefore = files.now.selection
+            files.isOnName = isOn(event.source, ["image", "file-text"])
+        }
+
         EventRouter.addHandler(DragEvent.self, on: grid) { _, event in drag(event) }
         EventRouter.addHandler(DragOverEvent.self, on: grid) { _, event in hover(event) }
         EventRouter.addHandler(DropEvent.self, on: grid) { _, event in drop(event) }
@@ -103,14 +156,7 @@
         if isOther {
             grid.itemCount = 0
             grid.itemCount = files.items.count
-            let chosen = files.selected
-            if chosen.count > 1 && chosen.count == files.items.count {
-                grid.selectAll()
-            } else {
-                for (at, line) in chosen.enumerated() {
-                    grid.select(line, modifiers: at == 0 ? .None : .Meta)
-                }
-            }
+            mark(files.selected)
         }
 
         grid.refresh()

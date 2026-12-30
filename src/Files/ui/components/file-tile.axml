@@ -63,7 +63,8 @@
     }
 
     fn drag(_ event: RoutedEvent<DragEvent>) {
-        if isNaming { return }
+        // Beside its picture and its name it is the frame that is drawn.
+        if isNaming || !isOn(event.source, ["tile-art", "name-lines"]) { return }
         event.handled = true
         files.drag(item, from: event.source)
     }

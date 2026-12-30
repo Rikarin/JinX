@@ -7,8 +7,8 @@
     :host { @apply flex flex-col shrink-0 min-h-0 border-r border-line; width: 230px; }
     virtualizing-panel { @apply grow min-h-0 my-1.5; --row-height: 22px; }
 </style>
-<file-area class="relative flex flex-col grow min-h-0" on:pointerdown="@menu" on:dragover="@hover" on:drop="@drop">
-    <VirtualizingPanel itemCount="@count">
+<file-area class="relative flex flex-col grow min-h-0" on:dragstart="@begin" on:drag="@files.sweep" on:dragend="@files.sweep" on:pointerdown="@menu" on:dragover="@hover" on:drop="@drop">
+    <VirtualizingPanel ref="@list" itemCount="@count">
         <template slot="item" let:index>
             <FileCell files="@files" place="@place" index="@(number(index))"/>
         </template>
@@ -19,6 +19,7 @@
 </file-area>
 
 @code {
+    var list: VirtualizingPanel? = none
     var count: Int => files.items(of: place).count
     var folder: FilePath? => files.chain.indices.contains(place) ? files.chain[place] : none
     var note: String => place == files.chain.count - 1 ? files.note : ""
@@ -32,6 +33,18 @@
         if let folder { files.open(folder, asPlace: false) }
         files.selectNone()
         files.openMenu(event.args, on: event.source)
+    }
+
+    // Selects what it goes over, in this column.
+    fn begin(_ event: RoutedEvent<DragEvent>) {
+        if event.handled || !canSweep(event) { return }
+        guard let list, let folder else { return }
+        event.handled = true
+        if place < files.chain.count - 1 { files.open(folder, asPlace: false) }
+        files.sweeping = Sweep(files, event.args, in: list.scroller, over: files.now.selection, within: { area in
+            linesIn(area, of: count, high: list.rowHeight).compactMap { files.item($0, of: place) }.toArray()
+        }, shows: { files.select(swept: $0) })
+        files.sweeping?.update()
     }
 
     fn hover(_ event: RoutedEvent<DragOverEvent>) {

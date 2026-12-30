@@ -7,6 +7,7 @@ import FileWork
 import FileWork.{ Trash }
 import Folders
 import JinX
+import Sable.Drawing
 import Sable.Testing
 
 /// What an application was opened with.
@@ -681,7 +682,7 @@ fn aFileIsDraggedInTheList() {
         let document = trial.running.document
         fn row(_ name: String) -> (x: F32, y: F32) {
             let its = all("data-row", in: document.root).first { !$0.hasClass("parked") && text(of: $0).contains(name) }!.bounds
-            return (its.x + 40, its.y + its.height / 2)
+            return (its.x + 15, its.y + its.height / 2)
         }
 
         let (from, to) = (row("b.txt"), row("d"))
@@ -712,4 +713,89 @@ fn aFolderGivenByWhereItsLinkLeadsIsNamedFromTheHome() {
     // A file is shown in its folder, and what only begins as the home does is not in it.
     expect(start("data/home/me/a.txt") == home)
     expect(start("data/home/meadow") == whole.appending("data/home/meadow"))
+}
+
+/// Drags from one point to another and lets go, which is told of on the way.
+fn sweep(_ trial: AppTrial, from: (x: F32, y: F32), to: (x: F32, y: F32), _ modifiers: KeyModifiers = .None, onTheWay: () -> () = { }) {
+    let document = trial.running.document
+    document.dispatch(PointerEvent(phase: .Down, x: from.x, y: from.y, button: .Primary, modifiers: modifiers))
+    for step in 1...4 {
+        let part = F32(step) / 4
+        document.dispatch(PointerEvent(phase: .Move, x: from.x + (to.x - from.x) * part, y: from.y + (to.y - from.y) * part, modifiers: modifiers))
+        trial.turn()
+    }
+
+    onTheWay()
+    document.dispatch(PointerEvent(phase: .Up, x: to.x, y: to.y, button: .Primary, modifiers: modifiers))
+    trial.turn()
+}
+
+fn chosen(_ files: Files) -> String => files.selected.map { files.items[$0].name }.joined(separator: " ")
+
+@test
+fn aFrameAroundIconsSelectsThem() {
+    trial(.Icons) { trial, files, _, _ in
+        let root = trial.running.document.root
+        fn hasFrame() -> Bool => all("sweep-frame", in: root)[0].hasClass("shown")
+        // In the order "a.png", "b.txt", "c.txt", "d".
+        let tiles = all("tile-face", in: root).map { $0.bounds }
+        let below = tiles[0].y + 150
+        fn middle(_ at: Int) -> F32 => tiles[at].x + tiles[at].width / 2
+        sweep(trial, from: (middle(1), below), to: (middle(0), tiles[0].y + 40)) {
+            expect(hasFrame())
+        }
+
+        expect(chosen(files) == "a.png b.txt" && !hasFrame(), chosen(files))
+        expect(names(trial) == "[a.png] [b.txt] c.txt d", names(trial))
+        // Between two pictures, with Command and with Shift.
+        sweep(trial, from: (tiles[1].x + 2, tiles[1].y + 40), to: (middle(2), tiles[1].y + 60), .Meta)
+        expect(chosen(files) == "a.png c.txt", chosen(files))
+        sweep(trial, from: (middle(1), below), to: (middle(1), tiles[0].y + 40), .Shift)
+        expect(chosen(files) == "a.png b.txt c.txt", chosen(files))
+        // From a picture it is the files that are dragged.
+        sweep(trial, from: (middle(0), tiles[0].y + 40), to: (middle(0), below)) {
+            expect(!hasFrame() && files.held.count == 3, "\(files.held)")
+        }
+
+        sweep(trial, from: (middle(3), below), to: (middle(3) + 40, below + 40))
+        expect(chosen(files) == "", chosen(files))
+    }
+}
+
+@test
+fn linesAreSelectedByDraggingBesideTheNames() {
+    trial(.List) { trial, files, _, _ in
+        let root = trial.running.document.root
+        fn line(_ at: Int) -> RectF => (trial.first("data-grid") as! DataGrid).row(for: at)!.bounds
+        let right = line(0).x + 340
+        sweep(trial, from: (right, line(0).y + 8), to: (right, line(2).y + 8))
+        expect(chosen(files) == "a.png b.txt c.txt" && (trial.first("data-grid") as! DataGrid).selection.count == 3, chosen(files))
+        // One that is selected takes all of them along, wherever it is held.
+        sweep(trial, from: (right, line(1).y + 8), to: (right, line(3).y + 80)) {
+            expect(files.held.count == 3, "\(files.held)")
+        }
+
+        expect(chosen(files) == "a.png b.txt c.txt", chosen(files))
+        // Up from below the last, and by a picture: names have no size without
+        // a font, as in a test.
+        sweep(trial, from: (right, line(3).y + 80), to: (right, line(3).y + 8))
+        expect(chosen(files) == "d", chosen(files))
+        let picture = all("image", in: all("data-row", in: root)[1])[0].bounds
+        sweep(trial, from: (picture.x + 4, picture.y + 4), to: (right, line(3).y + 80)) {
+            expect(files.held.map { $0.fileName! } == ["b.txt"], "\(files.held)")
+        }
+    }
+}
+
+@test
+fn cellsAreSelectedByDraggingBesideTheNames() {
+    trial(.Columns) { trial, files, _, _ in
+        let cells = all("cell", in: trial.running.document.root).map { $0.bounds }
+        let right = cells[0].x + cells[0].width - 30
+        sweep(trial, from: (right, cells[2].y + 8), to: (right, cells[0].y + 8))
+        expect(names(trial) == "[a.png] [b.txt] [c.txt] d", names(trial))
+        sweep(trial, from: (cells[3].x + 14, cells[3].y + 8), to: (right, cells[3].y + 80)) {
+            expect(files.held.map { $0.fileName! } == ["d"], "\(files.held)")
+        }
+    }
 }
