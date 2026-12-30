@@ -142,7 +142,7 @@ fn whatIsAskedArrivesWhole() async throws {
 @test
 fn argumentsArriveInTheirOrder() async throws {
     try await party { it in
-        let place = Place { app: "other", number: U32.max }
+        let place = Place { app: "other", number: .max }
         try await it.notes.update(place, with: request(.Normal))
         let last = it.service.last.withLock { $0 }
         expect(last?.0 == place && last?.1 == request(.Normal))
@@ -173,7 +173,7 @@ fn aRefusalThatNamesNoPermissionIsStillOne() {
 @test
 fn whatWasNotMeantToFailSaysNothingOfItself() async throws {
     try await party { it in
-        let told = Mutex<String>("")
+        let told = Mutex("")
         it.host.onFailure { what, error in
             let who = Caller.current?.name ?? "nobody"
             told.withLock { $0 = "\(who) \(what): \(error)" }
@@ -279,7 +279,7 @@ fn aSignalReachesWhoListens() async throws {
         expect(await here.receive() == place)
         // To one alone.
         let other = Place { app: "a", number: 2 }
-        it.service.opened.send(other, to: Caller.named(it.guest.name, on: it.host))
+        it.service.opened.send(other, to: .named(it.guest.name, on: it.host))
         expect(await heard.receive() == other)
         expect(here.tryReceive() == none)
     }
@@ -300,7 +300,7 @@ fn nobodyElseSendsItsSignals() async throws {
         thief.post(claim)
         thief.post(false_)
         // Both have gone through the bus, and to the guest, once this is back.
-        _ = try? await thief.ask(Message.call(it.guest.name, "/", "org.freedesktop.DBus.Peer", "Ping"))
+        _ = try? await thief.ask(.call(it.guest.name, "/", "org.freedesktop.DBus.Peer", "Ping"))
         let place = Place { app: "true", number: 1 }
         it.service.opened.send(place)
         expect(await heard.receive() == place)
@@ -313,7 +313,7 @@ fn nobodyElseAnswers() async throws {
     try await party { it in
         let guest = it.guest
         let host = it.host.name
-        async let waiting = guest.ask(Message.call(host, "/io/jinx/Notes", "io.jinx.Notes", "Waits"))
+        async let waiting = guest.ask(.call(host, "/io/jinx/Notes", "io.jinx.Notes", "Waits"))
         _ = await it.service.entered.value()
         let thief = try await Connection.open(it.bus.address)
         // Any number that the call may have.
@@ -324,7 +324,7 @@ fn nobodyElseAnswers() async throws {
             thief.post(call.refusal(ServiceError("io.jinx.Error.Forged", "")))
         }
 
-        _ = try await thief.ask(Message.call(guest.name, "/", "org.freedesktop.DBus.Peer", "Ping"))
+        _ = try await thief.ask(.call(guest.name, "/", "org.freedesktop.DBus.Peer", "Ping"))
         it.service.gate.succeed(true)
         expect(try await waiting.kind == .Answer)
         thief.close()
@@ -339,7 +339,7 @@ fn whoTakesTheNameOverIsHeard() async throws {
         let service = FakeNotes()
         next.serve(NotesServer(service), at: NotesServer.path)
         await it.bus.give("io.jinx.Test", to: next.name)
-        _ = try await next.ask(Message.call(it.guest.name, "/", "org.freedesktop.DBus.Peer", "Ping"))
+        _ = try await next.ask(.call(it.guest.name, "/", "org.freedesktop.DBus.Peer", "Ping"))
         let place = Place { app: "next", number: 1 }
         service.opened.send(place)
         expect(await heard.receive() == place)
@@ -412,7 +412,7 @@ fn whoLeavesAnswersWhatWasAsked() async throws {
 fn itDoesNotWaitForever() async throws {
     try await party { it in
         do {
-            _ = try await it.guest.ask(Message.call("io.jinx.Test", "/io/jinx/Notes", "io.jinx.Notes", "Waits"), within: .milliseconds(1))
+            _ = try await it.guest.ask(.call("io.jinx.Test", "/io/jinx/Notes", "io.jinx.Notes", "Waits"), within: .milliseconds(1))
             expect(false, "it was answered")
         } catch let error as BusError { }
 
@@ -424,10 +424,10 @@ fn itDoesNotWaitForever() async throws {
 @test
 fn itSaysWhatItIs() async throws {
     try await party { it in
-        let text = try (try await it.guest.ask(Message.call("io.jinx.Test", "/io/jinx/Notes", "org.freedesktop.DBus.Introspectable", "Introspect"))).value(String.self)
+        let text = try (try await it.guest.ask(.call("io.jinx.Test", "/io/jinx/Notes", "org.freedesktop.DBus.Introspectable", "Introspect"))).value(String.self)
         expect(text.contains("<arg name=\"request\" type=\"(sua(ss)a(ss)x)\" direction=\"in\"/>"), text)
         expect(text.contains("<annotation name=\"io.jinx.Version\" value=\"2\"/>"))
-        let root = try (try await it.guest.ask(Message.call("io.jinx.Test", "/io", "org.freedesktop.DBus.Introspectable", "Introspect"))).value(String.self)
+        let root = try (try await it.guest.ask(.call("io.jinx.Test", "/io", "org.freedesktop.DBus.Introspectable", "Introspect"))).value(String.self)
         expect(root.contains("<node name=\"jinx\"/>"), root)
     }
 }

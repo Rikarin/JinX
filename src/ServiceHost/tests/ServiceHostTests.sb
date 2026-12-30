@@ -245,7 +245,7 @@ fn twoCannotServeTheSame() async throws {
 @test
 fn itDoesNotStopWhileItHoldsSomething() async throws {
     try await stage { it in
-        let holds: Mutex<Bool> = Mutex(true)
+        let holds = Mutex(true)
         it.parrot.service.staysWhile { holds.withLock { $0 } }
         for _ in 0..<3 {
             try await it.clock.waitForSleepers(1)

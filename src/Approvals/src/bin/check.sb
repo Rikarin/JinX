@@ -12,17 +12,17 @@ import Sable.Text
 /// What PAM asks a program, and how it answers.
 struct Conversation {
     var ask: CFunction<(CInt, RawPtr<RawPtr<PamMessage>>, RawPtr<RawPtr<PamResponse>>, RawPtr<Opaque>) -> CInt> = .null
-    var data: RawPtr<Opaque> = .null
+    var data: RawPtr<Opaque> = .null // sable:allow unused_internal: PAM's layout, which it reads or writes
 }
 
 struct PamMessage {
     var style: CInt = 0
-    var text: RawPtr<CChar> = .null
+    var text: RawPtr<CChar> = .null // sable:allow unused_internal: PAM's layout, which it reads or writes
 }
 
 struct PamResponse {
-    var text: RawPtr<CChar> = .null
-    var code: CInt = 0
+    var text: RawPtr<CChar> = .null // sable:allow unused_internal: PAM's layout, which it reads or writes
+    var code: CInt = 0 // sable:allow unused_internal: PAM's layout, which it reads or writes
 }
 
 @extern("c")

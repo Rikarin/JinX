@@ -7,7 +7,7 @@ import Sable.Serialize.Json
 public enum SettingText {
     public static fn json(_ value: Variant) -> JsonValue => match value {
         case .Flag(let flag)    => .Bool(value: flag)
-        case .Long(let whole)   => JsonValue.integer(whole)
+        case .Long(let whole)   => .integer(whole)
         case .Real(let number)  => .Number(value: number)
         case .Text(let text)    => .Text(value: text)
         case .List(_, let held) => .Array(items: held.map { JsonValue.Text(value: $0.text ?? "") })

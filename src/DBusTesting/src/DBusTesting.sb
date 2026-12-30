@@ -161,9 +161,7 @@ public actor TestBus {
             }
             case "RemoveMatch" => {
                 let rule = try call.value(String.self)
-                var held = rules[guest.name] ?? []
-                if let at = held.firstIndex(of: rule) { held.remove(at: at) }
-                rules[guest.name] = held
+                if let at = rules[guest.name]?.firstIndex(of: rule) { rules[guest.name]?.remove(at: at) }
                 return call.answer()
             }
             case "GetConnectionCredentials" => {

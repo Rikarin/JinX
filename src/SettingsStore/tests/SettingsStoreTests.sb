@@ -26,7 +26,7 @@ struct Trial {
     var file: String => "\(temp.path)/settings.db"
     var everyone: Everyone => Everyone("\(temp.path)/everyone.json")
 
-    async fn open() throws -> SettingsStore => try await SettingsStore.open(file, everyone, Logger("settings"))
+    async fn open() throws -> SettingsStore => try await .open(file, everyone, Logger("settings"))
 
     async fn opened() throws -> SettingsStore {
         let store = try await open()
@@ -70,7 +70,7 @@ async fn oneThatIsRefusedTakesTheOthersWithIt() throws {
     let store = try await trial.opened()
     let changes = try await store.changed.values()
     let wrong: (String, Variant)[] = [
-        ("level", .Long(6)), ("level", .Real(3)), ("level", .Text("3")), ("seats", .Text("nobody")), ("speed", .Real(F64.nan)), ("other", .Flag(true)),
+        ("level", .Long(6)), ("level", .Real(3)), ("level", .Text("3")), ("seats", .Text("nobody")), ("speed", .Real(.nan)), ("other", .Flag(true)),
         ("recent", .List("x", [.Long(1)])), ("recent", .List("s", [.Text("x".repeated(70_000))])),
     ]
     for (name, value) in wrong {

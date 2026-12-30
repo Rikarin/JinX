@@ -72,7 +72,7 @@ actor Appearance: ServedInterface {
         let value = Appearance.number(await word())
         match call.member {
             case "ReadAll" => {
-                let all: [String: [String: Variant]] = Appearance.isAsked(by: try call.value(String[].self)) ? [appearance: [key: value]] : [:]
+                let all = Appearance.isAsked(by: try call.value(String[].self)) ? [appearance: [key: value]] : [:]
                 return call.answer().with(all)
             }
             case "ReadOne", "Read" => {
@@ -82,7 +82,7 @@ actor Appearance: ServedInterface {
                 }
 
                 // The older one, whose variant is in another.
-                return call.answer().with(call.member == "Read" ? Variant.Within([value]) : value)
+                return call.answer().with(call.member == "Read" ? .Within([value]) : value)
             }
             case _ => throw ServiceError(ServiceError.unknownMethod, "there is no \(call.member) here")
         }

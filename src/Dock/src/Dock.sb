@@ -568,7 +568,7 @@ public final class Dock {
     }
 
     // What is left of a way after a time, as something that slows down.
-    static fn rest(after seconds: F64) -> F64 => F64.exp(-seconds / 0.045)
+    static fn rest(after seconds: F64) -> F64 => .exp(-seconds / 0.045)
 
     fn width(of sizes: F64[]) -> F64 {
         var all = 0.0
@@ -735,13 +735,13 @@ public final class Dock {
     }
 
     fn arrange() {
-        let shares: F64[] = strip.children.map { ($0 as? Tile)?.share ?? 1 }
+        let shares = strip.children.map { ($0 as? Tile)?.share ?? 1 }
         let made = Swell(strip.children.map { $0 is Tile ? Dock.size : Dock.line }, shares: shares, at: pointer - start, to: Dock.largest, reach: Dock.reach, strength: strength)
         for (index, child) in strip.children.enumerated() where child is Tile {
             let size = made.sizes[index]
             child.setStyle("width", "\(size)px")
             child.setStyle("height", "\(size)px")
-            let tile = child as! Tile
+            let tile = child as Tile
             if tile.share < 1 { child.setStyle("padding", "\(4 * tile.share)px") } else { child.removeStyle("padding") }
             if tile.slide != 0 { child.setStyle("translate", "\(tile.slide)px 0px") } else { child.removeStyle("translate") }
         }

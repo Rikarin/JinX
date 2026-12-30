@@ -147,7 +147,7 @@ struct Tool {
     async fn keep(_ words: String[]) throws {
         if (try File.metadata("/proc/self")).uid == 0 {
             let file = Environment.variables()["JINX_SETTINGS_EVERYONE"].map { Everyone($0) } ?? Everyone()
-            try file.set(words[0], words[1], words.count > 2 ? try JsonValue.parse(words[2]) : none)
+            try file.set(words[0], words[1], words.count > 2 ? try .parse(words[2]) : none)
             return
         }
 

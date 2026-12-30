@@ -17,9 +17,9 @@ final class Desktop {
     let store: SettingsStore
 
     async init() throws {
-        bus = try TestBus.start()
-        host = try await Connection.open(bus.address)
-        store = try await SettingsStore.open(none, Everyone("/nowhere/everyone.json"), Logger("settings"))
+        bus = try .start()
+        host = try await .open(bus.address)
+        store = try await .open(none, Everyone("/nowhere/everyone.json"), Logger("settings"))
         host.serve(SettingsServer(store))
         try await host.take(name: SettingsServer.bus)
     }
@@ -70,7 +70,7 @@ fn aSettingIsWhatItMayBe() {
     let level = preferences.setting("level", 2, in: 0...5, "The level")
     let speed = preferences.setting("speed", 1.5, "The speed")
     level.value = 9
-    speed.value = F64.nan
+    speed.value = .nan
     expect(level.value == 2 && speed.value == 1.5)
     level.value = 5
     // The same one, whoever asks.

@@ -192,7 +192,7 @@ public final class Connection {
     fn queue(_ message: Message, _ noted: (inout State, U32) -> ()) -> U32 {
         return state.withLock { state in
             if state.isClosed { return 0 }
-            state.serial = state.serial == U32.max ? 1 : state.serial + 1
+            state.serial = state.serial == .max ? 1 : state.serial + 1
             var numbered = message
             numbered.serial = state.serial
             noted(&state, state.serial)
@@ -224,7 +224,7 @@ public final class Connection {
         }
 
         if answer.kind == .Refusal {
-            let said = (try? answer.values().first?.text) ?? none
+            let said = try? answer.values().first?.text
             throw ServiceError(answer.errorName, said ?? "")
         }
 

@@ -40,7 +40,7 @@ final class Info {
         self.zone = zone
         let facts = Info.facts(of: path, in: zone)
         read = Signal(facts, equals: { _, _ in false })
-        let known: (bytes: Int, items: Int)? = facts.item.isFolder ? none : (bytes: facts.item.size, items: 1)
+        let known = facts.item.isFolder ? none : (bytes: facts.item.size, items: 1)
         size = Signal(known, equals: { _, _ in false })
         if facts.item.isFolder {
             let (counted, isClosed) = (counted, isClosed)

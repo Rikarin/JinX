@@ -8,7 +8,6 @@ import Sable.Time
 /// Whether something is in the user's Trash, that of every disk. It is looked at
 /// once a second beside the loop, which a disk that does not answer would stop.
 final class TrashWatch {
-    let trash: Trash
     let state: Atomic<Bool>
 
     /// What Files shows the Trash for.
@@ -17,7 +16,6 @@ final class TrashWatch {
     var isFull: Bool => state.load()
 
     init(_ trash: Trash, _ wake: @escaping @Sendable () -> ()) {
-        self.trash = trash
         let state = Atomic(false)
         self.state = state
         _ = Thread.spawn {

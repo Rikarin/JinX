@@ -6,7 +6,7 @@ import Sable.IO
 /// be read is a check that fails.
 public fn checks(in folder: String) -> Check[] {
     let files = ((try? Directory.list(folder)) ?? []).filter { $0.hasSuffix(".json") }.sorted()
-    return files.flatMap { file -> Check[] in
+    return files.flatMap { file in
         let component = String(file.dropLast(".json".count))
         do {
             return Check.parse(try File.read("\(folder)/\(file)"), of: component)

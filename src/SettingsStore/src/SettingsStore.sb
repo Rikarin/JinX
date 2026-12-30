@@ -79,9 +79,7 @@ public actor SettingsStore: Settings {
         _ = try await Migrator(migrations).migrate(source)
         for row in try await from(DeclaredRow.self).rows().all(on: source) {
             guard let one = row.declaration else { continue }
-            var known = declared[row.domain] ?? [:]
-            known[row.name] = one
-            declared[row.domain] = known
+            declared.modify(row.domain, default: [:]) { $0[row.name] = one }
         }
 
         for row in try await from(ChosenRow.self).rows().all(on: source) {
@@ -139,9 +137,7 @@ public actor SettingsStore: Settings {
     }
 
     fn choose(_ domain: String, _ name: String, _ value: Variant?) {
-        var known = chosen[domain] ?? [:]
-        known[name] = value
-        chosen[domain] = known
+        chosen.modify(domain, default: [:]) { $0[name] = value }
     }
 
     fn tell(_ domain: String, _ values: [String: Variant]) {
@@ -181,7 +177,7 @@ public actor SettingsStore: Settings {
         let rows = news
         try await source.transaction { transaction in
             for row in rows {
-                _ = try await upsert(row).run(on: transaction.connection)
+                try await upsert(row).run(on: transaction.connection)
             }
         }
 
@@ -214,11 +210,11 @@ public actor SettingsStore: Settings {
         if names.isEmpty { return }
         try await source.transaction { transaction in
             for row in rows {
-                _ = try await upsert(row).run(on: transaction.connection)
+                try await upsert(row).run(on: transaction.connection)
             }
 
             if rows.isEmpty {
-                _ = try await from(ChosenRow.self).filter { $0.domain == domain && names.contains($0.name) }.delete().run(on: transaction.connection)
+                try await from(ChosenRow.self).filter { $0.domain == domain && names.contains($0.name) }.delete().run(on: transaction.connection)
             }
         }
 

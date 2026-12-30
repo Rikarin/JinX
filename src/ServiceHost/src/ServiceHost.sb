@@ -20,9 +20,9 @@ public union Place {
     At(String)
 
     async fn connect() throws -> Connection => match self {
-        case .System          => try await Connection.system()
-        case .Session         => try await Connection.session()
-        case .At(let address) => try await Connection.open(address)
+        case .System          => try await .system()
+        case .Session         => try await .session()
+        case .At(let address) => try await .open(address)
     }
 }
 

@@ -126,11 +126,11 @@ final class Flight {
     }
 
     fn draw(on target: RawPtr<pixman_image_t>, _ box: pixman_box32, _ x: CInt, _ y: CInt, _ scale: F64) {
-        fn placed(_ box: wlr_box) -> wlr_box {
-            var box = box
-            box.x -= x
-            box.y -= y
-            return Rounding.times(box, scale)
+        fn placed(_ given: wlr_box) -> wlr_box {
+            var moved = given
+            moved.x -= x
+            moved.y -= y
+            return Rounding.times(moved, scale)
         }
 
         let (from, tile) = (placed(from), placed(tile))

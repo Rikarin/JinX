@@ -81,7 +81,7 @@ public final class Preferences {
         }
 
         let now = values[declared.name].flatMap { declared.takes($0) ? read($0) : none }
-        let setting = Setting<T>(declared, now ?? standard, write, read, [weak self] { value in self?.keep(declared.name, value) })
+        let setting = Setting(declared, now ?? standard, write, read, [weak self] { value in self?.keep(declared.name, value) })
         made[declared.name] = setting
         link?.declare(declared)
         return setting

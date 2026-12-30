@@ -73,7 +73,7 @@ extension U64: BusValue {
 extension F64: BusValue {
     public static fn signature() -> String => "d"
     public fn write(into body: inout BodyWriter) { body.integer(bits, size: 8) }
-    public static fn read(from body: inout BodyReader) throws(BusError) -> F64 => F64.fromBits(try body.integer(size: 8))
+    public static fn read(from body: inout BodyReader) throws(BusError) -> F64 => .fromBits(try body.integer(size: 8))
 }
 
 extension String: BusValue {
