@@ -161,9 +161,15 @@ fn theWindowIsMovedByWhatIsAroundTheKeys() {
     expect(strip.bounds.y == 0 && strip.bounds.height == 28 && strip.bounds.x == 0)
     expect(trial.base.isDragged(at: middle(strip)))
     expect(!trial.base.isDragged(at: middle(trial.button("5"))))
+    // All over the keys does, but for what is pressed there.
+    let number = trial.base.first("entry-area")
+    expect(trial.base.isDragged(at: middle(number)) && trial.base.isDragged(at: Vector2(number.bounds.x + 4, number.bounds.y + 30)))
     // Nor the room between two keys, which is missed by a pixel.
     let five = trial.button("5").bounds
     expect(!trial.base.isDragged(at: Vector2(five.x + five.width + 0.5, five.y + 4)))
+    trial.press(.Number3, command)
+    expect(trial.base.isDragged(at: middle(trial.base.first("entry-area"))))
+    expect(!trial.base.isDragged(at: middle(trial.button("Hide Binary"))) && !trial.base.isDragged(at: middle(trial.base.first("bit-cell"))))
     trial.end()
 }
 
