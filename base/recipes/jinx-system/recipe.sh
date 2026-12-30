@@ -155,7 +155,7 @@ input:x:17:
 messagebus:x:18:
 kvm:x:19:
 sgx:x:20:
-systemd-journal:x:21:
+systemd-journal:x:21:$JINX_USER
 _seatd:x:22:$JINX_USER
 jinx-system-info:x:30:
 systemd-coredump:x:31:

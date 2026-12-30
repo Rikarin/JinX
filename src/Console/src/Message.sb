@@ -1,0 +1,65 @@
+module ConsoleApp
+
+import Sable.Serialize.Json
+import Sable.Text
+import Sable.Time
+
+/// One line of the journal.
+public struct Message: Sendable {
+    /// The fields of one that are read here.
+    static let fields: String = "MESSAGE,PRIORITY,SYSLOG_IDENTIFIER,_COMM,_PID,_SYSTEMD_UNIT"
+
+    /// What the journal knows it by.
+    let id: String
+
+    /// In microseconds since 1970.
+    package let time: Int
+    package let process: String
+    let processId: String
+    let unit: String
+    package let text: String
+
+    /// As syslog has them: 0 is an emergency, 3 an error, 7 for who looks for one.
+    let priority: Int
+
+    /// Whether it is worse than a warning.
+    package var isError: Bool => priority <= 3
+    var isWarning: Bool => priority == 4
+
+    /// A line of `journalctl --output=json`.
+    public static fn parse(_ line: String) -> Message? {
+        guard let json = try? JsonValue.parse(line), let id = json["__CURSOR"]?.string, let time = json["__REALTIME_TIMESTAMP"]?.string.flatMap({ try? Int.parse($0) }) else { return none }
+        return Message {
+            id: id, time: time, process: json["SYSLOG_IDENTIFIER"]?.string ?? json["_COMM"]?.string ?? "kernel", processId: json["_PID"]?.string ?? "",
+            unit: json["_SYSTEMD_UNIT"]?.string ?? "", text: words(json["MESSAGE"]), priority: json["PRIORITY"]?.string.flatMap { try? Int.parse($0) } ?? 6,
+        }
+    }
+
+    // One with something in it that is no text, such as a color, comes as bytes.
+    static fn words(_ value: JsonValue?) -> String {
+        guard let value else { return "" }
+        if let text = value.string { return text }
+        guard let items = value.items else { return "" }
+        return plain(.fromUtf8Lossy(items.compactMap { $0.int.map { U8($0 & 0xff) } }))
+    }
+
+    /// Without what only a terminal understands: an escape, "[", and all until a
+    /// letter.
+    package static fn plain(_ text: String) -> String {
+        let all = TextBuilder()
+        var isEscape = false
+        for character in text {
+            if character == '\u{1B}' {
+                isEscape = true
+            } else if isEscape {
+                if (character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z') { isEscape = false }
+            } else {
+                all.append(character)
+            }
+        }
+
+        return all.build()
+    }
+
+    fn holds(_ wanted: String) -> Bool => wanted.isEmpty || text.lowercased().contains(wanted) || process.lowercased().contains(wanted) || processId == wanted
+}

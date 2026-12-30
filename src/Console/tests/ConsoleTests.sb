@@ -1,0 +1,125 @@
+module ConsoleTests
+
+import Anbu
+import Anbu.Controls.Advanced
+import ConsoleApp
+import JinX
+import Sable.Testing
+
+fn message(_ id: Int, _ text: String, _ process: String = "jinx-shell", priority: Int = 6) -> String =>
+    "{\"__CURSOR\":\"m\(id)\",\"__REALTIME_TIMESTAMP\":\"\(1_000_000 * id)\",\"SYSLOG_IDENTIFIER\":\"\(process)\",\"_PID\":\"\(id)\",\"PRIORITY\":\"\(priority)\",\"MESSAGE\":\(text),\"_SYSTEMD_UNIT\":\"\(process).service\"}"
+
+fn crash(_ id: Int, _ program: String, signal: String = "SIGSEGV") -> String =>
+    "{\"__CURSOR\":\"c\(id)\",\"__REALTIME_TIMESTAMP\":\"1\",\"COREDUMP_TIMESTAMP\":\"\(60_000_000 * id)\",\"COREDUMP_PID\":\"\(id)\",\"COREDUMP_COMM\":\"\(FilePath(program).fileName!)\",\"COREDUMP_EXE\":\"\(program)\",\"COREDUMP_SIGNAL_NAME\":\"\(signal)\",\"COREDUMP_UID\":\"1000\",\"COREDUMP_UNIT\":\"jinx-open@\(id).service\"}"
+
+@test
+fn aLineOfTheJournalIsRead() {
+    let one = Message.parse(message(3, "\"Hello\"", priority: 3))!
+    expect(one.text == "Hello" && one.process == "jinx-shell" && one.time == 3_000_000 && one.isError)
+    // With a color in it, it comes as bytes.
+    expect(Message.parse(message(1, "[27,91,51,49,109,114,101,100,27,91,48,109]"))!.text == "red")
+    for broken in ["", "{", "[]", "{\"MESSAGE\":\"x\"}", "-- No entries --"] {
+        expect(Message.parse(broken) == none && Crash.parse(broken) == none, broken)
+    }
+
+    expect(Crash.parse(message(1, "\"no crash\"")) == none)
+}
+
+@test
+fn aReportSaysWhatCrashedAndHow() {
+    let its = Crash.parse(crash(7, "/Applications/Chess.app/Contents/Bin/chess"))!
+    expect(its.kind == "Application" && its.application == "/Applications/Chess.app")
+    let report = its.report(at: "then")
+    expect(report.contains("Process:      chess [7]\n") && report.contains("SIGSEGV: It used memory that is not its own"), report)
+    expect(!report.contains("Command"), "nothing is said of what is not known")
+    expect(Crash.parse(crash(8, "/usr/bin/jinx-shell"))!.kind == "System")
+}
+
+fn trial(_ body: (AppTrial, Log) -> ()) {
+    var made: Log? = none
+    let trial = AppTrial(.InsetWindow(Int2(900, 620)), views: views()) { app in made = build(app, zone: .utc) }
+    trial.turn()
+    body(trial, made!)
+    expect(trial.app.viewProblems.isEmpty, "\(trial.app.viewProblems)")
+    trial.end()
+}
+
+fn text(of element: Element) -> String => element.text + element.children.map { text(of: $0) }.joined()
+
+/// What is in a column of the list, from the top.
+fn column(_ at: Int, _ trial: AppTrial) -> String[] {
+    let grid = trial.first("data-grid") as! DataGrid
+    return (0..<grid.lineCount).map { line in text(of: grid.cell(for: grid.item(at: line)!, in: grid.columns[at])!) }.toArray()
+}
+
+fn arrived(_ messages: String[] = [], _ crashes: String[] = []) -> Arrived => Arrived { messages: messages.compactMap { Message.parse($0) }, crashes: crashes.compactMap { Crash.parse($0) } }
+
+@test
+fn messagesAreListedAsTheyCome() {
+    trial { trial, log in
+        expect(text(of: trial.first("list-nothing")) == "No messages")
+        log.take(arrived([message(1, "\"one\\nand more\""), message(2, "\"two\"", "sshd", priority: 3)]))
+        trial.turn()
+        expect(column(3, trial) == ["one", "two"] && column(1, trial)[0] == "00:00:01.000", "\(column(3, trial))")
+        (trial.first("data-grid") as! DataGrid).select(0)
+        trial.turn()
+        expect(text(of: trial.first("report-text")).contains("one\nand more"))
+
+        trial.choose("View", "Errors Only")
+        expect(column(3, trial) == ["two"])
+        trial.choose("View", "Errors Only")
+        trial.type("SSH", into: trial.first("search-box"))
+        trial.turn()
+        expect(column(2, trial) == ["sshd"])
+    }
+}
+
+@test
+fn nothingIsLostWhileItIsPaused() {
+    trial { trial, log in
+        trial.choose("View", "Pause")
+        log.take(arrived([message(1, "\"one\"")]))
+        trial.turn()
+        expect(column(3, trial).isEmpty)
+        trial.choose("View", "Pause")
+        expect(column(3, trial) == ["one"])
+        trial.choose("View", "Clear")
+        expect(column(3, trial).isEmpty)
+    }
+}
+
+@test
+fn crashesAreListedTheLastOneFirst() {
+    trial { trial, log in
+        var asked: String[] = []
+        log.asks = { asked.append($0.id) }
+        trial.choose("View", "Crash Reports")
+        expect(text(of: trial.first("list-nothing")) == "Nothing has crashed")
+        log.take(arrived([], [crash(1, "/usr/bin/jinx-shell"), crash(2, "/Applications/Chess.app/Contents/Bin/chess")]))
+        trial.turn()
+        expect(column(0, trial) == ["chess", "jinx-shell"] && column(2, trial) == ["Application", "System"])
+        (trial.first("data-grid") as! DataGrid).select(1)
+        trial.turn()
+        expect(asked == ["c2"])
+        var last = Arrived()
+        last.last = [("c2", "it went wrong\n")]
+        log.take(last)
+        trial.turn()
+        expect(text(of: trial.first("report-text")).contains("Last written:\nit went wrong"))
+        // Another that comes leaves what is selected.
+        log.take(arrived([], [crash(3, "/usr/bin/zsh")]))
+        trial.turn()
+        expect(log.details.contains("chess [2]"))
+    }
+}
+
+@test
+fn whyThereIsNothingIsSaid() {
+    trial { trial, log in
+        var refused = Arrived()
+        refused.problem = "No journal files were opened due to insufficient permissions."
+        log.take(refused)
+        trial.turn()
+        expect(text(of: trial.first("list-nothing")).contains("insufficient permissions"))
+    }
+}

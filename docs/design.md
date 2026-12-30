@@ -476,11 +476,18 @@ alone: `coredumpctl` lists them. It has no stack, which would take elfutils.
 last lines it wrote, with Reopen and OK. `jinx-crash-reports` follows the journal
 for that. An application is told by the file the kernel says it ran and the unit it
 was opened in, so any of its windows is one, and what somebody runs in a terminal
-is not. A service has no window, since systemd starts it again. The journal is not
-for the user's own programs, so that one has a user of its own, may do nothing but
+is not. A service has no window, since systemd starts it again. Not everyone who
+uses the desktop may read the journal, so that one has a user of its own, may do nothing but
 read, and says at a socket that only it can open which application it was; `open`
 on the other side shows the window as the desktop's user. Reopen asks at the socket
 for opening, so it is verified as at any start.
+
+**Console shows the journal to administrators.** They are in `systemd-journal`
+besides `wheel`, as only an administrator reads the whole log on a Mac; anyone else
+sees what their own programs wrote. So an application that an administrator opened
+could read it as well. `src/Console` runs `journalctl`, which knows the journal's
+format, and lists the messages since the machine started and the crashes. It
+changes nothing in the journal: Clear empties the window.
 
 **What the system asks is in the middle of the screen,** wherever that window was
 left before. It is the window of `io.jinx.Open`, which the compositor knows by name.

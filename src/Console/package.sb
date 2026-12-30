@@ -1,0 +1,21 @@
+import Sable.Build
+
+// What the system and its programs wrote in the journal, and what of them crashed.
+
+let manifest = Package {
+    name: "console",
+    version: "0.1.0",
+    publish: false,
+    targets: [
+        // Apart from the program, so that the tests can build it.
+        .library(path: "src/ConsoleApp.sb"),
+        .executable("jinx-console", path: "src/bin/jinx-console.sb"),
+    ],
+    generatorInputs: ["ui/"],
+    dependencies: [
+        .path("bundle", "../Bundle"),
+        .path("jinx", "../JinX"),
+        // For @markupCode alone, at the commit jinx names: Rikarin/JinX#140
+        .git("anbu", "https://github.com/SableLang/Anbu", rev: "5b6beb4d81704e91b2d1fc7695b34f722a9a8b83"),
+    ],
+}

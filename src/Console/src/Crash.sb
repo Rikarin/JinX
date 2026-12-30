@@ -1,0 +1,66 @@
+module ConsoleApp
+
+import Bundle
+import Sable.Serialize.Json
+
+/// One program that crashed, as systemd-coredump wrote it in the journal.
+public struct Crash: Sendable {
+    /// The fields of one that are read here.
+    static let fields: String =
+        "COREDUMP_CMDLINE,COREDUMP_COMM,COREDUMP_EXE,COREDUMP_FILENAME,COREDUMP_OWNER_UID,COREDUMP_PID,COREDUMP_SIGNAL_NAME,COREDUMP_TIMESTAMP,COREDUMP_UID,COREDUMP_UNIT"
+
+    package let id: String
+
+    /// In microseconds since 1970.
+    let time: Int
+    let process: String
+    let processId: String
+    let program: String
+    let command: String
+    let signal: String
+    let user: String
+    let unit: String
+
+    /// Where what was in its memory is, which only root may read.
+    let dump: String
+
+    /// The application whose program it was.
+    package var application: String? => program.firstRange(of: ".app/Contents/").map { "\(program[..<$0.lowerBound]).app" }
+    package var kind: String => application == none ? "System" : "Application"
+
+    /// A line of `journalctl --output=json`.
+    public static fn parse(_ line: String) -> Crash? {
+        guard let json = try? JsonValue.parse(line), let id = json["__CURSOR"]?.string, let processId = json["COREDUMP_PID"]?.string else { return none }
+        fn field(_ name: String) -> String => json["COREDUMP_\(name)"]?.string ?? ""
+        let time = (try? Int.parse(field("TIMESTAMP"))) ?? json["__REALTIME_TIMESTAMP"]?.string.flatMap { try? Int.parse($0) } ?? 0
+        return Crash {
+            id: id, time: time, process: field("COMM"), processId: processId, program: field("EXE"), command: field("CMDLINE"), signal: field("SIGNAL_NAME"), user: field("UID"),
+            unit: field("UNIT"), dump: field("FILENAME"),
+        }
+    }
+
+    fn holds(_ wanted: String) -> Bool => wanted.isEmpty || process.lowercased().contains(wanted) || program.lowercased().contains(wanted) || processId == wanted
+
+    /// What a person is told of the signal.
+    var reason: String => match signal {
+        case "SIGABRT"            => "It stopped itself after an error"
+        case "SIGSEGV" | "SIGBUS" => "It used memory that is not its own"
+        case "SIGILL" | "SIGTRAP" => "It came to an instruction that ends it"
+        case "SIGFPE"             => "It calculated what has no result"
+        case "SIGSYS"             => "It asked the system for what it may not"
+        case _                    => ""
+    }
+
+    /// The report, without what was written last.
+    package fn report(at date: String) -> String {
+        var lines = [("Process", "\(process) [\(processId)]"), ("Path", program)]
+        if let application, let info = (try? Bundle(at: FilePath(application)))?.info { lines.append(("Application", "\(info.name) \(info.version) (\(info.identifier))")) }
+        lines.append(("User ID", user))
+        lines.append(("Unit", unit))
+        lines.append(("Command", command))
+        lines.append(("Date/Time", date))
+        lines.append(("Signal", reason.isEmpty ? signal : "\(signal): \(reason)"))
+        lines.append(("Memory", dump.isEmpty ? "Not kept" : dump))
+        return lines.filter { !$0.1.isEmpty }.map { "\("\($0.0):".paddedEnd(toWidth: 14))\($0.1)\n" }.joined()
+    }
+}

@@ -1,0 +1,18 @@
+@param log: Log
+<!-- The whole window. `log` is src/Log.sb. -->
+<page class="flex grow min-h-0 text-[13px]">
+    <PageList class="window-glass" log="@log"/>
+    <console-main class="flex flex-col grow min-w-0 min-h-0 bg-surface">
+        <LogTools log="@log"/>
+        <SplitView class="vertical grow min-h-0" orientation="vertical" ratio="0.68">
+            @if (log.page.value == .Messages) {
+                <MessageList log="@log"/>
+            } else {
+                <CrashList log="@log"/>
+            }
+            <ScrollView slot="second" class="grow min-h-0">
+                <report-text class="font-mono text-[12px]">@log.details</report-text>
+            </ScrollView>
+        </SplitView>
+    </console-main>
+</page>

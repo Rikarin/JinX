@@ -1,0 +1,44 @@
+@component CrashList
+@tag crash-list
+@param log: Log
+<!-- The programs that crashed, the last one first. -->
+<style>
+    :host { @apply relative flex flex-col grow min-w-0 min-h-0; }
+    list-nothing { @apply absolute text-muted text-center; left: 24px; right: 24px; top: 45%; pointer-events: none; }
+</style>
+<DataGrid ref="@grid" class="grow min-h-0" on:selectionchanged="@select">
+    <DataGridColumn id="process" header="Process Name" width="260" minimumWidth="120" isFilling="true"/>
+    <DataGridColumn id="date" header="Date" width="170"/>
+    <DataGridColumn id="kind" header="Kind" width="110"/>
+</DataGrid>
+<list-nothing>@log.nothing</list-nothing>
+
+@code {
+    var grid: DataGrid? = none
+    var isFilling = false
+
+    fn appeared(_ link: MarkupCodeLink) {
+        guard let grid else { return }
+        let (process, date, kind) = (grid.columns[0], grid.columns[1], grid.columns[2])
+        process.text = { index in log.crash(index)?.process ?? "" }
+        date.text = { index in log.crash(index).map { log.date($0.time, "dd/MM/yyyy, HH:mm") } ?? "" }
+        date.compare = { a, b in (log.crash(a)?.time ?? 0) - (log.crash(b)?.time ?? 0) }
+        kind.text = { index in log.crash(index)?.kind ?? "" }
+        grid.sort(by: date, descending: true)
+        log.listed = { fill() }
+        fill()
+    }
+
+    fn fill() {
+        guard let grid else { return }
+        isFilling = true
+        if grid.itemCount != log.count { grid.itemCount = log.count }
+        if grid.selection.first != log.chosenIndex { grid.select(log.chosenIndex) }
+        grid.refresh()
+        isFilling = false
+    }
+
+    fn select() {
+        if !isFilling, let grid { log.choose(grid.selection.first) }
+    }
+}

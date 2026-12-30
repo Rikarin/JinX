@@ -1,0 +1,22 @@
+@component PageList
+@tag console-side
+@param log: Log
+<!-- What there is to look at, below the window's buttons. -->
+<style>
+    :host { @apply flex flex-col shrink-0 min-h-0 border-r border-glass-edge; width: 180px; }
+    list-title { @apply shrink-0 px-2 pt-3 pb-1 text-[11px] font-semibold text-muted; }
+    page-rows { @apply flex flex-col grow min-h-0 px-2.5; }
+</style>
+<window-strip class="window-bar shrink-0 h-12"/>
+<page-rows class="window-drag">
+    <list-title>This Computer</list-title>
+    <Button variant="subtle" class="@look(.Messages)" label="@Page.Messages.title" icon="@Page.Messages.icon" on:click="@showMessages"/>
+    <list-title>Reports</list-title>
+    <Button variant="subtle" class="@look(.Crashes)" label="@Page.Crashes.title" icon="@Page.Crashes.icon" on:click="@showCrashes"/>
+</page-rows>
+
+@code {
+    fn look(_ page: Page) -> String => log.page.value == page ? "here" : ""
+    fn showMessages() => log.setPage(.Messages)
+    fn showCrashes() => log.setPage(.Crashes)
+}

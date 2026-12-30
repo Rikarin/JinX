@@ -1,0 +1,102 @@
+module ConsoleApp
+
+import Bundle
+import Sable.Concurrency
+import Sable.Process
+
+/// What came from the journal since it was last asked.
+public struct Arrived: Sendable {
+    package var messages: Message[] = []
+    package var crashes: Crash[] = []
+
+    /// Of a report: whose, by its id, and what its program wrote last.
+    package var last: (String, String)[] = []
+
+    /// Why there is nothing.
+    package var problem: String = ""
+    var isEmpty: Bool => messages.isEmpty && crashes.isEmpty && last.isEmpty && problem.isEmpty
+}
+
+/// Follows the journal beside the frame loop, by `journalctl`, and wakes the loop.
+final class Journal {
+    let wake: @Sendable () -> ()
+    let arrived: Mutex<Arrived> = Mutex(Arrived())
+    var following: Task<Void>[] = []
+
+    init(_ wake: @escaping @Sendable () -> ()) {
+        self.wake = wake
+    }
+
+    fn take() -> Arrived => arrived.withLock { arrived in
+        let taken = arrived
+        arrived = Arrived()
+        return taken
+    }
+
+    /// What was written since the machine started, the last thousands of it, and
+    /// each report there is; and then what comes.
+    fn follow() {
+        stop()
+        let arrived = arrived
+        let wake = wake
+        following = [
+            Task.detached {
+                await read(["--boot", "--lines=\(Log.most)", "--output-fields=\(Message.fields)"], arrived, wake) { line, arrived in
+                    if let message = Message.parse(line) { arrived.messages.append(message) }
+                }
+            },
+            Task.detached {
+                // Following alone is only since the machine started; merged, it is all.
+                await read(["--merge", "--lines=1000", "--output-fields=\(Crash.fields)", "MESSAGE_ID=\(CrashEntry.message)"], arrived, wake) { line, arrived in
+                    if let crash = Crash.parse(line) { arrived.crashes.append(crash) }
+                }
+            },
+        ]
+    }
+
+    fn stop() {
+        for each in following {
+            each.cancel()
+        }
+
+        following = []
+    }
+
+    /// Asks for what the unit of a program that crashed wrote before that.
+    fn ask(_ crash: Crash) {
+        if crash.unit.isEmpty { return }
+        let arrived = arrived
+        let wake = wake
+        _ = Task.detached {
+            // The second after it, since what a program writes last comes late.
+            let arguments = ["--lines=40", "--output=cat", "--quiet", "--no-pager", "--until=@\(crash.time / 1_000_000 + 1)", "_SYSTEMD_UNIT=\(crash.unit)"]
+            let said = (try? await Command("journalctl").arguments(arguments).stdin(.Null).output())?.output ?? ""
+            arrived.withLock { $0.last.append((crash.id, Message.plain(said))) }
+            wake()
+        }
+    }
+}
+
+// Until it is canceled, which ends the program too.
+fn read(_ arguments: String[], _ arrived: Mutex<Arrived>, _ wake: @Sendable () -> (), _ each: @Sendable (String, inout Arrived) -> ()) async {
+    var why = ""
+    do {
+        let journal = try Command("journalctl").arguments(["--follow", "--output=json"]).arguments(arguments).stdin(.Null).stdout(.Piped).stderr(.Piped).spawn()
+        defer {
+            journal.kill()
+        }
+
+        for try await line in journal.stdout!.lines() {
+            arrived.withLock { each(line, &$0) }
+            wake()
+        }
+
+        why = (try await journal.stderr!.readText()).trimmed()
+    } catch {
+        why = "\(error)"
+    }
+
+    if Task.isCanceled { return }
+    arrived.withLock { $0.problem = why.isEmpty ? "The journal cannot be read." : why }
+    wake()
+}

@@ -1,0 +1,72 @@
+module ConsoleApp
+
+import Anbu
+import Anbu.Controls.Advanced
+import Anbu.Symbols
+import JinX
+import Sable.Time
+
+/// The documents in `ui`, compiled with the program.
+@markupCode
+enum Views { }
+
+/// Its views, whose icons are Material Design Icons by "mdi-" and their name.
+public fn views() -> AppViews {
+    let icons = IconSet.standard()
+    icons.include(SymbolLibrary.material, prefix: "mdi-")
+    return AppViews(Views.markupFiles(), code: Views.markupCode(), components: Views.markupComponents(), types: AdvancedTypes.registry(icons: icons))
+}
+
+/// The window on this machine's journal.
+public fn start(_ app: App) {
+    let waker = app.platform.waker
+    let journal = Journal { waker.wake() }
+    let log = build(app, zone: .system())
+    log.asks = { crash in journal.ask(crash) }
+    app.frame = { _ in log.take(journal.take()) }
+    app.ended = { journal.stop() }
+    journal.follow()
+}
+
+/// The window alone; a test says what is in the journal.
+@discardable
+public fn build(_ app: App, zone: TimeZone) -> Log {
+    let log = Log(zone: zone)
+    app.show("ui/console.axml", "log", log)
+    for (at, page) in Page.all.enumerated() {
+        let command = EditorCommand("view.\(page.title)", title: page.title, run: { log.setPage(page) })
+        command.checked = { log.page.peek() == page }
+        app.add(command, KeyChord([KeyCode.Number1, .Number2][at], .Control), to: "View")
+    }
+
+    app.separate(in: "View")
+    let errors = EditorCommand("view.errors", title: "Errors Only", run: { log.setOnlyErrors(!log.onlyErrors.peek()) })
+    errors.checked = { log.onlyErrors.peek() }
+    errors.enablement = { log.page.peek() == .Messages }
+    app.add(errors, KeyChord(.E, KeyModifiers.Control | .Shift), to: "View")
+    let find = EditorCommand("view.find", title: "Find", run: {
+        guard let box = first("search-box", in: app.root) as? TextField else { return }
+        app.document.focus(box)
+        box.selectAll()
+    })
+
+    app.add(find, KeyChord(.F, .Control), to: "View")
+    app.separate(in: "View")
+    let pause = EditorCommand("log.pause", title: "Pause", run: { log.setRunning(!log.isRunning.peek()) })
+    pause.checked = { !log.isRunning.peek() }
+    pause.enablement = { log.page.peek() == .Messages }
+    app.add(pause, KeyChord(.P, KeyModifiers.Control | .Shift), to: "View")
+    let clear = EditorCommand("log.clear", title: "Clear", run: { log.clear() })
+    clear.enablement = { log.page.peek() == .Messages }
+    app.add(clear, KeyChord(.K, .Control), to: "View")
+    return log
+}
+
+fn first(_ tag: String, in element: Element) -> Element? {
+    if element.tag == tag { return element }
+    for child in element.children {
+        if let found = first(tag, in: child) { return found }
+    }
+
+    return none
+}

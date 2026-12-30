@@ -1,0 +1,174 @@
+module ConsoleApp
+
+import JinX
+import Sable.Collections
+import Sable.Time
+
+/// What is looked at.
+public enum Page: Equatable, Sendable {
+    Messages
+    Crashes
+
+    static let all: Page[] = [.Messages, .Crashes]
+    var title: String => self == .Messages ? "Messages" : "Crash Reports"
+    var icon: String => self == .Messages ? "mdi-text-box-outline" : "mdi-alert-outline"
+}
+
+/// The window, as its views show it.
+public final class Log {
+    /// So many messages are kept, and the oldest go.
+    static let most: Int = 5000
+    let zone: TimeZone
+    let page: Signal<Page> = Signal(.Messages)
+
+    /// Whether only errors are listed.
+    let onlyErrors: Signal<Bool> = Signal(false)
+
+    /// Whether what comes is listed as it does.
+    let isRunning: Signal<Bool> = Signal(true)
+    let search: Signal<String> = Signal("")
+    let problem: Signal<String> = Signal("")
+
+    /// Changes with what is listed and what is selected.
+    let version: Signal<Int> = Signal(0)
+    var messages: Message[] = []
+    var crashes: Crash[] = []
+
+    /// While it does not run.
+    var held: Message[] = []
+
+    /// What is listed of them.
+    private(set) var listedMessages: Message[] = []
+    private(set) var listedCrashes: Crash[] = []
+
+    /// The one that is selected, by its id.
+    private(set) var chosen: String? = none
+    var last: [String: String] = [:]
+
+    /// Fills the list again.
+    var listed: () -> () = { }
+
+    /// Reads what a program wrote before it crashed.
+    package var asks: (Crash) -> () = { _ in }
+
+    public init(zone: TimeZone) {
+        self.zone = zone
+    }
+
+    // What changes.
+
+    package fn take(_ arrived: Arrived) {
+        if arrived.isEmpty { return }
+        if !arrived.problem.isEmpty { problem.value = arrived.problem }
+        crashes.append(contentsOf: arrived.crashes)
+        for (id, text) in arrived.last {
+            last[id] = text
+        }
+
+        held.append(contentsOf: arrived.messages)
+        if isRunning.peek() {
+            messages.append(contentsOf: held)
+            held = []
+        }
+
+        if messages.count > Log.most { messages = messages.suffix(Log.most).toArray() }
+        if held.count > Log.most { held = held.suffix(Log.most).toArray() }
+        arrange()
+    }
+
+    fn arrange() {
+        let wanted = search.peek().trimmed().lowercased()
+        listedMessages = messages.filter { (!onlyErrors.peek() || $0.isError) && $0.holds(wanted) }
+        listedCrashes = crashes.filter { $0.holds(wanted) }
+        changed()
+    }
+
+    fn changed() {
+        version.value = version.peek() + 1
+        listed()
+    }
+
+    package fn setPage(_ next: Page) {
+        if page.peek() == next { return }
+        chosen = none
+        page.value = next
+        changed()
+    }
+
+    fn setOnlyErrors(_ only: Bool) {
+        onlyErrors.value = only
+        arrange()
+    }
+
+    fn setRunning(_ runs: Bool) {
+        isRunning.value = runs
+        if !runs { return }
+        messages.append(contentsOf: held)
+        held = []
+        arrange()
+    }
+
+    /// Takes the messages out of the list, not out of the journal.
+    fn clear() {
+        messages = []
+        held = []
+        chosen = none
+        arrange()
+    }
+
+    fn wasSearched(_ _text: String) => arrange()
+
+    // What is shown.
+
+    var count: Int => page.peek() == .Messages ? listedMessages.count : listedCrashes.count
+    fn message(_ index: Int) -> Message? => listedMessages.indices.contains(index) ? listedMessages[index] : none
+    fn crash(_ index: Int) -> Crash? => listedCrashes.indices.contains(index) ? listedCrashes[index] : none
+
+    /// By its place in the list.
+    var chosenIndex: Int? {
+        get {
+            guard let chosen else { return none }
+            return page.peek() == .Messages ? listedMessages.firstIndex { $0.id == chosen } : listedCrashes.firstIndex { $0.id == chosen }
+        }
+    }
+
+    package fn choose(_ index: Int?) {
+        guard let index else { return }
+        if page.peek() == .Messages {
+            chosen = message(index)?.id
+        } else if let crash = crash(index) {
+            chosen = crash.id
+            if last[crash.id] == none { asks(crash) }
+        }
+
+        version.value = version.peek() + 1
+    }
+
+    package fn date(_ time: Int, _ pattern: String) -> String => UtcDateTime.fromUnixMilliseconds(time / 1000).zoned(in: zone).format(pattern: pattern)
+
+    /// All there is of what is selected.
+    package var details: String {
+        get {
+            _ = version.value
+            guard let chosen else { return "" }
+            if let crash = crashes.first(where: { $0.id == chosen }) {
+                let said = (last[chosen] ?? "").trimmed()
+                return "\(crash.report(at: date(crash.time, "yyyy-MM-dd HH:mm:ss")))\(said.isEmpty ? "" : "\nLast written:\n\(said)\n")"
+            }
+
+            guard let message = messages.first(where: { $0.id == chosen }) else { return "" }
+            let of = message.processId.isEmpty ? message.process : "\(message.process) [\(message.processId)]"
+            return "\(of)\(message.unit.isEmpty ? "" : "  \(message.unit)")\n\(date(message.time, "yyyy-MM-dd HH:mm:ss.fff"))\n\n\(message.text)\n"
+        }
+    }
+
+    /// What is said where the list is empty.
+    var nothing: String {
+        get {
+            _ = version.value
+            if count > 0 { return "" }
+            if !problem.value.isEmpty { return problem.value }
+            return !search.value.trimmed().isEmpty || (page.value == .Messages && onlyErrors.value) ? "Nothing found" : (page.value == .Crashes ? "Nothing has crashed" : "No messages")
+        }
+    }
+}

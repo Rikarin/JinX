@@ -1,0 +1,65 @@
+@component MessageList
+@tag message-list
+@param log: Log
+<!-- The messages as they came, the last one at the end. The list stays at its
+     end, unless somebody looked further up. -->
+<style>
+    :host { @apply relative flex flex-col grow min-w-0 min-h-0; }
+    list-nothing { @apply absolute text-muted text-center; left: 24px; right: 24px; top: 45%; pointer-events: none; }
+    type-dot { @apply w-2 h-2 rounded-full self-center; }
+    type-dot.error { @apply bg-danger; }
+    type-dot.warning { @apply bg-warning; }
+</style>
+<DataGrid ref="@grid" class="grow min-h-0" on:selectionchanged="@select">
+    <DataGridColumn id="type" header="" width="28" minimumWidth="28">
+        <template slot="item" let:index>
+            <type-dot class="@(lookOf(index))"/>
+        </template>
+    </DataGridColumn>
+    <DataGridColumn id="time" header="Time" width="110"/>
+    <DataGridColumn id="process" header="Process" width="150"/>
+    <DataGridColumn id="message" header="Message" width="360" minimumWidth="160" isFilling="true"/>
+</DataGrid>
+<list-nothing>@log.nothing</list-nothing>
+
+@code {
+    var grid: DataGrid? = none
+    var isFilling = false
+
+    // A template's index comes with no type.
+    fn lookOf(_ index: any Any) -> String {
+        _ = log.version.value
+        guard let message = log.message(index as! Int) else { return "" }
+        return message.isError ? "error" : message.isWarning ? "warning" : ""
+    }
+
+    fn appeared(_ link: MarkupCodeLink) {
+        guard let grid else { return }
+        grid.columns[1].text = { index in log.message(index).map { log.date($0.time, "HH:mm:ss.fff") } ?? "" }
+        grid.columns[2].text = { index in log.message(index)?.process ?? "" }
+        // The first line; all of it is below, once it is selected.
+        grid.columns[3].text = { index in (log.message(index)?.text ?? "").split("\n").first.map { "\($0)" } ?? "" }
+        for column in grid.columns {
+            column.isSortable = false
+        }
+
+        log.listed = { fill() }
+        fill()
+    }
+
+    fn fill() {
+        guard let grid else { return }
+        isFilling = true
+        let scroller = grid.scroller
+        let isAtEnd = scroller.scrollTop >= scroller.maximumTop - 4
+        if grid.itemCount != log.count { grid.itemCount = log.count }
+        if grid.selection.first != log.chosenIndex { grid.select(log.chosenIndex) }
+        grid.refresh()
+        if isAtEnd { scroller.scrollTo(top: F32(grid.itemCount) * 100, left: scroller.scrollLeft) }
+        isFilling = false
+    }
+
+    fn select() {
+        if !isFilling, let grid { log.choose(grid.selection.first) }
+    }
+}

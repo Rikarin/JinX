@@ -1,0 +1,26 @@
+@component LogTools
+@tag log-tools
+@param log: Log
+<!-- What is listed, and the search. The window is dragged by it. -->
+<style>
+    :host { @apply flex items-center shrink-0 gap-2.5 px-4 h-12 border-b border-line; }
+    .pair { @apply flex items-center; }
+    tools-title { @apply grow min-w-0 text-[15px] font-semibold; }
+</style>
+<tools-title class="window-drag">@log.page.value.title</tools-title>
+@if (log.page.value == .Messages) {
+    <tool-pair class="pair bezel">
+        <IconButton variant="subtle" class="@(log.isRunning.value ? "" : "on")" icon="@(log.isRunning.value ? "mdi-pause" : "mdi-play")" label="@(log.isRunning.value ? "Pause" : "Continue")" on:click="@pause" use:help="@(log.isRunning.value ? "Pause" : "Continue")"/>
+        <IconButton variant="subtle" icon="mdi-close-circle-outline" label="Clear" on:click="@log.clear" use:help="Clear"/>
+    </tool-pair>
+    <SegmentedControl class="self-center" value="@(log.onlyErrors.value ? "errors" : "all")" change:value="@choose">
+        <Segment label="All Messages" value="all"/>
+        <Segment label="Errors" value="errors"/>
+    </SegmentedControl>
+}
+<SearchBox class="w-44 shrink-0" placeholder="Search" bind:value="@log.search" change:value="@log.wasSearched"/>
+
+@code {
+    fn pause() => log.setRunning(!log.isRunning.peek())
+    fn choose(_ which: String) => log.setOnlyErrors(which == "errors")
+}

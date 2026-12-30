@@ -18,6 +18,9 @@ public struct Records: Sendable {
     /// Who may change the system is in this group.
     static let administrators = "wheel"
 
+    /// And in these: they may read what the system wrote, too.
+    static let administratorsGroups: String[] = [administrators, "systemd-journal"]
+
     public init() { }
 
     /// Everyone, by their number.
@@ -67,10 +70,11 @@ public struct Records: Sendable {
 
     /// Takes one away: first what says that there is one.
     public fn remove(_ account: Account) throws {
-        for file in [
-            "\(account.name).user", "\(account.id).user", "\(account.name):\(Records.administrators).membership", "\(account.name).group", "\(account.id).group",
-            "\(account.name).user-privileged",
-        ] where try isThere(file) {
+        let (name, id) = (account.name, account.id)
+        var files = ["\(name).user", "\(id).user"]
+        files.append(contentsOf: Records.administratorsGroups.map { "\(name):\($0).membership" })
+        files.append(contentsOf: ["\(name).group", "\(id).group", "\(name).user-privileged"])
+        for file in files where try isThere(file) {
             try File.remove("\(folder)/\(file)")
         }
     }
@@ -123,11 +127,13 @@ public struct Records: Sendable {
     }
 
     fn setAdministrator(_ name: String, _ administrator: Bool) throws {
-        let file = "\(name):\(Records.administrators).membership"
-        if administrator {
-            try save(file, [Member("userName", .Text(name)), Member("groupName", .Text(Records.administrators))])
-        } else if try isThere(file) {
-            try File.remove("\(folder)/\(file)")
+        for group in Records.administratorsGroups {
+            let file = "\(name):\(group).membership"
+            if administrator {
+                try save(file, [Member("userName", .Text(name)), Member("groupName", .Text(group))])
+            } else if try isThere(file) {
+                try File.remove("\(folder)/\(file)")
+            }
         }
     }
 

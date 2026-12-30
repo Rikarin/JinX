@@ -54,9 +54,12 @@ fn someoneIsAddedChangedAndRemoved() async throws {
     let ada = try await keeper.create("ada", "Ada Lovelace", true, "secret")
     expect(ada == Account { name: "ada", fullName: "Ada Lovelace", id: 1001, administrator: true, fixed: false })
     expect(Directory.exists("\(trial.records.homes)/ada"))
+    let groups = ["wheel", "systemd-journal"].map { "\(trial.records.folder)/ada:\($0).membership" }
+    expect(groups.allSatisfy { File.exists($0) })
     expect(((try File.metadata("\(trial.records.homes)/ada")).permissions.mode & 0o777) == 0o700)
     let changed = try await keeper.change("ada", "Ada King", false)
     expect(changed.fullName == "Ada King" && !changed.administrator)
+    expect(!groups.contains { File.exists($0) }, "nor may she read the journal")
     expect(try trial.records.hash(of: "ada") == "kept secret")
     let all = try await keeper.list()
     expect(all.map { $0.name } == ["jinx", "ada"])
