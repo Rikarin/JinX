@@ -64,10 +64,30 @@ fn whatIsRefusedCannotBeAgreedTo() {
 }
 
 @test
+fn whatCrashedIsOpenedAgainOnlyByReopen() {
+    let crashed = OpenQuestion(.Crashed, "Notes", "signal ABRT\nfatal error: precondition failed: no notes")
+    shown(crashed) { trial, notice in
+        let all = text(of: trial.app.root)
+        expect(all.contains("“Notes” quit unexpectedly.") && all.contains("no notes"), all)
+        expect(buttons(in: trial.app.root).map { $0.label } == ["Reopen", "OK"])
+        // It may come up while something is typed.
+        trial.press(.Enter, [])
+        expect(!notice.isAgreed)
+        trial.click("Reopen")
+        expect(notice.isAgreed)
+    }
+
+    shown(crashed) { trial, notice in
+        trial.click("OK")
+        expect(!notice.isAgreed)
+    }
+}
+
+@test
 fn allOfItHasRoom() {
     let why = "it is signed by O=This machine, CN=Developer, whom this system does not trust: no path leads from CN=Developer to a root that is trusted"
     let advice = "Only if you know who that is, an administrator can trust them, by putting their root in /var/lib/jinx-pki/roots."
-    for question in [first, OpenQuestion(.Refused, "Notes", "it is not signed", ""), OpenQuestion(.Refused, "An Application With a Long Name", why, advice)] {
+    for question in [first, OpenQuestion(.Crashed, "Notes", "signal SEGV"), OpenQuestion(.Refused, "Notes", "it is not signed", ""), OpenQuestion(.Refused, "An Application With a Long Name", why, advice)] {
         shown(question) { trial, notice in
             let last = buttons(in: trial.app.root).last!
             var above = trial.first("notice-title")

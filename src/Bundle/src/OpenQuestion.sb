@@ -13,6 +13,16 @@ public struct OpenQuestion: Sendable {
 
         /// That one is not opened. The detail is why.
         Refused
+
+        /// That one quit by an error of its own, and whether it is to be opened
+        /// again. The detail is how it ended and what it wrote last.
+        Crashed
+
+        var name: String => match self {
+            case .FirstStart => "first"
+            case .Refused    => "refused"
+            case .Crashed    => "crashed"
+        }
     }
 
     public var kind: Kind
@@ -33,14 +43,14 @@ public struct OpenQuestion: Sendable {
 
     /// One line.
     public fn text() -> String => JsonValue.Object(members: [
-        Member("kind", .Text(value: kind == .FirstStart ? "first" : "refused")),
+        Member("kind", .Text(value: kind.name)),
         Member("application", .Text(value: application)),
         Member("detail", .Text(value: detail)),
         Member("advice", .Text(value: advice)),
     ]).text()
 
     public static fn parse(_ text: String) -> OpenQuestion? {
-        guard let json = try? JsonValue.parse(text), let kind = json["kind"]?.string, kind == "first" || kind == "refused", let application = json["application"]?.string else { return none }
-        return OpenQuestion(kind == "first" ? .FirstStart : .Refused, application, json["detail"]?.string ?? "", json["advice"]?.string ?? "")
+        guard let json = try? JsonValue.parse(text), let kind = [Kind.FirstStart, .Refused, .Crashed].first(where: { $0.name == json["kind"]?.string }), let application = json["application"]?.string else { return none }
+        return OpenQuestion(kind, application, json["detail"]?.string ?? "", json["advice"]?.string ?? "")
     }
 }

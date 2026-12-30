@@ -171,6 +171,36 @@ refuses 'was revoked' -a notes
 grep -q 'Do not use it' said || fail "it does not say what can be done: $(cat said)"
 ran "${all[@]}"
 
+# One that quits by an error of its own: a window says so, with the last it wrote,
+# and it starts again if that is wanted. One that ends otherwise has none.
+# <how it ends>
+ends() {
+    printf '#!/bin/sh\necho "${JINX_BUNDLE##*/} $*" >> %s/ran\necho "the last words" >&2\n%s\n' "$work" "$1" > program
+    make Notes ", $text" home/Applications ours
+}
+touch agrees
+# shellcheck disable=SC2016
+ends '[ ! -e "$WORK/once" ] || rm "$WORK/agrees"; touch "$WORK/once"; kill -SEGV $$'
+rm -f asked
+"$open" -a notes
+all+=('Notes.app ' 'Notes.app ')
+ran "${all[@]}"
+for _ in $(seq 100); do [ "$(grep -c crashed asked)" -lt 2 ] || break; sleep 0.1; done
+[ "$(grep -c '"crashed".*"Notes".*SEGV.*the last words' asked)" = 2 ] || fail "it was told: $(cat asked)"
+grep -q 'the last words' journal || fail 'what it wrote is not in the journal'
+# shellcheck disable=SC2016
+for how in 'exit 3' 'kill -TERM $$' 'kill -KILL $$'; do
+    ends "$how"
+    touch agrees
+    rm -f asked
+    "$open" -a notes
+    all+=('Notes.app ')
+    ran "${all[@]}"
+done
+# The one after it has nothing to wait for but the ones before.
+until ! pgrep -f "$open --serve" > /dev/null; do sleep 0.1; done
+! grep -q crashed asked 2> /dev/null || fail "it did not crash: $(cat asked)"
+
 # Without a root there is no telling, and nothing starts.
 rm "$pki/roots/ours.pem"
 refuses 'no roots' "$system/Folders.app"

@@ -30,11 +30,27 @@ public final class Notice {
         self.question = question
     }
 
-    var isQuestion: Bool => question.kind == .FirstStart
-    var icon: String => isQuestion ? "mdi-shield-check-outline" : "mdi-shield-alert-outline"
-    var title: String => isQuestion ? "Open “\(question.application)” for the first time?" : "“\(question.application)” can’t be opened."
-    var message: String => isQuestion ? "It did not come with JinX. It is signed by \(question.detail), and was not changed since." : Notice.sentence(question.detail)
-    var advice: String => isQuestion ? "Open it only if you know where it is from." : question.advice
+    var isQuestion: Bool => question.kind != .Refused
+    var icon: String => question.kind == .FirstStart ? "mdi-shield-check-outline" : question.kind == .Refused ? "mdi-shield-alert-outline" : "mdi-alert-circle-outline"
+
+    var title: String => match question.kind {
+        case .FirstStart => "Open “\(question.application)” for the first time?"
+        case .Refused    => "“\(question.application)” can’t be opened."
+        case .Crashed    => "“\(question.application)” quit unexpectedly."
+    }
+
+    var message: String => match question.kind {
+        case .FirstStart => "It did not come with JinX. It is signed by \(question.detail), and was not changed since."
+        case .Refused    => Notice.sentence(question.detail)
+        case .Crashed    => "There was an error in it, and what was not saved may be lost."
+    }
+
+    var advice: String => question.kind == .FirstStart ? "Open it only if you know where it is from." : question.advice
+
+    /// How it ended and what it wrote last, for who can read that.
+    var details: String => question.kind == .Crashed ? question.detail.trimmed() : ""
+    var agreeing: String => question.kind == .Crashed ? "Reopen" : "Open"
+    var refusing: String => question.kind == .Crashed ? "OK" : "Cancel"
 
     static fn sentence(_ text: String) -> String {
         guard let first = text.first else { return "" }
@@ -47,7 +63,7 @@ public final class Notice {
     public var size: Int2 {
         get {
             fn lines(_ text: String, of letters: Int) -> Int => text.isEmpty ? 0 : (text.count + letters - 1) / letters
-            let height = 132 + 18 * lines(title, of: 32) + 16 * (lines(message, of: 43) + lines(advice, of: 43)) + (isQuestion ? 72 : 36)
+            let height = 132 + 18 * lines(title, of: 32) + 16 * (lines(message, of: 43) + lines(advice, of: 43)) + (isQuestion ? 72 : 36) + (details.isEmpty ? 0 : 134)
             return Int2(300, I32(height < 560 ? height : 560))
         }
     }

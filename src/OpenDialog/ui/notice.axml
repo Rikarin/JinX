@@ -7,10 +7,15 @@
     @if (!notice.advice.isEmpty) {
         <notice-text class="text-muted">@notice.advice</notice-text>
     }
+    @if (!notice.details.isEmpty) {
+        <ScrollView class="notice-details w-full shrink-0 rounded-md border border-line">
+            <notice-lines class="font-mono text-[11px] text-muted">@notice.details</notice-lines>
+        </ScrollView>
+    }
     <notice-answers class="flex flex-col gap-2 w-full">
         @if (notice.isQuestion) {
-            <Button label="Open" variant="primary" on:click="@agree"/>
-            <Button label="Cancel" on:click="@refuse"/>
+            <Button label="@notice.agreeing" variant="primary" on:click="@agree"/>
+            <Button label="@notice.refusing" on:click="@refuse"/>
         } else {
             <Button label="OK" variant="primary" on:click="@refuse"/>
         }
