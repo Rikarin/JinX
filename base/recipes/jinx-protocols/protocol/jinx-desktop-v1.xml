@@ -225,6 +225,28 @@
       <arg name="index" type="uint"/>
     </request>
 
+    <request name="arrange_window">
+      <description summary="put a window elsewhere on its screen">
+        Nothing comes of it for a window that is gone, off the screen or has the
+        whole of it, nor of a size for one that is fixed.
+      </description>
+      <arg name="id" type="uint"/>
+      <arg name="arrangement" type="uint" enum="arrangement"/>
+    </request>
+
+    <request name="minimize_application">
+      <description summary="minimize all windows of an application"/>
+      <arg name="application" type="string"/>
+    </request>
+
+    <request name="raise_application">
+      <description summary="bring all windows of an application to the front">
+        In the order they are in, so that the active one stays so. Those that
+        are minimized or hidden are left.
+      </description>
+      <arg name="application" type="string"/>
+    </request>
+
     <event name="menu_bar">
       <description summary="a menu bar follows">
         The serial stays while the menu bar is the same, whatever changes in
@@ -353,6 +375,20 @@
       <entry name="hidden" value="4" summary="its application is hidden"/>
       <entry name="full" value="8" summary="it has the whole screen, in a space of its own"/>
       <entry name="fixed" value="16" summary="it has one size only, and can have no other"/>
+      <entry name="fitted" value="32" summary="it fills its screen beside the bar and the dock, or a part of that"/>
+    </enum>
+
+    <enum name="arrangement">
+      <entry name="minimize" value="1" summary="to the dock"/>
+      <entry name="zoom" value="2" summary="all that the bar and the dock leave, or back from that"/>
+      <entry name="center" value="3" summary="in the middle, in its own size"/>
+      <entry name="restore" value="4" summary="back to where it was before it was fitted"/>
+      <entry name="left" value="5" summary="a half"/>
+      <entry name="right" value="6"/>
+      <entry name="upper_left" value="7" summary="a quarter"/>
+      <entry name="upper_right" value="8"/>
+      <entry name="lower_left" value="9"/>
+      <entry name="lower_right" value="10"/>
     </enum>
   </interface>
 </protocol>

@@ -62,6 +62,39 @@ last 'window one unzoomed'
 drawn one 300x200
 wait_for 'shows 660 480 ff0000'
 
+# The same from the Window menu, by way of the shell.
+"$client" ask left 1
+last 'window one left'
+drawn one 640x620
+"$client" ask left 9
+"$client" ask center 1
+last 'window one centered at 490,240'
+drawn one 300x200
+"$client" ask zoom 1
+last 'window one zoomed'
+drawn one 1280x620
+"$client" ask zoom 1
+last 'window one unzoomed'
+drawn one 300x200
+"$client" pointer 500,245 down 520,265 600,345 up
+wait_for 'grep -q "^window one moved" <(tail -n 1 "$log")'
+"$client" ask center 1
+last 'window one centered at 490,240'
+"$client" ask lower-right 1
+last 'window one lower-right'
+"$client" ask restore 1
+last 'window one back in its place'
+drawn one 300x200
+"$client" ask minimize 1
+wait_for 'grep -q "^window one minimized" "$log"'
+"$client" ask left 1
+"$client" ask activate 1
+wait_for 'grep -q "^window one out of the dock" "$log"'
+! grep -q '^window one left$' <(sed -n '/^window one minimized/,$p' "$log") || fail 'a minimized window was fitted'
+# Where it was before all this.
+"$client" pointer 500,245 down 520,265 660,295 up
+last 'window one moved to 650,290'
+
 # No screen is left through an edge that another one is beyond.
 kill -USR1 "$compositor"
 wait_for 'grep -q "^output HEADLESS-2" "$log"'

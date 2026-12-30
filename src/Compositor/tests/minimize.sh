@@ -74,6 +74,19 @@ wtype -M logo -M alt h -m alt -m logo
 states '2 3 4' '1 4 4'
 "$client" ask all ''
 states '2 3 4' '1 0 0'
+# All of one's windows come before the others', and go to the dock together.
+"$client" ask raise pair
+states '2 3 4' '0 1 0'
+wtype -M logo -M alt m -m alt -m logo
+states '2 3 4' '1 2 2'
+"$client" ask activate 4
+"$client" ask activate 3
+"$client" ask minimize-all pair
+states '2 3 4' '1 2 2'
+"$client" ask activate 4
+"$client" ask activate 3
+"$client" ask activate 2
+states '2 3 4' '1 0 0'
 "$client" ask others pair
 states '2 3 4' '4 1 0'
 "$client" ask hide pair

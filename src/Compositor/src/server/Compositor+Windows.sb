@@ -138,6 +138,35 @@ extension Compositor {
         point()
     }
 
+    /// The windows of an application that are on the screen, the one that was
+    /// active last at the end.
+    fn shown(of application: String) -> Window[] => application.isEmpty ? [] : windows.filter { $0.isUp && !$0.isPanel && $0.application == application }
+
+    fn minimize(application: String) {
+        for window in shown(of: application) {
+            minimize(window)
+        }
+    }
+
+    /// Brings all of an application's windows before those of others, in the
+    /// order they are in.
+    fn raise(application: String) {
+        let its = shown(of: application)
+        for window in its {
+            windows.removeAll { $0 === window }
+            windows.append(window)
+            unsafe {
+                wlr_scene_node_raise_to_top(window.node)
+            }
+        }
+
+        if let last = its.last {
+            say("windows of \(application) in front: \(its.count)")
+            focus(last)
+            point()
+        }
+    }
+
     /// Takes the windows of an application off the screen, all at once.
     fn hide(application: String) {
         if !application.isEmpty {

@@ -124,9 +124,18 @@ async fn windows() throws {
     }
 }
 
+let arrangements: [String: U32] = [
+    "minimize": JinxDesktopV1.Arrangement.minimize,
+    "zoom": JinxDesktopV1.Arrangement.zoom,
+    "center": JinxDesktopV1.Arrangement.center,
+    "restore": JinxDesktopV1.Arrangement.restore,
+    "left": JinxDesktopV1.Arrangement.left,
+    "lower-right": JinxDesktopV1.Arrangement.lowerRight,
+]
+
 /// The shell, that asks one thing of a window.
 async fn ask(_ what: String, of number: String) throws {
-    if ["hide", "others", "all", "quit", "end"].contains(what) {
+    if ["hide", "others", "all", "quit", "end", "raise", "minimize-all"].contains(what) {
         try await ask(what, about: number)
         return
     }
@@ -140,6 +149,8 @@ async fn ask(_ what: String, of number: String) throws {
         shell.pointApplication(index: id)
     } else if what == "switch" {
         shell.switchTo(index: id)
+    } else if let arrangement = arrangements[what] {
+        shell.arrangeWindow(id: id, arrangement: arrangement)
     } else {
         shell.activateWindow(id: id)
     }
@@ -152,11 +163,13 @@ async fn ask(_ what: String, about application: String) throws {
     let client = try await Connection.open()
     let shell = JinxDesktopV1 { connection: client, object: try await client.bind(JinxDesktopV1.name) }
     match what {
-        case "hide"   => shell.hideApplication(application: application)
-        case "others" => shell.hideOthers(application: application)
-        case "quit"   => shell.quitApplication(application: application)
-        case "end"    => shell.endApplication(application: application)
-        case _        => shell.showAll()
+        case "hide"         => shell.hideApplication(application: application)
+        case "others"       => shell.hideOthers(application: application)
+        case "quit"         => shell.quitApplication(application: application)
+        case "end"          => shell.endApplication(application: application)
+        case "raise"        => shell.raiseApplication(application: application)
+        case "minimize-all" => shell.minimizeApplication(application: application)
+        case _              => shell.showAll()
     }
 
     try await client.sync()

@@ -1,6 +1,7 @@
 module Main
 
 import Sable.Interop
+import Sable.Math
 import Wlroots
 
 /// Where a window that is dragged will go when it is let go of.
@@ -78,6 +79,26 @@ extension Compositor {
         showWindows()
         remember(window)
         point()
+    }
+
+    /// Puts a window in the middle of what the bar and the dock leave, in the
+    /// size it had where it is fitted.
+    fn center(_ window: Window) {
+        guard window.isUp && !window.isPanel && window.fit != .Full, let free = screen(of: window)?.free else { return }
+        var place = window.fit == none ? window.box : window.before ?? window.box
+        place.x = free.x + (free.width - place.width) / 2
+        place.y = max(free.y, free.y + (free.height - place.height) / 2)
+        if window.fit == none {
+            forget(window)
+            window.move(x: place.x, y: place.y)
+            remember(window)
+            point()
+        } else {
+            window.before = place
+            fit(window, none)
+        }
+
+        say("window \(window.name) centered at \(place.x),\(place.y)")
     }
 
     /// Has a client draw its window as one that is fit so.

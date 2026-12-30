@@ -22,7 +22,7 @@ fn statusItemsAreAtTheRight() {
     top.show(status: [battery(), StatusItem(id: 2, icon: "M4 4H20V20H4Z", description: "Music")])
     ui.run(.Layout)
     // The last one leftmost, behind every menu.
-    expect(titles(ui) == ["JinX", "Hello", "File", "Edit", "Help", "Music", "42%"], "\(titles(ui))")
+    expect(titles(ui) == ["JinX", "Hello", "File", "Edit", "Window", "Help", "Music", "42%"], "\(titles(ui))")
     let clock = ui.query("clock").single().bounds
     let last = ui.query(".status").elements[1].bounds
     expect(last.x > 500 && last.x + last.width <= clock.x && clock.x - (last.x + last.width) < 12, "\(last) \(clock)")
@@ -31,7 +31,7 @@ fn statusItemsAreAtTheRight() {
 
     // Whatever application is active.
     top.show("io.jinx.Chess", file(wrap: true), isSame: false)
-    expect(titles(ui) == ["JinX", "Chess", "File", "Edit", "Help", "Music", "42%"], "\(titles(ui))")
+    expect(titles(ui) == ["JinX", "Chess", "File", "Edit", "Window", "Help", "Music", "42%"], "\(titles(ui))")
     top.show("", [], isSame: false)
     expect(titles(ui) == ["JinX", "Music", "42%"], "\(titles(ui))")
     top.show(status: [battery()])

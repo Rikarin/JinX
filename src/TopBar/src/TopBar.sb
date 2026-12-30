@@ -117,6 +117,12 @@ public final class TopBar {
     var menus: [U32: Menu] = [:]
     var items: [U32: MenuItem] = [:]
 
+    let windows: WindowMenu
+    let windowsItem: MenuBarItem
+
+    /// Something was chosen in the Window menu, for the application named.
+    public var arrangedWindows: (WindowChoice, String) -> () = { _, _ in }
+
     /// The menus of the application that were open at the last 'settle'.
     var open: U32[] = []
     var hasChosen = false
@@ -139,6 +145,9 @@ public final class TopBar {
         ownItem.addClass("application")
         help = bar.addMenu("Help")
         helpItem = bar.items[2]
+        windows = WindowMenu(bar.addMenu("Window"))
+        windowsItem = bar.items[3]
+        windowsItem.removeFromParent()
         ownItem.removeFromParent()
         helpItem.removeFromParent()
         search.attach(to: help)
@@ -157,6 +166,10 @@ public final class TopBar {
             } else {
                 self.asked(request, self.application)
             }
+        }
+
+        windows.chosen = [weak self] { choice in
+            if let self { self.arrangedWindows(choice, self.application) }
         }
 
         system.chosen = [weak self] { choice in self?.choose(choice) }
@@ -219,6 +232,11 @@ public final class TopBar {
     public fn show(isFull: Bool, canBeFull: Bool) {
         own.full.label = isFull ? "Exit Full Screen" : "Enter Full Screen"
         own.full.isDisabled = !canBeFull
+    }
+
+    /// The windows of the active application, for the Window menu.
+    public fn show(windows its: BarWindow[]) {
+        windows.show(its, of: TopBar.name(of: application, names))
     }
 
     /// The applications that were opened last, the last first.
@@ -333,7 +351,7 @@ public final class TopBar {
         }
 
         open.append(contentsOf: context.all)
-        open.append(contentsOf: [system.menu, system.recent, own.menu, help])
+        open.append(contentsOf: [system.menu, system.recent, own.menu, help, windows.menu, windows.sides])
         if hasRoom && about.isOpen {
             Glass.round(Glass.cells(of: about.bounds), corner: AboutPanel.corner, into: &parts)
         }
@@ -388,6 +406,7 @@ public final class TopBar {
         }
 
         fill(0, before)
+        windows.attach(to: windowMenu)
         self.entries.append(contentsOf: placed)
         for (at, entry) in placed.enumerated() {
             items[entry.id] = its[at]
@@ -557,6 +576,8 @@ public final class TopBar {
                 bar.append(ownItem)
             }
         } else {
+            // Ours are not the application's to be thrown away.
+            if let menu = menus[parent], menu === windows.host { windows.detach() }
             menus[parent]?.clearItems()
         }
 
@@ -581,6 +602,15 @@ public final class TopBar {
             }
         }
 
+        if parent == 0 && !application.isEmpty && windowMenu == none {
+            bar.append(windowsItem)
+            // Help is the last, also where it is the application's.
+            if let last = wanted.last, last.kind == .Submenu, last.label == "Help", let its = bar.items.first(where: { $0.menu === menus[last.id] }) {
+                its.removeFromParent()
+                bar.append(its)
+            }
+        }
+
         if parent == 0 && !application.isEmpty {
             // Its own one, where that is where it belongs, else ours.
             if let last = wanted.last, last.kind == .Submenu, last.label == "Help", let its = menus[last.id] {
@@ -593,6 +623,9 @@ public final class TopBar {
 
         if parent == 0 { placeStatus() }
     }
+
+    /// The application's own Window menu, which ours is then a part of.
+    var windowMenu: Menu? => entries.first { $0.parent == 0 && $0.kind == .Submenu && !$0.isHidden && $0.label == "Window" }.flatMap { menus[$0.id] }
 
     fn choose(_ id: U32) {
         hasChosen = true
@@ -632,6 +665,7 @@ public final class TopBar {
 
         open = now
         hasChosen = false
+        windows.settle()
         for part in status {
             // By the keys, or from the menu beside it.
             if part.menu.isOpen && !part.hasMenu { part.menu.close() }

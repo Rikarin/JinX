@@ -51,7 +51,8 @@ Platform. It is tested by itself, in seconds, and something else can use it.
 made again:
 
 - **Menus.** The desktop adds the one under the application's name (About, Hide,
-  Quit) and Help. The package adds File with Close Window, and Edit with Undo to
+  Quit), Window and Help. What an application puts in a Window menu of its own is
+  shown in the middle of that one. The package adds File with Close Window, and Edit with Undo to
   Select All, which work on what has the focus.
 - **Commands.** `app.add(command, chord, to: "View")` puts one in a menu and
   binds its shortcut. Everything a user can do is a command, so that Help's

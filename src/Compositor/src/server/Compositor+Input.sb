@@ -221,6 +221,11 @@ extension Compositor {
             return true
         }
 
+        if symbol == 0x6d, modifiers == (logo | alt) { // m
+            minimize(application: active?.application ?? "")
+            return true
+        }
+
         guard modifiers == logo else { return false }
         match symbol {
             case 0x71 => { // q

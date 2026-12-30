@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # What every application has in the bar, without making it: a menu under its
-# name, which hides it and says what it is, and Help, which finds what its menus
-# have.
+# name, which hides it and says what it is, Window, which puts its windows
+# elsewhere, and Help, which finds what its menus have.
 # usage: application.sh <compositor> <shell> <folder of pictures> <compositor's test client>
 set -euo pipefail
 here=$(sed -n 's/^0:://p' /proc/self/cgroup)
@@ -52,18 +52,36 @@ logs '^part bar revealed$' 1
 choose 153
 wait_for 'same 60 100 && same 640 4'
 
+# Where its window goes, from the Window menu.
+window() {
+    "$client" pointer 157,14 down up
+    wait_for 'differs 240 60'
+    "$client" pointer "180,$1" down up
+}
+
+window 95
+logs '^window test.lazy zoomed$' 1
+window 95
+logs '^window test.lazy unzoomed$' 1
+window 120
+logs '^window test.lazy centered' 1
+window 47
+logs '^window test.lazy minimized$' 1
+"$client" ask activate 1
+logs '^window test.lazy out of the dock$' 1
+
 # Help asks for what is still to be filled in, and finds it. (The first key of a
 # wtype has the number that Escape has on a keyboard: the x, which is let go
 # without having been pressed.)
-"$client" pointer 157,14 down up
+"$client" pointer 226,14 down up
 says lazy '^about to show 1'
 says shell '^menus of test.lazy: 3$'
-wait_for 'differs 250 50'
+wait_for 'differs 319 50'
 cp "$work/now.ppm" "$work/empty.ppm"
 wtype -p x new
 # It has grown over its own shadow.
-wait_for 'shot now; [ "$(pixel now 250 85)" != "$(pixel empty 250 85)" ]'
-"$client" pointer 180,79 down up
+wait_for 'shot now; [ "$(pixel now 319 85)" != "$(pixel empty 319 85)" ]'
+"$client" pointer 249,79 down up
 says lazy '^chosen 2'
 
 # Quit asks its windows to close.

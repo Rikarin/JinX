@@ -485,6 +485,20 @@ final class Bar {
             }
         }
 
+        top.arrangedWindows = [weak self] { choice, application in
+            self?.tell { desktop, _ in
+                if case .Activate(let id) = choice {
+                    desktop.activateWindow(id: id)
+                } else if choice == .MinimizeAll {
+                    desktop.minimizeApplication(application: application)
+                } else if choice == .BringAllToFront {
+                    desktop.raiseApplication(application: application)
+                } else if let id = self?.activeWindow, let arrangement = Bar.arrangement(choice) {
+                    desktop.arrangeWindow(id: id, arrangement: arrangement)
+                }
+            }
+        }
+
         top.openedStatus = [weak self] { item, id in
             self?.tell { desktop, _ in desktop.openStatusMenu(item: item, id: id) }
         }
@@ -526,6 +540,20 @@ final class Bar {
         }
     }
 
+    static fn arrangement(_ choice: WindowChoice) -> U32? => match choice {
+        case .Minimize   => JinxDesktopV1.Arrangement.minimize
+        case .Zoom       => JinxDesktopV1.Arrangement.zoom
+        case .Center     => JinxDesktopV1.Arrangement.center
+        case .Restore    => JinxDesktopV1.Arrangement.restore
+        case .Left       => JinxDesktopV1.Arrangement.left
+        case .Right      => JinxDesktopV1.Arrangement.right
+        case .UpperLeft  => JinxDesktopV1.Arrangement.upperLeft
+        case .UpperRight => JinxDesktopV1.Arrangement.upperRight
+        case .LowerLeft  => JinxDesktopV1.Arrangement.lowerLeft
+        case .LowerRight => JinxDesktopV1.Arrangement.lowerRight
+        case _           => none
+    }
+
     /// What was chosen in the desktop's own menus.
     fn openFiles(_ id: U32) {
         if let folder = DesktopMenus.folder(id) { _ = applications.open(DesktopMenus.application, ["\(folder)"]) }
@@ -542,6 +570,10 @@ final class Bar {
         top.show(running: Bars.applications(of: windows))
         let its = windows.last { $0.isActive }
         activeWindow = its?.id
+        top.show(windows: windows.filter { $0.application == application }.map { window in
+            BarWindow(id: window.id, window.title, isActive: window.isActive, isMinimized: window.isMinimized, isFull: window.isFull, isFixed: window.isFixed, isFitted: window.isFitted)
+        })
+
         top.show(isFull: its?.isFull ?? false, canBeFull: its.map { !$0.isFixed } ?? false)
     }
 

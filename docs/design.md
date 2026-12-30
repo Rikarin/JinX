@@ -233,6 +233,12 @@ application's own Help menu, where its last one is called that, gets the field.
 While it is open the application is told that all its menus are about to be
 shown, so that what it only fills in then is found as well.
 
+**So it has a Window menu.** It minimizes, zooms, centers and fits the active
+window, and lists the application's windows; the compositor does each, as it
+does for the keys. What an application has in a Window menu of its own is shown
+in the middle of it. A window has one size that fills its screen, so there is
+Zoom and no Fill beside it.
+
 An entry that says it belongs to the application, as its settings do, is shown
 in the menu under its name, after About, whichever menu it was written in.
 

@@ -1,0 +1,201 @@
+module TopBar
+
+import Anbu
+import Anbu.Controls
+import Anbu.Input
+
+/// A window of the active application.
+@derive(Equatable)
+public struct BarWindow: Sendable {
+    public var id: U32
+    public var title: String
+    public var isActive: Bool
+    public var isMinimized: Bool
+
+    /// Whether it has the whole screen, whether it has one size only, and whether
+    /// it fills what the bar and the dock leave or a part of that.
+    public var isFull: Bool
+    public var isFixed: Bool
+    public var isFitted: Bool
+
+    public init(id: U32, _ title: String, isActive: Bool = false, isMinimized: Bool = false, isFull: Bool = false, isFixed: Bool = false, isFitted: Bool = false) {
+        self.id = id
+        self.title = title
+        self.isActive = isActive
+        self.isMinimized = isMinimized
+        self.isFull = isFull
+        self.isFixed = isFixed
+        self.isFitted = isFitted
+    }
+}
+
+/// What is asked for in the Window menu: of the active window, but for the last
+/// three.
+@derive(Equatable)
+public union WindowChoice: Sendable {
+    Minimize
+    Zoom
+    Center
+    Restore
+    Left
+    Right
+    UpperLeft
+    UpperRight
+    LowerLeft
+    LowerRight
+    MinimizeAll
+    BringAllToFront
+    Activate(U32)
+}
+
+/// The Window menu, which every application has without making it: where its
+/// windows go, and which there are. What an application has in a Window menu of
+/// its own is in the middle of it.
+final class WindowMenu {
+    /// The one in the bar where the application has none.
+    let menu: Menu
+    let minimize = MenuItem(label: "Minimize")
+    let minimizeAll = MenuItem(label: "Minimize All")
+    let zoom = MenuItem(label: "Zoom")
+    let center = MenuItem(label: "Center")
+    let sides: Menu
+    let restore: MenuItem
+    let front = MenuItem(label: "Bring All to Front")
+    let line = Separator()
+
+    /// Between what is above and the application's own.
+    let gap = Separator()
+    var chosen: (WindowChoice) -> () = { _ in }
+
+    /// What is above the application's own, and below.
+    var above: Element[] = []
+    var below: Element[] = []
+
+    /// The menu it is in now.
+    weak var host: Menu? = none
+    var windows: BarWindow[] = []
+    var items: (U32, MenuItem)[] = []
+
+    init(_ menu: Menu) {
+        self.menu = menu
+        sides = menu.addSubmenu("Move & Resize")
+        var its: (MenuItem, WindowChoice)[] = []
+        for (label, choice) in [("Left", WindowChoice.Left), ("Right", .Right), ("Top Left", .UpperLeft), ("Top Right", .UpperRight), ("Bottom Left", .LowerLeft), ("Bottom Right", .LowerRight)] {
+            its.append((sides.addItem(label), choice))
+        }
+
+        sides.addSeparator()
+        restore = sides.addItem("Return to Previous Size")
+        its.append(contentsOf: [(minimize, .Minimize), (minimizeAll, .MinimizeAll), (zoom, .Zoom), (center, .Center), (restore, .Restore), (front, .BringAllToFront)])
+        // The compositor acts on these. Command is Control to Anbu.
+        minimize.chord = KeyChord(.M, .Control)
+        minimizeAll.chord = KeyChord(.M, KeyModifiers.Control | .Alt)
+        for (item, choice) in its {
+            EventRouter.addHandler(ClickEvent.self, on: item, [weak self] { _, _ in self?.choose(choice) })
+        }
+
+        let submenu = menu.child(at: 0)
+        above = [minimize, minimizeAll, zoom, center, Separator(), submenu]
+        below = [Separator(), front]
+        attach(to: none)
+        show([], of: "")
+    }
+
+    fn choose(_ choice: WindowChoice) {
+        chosen(choice)
+    }
+
+    /// Takes it out of the menu it is in.
+    fn detach() {
+        var parts = above
+        parts.append(contentsOf: below)
+        parts.append(line)
+        parts.append(gap)
+        for part in parts {
+            part.removeFromParent()
+        }
+
+        for (_, item) in items {
+            item.removeFromParent()
+        }
+
+        host = none
+    }
+
+    /// Puts it into an application's own menu, or into the one there is without.
+    fn attach(to other: Menu?) {
+        let wanted = other ?? menu
+        if host === wanted && minimize.parent === wanted && wanted.child(at: 0) === minimize && wanted.child(at: wanted.childCount - 1) === (items.last?.1 ?? front) { return }
+        detach()
+        if wanted.childCount > 0 {
+            wanted.insert(gap, at: 0)
+        }
+
+        for (at, part) in above.enumerated() {
+            wanted.insert(part, at: at)
+        }
+
+        for part in below {
+            wanted.append(part)
+        }
+
+        host = wanted
+        list()
+    }
+
+    fn list() {
+        if items.isEmpty { return }
+        host?.append(line)
+        for (_, item) in items {
+            host?.append(item)
+        }
+    }
+
+    /// Shows the windows there are of an application, in the order they were
+    /// opened.
+    fn show(_ given: BarWindow[], of application: String) {
+        windows = given.sorted { $0.id < $1.id }
+        let active = windows.first { $0.isActive }
+        let isFree = active != none && !active!.isFull
+        let canFit = isFree && !active!.isFixed
+        let up = windows.filter { !$0.isMinimized }
+        minimize.isDisabled = !isFree
+        minimizeAll.isDisabled = !up.contains { !$0.isFull }
+        zoom.isDisabled = !canFit
+        center.isDisabled = !isFree
+        sides.isDisabled = !canFit
+        restore.isDisabled = !(active?.isFitted ?? false)
+        front.isDisabled = up.isEmpty || up.count == 1 && active != none
+
+        if windows.map({ $0.id }) != items.map({ $0.0 }) {
+            line.removeFromParent()
+            for (_, item) in items {
+                item.removeFromParent()
+            }
+
+            items = windows.map { window in
+                let item = MenuItem(label: "")
+                item.toggle = .CheckBox
+                let id = window.id
+                EventRouter.addHandler(ClickEvent.self, on: item, [weak self] { _, _ in self?.choose(.Activate(id)) })
+                return (id, item)
+            }
+
+            list()
+        }
+
+        for (at, window) in windows.enumerated() {
+            items[at].1.label = window.title.isEmpty ? application : window.title
+        }
+
+        settle()
+    }
+
+    /// Ticks the active one: the menu has moved the tick where another was
+    /// pressed.
+    fn settle() {
+        for (at, window) in windows.enumerated() where items[at].1.isChecked != window.isActive {
+            items[at].1.isChecked = window.isActive
+        }
+    }
+}
