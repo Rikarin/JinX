@@ -1,0 +1,264 @@
+module HelloApp
+
+import Anbu.Charts
+import Anbu.Charts.Geo
+import Sable.Drawing
+
+/// A chart of every kind that Anbu has: `everyKindOfChartIsShown` holds this to
+/// what is registered there.
+enum ChartSamples {
+    static let days: String[] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+
+    static fn groups() -> ChartGroup[] => [
+        ChartGroup(name: "Lines and bars", samples: basic()),
+        ChartGroup(name: "Statistics", samples: statistics()),
+        ChartGroup(name: "Parts", samples: parts()),
+        ChartGroup(name: "Trees and links", samples: links()),
+        ChartGroup(name: "Time and plans", samples: plans()),
+        ChartGroup(name: "Prices", samples: prices()),
+        ChartGroup(name: "Maps", samples: maps()),
+    ]
+
+    static fn basic() -> ChartSample[] {
+        let points = ChartData(columns: [("x", [1, 2, 3, 4, 5, 6]), ("y", [3, 7, 4, 8, 5, 9]), ("size", [1, 4, 9, 16, 6, 12])])
+        // With room around the points at the edges.
+        let wide = AxisOptions(type: .Value, min: .Value(0), max: .Value(7))
+        let high = AxisOptions(min: .Value(0), max: .Value(12))
+        let pairs = ChartData(columns: [("x", [0, 1, 2, 3]), ("y", [6, 8, 5, 9]), ("low", [2, 5, 1, 4])])
+        let goals = ChartData(columns: [("x", [0, 1]), ("y", [82, 64]), ("target", [90, 60])])
+        return [
+            ChartSample("line", ChartOptions(xAxis: [AxisOptions(type: .Category, categories: days)], yAxis: [AxisOptions()], series: [
+                PlotSeriesOptions(kind: "line", name: "This week", data: [3, 5, 4, 8, 6, 9]),
+                PlotSeriesOptions(kind: "line", name: "Last week", data: [2, 3, 6, 5, 7, 6]),
+            ])),
+            ChartSample("area", PlotSeriesOptions(kind: "area", data: [3, 5, 4, 8, 6, 9]), over: days),
+            ChartSample("bar", ChartOptions(xAxis: [AxisOptions(type: .Category, categories: days)], yAxis: [AxisOptions()], series: [
+                PlotSeriesOptions(kind: "bar", name: "In", data: [3, 5, 4, 8, 6, 9]),
+                PlotSeriesOptions(kind: "bar", name: "Out", data: [2, 3, 6, 5, 7, 6]),
+            ])),
+            ChartSample("scatter", PlotSeriesOptions(kind: "scatter", datasetIndex: 0, style: SeriesStyle(symbol: .Diamond, symbolSize: 10)), data: points, x: wide, y: high),
+            ChartSample("bubble", PlotSeriesOptions(kind: "bubble", datasetIndex: 0, encode: Encode(x: .Named("x"), y: .Named("y"), size: .Named("size"))), data: points, x: wide, y: high),
+            ChartSample("waterfall", PlotSeriesOptions(kind: "waterfall", data: [100, 40, -60, -15, 0], sums: [4]), over: ["Start", "Sales", "Costs", "Tax", "End"]),
+            ChartSample("dumbbell", PlotSeriesOptions(kind: "dumbbell", datasetIndex: 0, encode: Encode(x: .Named("x"), y: .Named("y"), low: .Named("low"))), over: ["a", "b", "c", "d"], data: pairs),
+            ChartSample("lollipop", PlotSeriesOptions(kind: "lollipop", data: [6, 8, 5, 9]), over: ["a", "b", "c", "d"]),
+            ChartSample("bullet", PlotSeriesOptions(kind: "bullet", datasetIndex: 0, encode: Encode(x: .Named("x"), y: .Named("y"), y0: .Named("target")), ranges: [50, 75, 100]), over: ["Sales", "Profit"], data: goals, inverted: true),
+            ChartSample("pictorialBar", PlotSeriesOptions(kind: "pictorialBar", data: [3, 7, 5], style: SeriesStyle(symbol: .Circle)), over: ["a", "b", "c"]),
+            ChartSample("custom", CustomSeriesOptions(data: [3, 7, 4, 8], render: { item, recorder in
+                let at = item.context.point(x: item.x, y: item.value)!
+                recorder.fill(rect: RectF(x: at.x - 6, y: at.y - 6, width: 12, height: 12), with: .Solid(item.series.color))
+            }), over: ["a", "b", "c", "d"]),
+        ]
+    }
+
+    static fn statistics() -> ChartSample[] {
+        var measured: F64[] = []
+        for index in 0..<200 {
+            measured.append(F64((index * 37) % 50) + F64(index % 7) * 3)
+        }
+
+        var xs: F64[] = []
+        var ys: F64[] = []
+        var vs: F64[] = []
+        for x in 0..<6 {
+            for y in 0..<4 {
+                xs.append(F64(x))
+                ys.append(F64(y))
+                vs.append(F64((x * 3 + y * 5) % 7))
+            }
+        }
+
+        let boxes = ChartData(columns: [("x", [0, 1, 2]), ("min", [1, 2, 0]), ("q1", [3, 4, 2]), ("median", [4, 5, 3]), ("q3", [6, 7, 5]), ("max", [8, 9, 7])])
+        let errors = ChartData(columns: [("x", [0, 1, 2]), ("y", [4, 6, 5]), ("low", [3, 5, 3]), ("high", [5, 8, 6])])
+        let cars = ChartData(columns: [("mpg", [18, 15, 36, 26, 24, 31]), ("cylinders", [8, 8, 4, 4, 6, 4]), ("power", [130, 165, 58, 92, 110, 68]), ("weight", [3504, 3693, 1835, 2372, 2800, 2003])])
+        let wind = ChartData(columns: [("hour", [0, 1, 2, 3, 4, 5, 6, 7]), ("speed", [0.5, 2.6, 5.2, 9, 14, 18, 27, 34]), ("from", [0, 45, 90, 135, 180, 225, 270, 315])])
+        let field = ChartData(columns: [("x", [1, 2, 3, 1, 2, 3, 1, 2, 3]), ("y", [1, 1, 1, 2, 2, 2, 3, 3, 3]), ("length", [1, 2, 3, 2, 3, 4, 3, 4, 5]), ("direction", [0, 30, 60, 90, 120, 150, 180, 210, 240])])
+        return [
+            ChartSample("histogram", PlotSeriesOptions(kind: "histogram", data: measured, bins: .Count(8))),
+            ChartSample("bellcurve", PlotSeriesOptions(kind: "bellcurve", data: [3, 4, 4, 5, 5, 5, 6, 6, 7, 9])),
+            ChartSample("boxplot", PlotSeriesOptions(kind: "boxplot", datasetIndex: 0, encode: BoxplotKind.encode(x: "x", low: "min", q1: "q1", median: "median", q3: "q3", high: "max")), over: ["a", "b", "c"], data: boxes),
+            ChartSample("errorbar", ChartOptions(xAxis: [AxisOptions(type: .Category, categories: ["a", "b", "c"])], yAxis: [AxisOptions()], series: [
+                PlotSeriesOptions(kind: "bar", datasetIndex: 0, encode: Encode(x: .Named("x"), y: .Named("y"))),
+                PlotSeriesOptions(kind: "errorbar", datasetIndex: 0, encode: Encode(x: .Named("x"), y: .Named("y"), high: .Named("high"), low: .Named("low"))),
+            ], dataset: [errors])),
+            ChartSample("heatmap", PlotSeriesOptions(kind: "heatmap", datasetIndex: 0, label: DataLabelOptions(show: true)), over: days, data: ChartData(columns: [("x", xs), ("y", ys), ("v", vs)]), y: AxisOptions(type: .Category, categories: ["p", "q", "r", "s"])),
+            ChartSample("radar", ChartOptions(
+                series: [PlotSeriesOptions(kind: "radar", datasetIndex: 0, area: true)],
+                radar: [RadarOptions(indicators: ["Speed", "Power", "Range", "Armor", "Luck"].map { RadarIndicator($0, max: 100) })],
+                dataset: [ChartData(columns: [("Speed", [80, 50]), ("Power", [60, 90]), ("Range", [90, 40]), ("Armor", [40, 80]), ("Luck", [70, 60])])]
+            )),
+            ChartSample("parallel", ChartOptions(
+                series: [PlotSeriesOptions(kind: "parallel", datasetIndex: 0)],
+                parallel: [ParallelOptions(axes: ["mpg", "cylinders", "power", "weight"].map { AxisOptions(name: $0) })],
+                dataset: [cars]
+            )),
+            ChartSample("windbarb", ChartOptions(xAxis: [AxisOptions(type: .Value)], yAxis: [AxisOptions()], series: [
+                PlotSeriesOptions(kind: "line", datasetIndex: 0),
+                DirectionSeriesOptions(kind: "windbarb", datasetIndex: 0, vectorLength: 24),
+            ], dataset: [wind])),
+            ChartSample("vector", DirectionSeriesOptions(kind: "vector", datasetIndex: 0, vectorLength: 40), data: field, x: AxisOptions(type: .Value, min: .Value(0), max: .Value(4)), y: AxisOptions(min: .Value(0), max: .Value(4))),
+        ]
+    }
+
+    static fn named(_ names: String[], _ values: F64[], as column: String = "value") -> ChartData {
+        var rows: DataValue[][] = []
+        for (at, name) in names.enumerated() {
+            rows.append([.Text(name), .Number(values[at])])
+        }
+
+        return ChartData(rows: rows, names: ["name", column])
+    }
+
+    static fn parts() -> ChartSample[] {
+        let value = Encode(y: .Named("value"))
+        let fruit = named(["Apples", "Pears", "Plums", "Figs"], [5, 4, 3, 2])
+        let steps = named(["Seen", "Read", "Tried", "Kept"], [100, 70, 40, 20])
+        let words = ["chart", "tree", "graph", "force", "layout", "pack", "venn", "river", "chord", "arc", "word"]
+        return [
+            ChartSample(alone: "pie", PieSeriesOptions(datasetIndex: 0, encode: value, circle: ChartCircle(innerRadius: .Percent(40))), data: fruit),
+            ChartSample(alone: "rose", PieSeriesOptions(kind: "rose", datasetIndex: 0, encode: value), data: fruit),
+            ChartSample(alone: "item", PieSeriesOptions(kind: "item", data: [40, 25, 20, 10])),
+            ChartSample(alone: "funnel", FunnelSeriesOptions(datasetIndex: 0, encode: value), data: steps),
+            ChartSample(alone: "pyramid", FunnelSeriesOptions(kind: "pyramid", datasetIndex: 0, encode: value), data: steps),
+            ChartSample(alone: "gauge", GaugeSeriesOptions(data: [40], axisLineWidth: 6, showLabels: false)),
+            ChartSample(alone: "solidgauge", GaugeSeriesOptions(kind: "solidgauge", data: [70])),
+            ChartSample(alone: "venn", PlotSeriesOptions(kind: "venn", datasetIndex: 0, encode: value), data: named(["Math", "Music", "Art", "Math&Music", "Math&Art", "Music&Art"], [20, 15, 12, 5, 3, 4])),
+            ChartSample(alone: "euler", PlotSeriesOptions(kind: "euler", datasetIndex: 0, encode: value), data: named(["Cats", "Dogs"], [10, 8])),
+            ChartSample(alone: "wordCloud", PlotSeriesOptions(kind: "wordCloud", datasetIndex: 0, encode: value, minSymbolSize: 10, maxSymbolSize: 36), data: named(words, words.enumerated().map { F64(words.count - $0.0) })),
+        ]
+    }
+
+    static fn files() -> HierarchyNode => HierarchyNode("files", children: [
+        HierarchyNode("src", children: [HierarchyNode("ui", value: 40), HierarchyNode("text", value: 25), HierarchyNode("io", value: 18)]),
+        HierarchyNode("tests", children: [HierarchyNode("big", value: 20), HierarchyNode("one", value: 12)]),
+        HierarchyNode("docs", value: 9),
+    ])
+
+    static fn company() -> HierarchyNode => HierarchyNode("Al", children: [
+        HierarchyNode("Bo", children: [HierarchyNode("Eve"), HierarchyNode("Ida")]),
+        HierarchyNode("Leo", children: [HierarchyNode("Ola")]),
+        HierarchyNode("Mia"),
+    ])
+
+    static fn graph(_ links: (String, String, F64)[]) -> ChartGraph {
+        let made = ChartGraph()
+        for (from, to, value) in links {
+            made.link(from, to, value: value)
+        }
+
+        return made
+    }
+
+    static fn links() -> ChartSample[] {
+        let energy = [("coal", "power", 30.0), ("gas", "power", 20.0), ("gas", "heat", 15.0), ("power", "homes", 28.0), ("power", "industry", 22.0), ("heat", "homes", 15.0)]
+        let towns = [("Oslo", "Bergen", 5.0), ("Oslo", "Trondheim", 3.0), ("Bergen", "Stavanger", 2.0), ("Trondheim", "Tromsø", 1.0), ("Oslo", "Tromsø", 2.0)]
+        return [
+            ChartSample(alone: "treemap", HierarchySeriesOptions(kind: "treemap", tree: files())),
+            ChartSample(alone: "sunburst", HierarchySeriesOptions(kind: "sunburst", tree: files())),
+            ChartSample(alone: "packedBubble", HierarchySeriesOptions(kind: "packedBubble", tree: files())),
+            ChartSample(alone: "tree", HierarchySeriesOptions(kind: "tree", tree: files())),
+            ChartSample(alone: "organization", HierarchySeriesOptions(kind: "organization", tree: company())),
+            ChartSample(alone: "sankey", GraphSeriesOptions(kind: "sankey", graph: graph(energy))),
+            ChartSample(alone: "chord", GraphSeriesOptions(kind: "chord", graph: graph(towns))),
+            ChartSample(alone: "graph", GraphSeriesOptions(kind: "graph", graph: graph(towns), seed: 3, edge: EdgeStyle(curveness: 0.2, endArrow: true), label: DataLabelOptions(show: true))),
+            ChartSample(alone: "arcDiagram", GraphSeriesOptions(kind: "arcDiagram", graph: graph(towns))),
+        ]
+    }
+
+    static fn plans() -> ChartSample[] {
+        let day = 86_400_000.0
+        let spans = ChartData(columns: [("start", [0, 2, 5, 1]), ("end", [3, 6, 8, 4]), ("lane", [0, 1, 0, 2])])
+        let events = ChartData(columns: [("t", [1, 2, 3, 4])])
+        for (row, name) in ["Founded", "First release", "1.0", "Today"].enumerated() {
+            events.setName(name, at: row)
+        }
+
+        var rows: DataValue[][] = []
+        for at in 0..<8 {
+            for (layer, genre) in ["rock", "jazz", "pop"].enumerated() {
+                rows.append([.Number(F64(at)), .Number(F64((at * (layer + 2) + layer * 3) % 9 + 1)), .Text(genre)])
+            }
+        }
+
+        return [
+            ChartSample("xrange", PlotSeriesOptions(kind: "xrange", datasetIndex: 0, encode: Encode(x: .Named("start"), y: .Named("lane"), x2: .Named("end"))), data: spans, y: AxisOptions(type: .Category, categories: ["Cut", "Sew", "Pack"])),
+            ChartSample("gantt", GanttChart.options(GanttSeriesOptions(id: "plan", tasks: [
+                GanttTask(id: "build", name: "Build", start: 0, end: 8 * day),
+                GanttTask(id: "design", name: "Design", start: 0, end: 3 * day, progress: 1, parent: "build"),
+                GanttTask(id: "code", name: "Code", start: 3 * day, end: 7 * day, progress: 0.4, parent: "build", dependencies: ["design"]),
+                GanttTask(id: "test", name: "Test", start: 7 * day, end: 9 * day, dependencies: ["code"]),
+                GanttTask(id: "ship", name: "Ship", start: 9 * day, dependencies: ["test"]),
+            ]))),
+            ChartSample(alone: "timeline", PlotSeriesOptions(kind: "timeline", datasetIndex: 0), data: events),
+            ChartSample("themeRiver", ChartOptions(
+                series: [PlotSeriesOptions(kind: "themeRiver", datasetIndex: 0, encode: Encode(x: .Named("day"), y: .Named("plays")), stackOffset: .Silhouette)],
+                singleAxis: [SingleAxisOptions()],
+                dataset: [ChartData(rows: rows, names: ["day", "plays", "genre"])]
+            )),
+        ]
+    }
+
+    // Thirty days of a price that goes up and down, the same each time.
+    static fn market() -> ChartData {
+        let data = ChartData(columns: [("x", []), ("open", []), ("high", []), ("low", []), ("close", []), ("volume", [])])
+        var price = 50.0
+        for row in 0..<30 {
+            let opening = price
+            price += F64((row * 7) % 11) * 0.6 - 2.6
+            let high = (opening > price ? opening : price) + F64(row % 3) * 0.5 + 0.3
+            let low = (opening < price ? opening : price) - F64(row % 4) * 0.4 - 0.3
+            data.appendRow([F64(row), opening, high, low, price, F64(100 + (row * 37) % 90)])
+        }
+
+        return data
+    }
+
+    static fn prices() -> ChartSample[] {
+        let closes: F64[] = [20, 21.3, 22.6, 23.1, 21.2, 19.4, 19.1, 20.2, 22.5, 24.8, 23.9, 21.6]
+        let scaled = AxisOptions(scale: true)
+        var made: ChartSample[] = []
+        for kind in ["candlestick", "ohlc", "hollowcandlestick", "heikinashi", "hlc"] {
+            made.append(ChartSample(kind, FinancialSeriesOptions(kind: kind, datasetIndex: 0, encode: PriceColumns().encode), data: market(), y: scaled))
+        }
+
+        let marked = ChartData(columns: [("x", [2, 5]), ("y", [13, 15])])
+        let line = ChartData(columns: [("x", [0, 1, 2, 3, 4, 5, 6, 7]), ("close", [10, 11, 13, 12, 14, 15, 13, 16])])
+        made.append(ChartSample("volume", FinancialSeriesOptions(kind: "volume", datasetIndex: 0, encode: Encode(x: .Named("x"), y: .Named("volume"), opening: .Named("open"), closing: .Named("close"))), data: market()))
+        made.append(ChartSample("flags", ChartOptions(xAxis: [AxisOptions(type: .Value)], yAxis: [AxisOptions(max: .Value(20), scale: true)], series: [
+            PlotSeriesOptions(kind: "line", datasetIndex: 0),
+            FinancialSeriesOptions(kind: "flags", datasetIndex: 1, flagText: "E"),
+        ], dataset: [line, marked])))
+        made.append(ChartSample("renko", FinancialSeriesOptions(kind: "renko", data: closes, boxSize: 1), y: scaled))
+        made.append(ChartSample("pointandfigure", FinancialSeriesOptions(kind: "pointandfigure", data: closes, boxSize: 1, reversal: 2), y: scaled))
+        return made
+    }
+
+    static fn at(_ longitude: F64, _ latitude: F64) -> GeoPosition => GeoPosition(longitude: longitude, latitude: latitude)
+
+    // Four lands that are nowhere.
+    static fn lands() -> GeoMap {
+        let shapes: (String, (F64, F64)[])[] = [
+            ("West", [(-130, 20), (-110, 55), (-60, 60), (-50, 30), (-80, 5), (-105, 0)]),
+            ("South", [(-75, -5), (-40, -10), (-45, -40), (-65, -55), (-80, -30)]),
+            ("Middle", [(-10, 35), (15, 65), (45, 50), (40, 5), (25, -35), (10, -10), (-15, 10)]),
+            ("East", [(60, 15), (65, 60), (120, 65), (145, 40), (115, 5), (85, -5)]),
+        ]
+        return GeoMap(features: shapes.map { (name, corners) in
+            GeoFeature(id: name, geometry: .Polygon(GeoPolygon(outer: GeoPath(corners.map { at($0.0, $0.1) }))))
+        })
+    }
+
+    static fn maps() -> ChartSample[] {
+        let base = GeoOptions(map: lands(), padding: 6)
+        let towns = [at(-90, 35), at(-60, -25), at(15, 40), at(100, 40)]
+        let routes = [GeoRoute(from: towns[0], to: towns[2]), GeoRoute(from: towns[2], to: towns[3]), GeoRoute(from: towns[1], to: towns[2])]
+        let shown = [
+            MapSeriesOptions(kind: "map", data: [12, 3, 7, 25], regions: ["West", "South", "Middle", "East"]),
+            MapSeriesOptions(kind: "mapPoint", positions: towns),
+            MapSeriesOptions(kind: "mapBubble", data: [4, 2, 9, 6], positions: towns),
+            MapSeriesOptions(kind: "mapLine", positions: towns),
+            MapSeriesOptions(kind: "flow", data: [10, 4, 2], routes: routes),
+            MapSeriesOptions(kind: "lines", routes: routes, arrows: true),
+        ]
+        return shown.map { ChartSample($0.kind, ChartOptions(series: [$0]), map: base) }
+    }
+}

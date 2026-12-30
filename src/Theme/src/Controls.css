@@ -34,31 +34,32 @@
 
     /* The default button, and the others of a color, under a gloss. One that
        cannot be pressed has no color. */
-    :root button.variant-primary:not(:disabled), :root button.variant-danger:not(:disabled), :root button.variant-success:not(:disabled), :root button.variant-warning:not(:disabled) {
+    :root button.variant-primary:not(:disabled), :root button.variant-danger:not(:disabled), :root button.variant-success:not(:disabled), :root button.variant-warning:not(:disabled), :root icon-button.variant-primary:not(:disabled), :root icon-button.variant-danger:not(:disabled), :root icon-button.variant-success:not(:disabled), :root icon-button.variant-warning:not(:disabled) {
         border-color: #00000073;
         background-color: var(--accent);
         background-image: linear-gradient(180deg, #ffffff29, #ffffff00);
         box-shadow: inset 0px 1px 0px #ffffff33, 0px 1px 1px var(--bezel-drop);
         color: var(--accent-text);
     }
-    :root button.variant-primary:hover:not(:disabled), :root button.variant-danger:hover:not(:disabled), :root button.variant-success:hover:not(:disabled), :root button.variant-warning:hover:not(:disabled) {
+    :root button.variant-primary:hover:not(:disabled), :root button.variant-danger:hover:not(:disabled), :root button.variant-success:hover:not(:disabled), :root button.variant-warning:hover:not(:disabled), :root icon-button.variant-primary:hover:not(:disabled), :root icon-button.variant-danger:hover:not(:disabled), :root icon-button.variant-success:hover:not(:disabled), :root icon-button.variant-warning:hover:not(:disabled) {
         background-image: linear-gradient(180deg, #ffffff3d, #ffffff0a);
     }
-    :root button.variant-primary:active:not(:disabled), :root button.variant-danger:active:not(:disabled), :root button.variant-success:active:not(:disabled), :root button.variant-warning:active:not(:disabled) {
+    :root button.variant-primary:active:not(:disabled), :root button.variant-danger:active:not(:disabled), :root button.variant-success:active:not(:disabled), :root button.variant-warning:active:not(:disabled), :root icon-button.variant-primary:active:not(:disabled), :root icon-button.variant-danger:active:not(:disabled), :root icon-button.variant-success:active:not(:disabled), :root icon-button.variant-warning:active:not(:disabled) {
         background-image: linear-gradient(180deg, #00000033, #00000014);
         box-shadow: inset 0px 1px 2px #00000059;
     }
-    :root button.variant-danger:not(:disabled), :root button.variant-danger:hover:not(:disabled), :root button.variant-danger:active:not(:disabled) { background-color: var(--danger); }
-    :root button.variant-success:not(:disabled), :root button.variant-success:hover:not(:disabled), :root button.variant-success:active:not(:disabled) { background-color: var(--success); }
-    :root button.variant-warning:not(:disabled), :root button.variant-warning:hover:not(:disabled), :root button.variant-warning:active:not(:disabled) { background-color: var(--warning); }
+    :root button.variant-danger:not(:disabled), :root button.variant-danger:hover:not(:disabled), :root button.variant-danger:active:not(:disabled), :root icon-button.variant-danger:not(:disabled), :root icon-button.variant-danger:hover:not(:disabled), :root icon-button.variant-danger:active:not(:disabled) { background-color: var(--danger-fill); color: #ffffff; }
+    :root button.variant-success:not(:disabled), :root button.variant-success:hover:not(:disabled), :root button.variant-success:active:not(:disabled), :root icon-button.variant-success:not(:disabled), :root icon-button.variant-success:hover:not(:disabled), :root icon-button.variant-success:active:not(:disabled) { background-color: var(--success-fill); color: #ffffff; }
+    :root button.variant-warning:not(:disabled), :root button.variant-warning:hover:not(:disabled), :root button.variant-warning:active:not(:disabled), :root icon-button.variant-warning:not(:disabled), :root icon-button.variant-warning:hover:not(:disabled), :root icon-button.variant-warning:active:not(:disabled) { background-color: var(--warning-fill); color: var(--warning-text); }
 
-    /* What a pop-up button opens: glass with a highlight along its top, and the
-       row the pointer or the keys are on in blue. The one that is chosen has
-       its tick. */
-    :root popover.select-list {
-        padding: 5px;
+    /* All that opens over a window, a calendar and a choice of colors too: glass
+       with a highlight along its top. In what a pop-up button opens, the row the
+       pointer or the keys are on is blue, and the one that is chosen has its
+       tick. */
+    :root popover.select-list { padding: 5px; }
+    :root popover {
         border-color: var(--glass-edge);
-        border-radius: 8px;
+        border-radius: 11px;
         background-color: var(--glass-list);
         backdrop-filter: blur(24px) saturate(1.8);
         box-shadow: inset 0px 1px 0px var(--bezel-highlight), 0px 10px 30px #00000073;
@@ -83,11 +84,60 @@
         background-image: linear-gradient(180deg, var(--bezel-pressed-top), var(--bezel-pressed-bottom));
     }
     :root segment:checked, :root segment:checked:hover:not(:disabled), :root segment:checked:active:not(:disabled) {
+        background-color: transparent;
+        background-image: none;
+        color: var(--accent-text);
+    }
+    /* Drawn once, under the labels, so that it goes from one to the next. */
+    :root segmented-control { position: relative; isolation: isolate; }
+    :root segmented-control::before {
+        content: "";
+        position: absolute;
+        z-index: -1;
+        top: 0px;
+        bottom: 0px;
+        left: var(--chosen-left);
+        width: var(--chosen-width);
         background-color: var(--accent);
         background-image: linear-gradient(180deg, #ffffff29, #ffffff00);
         box-shadow: inset 0px 1px 0px #ffffff33;
+        transition: left 180ms ease-out, width 180ms ease-out;
+    }
+    :root segment { transition: color 180ms ease-out; }
+
+    /* The page that is shown, a button that is pressed in the group of them. */
+    :root page-button:checked, :root page-button:checked:hover:not(:disabled) {
+        border-color: #00000073;
+        background-color: var(--accent);
+        background-image: linear-gradient(180deg, #ffffff29, #ffffff00);
+        box-shadow: inset 0px 1px 0px #ffffff33, 0px 1px 1px var(--bezel-drop);
         color: var(--accent-text);
     }
+
+    /* So is the line under the tab chosen, and what the tabs show goes from
+       height to height. */
+    :root tab:checked { border-color: transparent; }
+    :root tab { transition: color 180ms ease-out; }
+    :root tab-strip { position: relative; }
+    :root tab-strip::after {
+        content: "";
+        position: absolute;
+        bottom: 0px;
+        left: var(--chosen-left);
+        width: var(--chosen-width);
+        height: 2px;
+        background-color: var(--accent);
+        transition: left 200ms ease-out, width 200ms ease-out;
+    }
+    :root tab-panels {
+        height: var(--chosen-height);
+        overflow: hidden;
+        /* Room at the sides for the ring of what has the focus. */
+        margin: 0px -4px;
+        padding: 0px 4px;
+        transition: height 200ms ease-out;
+    }
+    :root tab-panel { flex-shrink: 0; }
 
     /* What is ticked, picked or switched on is cut into the surface, with the
        light on its lower lip, and fills with the accent. */
@@ -101,7 +151,9 @@
         box-shadow: inset 0px 0px 2px var(--bezel-well-shadow), 0px 1px 0px var(--bezel-highlight);
     }
     :root checkbox box { border-radius: 4px; }
-    :root checkbox box mark { width: 10px; height: 10px; }
+    /* There all the time, for it to come and go. */
+    :root checkbox box mark { display: flex; width: 10px; height: 10px; opacity: 0; transform: scale(0.4); }
+    :root checkbox:checked box mark, :root checkbox:indeterminate box mark { opacity: 1; transform: scale(1); }
     :root checkbox:checked box, :root checkbox:indeterminate box {
         border-color: color-mix(in oklab, var(--accent) 55%, black);
         background-color: var(--accent);
@@ -117,12 +169,20 @@
         background-color: var(--accent);
         background-image: linear-gradient(180deg, #00000038, #00000000);
     }
-    :root radio box dot { width: 6px; height: 6px; border-radius: 3px; }
-    :root radio:checked box dot {
+    :root radio box dot {
+        display: flex;
+        width: 6px;
+        height: 6px;
+        border-radius: 3px;
+        opacity: 0;
+        transform: scale(0.2);
         background-color: var(--bezel-knob-bottom);
         background-image: linear-gradient(180deg, var(--bezel-knob-top), var(--bezel-knob-bottom));
         box-shadow: 0px 1px 1px #00000073;
     }
+    :root radio:checked box dot { opacity: 1; transform: scale(1); }
+    :root checkbox box, :root radio box { transition: background-color 140ms ease-out, border-color 140ms ease-out; }
+    :root checkbox box mark, :root radio box dot { transition: opacity 140ms ease-out, transform 140ms ease-out; }
 
     :root switch track {
         box-sizing: border-box;
@@ -146,10 +206,11 @@
     }
     :root switch:checked track knob { margin-left: 14px; }
     /* The knob rides over, and the groove fills behind it. */
-    :root switch track { transition: background-color 160ms ease-out, border-color 160ms ease-out; }
-    :root switch track knob { transition: margin-left 160ms ease-out; }
+    :root switch track { transition: background-color 240ms ease-out, border-color 240ms ease-out; }
+    :root switch track knob { transition: margin-left 240ms ease-out; }
     @media (prefers-reduced-motion: reduce) {
-        :root switch track, :root switch track knob { transition: none; }
+        :root switch track, :root switch track knob, :root checkbox box, :root checkbox box mark, :root radio box, :root radio box dot,
+        :root segment, :root segmented-control::before, :root tab, :root tab-strip::after, :root tab-panels { transition: none; }
     }
 
     :root checkbox:focus-visible box, :root radio:focus-visible box, :root switch:focus-visible track {
@@ -174,6 +235,12 @@
     /* What clears a field comes once there is something to clear, and is no
        taller than the line. */
     :root search-box icon-button, :root date-picker icon-button { align-self: center; margin-top: -3px; margin-bottom: -3px; padding: 1px; }
+
+    /* A line is as high empty as with text in it, whatever the typeface makes
+       of its own. */
+    :root textbox, :root secure-textbox, :root search-box, :root numeric-input, :root stepper, :root combo-box, :root date-picker { line-height: 1.25; }
+    :root textbox field-text, :root secure-textbox field-text, :root search-box field-text, :root numeric-input field-text, :root stepper field-text,
+    :root combo-box field-text, :root date-picker date-picker-field { min-height: 1.25em; }
 
     /* The keys at the end of a number are bezels of their own. */
     :root stepper { padding: 3px 3px 3px 8px; gap: 2px; }
@@ -204,17 +271,21 @@
 
     /* How far something is, in the blue of everything else. */
     :root progress-bar, :root slider, :root range-slider, :root level-indicator, :root gauge { --fill-color: var(--accent); }
-    :root level-indicator.warning, :root gauge.warning { --fill-color: var(--warning); }
-    :root level-indicator.critical, :root gauge.critical { --fill-color: var(--danger); }
+    /* Lit from above, so that it stands up out of its groove. */
+    :root progress-bar, :root slider, :root range-slider, :root level-indicator, :root gauge { --fill-top: #ffffff66; --fill-bottom: #ffffff00; }
+    :root level-indicator.warning, :root gauge.warning { --fill-color: var(--warning-fill); }
+    :root level-indicator.critical, :root gauge.critical { --fill-color: var(--danger-fill); }
 
     /* Text that is chosen, in a wash of the same blue. */
     :root textbox, :root textarea, :root secure-textbox, :root search-box, :root numeric-input, :root stepper, :root combo-box, :root data-grid, :root tree-view {
         --selection-color: color-mix(in srgb, var(--accent) 38%, var(--surface));
     }
 
-    /* A groove, and the knob of the switch riding in it. */
-    :root slider track, :root range-slider track {
-        background-color: var(--bezel-field);
+    /* A groove, for what fills it as for the knob of the switch riding in it. */
+    :root level-indicator, :root gauge { --track-color: var(--bezel-groove); }
+    :root gauge { --track-shade: var(--bezel-field-shadow); --track-light: var(--bezel-highlight); }
+    :root slider track, :root range-slider track, :root progress-bar, :root level-indicator:not(.segmented) {
+        background-color: var(--bezel-groove);
         box-shadow: inset 0px 1px 1px var(--bezel-field-shadow), 0px 1px 0px var(--bezel-highlight);
     }
     :root slider thumb, :root range-slider thumb {
@@ -259,9 +330,15 @@
        than a button. */
     :root badge { background-color: var(--bezel-badge); box-shadow: inset 0px 1px 0px #ffffff1a, 0px 1px 1px var(--bezel-drop); color: var(--text); }
     :root badge.variant-primary { background-color: var(--accent); color: var(--accent-text); }
-    :root badge.variant-danger { background-color: var(--danger); color: #ffffff; }
-    :root badge.variant-success { background-color: var(--success); color: #ffffff; }
-    :root badge.variant-warning { background-color: var(--warning); color: #ffffff; }
+    :root badge.variant-danger { background-color: var(--danger-fill); color: #ffffff; }
+    :root badge.variant-success { background-color: var(--success-fill); color: #ffffff; }
+    :root badge.variant-warning { background-color: var(--warning-fill); color: var(--warning-text); }
+    :root toast.variant-danger { border-color: var(--danger-fill); background-color: var(--danger-fill); color: #ffffff; }
+    :root toast.variant-danger icon-button, :root toast.variant-danger .toast-action { color: #ffffff; }
+    :root toast.variant-success { border-color: var(--success-fill); background-color: var(--success-fill); color: #ffffff; }
+    :root toast.variant-success icon-button, :root toast.variant-success .toast-action { color: #ffffff; }
+    :root toast.variant-warning { border-color: var(--warning-fill); background-color: var(--warning-fill); color: var(--warning-text); }
+    :root toast.variant-warning icon-button, :root toast.variant-warning .toast-action { color: var(--warning-text); }
     :root badge.variant-subtle { background-color: transparent; box-shadow: none; }
 
     /* What cannot be used says so to the pointer. A row of a menu or a list is

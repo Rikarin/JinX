@@ -1,0 +1,96 @@
+module HelloApp
+
+import Anbu
+import Anbu.Controls
+import Anbu.Controls.Advanced
+import JinX
+
+@reflectable(callable)
+enum Finish {
+    Matte
+    Gloss
+}
+
+/// Something for the property grid to show.
+@reflectable(callable)
+final class Lamp {
+    public var on: Bool = true
+    public var name: String = "Desk"
+
+    @Category("Power")
+    @EditorRange(minimum: 0)
+    public var watts: Int = 40
+
+    public var finish: Finish = .Matte
+
+    public init() { }
+}
+
+/// What the controls show that markup alone cannot give them.
+enum ControlSamples {
+    static let before = "fn greet(name: String) {\n    print(\"Hello\")\n}\n"
+    static let after = "fn greet(name: String) {\n    print(\"Hello, \\(name)\")\n}\n\ngreet(\"JinX\")\n"
+    static let planets: (String, String, String)[] = [("Mercury", "Rock", "0"), ("Venus", "Rock", "0"), ("Earth", "Rock", "1"), ("Mars", "Rock", "2"), ("Jupiter", "Gas", "95"), ("Saturn", "Gas", "146"), ("Uranus", "Ice", "28"), ("Neptune", "Ice", "16")]
+
+    static fn fill(_ target: Element, _ hello: Hello) {
+        if let host = target as? ToastHost {
+            hello.toasts = host
+        } else if let palette = target as? CommandPalette {
+            palette.show(hello.commands, keys: hello.keys)
+        } else if let panel = target as? DiagnosticsPanel {
+            panel.refresh()
+        } else if let list = target as? VirtualizingPanel {
+            list.makeRow = { Element("list-row") }
+            list.bindRow = { row, index in row.text = "Line \(index + 1)" }
+            list.itemCount = 1000
+        } else if let grid = target as? VirtualizingGrid {
+            grid.makeRow = { Element("grid-tile") }
+            grid.bindRow = { tile, index in tile.text = "\(index + 1)" }
+            grid.itemCount = 1000
+        } else if let grid = target as? DataGrid {
+            grid.addColumn(DataGridColumn("Name", text: { planets[$0].0 }))
+            grid.addColumn(DataGridColumn("Kind", text: { planets[$0].1 }))
+            grid.addColumn(DataGridColumn("Moons", text: { planets[$0].2 }))
+            grid.itemCount = planets.count
+        } else if let tree = target as? TreeView {
+            let source = tree.root.add("src")
+            source.add("Hello.sb")
+            source.add("HelloApp.sb")
+            tree.root.add("ui").add("hello.axml")
+            tree.root.add("package.sb")
+            tree.refresh()
+            tree.expand(source)
+        } else if let grid = target as? PropertyGrid {
+            grid.inspect([hello.lamp])
+        } else if let keys = target as? KeyBindingsView {
+            keys.show(hello.commands, hello.keys)
+        } else {
+            write(target, hello)
+        }
+    }
+
+    // The editors.
+    static fn write(_ target: Element, _ hello: Hello) {
+        if let editor = target as? CodeEditor {
+            editor.tokenizer = CodeGrammar.sable
+            editor.source = after
+            editor.setDiagnostics([CodeDiagnostic(range: TextRange(start: TextPosition(line: 4, column: 0), end: TextPosition(line: 4, column: 5)), severity: .Warning, message: "Nothing reads this greeting")])
+            hello.editor = editor
+        } else if let problems = target as? ProblemsView {
+            if let editor = hello.editor { problems.add(editor, name: "Hello.sb") }
+        } else if let difference = target as? CodeDiffEditor {
+            difference.original.tokenizer = CodeGrammar.sable
+            difference.modified.tokenizer = CodeGrammar.sable
+            difference.original.source = before
+            difference.modified.source = after
+        } else if let merge = target as? CodeMergeEditor {
+            merge.load(base: before, ours: after, theirs: "fn greet(name: String) {\n    print(\"Good day\")\n}\n")
+        } else if let view = target as? MarkdownView {
+            view.markdown = "# A heading\n\nText with **bold**, *italic* and `code`.\n\n- One\n- Two\n\n> A quotation"
+        } else if let text = target as? RichTextEditor {
+            text.buffer = RichTextBuffer(RichText("Text that is written with its looks."))
+        } else if let terminal = target as? TerminalView {
+            terminal.feed("jinx% \u{1B}[32mecho ready\u{1B}[0m\r\nready\r\njinx% ")
+        }
+    }
+}

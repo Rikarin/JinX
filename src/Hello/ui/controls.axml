@@ -1,6 +1,10 @@
 @param hello: Hello
 <!-- Every control, to look at the theme in light and in dark. Nothing here does
      anything. -->
+<style>
+    /* As high as each says, and the window as high as all of them. */
+    view-page > * { flex-grow: 0; flex-shrink: 0; flex-basis: auto; }
+</style>
 <window-bar class="window-bar flex items-center justify-center text-sm font-semibold">Controls</window-bar>
 <page class="flex flex-col gap-4 px-6 pb-6">
     <Tabs>
@@ -22,6 +26,10 @@
                     <ToggleButton label="Toggled" isChecked="true"/>
                     <IconButton icon="search" label="Search"/>
                     <IconButton icon="search" label="Search, disabled" isDisabled="true"/>
+                    <IconButton icon="search" label="Primary" variant="primary"/>
+                    <IconButton icon="search" label="Danger" variant="danger"/>
+                    <IconButton icon="search" label="Success" variant="success"/>
+                    <IconButton icon="search" label="Warning" variant="warning"/>
                     <Link>A link</Link>
                 </view-row>
                 <Separator/>
@@ -89,7 +97,12 @@
                 <view-row class="flex items-center gap-3">
                     <DatePicker class="w-44" placeholder="A date"/>
                     <ColorInput class="w-44"/>
-                    <MultiSelect class="w-44" placeholder="Several"/>
+                    <MultiSelect class="w-44" placeholder="Several">
+                        <Option value="red" label="Red"/>
+                        <Option value="green" label="Green"/>
+                        <Option value="blue" label="Blue"/>
+                        <Option value="black" label="Black"/>
+                    </MultiSelect>
                 </view-row>
                 <TextArea class="h-20 self-stretch" placeholder="A text area"/>
             </view-page>
@@ -150,11 +163,116 @@
         <TabItem label="Menus">
             <view-page class="flex flex-col gap-4 pt-4">
                 <menu-target class="flex items-center justify-center h-20 rounded-md border border-line text-muted" use:context-menu="@menu">Right-click here for a menu</menu-target>
-                <view-row class="flex items-center gap-3"><Button label="Ask a question" on:click="@hello.ask"/></view-row>
+                <MenuBar>
+                    <Menu label="File"><MenuItem label="New"/><MenuItem label="Open"/></Menu>
+                    <Menu label="Edit"><MenuItem label="Copy" chord="Ctrl+C"/></Menu>
+                </MenuBar>
+                <view-row class="flex items-center gap-3">
+                    <Button label="Ask" on:click="@hello.ask"/>
+                    <view-box>
+                        <Button label="Popover" on:click="@hello.openMore"/>
+                        <Popover bind:isOpen="@hello.isMoreOpen"><view-text>Whatever belongs to the button.</view-text></Popover>
+                    </view-box>
+                    <Button label="Drawer" on:click="@hello.openDrawer"/>
+                    <view-box>
+                        <Button label="Radial menu" on:click="@hello.openRadial"/>
+                        <RadialMenu bind:isOpen="@hello.isRadialOpen">
+                            <RadialItem label="Copy"/>
+                            <RadialItem label="Paste"/>
+                            <RadialItem label="Cut"/>
+                            <RadialItem label="Delete"/>
+                        </RadialMenu>
+                    </view-box>
+                    <Button label="Toast" on:click="@hello.toast"/>
+                    <Button label="Warning" on:click="@hello.warn"/>
+                    <KeyboardShortcut chord="Ctrl+Shift+S"/>
+                </view-row>
+            </view-page>
+        </TabItem>
+        <TabItem label="Layout">
+            <view-page class="flex flex-col gap-4 pt-4">
+                <Toolbar>
+                    <IconButton variant="subtle" icon="mdi-format-bold" label="Bold"/>
+                    <IconButton variant="subtle" icon="mdi-format-italic" label="Italic"/>
+                    <Separator orientation="vertical"/>
+                    <IconButton variant="subtle" icon="mdi-magnify" label="Find"/>
+                </Toolbar>
+                <SplitView class="h-28 rounded-md border border-line" ratio="0.35">
+                    <view-text class="p-3">First</view-text>
+                    <view-text slot="second" class="p-3">Second, and a bar between them</view-text>
+                </SplitView>
+                <view-row class="flex gap-4">
+                    <ScrollView class="h-28 grow basis-0 rounded-md border border-line">
+                        @for (var line in 1..<21) {
+                            <view-text class="px-3 py-1">@("Line \(line)")</view-text>
+                        }
+                    </ScrollView>
+                    <Accordion class="grow basis-0">
+                        <Expander title="First" isExpanded="true"><view-text class="text-muted">One at a time.</view-text></Expander>
+                        <Expander title="Second"><view-text class="text-muted">The other one.</view-text></Expander>
+                    </Accordion>
+                </view-row>
+                <Section title="A section">
+                    <Form class="flex flex-col gap-3">
+                        <LabeledContent label="Name"><TextBox class="w-44" isRequired="true"/></LabeledContent>
+                        <LabeledContent label="Mail"><TextBox class="w-44"/></LabeledContent>
+                    </Form>
+                </Section>
+                <view-row class="flex items-center gap-4">
+                    <Icon name="mdi-folder"/>
+                    <Icon name="mdi-heart"/>
+                    <Image class="w-8 h-8" source="io.jinx.Hello" description="A picture"/>
+                    <TextBlock>A block of text</TextBlock>
+                </view-row>
+                <StatusBar message="Ready"><view-text>Line 1, column 1</view-text></StatusBar>
+            </view-page>
+        </TabItem>
+        <TabItem label="Data">
+            <view-page class="flex flex-col gap-4 pt-4">
+                <DataGrid class="h-40" use:filled="@hello"/>
+                <view-row class="flex gap-4">
+                    <TreeView class="h-56 grow basis-0" use:filled="@hello"/>
+                    <PropertyGrid class="h-56 grow basis-0" use:filled="@hello"/>
+                </view-row>
+                <view-row class="flex gap-4">
+                    <VirtualizingPanel class="h-28 grow basis-0" use:filled="@hello"/>
+                    <VirtualizingGrid class="h-28 grow basis-0" use:filled="@hello"/>
+                </view-row>
+                <DockingHost class="h-40">
+                    <DockPanel id="scene" title="Scene"><view-text class="p-3">Panels that are dragged about</view-text></DockPanel>
+                    <DockPanel id="console" title="Console"><view-text class="p-3">Another</view-text></DockPanel>
+                </DockingHost>
+            </view-page>
+        </TabItem>
+        <TabItem label="Editors">
+            <view-page class="flex flex-col gap-4 pt-4">
+                <view-row class="flex gap-4">
+                    <CodeEditor class="h-36 grow basis-0" use:filled="@hello"/>
+                    <RichTextEditor class="h-36 grow basis-0" use:filled="@hello"/>
+                </view-row>
+                <CodeDiffEditor class="h-36" use:filled="@hello"/>
+                <view-row class="flex gap-4">
+                    <MarkdownView class="h-40 grow basis-0" use:filled="@hello"/>
+                    <TerminalView class="h-40 grow basis-0" use:filled="@hello"/>
+                </view-row>
+                <ProblemsView class="h-36" use:filled="@hello"/>
+            </view-page>
+        </TabItem>
+        <TabItem label="Tools">
+            <view-page class="flex flex-col gap-4 pt-4">
+                <CodeMergeEditor class="h-64" use:filled="@hello"/>
+                <KeyBindingsView class="h-48" use:filled="@hello"/>
+                <CommandPalette use:filled="@hello"/>
+                <view-row class="flex gap-6">
+                    <ColorPicker/>
+                    <DiagnosticsPanel class="grow" use:filled="@hello"/>
+                </view-row>
             </view-page>
         </TabItem>
     </Tabs>
 </page>
+<Drawer label="A drawer" side="right" bind:isOpen="@hello.isDrawerOpen"><view-text>What is kept at the side.</view-text></Drawer>
+<ToastHost use:filled="@hello"/>
 <ContextMenu ref="@menu">
     <Menu label="New">
         <MenuItem label="Folder"/>

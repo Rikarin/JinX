@@ -1,14 +1,54 @@
 module HelloApp
 
 import Anbu
+import Anbu.Charts
+import Anbu.Charts.Geo
+import Anbu.Controls
+import Anbu.Controls.Advanced
+import Anbu.Markup.Core
+import Anbu.Symbols
 import JinX
 
 /// The documents in `ui`, compiled with the program.
 @markupCode
 enum Views { }
 
-/// Its views.
-public fn views() -> AppViews => AppViews(Views.markupFiles(), code: Views.markupCode(), components: Views.markupComponents())
+/// Its views, whose icons are Material Design Icons by "mdi-" and their name.
+public fn views() -> AppViews {
+    let icons = controlIcons()
+    var types = AdvancedTypes.registry(icons: icons)
+    ChartTypes.register(into: &types, kinds: chartKinds())
+    types.register(directive: MarkupDirective("sample", ChartSample.self) { target, sample in
+        if let chart = target as? Chart { sample.fill(chart) }
+        return MarkupAction(update: { _ in }, destroy: { })
+    })
+
+    types.register(directive: MarkupDirective("filled", Hello.self) { target, hello in
+        ControlSamples.fill(target, hello)
+        return MarkupAction(update: { _ in }, destroy: { })
+    })
+
+    return AppViews(Views.markupFiles(), code: Views.markupCode(), components: Views.markupComponents(), types: types, icons: icons)
+}
+
+fn controlIcons() -> IconSet {
+    let icons = IconSet.standard()
+    icons.include(SymbolLibrary.material, prefix: "mdi-")
+    return icons
+}
+
+/// What markup calls each control that Anbu has, the advanced with them.
+package fn controlNames() -> String[] => AdvancedTypes.registry(icons: controlIcons()).types.map { $0.name }
+
+/// Every kind of chart that Anbu has, the maps with them.
+package fn chartKinds() -> SeriesKinds {
+    var kinds = SeriesKinds.standard()
+    GeoKinds.register(into: &kinds)
+    return kinds
+}
+
+/// The kinds of the charts in the window of them all.
+package fn sampledKinds() -> String[] => ChartSamples.groups().flatMap { $0.samples.map { $0.kind } }
 
 /// A line at once, for the journal and for who tests with it.
 public fn say(_ line: String) {
@@ -33,18 +73,22 @@ fn middle(_ tag: String, in element: Element) -> String? {
 /// A window with a button and a text box, which says what is done to it: the
 /// smallest application there is on JinX, and what the graphics check runs.
 public fn build(_ app: App) {
-    let hello = Hello(app.preferences)
+    app.themes = (AdvancedTheme.light, AdvancedTheme.dark)
+    let hello = Hello(app.preferences, commands: app.commands)
     hello.ask = [weak app] {
         app?.dialogs.confirm("Do you want to replace “Letter”?", message: "Nothing happens, whatever you answer.", confirm: "Replace", danger: true) { _ in }
     }
 
+    app.addPictures(#embed(directory: "..", matching: "io.jinx.Hello.svg", bytes: true))
     app.show("ui/hello.axml", "hello", hello)
-    app.setSettings("ui/settings.axml", "hello", hello)
+    app.addSettings("General", icon: "mdi-cog", "ui/settings.axml", "hello", hello)
     app.add(EditorCommand("field.clear", title: "Clear", run: { hello.clear() }), KeyChord(.K, .Control), to: "Edit")
     let large = EditorCommand("heading.large", title: "Large Heading", run: { hello.setLarge(!hello.isLarge.value) })
     large.checked = { hello.isLarge.value }
     app.add(large, to: "View")
     app.add(EditorCommand("view.controls", title: "Every Control", run: { app.openWindow("Controls", width: 720, "ui/controls.axml", "hello", hello) }), KeyChord(.E, .Control), to: "View")
+
+    app.add(EditorCommand("view.charts", title: "Every Chart", run: { app.openWindow("Charts", width: 900, "ui/charts.axml", "hello", hello) }), KeyChord(.R, .Control), to: "View")
 
     app.started = { running in
         say("menus in the \(running.menuBar == none ? "window" : "desktop")")

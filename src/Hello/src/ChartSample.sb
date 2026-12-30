@@ -1,0 +1,48 @@
+module HelloApp
+
+import Anbu
+import Anbu.Charts
+import Anbu.Charts.Geo
+import Anbu.Controls
+import Sable.Drawing
+import Sable.Time
+
+/// A chart of one kind, with made-up numbers.
+final class ChartSample {
+    /// The kind's name, as a series says it.
+    let kind: String
+
+    /// The map under it, for a kind of maps.
+    let map: GeoOptions?
+
+    let options: ChartOptions
+
+    init(_ kind: String, _ options: ChartOptions, map: GeoOptions? = none) {
+        self.kind = kind
+        self.options = options
+        self.map = map
+    }
+
+    /// One of a series on two axes, over `categories` where there are any.
+    convenience init(_ kind: String, _ series: any SeriesOptions, over categories: String[]? = none, data: ChartData? = none, x: AxisOptions? = none, y: AxisOptions = AxisOptions(), inverted: Bool = false) {
+        let across = x ?? (categories == none ? AxisOptions(type: .Value) : AxisOptions(type: .Category, categories: categories))
+        self.init(kind, ChartOptions(xAxis: [across], yAxis: [y], series: [series], dataset: data.map { [$0] }, inverted: inverted))
+    }
+
+    /// One of a series that needs no axes.
+    convenience init(alone kind: String, _ series: any SeriesOptions, data: ChartData? = none) {
+        self.init(kind, ChartOptions(series: [series], dataset: data.map { [$0] }))
+    }
+
+    /// Has a chart show it.
+    fn fill(_ chart: Chart) {
+        if let map { GeoProvider([map]).attach(to: chart) }
+        chart.apply(options)
+    }
+}
+
+/// Charts that belong together, on a page of their own.
+struct ChartGroup {
+    let name: String
+    let samples: ChartSample[]
+}

@@ -2,6 +2,7 @@ module HelloTests
 
 import HelloApp
 import JinX
+import Sable.IO
 import Sable.Testing
 
 @test
@@ -34,5 +35,53 @@ fn theHeadingFollowsTheMenuAndTheSettings() {
     expect(trial.running.document.styleText(of: heading, "font-size") != large)
     trial.choose("Edit", "Settings…")
     expect(trial.app.viewProblems.isEmpty, "\(trial.app.viewProblems)")
+    trial.end()
+}
+
+@test
+fn everyKindOfChartIsShown() {
+    let shown = sampledKinds()
+    let missing = chartKinds().names.filter { !shown.contains($0) }
+    expect(missing.isEmpty, "\(missing)")
+    let trial = AppTrial(views: views(), build: build)
+    trial.choose("View", "Every Chart")
+    trial.turn()
+    expect(trial.app.viewProblems.isEmpty, "\(trial.app.viewProblems)")
+    trial.end()
+}
+
+@test
+fn noControlIsMissingFromTheWindowOfThemAll() {
+    let markup = try! File.read("ui/controls.axml")
+    // What draws over a document to debug it, and what others make: the bar of a
+    // ScrollView, the toast of a ToastHost, the tip of `use:help`, a question's
+    // dialog and the columns that ControlSamples adds.
+    let elsewhere = ["DiagnosticsOverlay", "ScrollBar", "Toast", "Tooltip", "Dialog", "DataGridColumn"]
+    let missing = controlNames().filter { name in
+        !elsewhere.contains(name) && !markup.contains("<\(name) ") && !markup.contains("<\(name)>") && !markup.contains("<\(name)/>")
+    }
+
+    expect(missing.isEmpty, "\(missing)")
+}
+
+// A line is as high with nothing in it as with something: what clears a field
+// comes and goes, and what is under it stays where it is.
+@test
+fn aFieldIsAsHighEmptyAsWithText() {
+    let trial = AppTrial(views: views(), build: build)
+    // A typeface whose lines are higher than a sheet guesses.
+    trial.running.document.root.setStyle("line-height", "2")
+    let fields: TextValueField[] = [TextBox(), SearchBox(), SecureTextBox()]
+    for field in fields {
+        trial.running.document.root.append(field)
+        trial.turn()
+        let empty = field.bounds.height
+        trial.type("7", into: field)
+        let filled = field.bounds.height
+        field.value = ""
+        trial.turn()
+        expect(filled == empty && field.bounds.height == empty, "\(field.tag): \(empty), with text \(filled), cleared \(field.bounds.height)")
+    }
+
     trial.end()
 }

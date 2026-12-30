@@ -1,0 +1,22 @@
+@param hello: Hello
+<!-- A chart of every kind, to look at them in light and in dark. -->
+<style>
+    chart-page { @apply grid grid-cols-3 gap-3 pt-4; }
+    chart-card { @apply flex flex-col gap-1 p-2 rounded-md border border-line min-w-0; }
+    chart-name { @apply text-xs text-muted; }
+    chart-card chart { height: 150px; }
+</style>
+<window-bar class="window-bar flex items-center justify-center text-sm font-semibold">Charts</window-bar>
+<page class="flex flex-col gap-4 px-6 pb-6">
+    <Tabs>
+        @for (var group in hello.charts) {
+            <TabItem label="@group.name">
+                <chart-page>
+                    @for (var sample in group.samples) {
+                        <chart-card><chart-name>@sample.kind</chart-name><Chart use:sample="@sample"/></chart-card>
+                    }
+                </chart-page>
+            </TabItem>
+        }
+    </Tabs>
+</page>

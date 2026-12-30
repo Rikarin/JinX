@@ -1,5 +1,9 @@
 module HelloApp
 
+import Anbu
+import Anbu.Controls
+import Anbu.Controls.Advanced
+import Anbu.Reactive.{ Signal }
 import JinX
 
 /// What Hello shows, which its views read, bind and call.
@@ -9,10 +13,29 @@ final class Hello {
     let headingClass: Signal<String> = Signal("")
     var clicks: Int = 0
 
+    /// What the window of every chart shows, made as it first opens.
+    lazy var charts: ChartGroup[] = ChartSamples.groups()
+
     /// Asks a question that changes nothing.
     var ask: () -> () = { }
 
-    init(_ preferences: Preferences) {
+    /// What is open over the window of every control.
+    let isMoreOpen: Signal<Bool> = Signal(false)
+    let isDrawerOpen: Signal<Bool> = Signal(false)
+    let isRadialOpen: Signal<Bool> = Signal(false)
+
+    // What that window's samples need of one another: `ControlSamples`.
+    let commands: CommandRegistry
+    let keys: KeyMap = KeyMap()
+    let lamp: Lamp = Lamp()
+    weak var toasts: ToastHost? = none
+    weak var editor: CodeEditor? = none
+
+    init(_ preferences: Preferences, commands: CommandRegistry) {
+        self.commands = commands
+        keys.setDefault("field.clear", KeyChord(.K, .Control))
+        keys.setDefault("view.controls", KeyChord(.E, .Control))
+        keys.setDefault("view.charts", KeyChord(.R, .Control))
         isLarge = preferences.setting("large-heading", true, "Whether the heading is large")
         headingClass.value = Hello.size(isLarge.value)
         isLarge.changed = [weak self] { isOn in self?.showLarge(isOn) }
@@ -23,6 +46,26 @@ final class Hello {
     fn click() {
         clicks += 1
         say("clicked \(clicks)")
+    }
+
+    fn openMore() {
+        isMoreOpen.value = true
+    }
+
+    fn openDrawer() {
+        isDrawerOpen.value = true
+    }
+
+    fn openRadial() {
+        isRadialOpen.value = true
+    }
+
+    fn toast() {
+        toasts?.show("Something was done", variant: .Success)
+    }
+
+    fn warn() {
+        toasts?.show("Something may go wrong", variant: .Warning)
     }
 
     fn wasTyped(_ text: String) {
