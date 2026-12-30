@@ -155,6 +155,8 @@ start() {
     # The network is this script's alone: there is nothing to give an address.
     run 'stty -echo; for d in /sys/class/net/*; do d=${d##*/}; [ $d = lo ] || { ip link set $d up; ip address add 10.0.2.15/24 dev $d; }; done; mkdir -p /data/live'
     run "mkdir -p /data/cores && chmod 1733 /data/cores && echo '/data/cores/%e.%p.%t' > /proc/sys/kernel/core_pattern" || die 'crashes are not kept'
+    # Also those of what has a read-only system around it, as the shell.
+    run "for u in /usr/lib/systemd/system/jinx-*.service; do d=/run/systemd/system/\${u##*/}.d; mkdir -p \$d; printf '[Service]\\nReadWritePaths=/data/cores\\n' > \$d/cores.conf; done; systemctl daemon-reload; systemctl try-restart jinx-shell" || die 'crashes are not kept'
     # As sharp and as large as on the machine the window is on.
     [ "$scale" = 1 ] || {
         start_with jinx-compositor /usr/bin/jinx-compositor " --size $size --scale $scale"
