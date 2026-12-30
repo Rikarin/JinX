@@ -20,6 +20,9 @@
 # console, and a file over a connection that QEMU answers itself: the guest
 # reaches nothing else, and no port is open here. What the guest writes is gone
 # when it stops.
+#
+# A program that crashes leaves its memory in /data/cores, which the image alone
+# does not keep: passwords may be in it.
 set -euo pipefail
 
 here="$PWD"
@@ -151,6 +154,7 @@ start() {
     await 30 'root@' || die 'no login as root'
     # The network is this script's alone: there is nothing to give an address.
     run 'stty -echo; for d in /sys/class/net/*; do d=${d##*/}; [ $d = lo ] || { ip link set $d up; ip address add 10.0.2.15/24 dev $d; }; done; mkdir -p /data/live'
+    run "mkdir -p /data/cores && chmod 1733 /data/cores && echo '/data/cores/%e.%p.%t' > /proc/sys/kernel/core_pattern" || die 'crashes are not kept'
     # As sharp and as large as on the machine the window is on.
     [ "$scale" = 1 ] || {
         start_with jinx-compositor /usr/bin/jinx-compositor " --size $size --scale $scale"
@@ -235,5 +239,5 @@ case "${1:-}" in
     start|push|reset|screenshot) command="$1"; shift; "$command" "$@" ;;
     run)  [ $# -eq 2 ] || die "run '<command>'"; run "$2" ;;
     stop) if is_running; then kill "$(cat "$live/pid")"; fi ;;
-    *)    sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; [ "${1:-}" = --help ] || exit 1 ;;
+    *)    sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; [ "${1:-}" = --help ] || exit 1 ;;
 esac
