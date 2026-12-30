@@ -2,13 +2,13 @@
 <!-- The whole window. `settings` is src/Settings.sb. -->
 <page class="flex grow min-h-0 text-[13px]">
     <SideBar class="window-glass" settings="@settings"/>
-    <main-side class="flex flex-col grow min-w-0 min-h-0 bg-surface">
-        <pane-head class="window-drag flex shrink-0 items-center gap-1.5 h-13 px-5">
+    <settings-main>
+        <settings-head class="window-drag">
             @if (settings.pane.value.parent != none) {
                 <IconButton class="back" variant="subtle" icon="mdi-chevron-left" label="Back" on:click="@settings.back"/>
             }
-            <pane-title class="text-[15px] font-semibold">@settings.pane.value.title</pane-title>
-        </pane-head>
+            <settings-title>@settings.pane.value.title</settings-title>
+        </settings-head>
         @if (settings.pane.value == .Appearance) {
             <AppearancePane settings="@settings"/>
         } else if (settings.pane.value == .Users) {
@@ -20,6 +20,6 @@
         } else {
             <AboutPane settings="@settings"/>
         }
-    </main-side>
+    </settings-main>
 </page>
 <UserForm users="@settings.users"/>

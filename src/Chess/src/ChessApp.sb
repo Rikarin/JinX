@@ -1,11 +1,17 @@
 module Chess
 
+import Anbu.Symbols
 import ChessEngine
 import JinX
 import Sable.Math
 
-/// Its views, compiled with it.
-public fn views() -> AppViews => AppViews(Views.markupFiles(), code: Views.markupCode(), components: Views.markupComponents())
+/// Its views, compiled with it, whose icons are Material Design Icons by "mdi-"
+/// and their name.
+public fn views() -> AppViews {
+    let icons = IconSet.standard()
+    icons.include(SymbolLibrary.material, prefix: "mdi-")
+    return AppViews(Views.markupFiles(), code: Views.markupCode(), components: Views.markupComponents(), icons: icons)
+}
 
 /// Puts it into an application. The computer varies its openings from one
 /// start to the next, by how often it was started.
@@ -19,7 +25,7 @@ public fn build(_ app: App) -> ChessApp {
     app.addPictures(ChessApp.pieces)
     app.document.undoManager = table.undone
     app.show("ui/chess.axml", "table", table)
-    app.setSettings("ui/settings.axml", "table", table)
+    app.addSettings("Game", icon: "mdi-chess-queen", "ui/settings.axml", "table", table)
     app.hold(table, types: [FileFilter(name: "Chess game", extensions: ["pgn"])])
     chess.addCommands()
     app.started = { _ in table.think() }

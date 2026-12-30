@@ -3,7 +3,6 @@ module JinX
 import Anbu.Controls
 import Anbu.Markup
 import Anbu.Markup.Core
-import Sable.Time
 
 /// The markup and the style sheets of an application, from its folder `ui`,
 /// compiled with it: nothing is read as it runs.
@@ -20,23 +19,27 @@ public struct AppViews {
     let components: MarkupCompiledComponent[]
     package var types: ElementTypes
 
+    /// What `App.addSettings` finds its icons in.
+    let icons: IconSet
+
     /// `types` is what the markup can name besides the components: the controls,
-    /// unless an application has more of its own.
-    public init(_ files: MarkupCompiledFiles, code: MarkupCompiledCode[], components: MarkupCompiledComponent[], types: ElementTypes = ControlTypes.registry()) {
+    /// with these icons, unless an application has more of its own.
+    public init(_ files: MarkupCompiledFiles, code: MarkupCompiledCode[], components: MarkupCompiledComponent[], types: ElementTypes? = none, icons: IconSet = .standard()) {
         self.files = files
         self.components = components
-        self.types = types
+        self.icons = icons
+        self.types = types ?? ControlTypes.registry(icons: icons)
         // A calendar reads no clock: left alone, it opens on January 1970. It is
         // told the day as it is made.
         self.types.register(ElementType("DatePicker") {
             let made = DatePicker()
-            made.today = Date.today()
+            made.today = .today()
             return made
         })
 
         self.types.register(ElementType("Calendar") {
             let made = MonthCalendar()
-            made.today = Date.today()
+            made.today = .today()
             return made
         })
 

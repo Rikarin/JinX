@@ -1,10 +1,10 @@
 @param window: TextWindow
-<settings-line class="flex items-center gap-3"><settings-name class="w-28 text-right">Text size</settings-name>
-    <Select class="w-24" items="@(TextWindow.sizes.map { "\($0)" })" value="@("\(window.size.value)")" change:value="@choose"/>
-</settings-line>
-<settings-line class="flex items-center gap-3"><settings-name class="w-28"/>
-    <CheckBox label="Wrap to window" isChecked="@window.wraps.value" change:isChecked="@window.setWraps"/>
-</settings-line>
+<settings-card>
+    <LabeledContent label="Text size">
+        <Select class="w-24" items="@(TextWindow.sizes.map { "\($0)" })" value="@("\(window.size.value)")" change:value="@choose"/>
+    </LabeledContent>
+    <Switch label="Wrap to window" isChecked="@window.wraps.value" change:isChecked="@window.setWraps"/>
+</settings-card>
 
 @code {
     fn choose(_ text: String) {

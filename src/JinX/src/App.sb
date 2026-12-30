@@ -22,7 +22,7 @@ import Theme
 /// every application has.
 ///
 /// The desktop itself gives each one a menu under its name, with About, Hide
-/// and Quit, and Help. This adds File and Edit, runs a command by its menu or
+/// and Quit, one for its windows, and Help. This adds File and Edit, runs a command by its menu or
 /// its shortcut alike, follows the desktop between light and dark, opens a
 /// window for the settings, and asks before work is lost.
 ///
@@ -67,6 +67,12 @@ public final class App {
     /// as something in it still waits, unseen, so what holds a connection or
     /// listens lets go of that here.
     public var ended: () -> () = { }
+
+    /// The colors that its controls are made with, in light and in dark, before
+    /// JinX's own go over them. An application with a tree, code or a terminal
+    /// (`Anbu.Controls.Advanced`) says `(AdvancedTheme.light, AdvancedTheme.dark)`,
+    /// which have the colors of code and the room of a tree's arrows besides.
+    public var themes: (light: Theme, dark: Theme) = (ControlTheme.light, ControlTheme.dark)
 
     // What keeps it to one, and hears of the other starts.
     var one: OneInstance? = none
@@ -129,8 +135,8 @@ public final class App {
     var questions: DialogService? = none
     var theme: Bool? = none
 
-    // The window of the settings, and what fills it.
-    var settingsPage: ((Element) -> ())? = none
+    // What can be set, and the window of it.
+    var settingsPages: SettingsPage[] = []
     var settings: (any Anbu.Window)? = none
 
     // The document that is open, and what is to come of choosing a file.
@@ -298,15 +304,22 @@ public final class App {
         menus.add(.Separator, to: menu)
     }
 
-    /// Gives it a window of settings, which `page` fills each time it is opened,
-    /// and Settings in the menu under its name.
-    public fn setSettings(_ page: @escaping (Element) -> ()) {
-        settingsPage = page
+    /// Adds a page to its settings, a document of its views, and Settings to the
+    /// menu under its name. The window is the desktop's, the same in every
+    /// application: the pages on the left, each with its title and an icon of
+    /// `AppViews.icons`, and the open one on the right. What can be set stands in
+    /// a `settings-card`, a line for each control in it.
+    public fn addSettings(_ title: String, icon: String, _ view: String, _ name: String, _ model: any Any) {
+        settingsPages.append(SettingsPage { title: title, icon: icon, fill: [weak self] { page in self?.mount(view, name, model, in: page) } })
     }
 
-    /// The same, with a document of its views.
-    public fn setSettings(_ view: String, _ name: String, _ model: any Any) {
-        setSettings([weak self] { page in self?.show(view, name, model, in: page) })
+    /// The same, with what `page` puts into the element it is given, each time it
+    /// is opened.
+    public fn addSettings(_ title: String, icon: String, page: @escaping (Element) -> ()) {
+        settingsPages.append(SettingsPage { title: title, icon: icon, fill: { element in
+            page(element)
+            return none
+        } })
     }
 
     /// Opens the settings, or brings them forward.
@@ -316,22 +329,17 @@ public final class App {
             return
         }
 
-        guard let settingsPage else { return }
-        let request = WindowRequest(title: "\(name) Settings", bounds: RectF(x: 120, y: 120, width: 460, height: 320), owner: root)
-        guard var window = document.openWindow(request) else { return }
-        let page = Element("settings-page")
-        window.surface.root.append(page)
-        listen(in: window.surface.root)
-        settingsPage(page)
-        // As high as what is in it, where that is more than it opens with.
-        EffectScheduler.shared.flush()
-        document.update()
-        let height = App.height(of: page)
-        if height > window.bounds.height {
-            window.bounds = RectF(x: 120, y: 120, width: 460, height: height)
+        if settingsPages.isEmpty { return }
+        if let views {
+            for page in settingsPages where views.icons.art(named: page.icon) == none {
+                tell("there is no icon \(page.icon) for the settings")
+            }
         }
 
-        settings = window
+        settings = openBeside("\(name) Settings", width: SettingsWindow.width, height: SettingsWindow.height, isFitted: false, hasGlass: true) { page in
+            let made = SettingsWindow(settingsPages, icons: views?.icons, in: page, leave: [weak self] { built in self?.files?.unmount(built) })
+            return { made.close() }
+        }
     }
 
     /// Shows items in the desktop's bar, the first of them the farthest left, in
@@ -359,7 +367,7 @@ public final class App {
             item.content.addClass("active")
             let made = PlatformStatusItem(description: item.description, content: item.content)
             made.pressed = [weak self] { self?.open(item) }
-            if settingsPage != none {
+            if !settingsPages.isEmpty {
                 EventRouter.addHandler(ClickEvent.self, on: made.menu.addItem("Settings…"), [weak self] (_, _) => { self?.showSettings() })
                 made.menu.addSeparator()
             }
@@ -451,14 +459,14 @@ public final class App {
         // What its bindings show is there before the first frame.
         EffectScheduler.shared.flush()
         filing?.addCommands()
-        if settingsPage != none {
+        if !settingsPages.isEmpty {
             commands.add(EditorCommand("app.settings", title: "Settings…", run: [weak self] { self?.showSettings() }))
             keys.setDefault("app.settings", KeyChord(.Comma, .Control))
         }
 
         commands.add(EditorCommand("window.close", title: "Close Window", run: [weak self] { self?.closeWindow() }))
         keys.setDefault("window.close", KeyChord(.W, .Control))
-        menus.fill(bar, hasSettings: settingsPage != none, choose: [weak self] { id in
+        menus.fill(bar, hasSettings: !settingsPages.isEmpty, choose: [weak self] { id in
             if let self {
                 self.commands.execute(id, in: self.document)
             }
@@ -548,7 +556,7 @@ public final class App {
         }
 
         for opened in beside where opened.window.isClosed {
-            if let built = opened.built { files?.unmount(built) }
+            opened.closed()
         }
 
         beside = beside.filter { !$0.window.isClosed }
@@ -575,8 +583,14 @@ public final class App {
         }
 
         for opened in beside {
-            fit(opened)
+            if opened.isFitted { fit(opened) }
+            if let glass = opened.glass {
+                document.update()
+                frost(opened.window.window, glass, marking: opened.page)
+            }
         }
+
+        frostPopups(application)
 
         for item in items {
             if let shown = item.window, let page = item.page, !shown.isClosed {
@@ -598,10 +612,6 @@ public final class App {
         if !kind.isInBar && !kind.isPanel { mark(root, application.window.isFocused) }
         for opened in beside where !opened.window.isClosed {
             mark(opened.window.surface.root, opened.window.window.isFocused)
-        }
-
-        if let settings = settings as? PlatformUiWindow, !settings.isClosed {
-            mark(settings.surface.root, settings.window.isFocused)
         }
     }
 
@@ -628,21 +638,38 @@ public final class App {
     /// `AppKind.InsetWindow`. The title is what the desktop calls it.
     @discardable
     public fn openWindow(_ title: String, width: F32, _ view: String, _ name: String, _ model: any Any) -> (any Anbu.Window)? {
+        return openBeside(title, width: width, height: 400, isFitted: true) { page in
+            let built = mount(view, name, model, in: page)
+            return [weak self] {
+                if let built { self?.files?.unmount(built) }
+            }
+        }
+    }
+
+    // `fill` gives what is to be done once it is closed.
+    fn openBeside(_ title: String, width: F32, height: F32, isFitted: Bool, hasGlass: Bool = false, _ fill: (Element) -> (() -> ())) -> (any Anbu.Window)? {
         guard let host = application?.host else { return none }
         // Of the windows that it opens from now on, so only of this one.
-        let usual = host.titleBar
+        let usual = (host.titleBar, host.isTransparent)
         host.titleBar = .Drawn
+        host.isTransparent = hasGlass
         defer {
-            host.titleBar = usual
+            (host.titleBar, host.isTransparent) = usual
         }
 
-        var request = WindowRequest(title: title, bounds: RectF(x: 160, y: 140, width: width, height: 400), owner: root)
+        var request = WindowRequest(title: title, bounds: RectF(x: 160, y: 140, width: width, height: height), owner: root)
         request.isResizable = false
         guard let window = document.openWindow(request) as? PlatformUiWindow else { return none }
         let page = Element("window-page")
         window.surface.root.append(page)
-        let opened = BesideWindow(window, page, mount(view, name, model, in: page))
+        listen(in: window.surface.root)
+        let opened = BesideWindow(window, page, isFitted: isFitted, closed: fill(page))
         window.showTitleBar(App.first("window-bar", in: page))
+        if hasGlass {
+            opened.glass = App.first("window-glass", in: page)
+            window.surface.root.addClass("glassy")
+        }
+
         var shown = window.window
         shown.dragArea = [weak self, weak window] { place in
             guard let self, let window, !window.isClosed else { return false }
@@ -651,7 +678,7 @@ public final class App {
 
         beside.append(opened)
         EffectScheduler.shared.flush()
-        fit(opened)
+        if isFitted { fit(opened) }
         return window
     }
 
@@ -703,6 +730,25 @@ public final class App {
         }
     }
 
+    // A menu or a list of options has a window of its own, whose document has
+    // nothing behind it to blur: where the theme says that it is glass, the
+    // compositor blurs what is there.
+    fn frostPopups(_ application: UiApplication) {
+        for shown in application.host.windows where !shown.isClosed && shown.popupArea != none {
+            guard let window = shown.window as? WaylandWindow, let panel = shown.surface.root.children.first else { continue }
+            document.update()
+            var parts: Rect[] = []
+            if ((panel as? Overlay)?.isOpen ?? true) && (document.styleText(of: panel, "backdrop-filter") ?? "none") != "none" {
+                let unit = App.unit(of: window)
+                let its = panel.bounds
+                let whole = Glass.cells(of: RectF(x: its.x * unit, y: its.y * unit, width: its.width * unit, height: its.height * unit))
+                Glass.round(whole, corner: Int(F32(Glass.menuCorner) * unit), into: &parts)
+            }
+
+            window.blur(behind: parts)
+        }
+    }
+
     // A component has a build of its own, whose problems its page has not.
     static fn problems(in element: Element) -> String[] {
         var found: String[] = []
@@ -734,7 +780,7 @@ public final class App {
     fn follow(_ application: UiApplication) {
         if theme != isDark {
             theme = isDark
-            application.document.theme = isDark ? ControlTheme.dark : ControlTheme.light
+            application.document.theme = isDark ? themes.dark : themes.light
         }
     }
 }

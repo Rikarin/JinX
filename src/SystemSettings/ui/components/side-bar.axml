@@ -1,15 +1,14 @@
 @component SideBar
-@tag side-bar
+@tag settings-side
 @param settings: Settings
 <!-- The panes, below the window's buttons, the search and who the user is. -->
 <style>
-    :host { @apply flex flex-col shrink-0 min-h-0 border-r border-glass-edge; width: 216px; }
     nothing-found { @apply px-2 py-3 text-center text-muted; }
     pane-group { @apply flex flex-col shrink-0 pb-3.5; }
 </style>
-<window-strip class="window-bar shrink-0 h-12"/>
+<window-strip class="window-bar"/>
 <SearchBox class="shrink-0 self-stretch mx-2.5 mb-2.5" placeholder="Search" bind:value="@settings.search" on:submit="@settings.openFound"/>
-<pane-list class="window-drag flex flex-col grow min-h-0 px-2.5">
+<settings-list class="window-drag">
     <ScrollView class="grow min-h-0">
         @if (settings.search.value.isEmpty) {
             @if (settings.user != none) {
@@ -31,7 +30,7 @@
             }
         }
     </ScrollView>
-</pane-list>
+</settings-list>
 
 @code {
     let nothing: String[] = []

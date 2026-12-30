@@ -1,18 +1,27 @@
 module JinX
 
 import Anbu
-import Anbu.Markup
 import Platform.Ui
 
-/// A window that an application has beside its own (`App.openWindow`).
+/// A window that an application has beside its own: one of `App.openWindow`, or
+/// that of its settings.
 final class BesideWindow {
     let window: PlatformUiWindow
     let page: Element
-    let built: MarkupBuild?
 
-    init(_ window: PlatformUiWindow, _ page: Element, _ built: MarkupBuild?) {
+    /// Whether it is as high as what is in it; else it keeps its size.
+    let isFitted: Bool
+
+    /// The part of it that lets through what is behind it, as its sidebar.
+    var glass: Element? = none
+
+    /// Run once it is closed.
+    let closed: () -> ()
+
+    init(_ window: PlatformUiWindow, _ page: Element, isFitted: Bool, closed: @escaping () -> ()) {
         self.window = window
         self.page = page
-        self.built = built
+        self.isFitted = isFitted
+        self.closed = closed
     }
 }

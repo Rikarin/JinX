@@ -57,8 +57,13 @@ made again:
 - **Commands.** `app.add(command, chord, to: "View")` puts one in a menu and
   binds its shortcut. Everything a user can do is a command, so that Help's
   search finds it. Write `.Control` in a chord: it is ⌘ on the desktop.
-- **Settings.** `app.setSettings("ui/settings.axml", …)` makes the window and the
-  entry. A setting works at once; there is no OK. It is made once, by
+- **Settings.** `app.addSettings("Text", icon: "mdi-format-text", "ui/settings.axml", …)`
+  adds a page, and with the first the entry in the menu. The window is the same in
+  every application, with the pages on the left as in System Settings: it keeps its
+  size, and a long page scrolls. A page is one `settings-card` or more, and each
+  control in it a line: a `Switch`, or a `LabeledContent` around another; give them
+  no widths of the page's or colors. The icons are those of `AppViews(…, icons:)`.
+  A setting works at once; there is no OK. It is made once, by
   `app.preferences.setting(name, standard, summary)`, with what it may be: a range,
   or one of several. Its `value` is what views show, and is the same in every window
   of the application; `changed` is for what more there is to do as it is changed

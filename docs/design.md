@@ -298,8 +298,9 @@ file, the shared library of that package.
 
 **What applications share is in it:** a File and an Edit menu
 that are the same everywhere, commands that run by menu and by shortcut alike,
-light and dark with the desktop, a window for the settings and what was chosen
-there, and one document in a window, which is saved whole and asked about before
+light and dark with the desktop, one window for the settings, of the same size and
+with its pages on the left in every application as in System Settings, what was
+chosen there, and one document in a window, which is saved whole and asked about before
 it is lost. An application is what it puts in the window and the commands it
 adds.
 

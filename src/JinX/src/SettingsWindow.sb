@@ -1,0 +1,86 @@
+module JinX
+
+import Anbu
+import Anbu.Controls
+import Anbu.Input
+import Anbu.Markup
+
+/// What is in the window of an application's settings, the same for each of
+/// them and as System Settings has it: the pages on the left below the window's
+/// buttons, and the one that is open on the right, which scrolls where it is
+/// longer than the window. Its look is that of the tags `settings-…` in
+/// ui/theme.acss.
+final class SettingsWindow {
+    static let width: F32 = 680
+    static let height: F32 = 460
+
+    let pages: SettingsPage[]
+    let title: Element = Element("settings-title")
+    let holder: Element = Element("settings-body")
+    var rows: Button[] = []
+
+    /// Lets go of a page that is no longer shown.
+    let leave: (MarkupBuild) -> ()
+    var built: MarkupBuild? = none
+    var open: Int? = none
+
+    init(_ pages: SettingsPage[], icons: IconSet?, in window: Element, leave: @escaping (MarkupBuild) -> ()) {
+        self.pages = pages
+        self.leave = leave
+        window.addClass("settings")
+        let side = Element("settings-side")
+        side.addClass("window-glass")
+        let strip = Element("window-strip")
+        strip.addClass("window-bar")
+        side.append(strip)
+        let list = Element("settings-list")
+        list.addClass("window-drag")
+        side.append(list)
+        for (at, page) in pages.enumerated() {
+            let row = Element("settings-row")
+            let button = Button(label: page.title)
+            button.addClass("variant-subtle")
+            button.icon = icons?.art(named: page.icon)
+            EventRouter.addHandler(ClickEvent.self, on: button, [weak self] { _, _ in self?.show(at) })
+            rows.append(button)
+            row.append(button)
+            list.append(row)
+        }
+
+        let main = Element("settings-main")
+        let head = Element("settings-head")
+        head.addClass("window-drag")
+        head.append(title)
+        main.append(head)
+        main.append(holder)
+        window.append(side)
+        window.append(main)
+        show(0)
+    }
+
+    fn show(_ at: Int) {
+        if open == at { return }
+        open = at
+        for (index, row) in rows.enumerated() {
+            if index == at { row.addClass("here") } else { row.removeClass("here") }
+        }
+
+        title.text = pages[at].title
+        close()
+        // Another view for each, so that each begins at its top.
+        let view = ScrollView()
+        let page = Element("settings-page")
+        view.append(page)
+        holder.append(view)
+        built = pages[at].fill(page)
+    }
+
+    /// Lets go of the page that is open.
+    fn close() {
+        if let built { leave(built) }
+        built = none
+        for old in holder.children {
+            old.removeFromParent()
+        }
+    }
+}

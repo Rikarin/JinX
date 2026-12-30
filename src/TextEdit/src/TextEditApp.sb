@@ -13,7 +13,7 @@ enum Views { }
 public fn views() -> AppViews {
     let icons = IconSet.standard()
     icons.include(SymbolLibrary.material, prefix: "mdi-")
-    return AppViews(Views.markupFiles(), code: Views.markupCode(), components: Views.markupComponents(), types: AdvancedTypes.registry(icons: icons))
+    return AppViews(Views.markupFiles(), code: Views.markupCode(), components: Views.markupComponents(), types: AdvancedTypes.registry(icons: icons), icons: icons)
 }
 
 /// The window on one text.
@@ -25,7 +25,7 @@ public fn build(_ app: App) -> TextFile {
     let file = TextFile()
     let window = TextWindow(file, app.preferences)
     app.show("ui/text.axml", "window", window)
-    app.setSettings("ui/settings.axml", "window", window)
+    app.addSettings("Text", icon: "mdi-format-text", "ui/settings.axml", "window", window)
     app.hold(file, types: [FileFilter(name: "Text", extensions: ["txt", "md", "rtf", "log", "csv"]), FileFilter(name: "All files", extensions: ["*"])])
     addCommands(app, window)
     app.started = { _ in

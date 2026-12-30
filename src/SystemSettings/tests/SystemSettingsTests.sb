@@ -139,7 +139,7 @@ final class Trial {
 @test
 fn aPaneIsFoundByWhatIsInIt() {
     let trial = Trial()
-    expect(trial.all("pane-row").count == 3)
+    expect(trial.all("settings-row").count == 3)
     trial.base.type("passw", into: trial.base.first("search-box"))
     expect(trial.settings.found.map { $0.0 } == [.Users] && trial.settings.found[0].1 == ["Change password"], "\(trial.settings.found)")
     trial.base.press(.Enter, .None)
@@ -150,7 +150,7 @@ fn aPaneIsFoundByWhatIsInIt() {
     trial.base.turn()
     expect(trial.all("user-row").count == 1)
     trial.base.type("zebra", into: trial.base.first("search-box"))
-    expect(trial.all("nothing-found").count == 1 && trial.all("pane-row").isEmpty)
+    expect(trial.all("nothing-found").count == 1 && trial.all("settings-row").isEmpty)
     trial.end()
 }
 
@@ -172,7 +172,7 @@ fn generalLeadsToOthersAndBack() {
     trial.base.choose("View", "General")
     trial.base.turn()
     let links = trial.all("link-row")
-    expect(links.count == 2 && trial.all("pane-row").count == 3)
+    expect(links.count == 2 && trial.all("settings-row").count == 3)
     trial.base.click("Storage")
     expect(trial.settings.pane.peek() == .Storage)
     trial.base.choose("View", "Back")
@@ -180,7 +180,7 @@ fn generalLeadsToOthersAndBack() {
     trial.base.click("About")
     expect(trial.settings.pane.peek() == .About && trial.settings.pane.peek().parent == .General)
     // General is what is marked in the sidebar meanwhile.
-    expect(trial.all("pane-row").filter { $0.children[0].hasClass("here") }.count == 1)
+    expect(trial.all("settings-row").filter { $0.children[0].hasClass("here") }.count == 1)
     trial.base.choose("View", "Back")
     expect(trial.settings.pane.peek() == .General && trial.all("link-row").count == 2)
     trial.end()

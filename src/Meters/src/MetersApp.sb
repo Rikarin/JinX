@@ -28,7 +28,7 @@ public fn views() -> AppViews {
         return MarkupAction(update: { _ in }, destroy: { })
     })
 
-    return AppViews(Views.markupFiles(), code: Views.markupCode(), components: Views.markupComponents(), types: types)
+    return AppViews(Views.markupFiles(), code: Views.markupCode(), components: Views.markupComponents(), types: types, icons: icons)
 }
 
 /// Puts the items in the bar, and reads the machine for them; not for a test,
@@ -36,7 +36,7 @@ public fn views() -> AppViews {
 @discardable
 public fn build(_ app: App, reads: Bool = true) -> Meters {
     let meters = Meters(app.preferences)
-    app.setSettings("ui/settings.axml", "meters", meters)
+    app.addSettings("Menu Bar", icon: "mdi-gauge", "ui/settings.axml", "meters", meters)
     var places: (Meter, StatusItem)[] = []
     for item in meters.items {
         let meter = item.meter
