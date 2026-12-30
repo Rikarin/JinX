@@ -32,6 +32,18 @@ red other other
 wtype -M ctrl -M alt -k Left -m alt -m ctrl
 last 'window other left'
 
+# The system's own question is in the middle, also after it was moved.
+red io.jinx.Open asked
+[ "$(shown io.jinx.Open)" = 'window io.jinx.Open 300x200 at 490' ] || fail "it is not in the middle: $(shown io.jinx.Open)"
+"$client" pointer 600,272 down 300,300 up
+last 'window io.jinx.Open moved to 190,288'
+kill $!
+last 'window closed, 3 left'
+red io.jinx.Open again 2
+[ "$(shown io.jinx.Open)" = 'window io.jinx.Open 300x200 at 490' ] || fail "it is where it was left: $(shown io.jinx.Open)"
+kill $!
+last 'window closed, 3 left'
+
 # The same with another compositor.
 kill "$compositor"
 wait "$compositor" || true
