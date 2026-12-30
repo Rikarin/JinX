@@ -166,11 +166,25 @@ extension Compositor {
     }
 
     fn show(cursor name: String) {
-        if name == cursorName {
+        wantedCursor = name
+        let shown = waitsOver != none || name == "progress" ? "wait" : name
+        if shown == cursorName {
             return
         }
 
-        cursorName = name
+        cursorName = shown
+        if shown == "wait" {
+            sailStep = -1
+            showSails()
+            for screen in screens {
+                unsafe {
+                    wlr_output_schedule_frame(screen.output)
+                }
+            }
+
+            return
+        }
+
         guard let picture = picture(ofCursor: name) ?? picture(ofCursor: "default") else { return }
         unsafe {
             wlr_cursor_set_buffer(cursor, picture.buffer, picture.x, picture.y, picture.scale)
@@ -397,6 +411,8 @@ extension Compositor {
                         show(cursor: "default")
                     }
 
+                    if let window = under.window { ask(window) }
+                    waitOver(under.window)
                     wlr_seat_pointer_notify_enter(seat, under.surface, under.x, under.y)
                     wlr_seat_pointer_notify_motion(seat, time, under.x, under.y)
                     constrain()
@@ -416,6 +432,7 @@ extension Compositor {
         }
 
         constrain()
+        waitsOver = none
         show(cursor: cursor)
     }
 

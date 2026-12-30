@@ -1,0 +1,136 @@
+module Main
+
+import Sable.Interop
+import Sable.Math
+import Wlroots
+
+/// What the pointer is over an application that does not answer: six sails that
+/// turn on a white disc, each in a color of its own.
+enum Sails {
+    static let steps: Int = 36
+
+    /// How long an application has to answer, in milliseconds.
+    static let patience: U32 = 2000
+
+    /// How long each is shown, in milliseconds: a turn takes 1.2 seconds.
+    static let time: U32 = 33
+    static let colors: (F64, F64, F64)[] = [(10, 132, 255), (142, 92, 240), (240, 71, 106), (242, 140, 40), (242, 194, 48), (47, 179, 128)]
+
+    /// The color at a place, which is told from the middle with 1 as far as the
+    /// picture reaches; none outside of the disc.
+    static fn color(_ x: F64, _ y: F64, turned: F64) -> (F64, F64, F64)? {
+        let far = (x * x + y * y).squareRoot()
+        if far > 0.94 { return none }
+        if far < 0.1 { return (28, 29, 33) }
+        if far < 0.18 || far > 0.86 { return (255, 255, 255) }
+        // Clockwise from straight up.
+        let around = (F64.atan2(x, -y) / F64.pi * 180 - turned + 720) % 360
+        let sail = Int(around / 60) % 6
+        return around - F64(sail) * 60 < 44 ? colors[sail] : (255, 255, 255)
+    }
+
+    /// One pixel of a step's picture, of 4 by 4 places in it.
+    static fn pixel(_ x: Int, _ y: Int, side: Int, step: Int) -> U32 {
+        let turned = F64(step) * 360 / F64(steps)
+        let middle = F64(side) / 2
+        var (red, green, blue, count) = (0.0, 0.0, 0.0, 0.0)
+        for at in 0..<16 {
+            let toX = (F64(x) + (F64(at % 4) + 0.5) / 4 - middle) / middle
+            let toY = (F64(y) + (F64(at / 4) + 0.5) / 4 - middle) / middle
+            if let its = color(toX, toY, turned: turned) {
+                red += its.0
+                green += its.1
+                blue += its.2
+                count += 1
+            }
+        }
+
+        // A color is times its alpha.
+        return U32(count * 255 / 16) << 24 | U32(red / 16) << 16 | U32(green / 16) << 8 | U32(blue / 16)
+    }
+}
+
+extension Compositor {
+    /// Asks an application whether it is there, as something is done with it.
+    /// wlroots waits for the answer before it asks again, and tells of one that
+    /// does not come.
+    fn ask(_ window: Window) {
+        unsafe {
+            let base = window.toplevel.load().base
+            if !window.isLate && base.load().configured { wlr_xdg_surface_ping(base) }
+        }
+    }
+
+    /// Whether it has not answered for too long. It is asked again then, and is
+    /// back once nothing is waited for: wlroots gives a question up only as it
+    /// tells of that.
+    fn isBusy(_ window: Window) -> Bool {
+        if !window.isLate { return false }
+        unsafe {
+            let base = window.toplevel.load().base
+            if base.load().client.load().ping_serial != 0 { return true }
+            if window.isAskedAgain {
+                window.isLate = false
+            } else {
+                window.isAskedAgain = true
+                wlr_xdg_surface_ping(base)
+            }
+        }
+
+        return window.isLate
+    }
+
+    /// It has not answered: the pointer says so where it is over it.
+    fn isLate(_ window: Window) {
+        window.isAskedAgain = false
+        if window.isLate { return }
+        window.isLate = true
+        say("window \(window.name) does not answer")
+        point()
+    }
+
+    /// The pointer is over a window, or over none that it could wait for.
+    fn waitOver(_ window: Window?) {
+        waitsOver = window.map { isBusy($0) } ?? false ? window : none
+        show(cursor: wantedCursor)
+    }
+
+    /// Before an output is drawn: the sails have turned, or are done.
+    fn turnSails(on output: RawPtr<wlr_output>) {
+        if cursorName != "wait" { return }
+        waitOver(waitsOver)
+        if cursorName != "wait" { return }
+        showSails()
+        unsafe {
+            wlr_output_schedule_frame(output)
+        }
+    }
+
+    fn showSails() {
+        let step = Int(milliseconds() / Sails.time) % Sails.steps
+        if step == sailStep { return }
+        sailStep = step
+        let picture = sails(step)
+        unsafe {
+            wlr_cursor_set_buffer(cursor, picture.buffer, picture.x, picture.y, picture.scale)
+        }
+    }
+
+    fn sails(_ step: Int) -> CursorPicture {
+        let scale = largestScale
+        let key = "sails \(step) \(scale)"
+        if let made = cursorPictures[key] { return made }
+        let side = Int(F64(Drawn.size) * scale)
+        unsafe {
+            let pixels = RawPtr<U32>.allocate(count: side * side)
+            for at in 0..<side * side {
+                pixels.initialize(to: Sails.pixel(at % side, at / side, side: side, step: step), at: at)
+            }
+
+            let middle = CInt(Drawn.size / 2)
+            let made = CursorPicture { buffer: PixelBuffer.make(pixels, width: side, height: side), x: middle, y: middle, scale: CFloat(scale) }
+            cursorPictures[key] = made
+            return made
+        }
+    }
+}

@@ -114,6 +114,7 @@ extension Compositor {
             watch.listeners = [
                 Listener(field(output, Offsets.outputFrame, as: wl_signal.self), [weak self] { _ in
                     unsafe {
+                        self?.turnSails(on: output)
                         self?.placeFlights(on: output)
                         self?.placeWindows(on: output)
                         self?.placeGlass(on: shown)

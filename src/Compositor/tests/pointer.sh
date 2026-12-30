@@ -117,6 +117,26 @@ point $((x + 100)),$((y + 12)) down 600,400 up 640,700
 wait_for '[ "$(grep -c "moved to" "$log")" -gt "$moved" ]'
 shot frozen
 red frozen 600 400
+
+# The pointer over it turns until it answers, but not beside it.
+at=$(sed -n 's/.*moved to //p' "$log" | tail -n 1)
+x=$((${at%,*} + 150)) y=$((${at#*,} + 100))
+point $x,$y
+wait_for 'grep -q "^window ? does not answer" "$log"'
+seen() { grim -c -t ppm "$work/waiting.ppm"; pixel waiting "$1" "$2"; }
+# Its hub is dark there, and up from that it is white.
+turns() { [ "$(seen "$1" "$2")" = 2a2b2e ] && [ "$(pixel waiting "$1" $(($2 - 11)))" != 000000 ]; }
+wait_for 'turns $x $y'
+first=$(seen $((x + 6)) $y)
+[ "$first" != ff0000 ] || fail 'there is no sail'
+wait_for '[ "$(seen $((x + 6)) $y)" != "$first" ]'
+point 60,60
+! turns 60 60 || fail 'the pointer waits over the desktop'
+point $x,$y
+wait_for 'turns $x $y'
+kill -CONT "$window"
+wait_for '[ "$(seen $((x + 1)) $((y + 6)))" = 000000 ]'
+kill -STOP "$window"
 foot --app-id=other --window-size-pixels=300x200 sh -c "read line; echo \"\$line\" > $work/other" 2> "$work/said-other" &
 wait_for 'grep -q "^window other" "$log"'
 wtype 'still here' -k Return

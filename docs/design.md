@@ -365,6 +365,12 @@ cursors. A screen as fine as a Mac's, 192 to an inch or more, is at 2. The
 compositor draws the pointer, the text cursor and the arrows itself, since those
 that wlroots brings have one size.
 
+An application that does not answer within two seconds, after something was done
+with it (`xdg_wm_base.ping`), has the pointer turn into a disc of colored sails
+that spin, for as long as the pointer is over its windows. It is the compositor
+that finds out and draws it, since an application that hangs cannot. One that
+knows it is busy may ask for the same (`wait`, `progress`).
+
 **The dock has what is kept in it, what runs, and what is minimized.** The
 compositor tells the shell of every window over `jinx_desktop_v1`, and the shell
 says which is to come to the front or to close. A click goes to the window of an

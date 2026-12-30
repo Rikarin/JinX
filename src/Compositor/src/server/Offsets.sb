@@ -27,6 +27,7 @@ enum Offsets {
     static let outputRequestState: Int = offset(in: wlr_output()) { (v: inout wlr_output, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.request_state, at) }
     static let outputDestroy: Int = offset(in: wlr_output()) { (v: inout wlr_output, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.destroy, at) }
     static let shellNewToplevel: Int = offset(in: wlr_xdg_shell()) { (v: inout wlr_xdg_shell, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.new_toplevel, at) }
+    static let shellPingTimeout: Int = offset(in: wlr_xdg_shell()) { (v: inout wlr_xdg_shell, at: (RawPtr<U32>) -> Int) in Memory.withPointer(to: &v.ping_timeout, at) }
     static let shellNewPopup: Int = offset(in: wlr_xdg_shell()) { (v: inout wlr_xdg_shell, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.new_popup, at) }
     static let surfaceMap: Int = offset(in: wlr_surface()) { (v: inout wlr_surface, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.map, at) }
     static let surfaceUnmap: Int = offset(in: wlr_surface()) { (v: inout wlr_surface, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.unmap, at) }
@@ -38,6 +39,7 @@ enum Offsets {
     static let toplevelScheduled: Int = offset(in: wlr_xdg_toplevel()) { (v: inout wlr_xdg_toplevel, at: (RawPtr<wlr_xdg_toplevel_configure>) -> Int) in Memory.withPointer(to: &v.scheduled, at) }
     static let popupDestroy: Int = offset(in: wlr_xdg_popup()) { (v: inout wlr_xdg_popup, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.destroy, at) }
     static let nodeDestroy: Int = offset(in: wlr_scene_node()) { (v: inout wlr_scene_node, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.destroy, at) }
+    static let xdgSurfacePingTimeout: Int = offset(in: wlr_xdg_surface()) { (v: inout wlr_xdg_surface, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.ping_timeout, at) }
     static let xdgSurfaceData: Int = offset(in: wlr_xdg_surface()) { (v: inout wlr_xdg_surface, at: (RawPtr<RawPtr<Opaque>>) -> Int) in Memory.withPointer(to: &v.data, at) }
     static let keyboardKey: Int = offset(in: wlr_keyboard()) { (v: inout wlr_keyboard, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.key, at) }
     static let keyboardModifiersSignal: Int = offset(in: wlr_keyboard()) { (v: inout wlr_keyboard, at: (RawPtr<wl_signal>) -> Int) in Memory.withPointer(to: &v.events.modifiers, at) }
@@ -93,6 +95,7 @@ enum Offsets {
         ("wlr_output.events.request_state", outputRequestState),
         ("wlr_output.events.destroy", outputDestroy),
         ("wlr_xdg_shell.events.new_toplevel", shellNewToplevel),
+        ("wlr_xdg_shell.ping_timeout", shellPingTimeout),
         ("wlr_xdg_shell.events.new_popup", shellNewPopup),
         ("wlr_surface.events.map", surfaceMap),
         ("wlr_surface.events.unmap", surfaceUnmap),
@@ -104,6 +107,7 @@ enum Offsets {
         ("wlr_xdg_toplevel.scheduled", toplevelScheduled),
         ("wlr_xdg_popup.events.destroy", popupDestroy),
         ("wlr_scene_node.events.destroy", nodeDestroy),
+        ("wlr_xdg_surface.events.ping_timeout", xdgSurfacePingTimeout),
         ("wlr_xdg_surface.data", xdgSurfaceData),
         ("wlr_keyboard.events.key", keyboardKey),
         ("wlr_keyboard.events.modifiers", keyboardModifiersSignal),

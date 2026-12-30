@@ -135,6 +135,7 @@ extension Compositor {
             }
 
             wlr_seat_set_keyboard(seat, keyboard)
+            if let focused { ask(focused) }
             wlr_seat_keyboard_notify_key(seat, event.time_msec, event.keycode, U32(event.state.rawValue))
         }
     }

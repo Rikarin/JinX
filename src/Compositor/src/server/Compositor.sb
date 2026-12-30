@@ -102,6 +102,12 @@ final class Compositor {
     var firstButton: U32 = 0
     var hover = Hover()
     var cursorName = ""
+
+    /// The one that was asked for, which is not shown while the pointer waits;
+    /// the window it does that over, and which picture of the sails is shown.
+    var wantedCursor = ""
+    weak var waitsOver: Window? = none
+    var sailStep = -1
     var cursorPictures: [String: CursorPicture] = [:]
 
     /// The fingers on applications, by their numbers, and the one that is the
@@ -226,6 +232,7 @@ final class Compositor {
             offerRequests()
 
             let shell = wlr_xdg_shell_create(display, 3)
+            field(shell, Offsets.shellPingTimeout, as: U32.self).store(Sails.patience)
             listen(field(shell, Offsets.shellNewToplevel, as: wl_signal.self), [weak self] { self?.add(toplevel: $0.cast(to: wlr_xdg_toplevel.self)) })
             listen(field(shell, Offsets.shellNewPopup, as: wl_signal.self), [weak self] { self?.add(popup: $0.cast(to: wlr_xdg_popup.self)) })
 

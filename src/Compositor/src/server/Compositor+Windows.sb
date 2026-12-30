@@ -85,6 +85,11 @@ extension Compositor {
                         self.minimize(window)
                     }
                 }),
+                Listener(field(base, Offsets.xdgSurfacePingTimeout, as: wl_signal.self), [weak self, weak window] { _ in
+                    if let self, let window {
+                        self.isLate(window)
+                    }
+                }),
                 Listener(field(toplevel, Offsets.toplevelSetTitle, as: wl_signal.self), [weak self] { _ in self?.showWindows() }),
                 Listener(field(toplevel, Offsets.toplevelSetAppId, as: wl_signal.self), [weak self] { _ in self?.showWindows() }),
                 Listener(field(toplevel, Offsets.toplevelRequestFullscreen, as: wl_signal.self), [weak self, weak window] { _ in
