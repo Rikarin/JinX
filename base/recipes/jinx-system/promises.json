@@ -19,6 +19,7 @@
 
   {"name": "rescue-shell", "promise": "root keeps bash, so that a broken zsh can be repaired", "user": "root", "id": 0, "shell": "/usr/bin/bash"},
   {"name": "user-shell", "promise": "zsh is the shell a user gets", "user": "jinx", "id": 1000, "shell": "/usr/bin/zsh"},
+  {"name": "journal", "promise": "The journal outlives a restart", "run": ["/usr/bin/bash", "-c", "f=(/var/log/journal/*/system.journal); [ -s \"$f\" ] && echo kept"], "says": "kept"},
   {"name": "shadow", "promise": "Only root reads what logins are checked against", "file": "/etc/shadow", "is": "file", "mode": "0600", "owner": "root:root"},
   {"name": "people", "promise": "People's accounts are on /data, and only root changes them", "file": "/etc/userdb", "to": "/var/lib/jinx-accounts"},
   {"name": "private-home", "promise": "A home folder is its user's alone", "file": "/home/jinx", "is": "folder", "mode": "0700", "owner": "jinx:jinx"},

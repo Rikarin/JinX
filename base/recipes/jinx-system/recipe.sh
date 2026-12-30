@@ -551,6 +551,15 @@ ForwardToConsole=no
 SystemMaxUse=256M
 EOF
 
+    # Upstream's waits for what /var/log/journal is on, but not through the link
+    # that /var is: it came before /data was there, and the journal stayed in /run,
+    # gone with the next start.
+    install -d "$DESTDIR/usr/lib/systemd/system/systemd-journal-flush.service.d"
+    cat > "$DESTDIR/usr/lib/systemd/system/systemd-journal-flush.service.d/jinx.conf" <<'EOF'
+[Unit]
+RequiresMountsFor=/data/var/log/journal
+EOF
+
     # /data is empty on a fresh image. tmpfiles creates the rest of /var from
     # systemd's own var.conf; these are the directories that are JinX's, not
     # systemd's, and the ones the symlinks above point at.
