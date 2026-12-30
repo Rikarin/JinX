@@ -472,3 +472,15 @@ fn whateverOpensOverAWindowIsGlass() {
     expect(document.styleText(of: trial.first("context-menu"), "font-size") == document.styleText(of: menu, "font-size"))
     trial.end()
 }
+
+@test(arguments: [false, true])
+fn whatOpensAnotherMenuHasAChevron(_ isRightClick: Bool) {
+    let trial = AppTrial { _ in }
+    let document = trial.running.document
+    let menu = isRightClick ? ContextMenu() : Menu()
+    _ = menu.addSubmenu("New")
+    document.root.append(menu)
+    trial.turn()
+    expect(document.styleText(of: trial.first("chevron"), "--chevron-shape") == "line")
+    trial.end()
+}
