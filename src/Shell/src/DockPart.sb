@@ -47,6 +47,8 @@ final class DockPart {
         options.ground = Color(r: 0, g: 0, b: 0, a: 0)
         options.styles = Look.sheets(with: Dock.sheet)
         application = UiApplication(options, platform: platform, window: window)
+        // Its menus are in this window, which grows for them.
+        application.host.opensPopups = false
         dock = Dock(in: application.document)
         dock.names = applications.names
         dock.install(applications.icons)

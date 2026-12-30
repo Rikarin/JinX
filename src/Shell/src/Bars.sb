@@ -447,6 +447,8 @@ final class Bar {
         // Command is written as on a mac.
         options.editingKeymap = .MacOs
         application = UiApplication(options, platform: platform, window: window)
+        // Its menus are in this window, which grows for them.
+        application.host.opensPopups = false
         top = TopBar(in: application.document)
         application.begin()
         window.show()
