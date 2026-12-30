@@ -1,0 +1,45 @@
+module Bundle
+
+/// Whether a system is new enough for an application.
+public struct SystemVersion {
+    /// Whether a system of one version is at least another. Parts are numbers,
+    /// and one that is not there is 0. What comes after the numbers is passed
+    /// over: 0.4-rc1 has all that applications for 0.4 need, to be tried there.
+    /// Where either has no numbers nothing is known, and nothing is refused.
+    ///
+    /// ```sable
+    /// assert(SystemVersion.satisfies("0.10", "0.9") && !SystemVersion.satisfies("0.3", "0.3.1"))
+    /// assert(SystemVersion.satisfies("0.4-rc1", "0.4") && SystemVersion.satisfies("0.4-rc1", "0.3"))
+    /// ```
+    public static fn satisfies(_ system: String?, _ required: String?) -> Bool {
+        let has = numbers(system ?? "")
+        let needs = numbers(required ?? "")
+        if has.isEmpty || needs.isEmpty { return true }
+        for at in 0..<(has.count > needs.count ? has.count : needs.count) {
+            let one = at < has.count ? has[at] : 0
+            let other = at < needs.count ? needs[at] : 0
+            if one != other { return one > other }
+        }
+
+        return true
+    }
+
+    /// The numbers it begins with. A part that only begins with one, as the 4 of
+    /// 0.4-rc1, counts, and is the last.
+    static fn numbers(_ text: String) -> Int[] {
+        var all: Int[] = []
+        for part in text.split(".", omittingEmpty: false) {
+            var digits = ""
+            for each in part {
+                if each < '0' || each > '9' { break }
+                digits += "\(each)"
+            }
+
+            guard let number = try? Int.parse(digits) else { break }
+            all.append(number)
+            if digits.count != part.count { break }
+        }
+
+        return all
+    }
+}

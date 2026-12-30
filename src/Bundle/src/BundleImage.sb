@@ -1,0 +1,184 @@
+module Bundle
+
+import Sable.Crypto
+public import Sable.IO
+import Sable.Process
+import Sable.Text
+public import Sable.Time
+
+/// An application to be handed on: one file, `<Name>.jdi`, that is a read-only
+/// file system (EROFS) with the application in it, and after that who signed it.
+/// The kernel reads no further than the file system, so it is mounted as it is.
+///
+/// ```text
+/// the file system
+/// the signer's certificates, in PEM
+/// their signature, in DER
+/// 64 bytes, numbers with the smallest byte first:
+///     0   8  how long the file system is
+///     8  32  its SHA-256
+///    40   4  how long the certificates are
+///    44   4  how long the signature is
+///    48   4  the format's version, 1
+///    52   4  how long this is, 64
+///    56   8  "JINXDIMG"
+/// ```
+///
+/// The parts follow each other and are the whole file: nothing says where one is,
+/// so nothing can say it wrongly.
+public struct BundleImage: Sendable {
+    public static let fileExtension: String = ".jdi"
+    public static let footerSize: Int = 64
+    static let version: Int = 1
+    static let magic: String = "JINXDIMG"
+
+    /// The size of its blocks. `mkfs.erofs` would take the page size of the
+    /// machine it runs on, and the kernel mounts none with larger ones than its own.
+    static let blockSize: Int = 4096
+
+    /// How long the file system is, and its SHA-256.
+    public let payloadSize: Int
+    public let payloadHash: U8[]
+    let certificatesSize: Int
+    let signatureSize: Int
+
+    /// What is signed. That it begins with what it is keeps it from being taken for
+    /// another signature's; the size is in it for none to say that more or less of
+    /// the file is the file system.
+    static fn signedBytes(size: Int, hash: U8[:]) -> U8[] {
+        var bytes = "jinx.image/1\n".utf8.toArray()
+        bytes.append(contentsOf: Numbers.bytes(size, count: 8))
+        bytes.append(contentsOf: hash)
+        return bytes
+    }
+
+    /// Reads the end of an image, and that the parts add up. Whether any of it is
+    /// true only `verify` says.
+    public static fn read(_ path: FilePath) throws(BundleError) -> BundleImage {
+        let what = "\(path)"
+        var size = 0
+        var end: U8[] = []
+        do {
+            let file = try File.open(path)
+            defer {
+                file.close()
+            }
+
+            size = try file.metadata().size
+            if size > footerSize {
+                end = try file.read(at: size - footerSize, upTo: footerSize)
+            }
+        } catch {
+            throw .Refused(what, .MalformedImage, "it cannot be read: \(error)")
+        }
+
+        guard end.count == footerSize, end[56...].toArray() == magic.utf8.toArray() else {
+            throw .Refused(what, .MalformedImage, "it is no image of an application")
+        }
+
+        let found = Numbers.read(end[48..<52])
+        if found != version {
+            throw .Refused(what, .MalformedImage, "its format is \(found), and this system knows \(version)")
+        }
+
+        let image = BundleImage {
+            payloadSize: Numbers.read(end[..<8]),
+            payloadHash: end[8..<40].toArray(),
+            certificatesSize: Numbers.read(end[40..<44]),
+            signatureSize: Numbers.read(end[44..<48]),
+        }
+
+        // Each is looked at before they are added, for no sum to run over.
+        guard image.payloadSize > 0 && image.payloadSize < size, image.certificatesSize > 0 && image.certificatesSize < 1 << 20,
+            image.signatureSize > 0 && image.signatureSize < 1 << 16, Numbers.read(end[52..<56]) == footerSize,
+            image.payloadSize + image.certificatesSize + image.signatureSize + footerSize == size else {
+            throw .Refused(what, .MalformedImage, "its parts do not add up to the file")
+        }
+
+        return image
+    }
+
+    /// Signs a file system, by adding to its file.
+    public static fn sign(_ path: FilePath, as identity: SigningIdentity) throws(BundleError) {
+        do {
+            let size = try File.metadata(path).size
+            let hash = try BundleLayout.hash(path)
+            let pem = identity.pem.utf8.toArray()
+            let signature = try identity.sign(signedBytes(size: size, hash: hash))
+            var end = pem
+            end.append(contentsOf: signature)
+            end.append(contentsOf: Numbers.bytes(size, count: 8))
+            end.append(contentsOf: hash)
+            for number in [pem.count, signature.count, version, footerSize] {
+                end.append(contentsOf: Numbers.bytes(number, count: 4))
+            }
+
+            end.append(contentsOf: magic.utf8)
+            try File.appendBytes(path, end)
+        } catch let error as BundleError {
+            throw error
+        } catch {
+            throw .Refused("\(path)", .MalformedImage, "it cannot be signed: \(error)")
+        }
+    }
+
+    /// Who signed an image, if it is as they did. To be asked before it is
+    /// mounted, since that is when the kernel reads what somebody else wrote.
+    public static fn verify(_ path: FilePath, by roots: TrustedRoots, at time: UtcDateTime = UtcDateTime.now()) throws(BundleError) -> Signer {
+        let image = try read(path)
+        var pem: U8[] = []
+        var signature: U8[] = []
+        var hash: U8[] = []
+        do {
+            let file = try File.open(path)
+            defer {
+                file.close()
+            }
+
+            pem = try file.read(at: image.payloadSize, upTo: image.certificatesSize)
+            signature = try file.read(at: image.payloadSize + image.certificatesSize, upTo: image.signatureSize)
+            hash = try BundleLayout.hash(path, upTo: image.payloadSize)
+        } catch {
+            throw .Refused("\(path)", .MalformedImage, "it cannot be read: \(error)")
+        }
+
+        let signer = try roots.signer(of: signedBytes(size: image.payloadSize, hash: image.payloadHash), signature: signature, pem: pem, what: "\(path)", at: time)
+        if hash != image.payloadHash {
+            throw .Refused("\(path)", .ContentMismatch, "it was changed after it was signed")
+        }
+
+        return signer
+    }
+
+    /// Makes an image of a signed application, with `mkfs.erofs`. All files have
+    /// one time and one owner, and the file system's id is of the application's
+    /// name, for two builds to differ only in what is in them.
+    public static fn make(of bundle: FilePath, at path: FilePath, as identity: SigningIdentity, time: UtcDateTime) async throws {
+        try BundleLayout.checkSignature(of: bundle)
+        let name = bundle.fileName ?? "Application.app"
+        // The folder with the application in it, since the application's name is
+        // to be in the image.
+        let staging = try Temp.directory()
+        try Directory.copy(from: bundle, to: staging.path.appending(name))
+        if File.exists(path) {
+            try File.remove(path)
+        }
+
+        let made = try await Command("mkfs.erofs")
+            .arguments(["-b", "\(blockSize)", "-T", "\(time.secondsSinceEpoch)", "--all-time", "--all-root", "-U", uuid(of: name), "\(path)", "\(staging.path)"])
+            .output()
+        if !made.succeeded {
+            throw BundleError.Refused("\(path)", .MalformedImage, "mkfs.erofs failed: \(made.errors.trimmed())")
+        }
+
+        try sign(path, as: identity)
+    }
+
+    /// An id of a name, marked as one that was drawn at random, for tools to show it.
+    static fn uuid(of name: String) -> String {
+        var bytes = Sha256.hash("jinx.image/\(name)".utf8.toArray()).bytes
+        bytes[6] = (bytes[6] & 0x0F) | 0x40
+        bytes[8] = (bytes[8] & 0x3F) | 0x80
+        return [bytes[..<4], bytes[4..<6], bytes[6..<8], bytes[8..<10], bytes[10..<16]].map { Hex.encode($0) }.joined(separator: "-")
+    }
+}

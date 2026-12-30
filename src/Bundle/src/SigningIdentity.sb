@@ -1,0 +1,129 @@
+module Bundle
+
+public import Sable.Crypto
+public import Sable.Crypto.X509
+import Sable.IO
+import Sable.Serialize.Asn1
+public import Sable.Time
+
+/// Who signs applications: a certificate, its key, and the certificates between it
+/// and a root. The keys are of P-256, and so is every signature.
+///
+/// ```sable
+/// let root = try! SigningIdentity.root("Example Root", organization: "Example")
+/// let developer = try! root.issue("A Developer", organization: "Example")
+/// assert(developer.certificate.issuer == root.certificate.subject)
+/// ```
+public struct SigningIdentity: Sendable {
+    public let certificate: Certificate
+    public let key: PrivateKey
+
+    /// The authorities below the root that vouch for it, the nearest first.
+    public let intermediates: Certificate[]
+
+    public init(_ certificate: Certificate, key: PrivateKey, intermediates: Certificate[] = []) throws(CertificateError) {
+        if try certificate.publicKey() != key.publicKey {
+            throw .Invalid(reason: "the key is not that of \(certificate.subject)")
+        }
+
+        self.certificate = certificate
+        self.key = key
+        self.intermediates = intermediates
+    }
+
+    /// An authority of its own, for 20 years. It may have one more below it, and
+    /// that one none.
+    public static fn root(_ name: String, organization: String, from start: UtcDateTime = UtcDateTime.now()) throws(CertificateError) -> SigningIdentity {
+        let key = EcdsaPrivateKey<P256>.generate().anyKey
+        var builder = builder(name, organization, from: start, days: 7305, isAuthority: true)
+        builder.basicConstraints = BasicConstraints(isAuthority: true, pathLength: 1)
+        return try SigningIdentity(try builder.selfSigned(with: key), key: key)
+    }
+
+    /// Another authority, that this one vouches for.
+    public fn issueAuthority(_ name: String, organization: String, from start: UtcDateTime = UtcDateTime.now()) throws(CertificateError) -> SigningIdentity {
+        var builder = SigningIdentity.builder(name, organization, from: start, days: 3652, isAuthority: true)
+        builder.basicConstraints = BasicConstraints(isAuthority: true, pathLength: 0)
+        return try issue(builder)
+    }
+
+    /// A developer, who signs applications and nothing else, for 5 years. That is
+    /// critical in the certificate, so that who does not know what it means does
+    /// not take it for something else.
+    public fn issue(_ name: String, organization: String, from start: UtcDateTime = UtcDateTime.now()) throws(CertificateError) -> SigningIdentity {
+        var builder = SigningIdentity.builder(name, organization, from: start, days: 1826, isAuthority: false)
+        builder.extensions = [SigningIdentity.codeSigning()]
+        return try issue(builder)
+    }
+
+    fn issue(_ builder: CertificateBuilder) throws(CertificateError) -> SigningIdentity {
+        let own = EcdsaPrivateKey<P256>.generate().anyKey
+        let issued = try builder.issued(to: own.publicKey, by: certificate, signingKey: key)
+        // A root is not sent along: who verifies has it, or does not trust it.
+        return try SigningIdentity(issued, key: own, intermediates: certificate.isSelfIssued ? [] : SigningIdentity.chain(certificate, intermediates))
+    }
+
+    static fn builder(_ name: String, _ organization: String, from start: UtcDateTime, days: Int, isAuthority: Bool) -> CertificateBuilder {
+        let subject = DistinguishedName([NameAttribute(.organizationName, organization), NameAttribute(.commonName, name)])
+        var builder = CertificateBuilder(subject: subject, isAuthority: isAuthority)
+        builder.notBefore = start
+        builder.notAfter = start.adding(.days(days))
+        return builder
+    }
+
+    static fn chain(_ first: Certificate, _ others: Certificate[]) -> Certificate[] {
+        var all = [first]
+        all.append(contentsOf: others)
+        return all
+    }
+
+    static fn codeSigning() -> CertificateExtension {
+        let writer = AsnWriter(rules: .Der)
+        try! writer.beginSequence()
+        try! writer.writeObjectIdentifier(KeyPurpose.codeSigning.identifier)
+        try! writer.endSequence()
+        return CertificateExtension(ObjectIdentifier([2, 5, 29, 37]), isCritical: true, value: try! writer.bytes())
+    }
+
+    /// Its certificate and those above it, as an application has them.
+    public var pem: String => SigningIdentity.chain(certificate, intermediates).map { $0.pem }.joined(separator: "")
+
+    /// Writes the certificates and the key in files of their own. The key's is its
+    /// owner's alone from the start, and is never written over another.
+    public fn save(certificate path: some PathLike, key keyPath: some PathLike) throws(IoError) {
+        var options = OpenOptions()
+        options.write = true
+        options.createNew = true
+        options.permissions = 0o600
+        let file = try File.open(keyPath, options: options)
+        defer {
+            file.close()
+        }
+
+        try file.write(key.pem().utf8.toArray())
+        try File.write(path, pem)
+    }
+
+    public static fn load(certificate path: String, key keyPath: String) throws(BundleError) -> SigningIdentity {
+        guard let certificates = try? File.read(path), let text = try? File.read(keyPath) else {
+            throw .Refused(path, .MalformedSignature, "there is no certificate at \(path) with a key at \(keyPath)")
+        }
+
+        guard let all = try? Certificate.parseAll(pem: certificates), let first = all.first, let key = try? PrivateKey.parse(pem: text),
+            let identity = try? SigningIdentity(first, key: key, intermediates: all.dropFirst(1).toArray()) else {
+            throw .Refused(path, .MalformedSignature, "the certificate at \(path) and the key at \(keyPath) are not of each other, or damaged")
+        }
+
+        return identity
+    }
+
+    /// Its signature of the bytes: ECDSA with SHA-256, in DER, as `openssl dgst
+    /// -verify` takes it.
+    fn sign(_ bytes: U8[:]) throws(BundleError) -> U8[] {
+        guard let own = try? EcdsaPrivateKey<P256>(key) else {
+            throw .Refused("\(certificate.subject)", .MalformedSignature, "its key is not of P-256")
+        }
+
+        return own.sign(bytes, hash: .Sha256).der
+    }
+}

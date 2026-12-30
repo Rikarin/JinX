@@ -1,0 +1,80 @@
+module BundleTests
+
+import Bundle
+import Sable.Crypto
+import Sable.Crypto.X509
+import Sable.IO
+import Sable.Serialize.Asn1
+import Sable.Testing
+import Sable.Time
+
+@test
+fn aRootVouchesAndNothingElse() {
+    let root = testRoot.certificate
+    expect(root.isSelfIssued && root.basicConstraints?.isAuthority == true && root.basicConstraints?.pathLength == 1)
+    expect(root.keyUsage == [.KeyCertSign, .CrlSign])
+    expect(root.notBefore == start && root.notAfter.year == 2046)
+}
+
+@test
+fn aDeveloperSignsApplicationsAndNothingElse() {
+    let certificate = testDeveloper.certificate
+    expect(certificate.issuer == testRoot.certificate.subject && certificate.basicConstraints?.isAuthority != true)
+    expect(certificate.keyUsage == .DigitalSignature && certificate.purposes == [.codeSigning] && certificate.notAfter.year == 2031)
+    expect(certificate.extension(ObjectIdentifier([2, 5, 29, 37]))?.isCritical == true)
+    expect((try? EcdsaPrivateKey<P256>(testDeveloper.key)) != none)
+}
+
+@test(arguments: ["A, Inc.", "A; B", "A + B", "A \"B\"", "O=A", "A\\B"])
+fn aNameIsOneNameWhateverIsInIt(_ name: String) {
+    let subject = try! testRoot.issue(name, organization: "Test", from: start).certificate.subject
+    expect(subject.parts.count == 2 && subject.first(.commonName) == name)
+}
+
+@test
+fn everyCertificateHasANumberOfItsOwn() {
+    let one = try! testRoot.issue("A", organization: "Test", from: start).certificate.serialNumber.toArray()
+    let other = try! testRoot.issue("A", organization: "Test", from: start).certificate.serialNumber.toArray()
+    expect(one != other && one[0] > 0 && one[0] < 0x80)
+}
+
+@test
+fn anIdentityIsSavedAndReadBack() {
+    let folder = try! Temp.directory()
+    let certificate = "\(folder.path)/developer.pub.pem"
+    let key = "\(folder.path)/developer.key.pem"
+    try! testDeveloper.save(certificate: certificate, key: key)
+    let read = try! SigningIdentity.load(certificate: certificate, key: key)
+    expect(read.certificate == testDeveloper.certificate && read.key == testDeveloper.key)
+    // The key is its owner's alone, in a file of its own, and is not lost to another.
+    expect(((try! File.metadata(key)).permissions.mode & 0o777) == 0o600)
+    expect(!(try! File.read(certificate)).contains("PRIVATE KEY"))
+    expect((try? testRoot.save(certificate: certificate, key: key)) == none)
+    expect(try! SigningIdentity.load(certificate: certificate, key: key).key == testDeveloper.key)
+}
+
+@test
+fn anIdentityThatIsNotWholeIsTold() {
+    let folder = try! Temp.directory()
+    let absent = refusal { () throws(BundleError) in _ = try SigningIdentity.load(certificate: "\(folder.path)/a.pub.pem", key: "\(folder.path)/a.key.pem") }
+    expect(absent?.failure == .MalformedSignature && absent?.message.contains("a.key.pem") == true)
+    expect((try? SigningIdentity(testRoot.certificate, key: testDeveloper.key)) == none)
+}
+
+@test
+fn theRootsAreTheAuthoritiesOfAFolder() {
+    let folder = try! Temp.directory()
+    fn failure() -> BundleError? => refusal { () throws(BundleError) in _ = try TrustedRoots.load(from: "\(folder.path)") }
+    expect(refusal { () throws(BundleError) in _ = try TrustedRoots.load(from: "\(folder.path)/none") }?.failure == .NoRoots)
+    expect(failure()?.failure == .NoRoots)
+    try! File.write(folder.path.appending("broken.pem"), "-----BEGIN CERTIFICATE-----\nnothing\n")
+    try! File.write(folder.path.appending("developer.pem"), testDeveloper.certificate.pem)
+    try! File.write(folder.path.appending("README.md"), "roots")
+    expect(failure()?.message.contains("broken.pem is no certificate; developer.pem is no authority") == true)
+    try! File.write(folder.path.appending("root.pem"), testRoot.certificate.pem)
+    let roots = try! TrustedRoots.load(from: "\(folder.path)")
+    expect(roots.certificates == [testRoot.certificate] && roots.source == "\(folder.path)")
+    let trial = Trial()
+    trial.sign()
+    _ = trial.verified(by: roots)
+}

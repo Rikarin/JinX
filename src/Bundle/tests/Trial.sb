@@ -1,0 +1,91 @@
+module BundleTests
+
+import Bundle
+import Sable.Crypto
+import Sable.IO
+import Sable.Testing
+import Sable.Time
+
+/// A time of its own for every test: none goes by the clock.
+let start: UtcDateTime = UtcDateTime.of(year: 2026, month: 1, day: 1, hour: 0, minute: 0, second: 0)!
+let later: UtcDateTime = start.adding(.days(30))
+
+/// A root and a developer of it, made once: they are only read.
+let testRoot: SigningIdentity = try! .root("Test Root", organization: "Test", from: start)
+let testDeveloper: SigningIdentity = try! testRoot.issue("Test Developer", organization: "Test", from: start)
+let testRoots: TrustedRoots = TrustedRoots([testRoot.certificate], from: "test")
+
+/// An application in a folder of its own, which is gone with it.
+struct Trial {
+    let folder: TempDirectory
+    let path: FilePath
+
+    init(info: BundleInfo? = none) {
+        folder = try! Temp.directory()
+        path = folder.path.appending("Hello.app")
+        var given = BundleInfo(identifier: "io.jinx.Hello", name: "Hello", version: "1.0.0", entryPoint: "Contents/Bin/hello")
+        given.permissions = ["display"]
+        write("Contents/Info.json", (info ?? given).text())
+        write("Contents/Bin/hello", "#!/bin/sh\necho hello\n", mode: 0o755)
+        write("Contents/Resources/greeting.txt", "hello, world\n")
+    }
+
+    fn at(_ file: String) -> FilePath => FilePath("\(path)/\(file)")
+
+    fn write(_ file: String, _ text: String, mode: Int = 0o644) {
+        try! Directory.create(at(file).parent!, recursive: true)
+        try! File.write(at(file), text)
+        try! File.setPermissions(at(file), FilePermissions(mode: mode))
+    }
+
+    /// Another bit, in the middle of a file.
+    fn damage(_ file: String) {
+        var bytes = try! File.readBytes(at(file))
+        bytes[bytes.count / 2] ^= 1
+        try! File.writeBytes(at(file), bytes)
+    }
+
+    fn sign(as identity: SigningIdentity = testDeveloper) {
+        _ = signed(as: identity)
+    }
+
+    fn signed(as identity: SigningIdentity = testDeveloper) -> BundleManifest => try! Bundle.sign(path, as: identity, architecture: "any", at: later)
+
+    /// Another list with a signature that is good, as only the developer can make.
+    fn sign(list text: String) {
+        try! File.write(at("Contents/_Signature/manifest.json"), text)
+        let key = try! EcdsaPrivateKey<P256>(testDeveloper.key)
+        try! File.writeBytes(at("Contents/_Signature/manifest.sig"), key.sign(text.utf8.toArray(), hash: .Sha256).der)
+    }
+
+    fn verified(by roots: TrustedRoots = testRoots, at time: UtcDateTime = later) -> VerifiedBundle => try! Bundle.verify(path, by: roots, at: time)
+
+    /// Why it is refused, and that the message says so.
+    fn expectRefused(_ failure: BundleFailure, _ text: String = "", by roots: TrustedRoots = testRoots, at time: UtcDateTime = later) {
+        do {
+            _ = try Bundle.verify(path, by: roots, at: time)
+            expect(false, "it was taken, for all that it is \(failure)")
+        } catch {
+            expect(error.failure == failure && error.message.contains(text), "\(error.message)")
+        }
+    }
+}
+
+fn joined(_ parts: U8[][]) -> U8[] {
+    var all: U8[] = []
+    for part in parts {
+        all.append(contentsOf: part)
+    }
+
+    return all
+}
+
+/// What a call that has to fail says.
+fn refusal(_ body: () throws(BundleError) -> ()) -> BundleError? {
+    do {
+        try body()
+        return none
+    } catch {
+        return error
+    }
+}

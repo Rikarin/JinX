@@ -1,0 +1,314 @@
+module BundleTests
+
+import Bundle
+import Sable.Crypto
+import Sable.Crypto.X509
+import Sable.IO
+import Sable.Process
+import Sable.Testing
+import Sable.Text
+import Sable.Time
+
+@test
+fn aSignedApplicationIsTaken() {
+    let trial = Trial()
+    let manifest = trial.signed()
+    let found = trial.verified()
+    expect(found.info.identifier == "io.jinx.Hello" && found.manifest == manifest)
+    expect("\(found.signer.certificate.subject)".contains("Test Developer") && found.signer.root == testRoot.certificate)
+}
+
+@test
+fn everyFileIsSignedButTheSignature() {
+    let trial = Trial()
+    for name in ["zebra", "Zulu", "_private"] {
+        trial.write("Contents/Resources/\(name)", name)
+    }
+
+    let manifest = trial.signed()
+    expect(manifest.files.map { $0.path } == ["Contents/Bin/hello", "Contents/Info.json", "Contents/Resources/Zulu", "Contents/Resources/_private", "Contents/Resources/greeting.txt", "Contents/Resources/zebra"])
+    expect(manifest.files[0].size == 21 && manifest.files[0].isExecutable && !manifest.files[1].isExecutable)
+    expect(manifest.files[0].sha256 == Hex.encode(Sha256.hash("#!/bin/sh\necho hello\n".utf8.toArray()).bytes))
+    expect(manifest.root == manifest.computedRoot())
+}
+
+@test
+fn whatIsSignedAgainHasOneSignature() {
+    let trial = Trial()
+    trial.sign()
+    let before = try! File.read(trial.at("Contents/_Signature/certificates.pem"))
+    trial.write("Contents/Resources/extra.txt", "more")
+    trial.write("Contents/_Signature/old", "left behind")
+    expect(trial.signed().files.contains { $0.path == "Contents/Resources/extra.txt" })
+    _ = trial.verified()
+    expect(try! File.read(trial.at("Contents/_Signature/certificates.pem")) == before)
+}
+
+@test
+fn onlyWhatCanBeOpenedIsSigned() {
+    let missing = Trial()
+    try! File.remove(missing.at("Contents/Bin/hello"))
+    expect(refusal { () throws(BundleError) in _ = try Bundle.sign(missing.path, as: testDeveloper, architecture: "any", at: later) }?.message.contains("is not there") == true)
+    let still = Trial()
+    try! File.setPermissions(still.at("Contents/Bin/hello"), FilePermissions(mode: 0o644))
+    expect(refusal { () throws(BundleError) in _ = try Bundle.sign(still.path, as: testDeveloper, architecture: "any", at: later) }?.message.contains("cannot be run") == true)
+    var info = BundleInfo(identifier: "io.jinx.Hello", name: "Hello", version: "1", entryPoint: "Contents/Bin/hello")
+    info.permissions = ["display", "devices.mind"]
+    let asking = Trial(info: info)
+    expect(refusal { () throws(BundleError) in _ = try Bundle.sign(asking.path, as: testDeveloper, architecture: "any", at: later) }?.message.contains("devices.mind") == true)
+}
+
+// What is done to an application after it was signed.
+
+@test(arguments: ["Contents/Resources/greeting.txt", "Contents/Bin/hello"])
+fn aDamagedFileIsFound(_ file: String) {
+    let trial = Trial()
+    trial.sign()
+    trial.damage(file)
+    trial.expectRefused(.ContentMismatch, "\(file) was changed after it was signed")
+}
+
+@test
+fn aLongerFileIsFound() {
+    let trial = Trial()
+    trial.sign()
+    try! File.append(trial.at("Contents/Resources/greeting.txt"), "and more\n")
+    trial.expectRefused(.ContentMismatch, "has 22 bytes, and 13 were signed")
+}
+
+@test
+fn aFileThatRunsNowIsFound() {
+    let trial = Trial()
+    trial.sign()
+    try! File.setPermissions(trial.at("Contents/Resources/greeting.txt"), FilePermissions(mode: 0o755))
+    trial.expectRefused(.ContentMismatch, "is a program now")
+}
+
+@test
+fn anAddedFileIsFound() {
+    let trial = Trial()
+    trial.sign()
+    trial.write("Contents/Resources/more.so", "x")
+    trial.expectRefused(.FileSetMismatch, "(added: Contents/Resources/more.so)")
+}
+
+@test
+fn aMissingFileIsFound() {
+    let trial = Trial()
+    trial.sign()
+    try! File.remove(trial.at("Contents/Resources/greeting.txt"))
+    trial.expectRefused(.FileSetMismatch, "(missing: Contents/Resources/greeting.txt)")
+}
+
+@test
+fn aRenamedFileIsFound() {
+    let trial = Trial()
+    trial.sign()
+    try! File.move(from: trial.at("Contents/Resources/greeting.txt"), to: trial.at("Contents/Resources/farewell.txt"))
+    trial.expectRefused(.FileSetMismatch, "(added: Contents/Resources/farewell.txt; missing: Contents/Resources/greeting.txt)")
+}
+
+@test
+fn aFileBesideTheSignatureIsFound() {
+    let trial = Trial()
+    trial.sign()
+    trial.write("Contents/_Signature/more.so", "x")
+    trial.expectRefused(.FileSetMismatch, "Contents/_Signature/more.so")
+}
+
+@test(arguments: ["Contents/Resources/passwd", "Contents/_Signature/manifest.sig", "Contents/Resources"])
+fn aLinkIsRefused(_ file: String) {
+    let trial = Trial()
+    trial.sign()
+    let kept = trial.folder.path.appending("kept")
+    if File.exists(trial.at(file)) || Directory.exists(trial.at(file)) {
+        try! File.move(from: trial.at(file), to: kept)
+    }
+
+    try! File.createSymlink(at: trial.at(file), to: kept)
+    trial.expectRefused(.UnsupportedEntry, "\(file) is a link")
+}
+
+// What is done to the signature.
+
+@test
+fn aChangedListIsRefusedBeforeItIsRead() {
+    let trial = Trial()
+    var manifest = trial.signed()
+    trial.damage("Contents/Resources/greeting.txt")
+    // All that somebody without the key can put right.
+    let bytes = try! File.readBytes(trial.at("Contents/Resources/greeting.txt"))
+    manifest.files[2].sha256 = Hex.encode(Sha256.hash(bytes).bytes)
+    manifest.root = manifest.computedRoot()!
+    try! File.write(trial.at("Contents/_Signature/manifest.json"), "\(manifest.text())\n")
+    trial.expectRefused(.BadSignature)
+    try! File.write(trial.at("Contents/_Signature/manifest.json"), "no list")
+    trial.expectRefused(.BadSignature)
+}
+
+@test
+fn aSpaceMoreInTheListIsAChange() {
+    let trial = Trial()
+    trial.sign()
+    try! File.append(trial.at("Contents/_Signature/manifest.json"), "\n")
+    trial.expectRefused(.BadSignature)
+}
+
+@test(arguments: [[], [0x30, 0x00, 0xFF, 0xFF]])
+fn aSignatureThatIsNoneIsRefused(_ bytes: U8[]) {
+    let trial = Trial()
+    trial.sign()
+    try! File.writeBytes(trial.at("Contents/_Signature/manifest.sig"), bytes)
+    trial.expectRefused(.BadSignature)
+}
+
+@test
+fn aSignatureInPartIsNone() {
+    let trial = Trial()
+    trial.expectRefused(.NotSigned)
+    trial.sign()
+    try! File.remove(trial.at("Contents/_Signature/certificates.pem"))
+    trial.expectRefused(.NotSigned, "certificates.pem")
+}
+
+@test
+fn certificatesThatAreNoneAreRefused() {
+    let trial = Trial()
+    trial.sign()
+    try! File.write(trial.at("Contents/_Signature/certificates.pem"), "nothing here\n")
+    trial.expectRefused(.MalformedSignature)
+}
+
+// Who signs.
+
+@test
+fn whoIsNotTrustedIsRefused() {
+    let trial = Trial()
+    let other = try! SigningIdentity.root("Someone Else", organization: "Elsewhere", from: start)
+    trial.sign(as: try! other.issue("Test Developer", organization: "Test", from: start))
+    trial.expectRefused(.UntrustedSigner, "Test Developer")
+    // Nor if they send their root along.
+    try! File.append(trial.at("Contents/_Signature/certificates.pem"), other.certificate.pem)
+    trial.expectRefused(.UntrustedSigner)
+}
+
+@test
+fn aCertificateHoldsInItsTime() {
+    let trial = Trial()
+    trial.sign()
+    trial.expectRefused(.UntrustedSigner, "not valid yet", at: start.adding(.days(-30)))
+    trial.expectRefused(.UntrustedSigner, "expired", at: start.adding(.days(6 * 366)))
+}
+
+@test
+fn anAuthorityBelowTheRootMayVouch() {
+    let trial = Trial()
+    let authority = try! testRoot.issueAuthority("Test Authority", organization: "Test", from: start)
+    trial.sign(as: try! authority.issue("Test Developer", organization: "Test", from: start))
+    expect(trial.verified().signer.root == testRoot.certificate)
+    // And no other below that.
+    let third = try! authority.issueAuthority("Another Authority", organization: "Test", from: start)
+    trial.sign(as: try! third.issue("Test Developer", organization: "Test", from: start))
+    trial.expectRefused(.UntrustedSigner)
+}
+
+@test
+fn aDeveloperVouchesForNobody() {
+    let trial = Trial()
+    trial.sign(as: try! testDeveloper.issue("A Friend", organization: "Test", from: start))
+    trial.expectRefused(.UntrustedSigner)
+}
+
+@test
+fn aCertificateForSomethingElseIsRefused() {
+    let trial = Trial()
+    // A root itself, a server's, and one that says nothing of what it is for.
+    trial.sign(as: testRoot)
+    trial.expectRefused(.UntrustedSigner)
+    let purposes: KeyPurpose[][] = [[.serverAuth], []]
+    for each in purposes {
+        var builder = CertificateBuilder(subject: DistinguishedName(commonName: "Other"))
+        builder.notBefore = start
+        builder.notAfter = start.adding(.days(90))
+        builder.purposes = each
+        let key = EcdsaPrivateKey<P256>.generate().anyKey
+        let certificate = try! builder.issued(to: key.publicKey, by: testRoot.certificate, signingKey: testRoot.key)
+        trial.sign(as: try! SigningIdentity(certificate, key: key))
+        trial.expectRefused(.UntrustedSigner)
+    }
+}
+
+// What a signer may not say, for all that the signature is good.
+
+@test
+fn aSignatureOfAnotherApplicationIsRefused() {
+    let trial = Trial()
+    var manifest = trial.signed()
+    manifest.identifier = "io.jinx.Other"
+    trial.sign(list: manifest.text())
+    trial.expectRefused(.ContentMismatch, "the signature is of io.jinx.Other")
+}
+
+@test
+fn aListOfFilesOutsideIsRefused() {
+    let trial = Trial()
+    var manifest = trial.signed()
+    manifest.files[0].path = "../../etc/passwd"
+    manifest.root = manifest.computedRoot()!
+    trial.sign(list: manifest.text())
+    trial.expectRefused(.ContentMismatch, "../../etc/passwd")
+}
+
+@test
+fn aRootOfOtherFilesIsRefused() {
+    let trial = Trial()
+    var manifest = trial.signed()
+    manifest.root = "0".repeated(64)
+    trial.sign(list: manifest.text())
+    trial.expectRefused(.ContentMismatch, "root")
+    trial.sign(list: "{}")
+    trial.expectRefused(.MalformedSignature)
+}
+
+@test
+fn aPermissionOfANewerSystemIsToldAsThat() {
+    let trial = Trial()
+    var manifest = trial.signed()
+    var info = trial.verified().info
+    info.permissions = ["display", "devices.mind"]
+    let text = info.text()
+    trial.write("Contents/Info.json", text)
+    manifest.files[1].size = text.utf8.count
+    manifest.files[1].sha256 = Hex.encode(Sha256.hash(text.utf8.toArray()).bytes)
+    manifest.root = manifest.computedRoot()!
+    // Of one that was changed that is not said: it is not known to ask for it.
+    trial.expectRefused(.ContentMismatch)
+    trial.sign(list: manifest.text())
+    trial.expectRefused(.UnknownPermission, "devices.mind")
+}
+
+@test
+fn whatIsNoApplicationIsNoneBeforeAnySignature() {
+    let trial = Trial()
+    trial.sign()
+    trial.write("Contents/Info.json", "{ this is no JSON")
+    expect(refusal { () throws(BundleError) in _ = try Bundle.verify(trial.path, by: testRoots, at: later) }?.message.contains("is damaged") == true)
+    expect(refusal { () throws(BundleError) in _ = try Bundle.verify(trial.folder.path, by: testRoots, at: later) }?.message.contains("is not an application") == true)
+}
+
+/// As docs/app-bundles.md has it, where there is an `openssl`.
+@test
+fn anotherProgramTakesTheSignature() async throws {
+    guard (try? await Command("openssl").arguments(["version"]).output()) != none else {
+        try skip("there is no openssl here")
+    }
+
+    let trial = Trial()
+    trial.sign()
+    let folder = trial.at("Contents/_Signature")
+    let key = trial.folder.path.appending("key.pem")
+    let said = try! await Command("openssl").arguments(["x509", "-in", "certificates.pem", "-pubkey", "-noout"]).workingDirectory(folder).output()
+    try! File.write(key, said.output)
+    let checked = try! await Command("openssl").arguments(["dgst", "-sha256", "-verify", "\(key)", "-signature", "manifest.sig", "manifest.json"]).workingDirectory(folder).output()
+    expect(checked.succeeded, checked.errors)
+}

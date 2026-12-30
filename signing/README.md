@@ -1,9 +1,9 @@
 # Signing
 
-Nothing here signs anything yet. The design comes from the proof of concept
-([trinix2 signing](https://github.com/Rikarin/trinix2/blob/dd99e07/signing/README.md),
-[app bundles](https://github.com/Rikarin/trinix2/blob/dd99e07/docs/app-bundles.md)),
-whose C# implementation is to be written again in Sable.
+Nothing in a build signs yet. How applications and their images are signed is in
+[app-bundles.md](../docs/app-bundles.md), and `src/Bundle` does it; the rest of the
+design comes from the proof of concept
+([trinix2 signing](https://github.com/Rikarin/trinix2/blob/dd99e07/signing/README.md)).
 
 | What | Mechanism | Enforced by |
 |---|---|---|

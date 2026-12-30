@@ -38,6 +38,17 @@ public struct BundleInfo: Sendable {
     public var icon: String?
     public var documentTypes: DocumentType[]
 
+    /// What it may do beyond what every application can, by the names `Permission`
+    /// has. One that this system does not know is kept as it is: whether it is
+    /// for a newer JinX can only be told once its signature is known to be good.
+    public var permissions: String[] = []
+
+    /// Why it asks for each, in its own words, which the user reads.
+    public var usageDescriptions: Dictionary<String, String> = [:]
+
+    /// The oldest JinX that it runs on.
+    public var minimumSystemVersion: String?
+
     public init(identifier: String, name: String, version: String, entryPoint: String, icon: String? = none, documentTypes: DocumentType[] = []) {
         self.identifier = identifier
         self.name = name
@@ -45,6 +56,7 @@ public struct BundleInfo: Sendable {
         self.entryPoint = entryPoint
         self.icon = icon
         self.documentTypes = documentTypes
+        minimumSystemVersion = none
     }
 
     /// Reads one; what is wrong with it is all told at once. Names it does not
@@ -73,6 +85,20 @@ public struct BundleInfo: Sendable {
             info.documentTypes.append(DocumentType(name, extensions: extensions))
         }
 
+        if let asked = json["permissions"], !asked.isNull {
+            info.permissions = (asked.items ?? []).compactMap { $0.string }
+            if info.permissions.count != asked.items?.count {
+                wrong.append("its permissions are no list of names")
+            }
+        }
+
+        for each in json["usageDescriptions"]?.members ?? [] {
+            if let why = each.value.string {
+                info.usageDescriptions[each.key] = why
+            }
+        }
+
+        info.minimumSystemVersion = json["minimumSystemVersion"]?.string
         if !schema.isEmpty && schema != BundleInfo.schema {
             wrong.append("its schema is \(schema), and this system knows \(BundleInfo.schema)")
         }
@@ -98,8 +124,8 @@ public struct BundleInfo: Sendable {
             wrong.append("its name \(name) cannot be a folder's")
         }
 
-        if !version.isEmpty && !version.split(".", omittingEmpty: false).allSatisfy({ !$0.isEmpty && $0.allSatisfy { $0 >= '0' && $0 <= '9' } }) {
-            wrong.append("its version \(version) is not numbers with points between them")
+        for (what, text) in [("version", version), ("minimumSystemVersion", minimumSystemVersion ?? "")] where !text.isEmpty && !BundleInfo.isVersion(text) {
+            wrong.append("its \(what) \(text) is not numbers with points between them")
         }
 
         for path in [entryPoint, icon ?? ""] where !path.isEmpty && !(BundleInfo.isInside(path) && path.hasPrefix("Contents/")) {
@@ -112,6 +138,9 @@ public struct BundleInfo: Sendable {
 
         return wrong
     }
+
+    /// Numbers with points between them, which can be put in order.
+    static fn isVersion(_ text: String) -> Bool => text.split(".", omittingEmpty: false).allSatisfy { !$0.isEmpty && $0.allSatisfy { $0 >= '0' && $0 <= '9' } }
 
     /// Two parts or more, of letters, digits, '-' and '_'.
     public static fn isIdentifier(_ text: String) -> Bool {
@@ -146,6 +175,19 @@ public struct BundleInfo: Sendable {
             }
 
             members.append(Member("documentTypes", .Array(items: types)))
+        }
+
+        if !permissions.isEmpty {
+            members.append(Member("permissions", .Array(items: permissions.map { JsonValue.Text(value: $0) })))
+        }
+
+        if !usageDescriptions.isEmpty {
+            let whys = usageDescriptions.keys.sorted().map { Member($0, .Text(value: usageDescriptions[$0] ?? "")) }
+            members.append(Member("usageDescriptions", .Object(members: whys)))
+        }
+
+        if let minimumSystemVersion {
+            members.append(Member("minimumSystemVersion", .Text(value: minimumSystemVersion)))
         }
 
         return JsonValue.Object(members: members).text()

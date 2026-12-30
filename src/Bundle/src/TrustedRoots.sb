@@ -1,0 +1,90 @@
+module Bundle
+
+import Sable.Crypto
+public import Sable.Crypto.X509
+public import Sable.IO
+import Sable.Text
+public import Sable.Time
+
+/// The authorities that a system lets vouch for who signs applications.
+public struct TrustedRoots: Sendable {
+    /// Those of the system, where nothing can write.
+    public static let folder: String = "/usr/share/jinx/pki/roots"
+
+    /// Where they are from, for messages.
+    public let source: String
+    public let certificates: Certificate[]
+
+    public init(_ certificates: Certificate[], from source: String) {
+        self.certificates = certificates
+        self.source = source
+    }
+
+    /// Every `.pem` of a folder. One that is no authority, such as a developer's
+    /// that was put there by mistake, is passed over; that none is left is an
+    /// error, which names them.
+    public static fn load(from folder: String = TrustedRoots.folder) throws(BundleError) -> TrustedRoots {
+        guard let names = try? Directory.list(folder) else {
+            throw .Refused(folder, .NoRoots, "the system has no roots there")
+        }
+
+        var roots: Certificate[] = []
+        var wrong: String[] = []
+        for name in names.sorted() where name.hasSuffix(".pem") {
+            guard let text = try? File.read("\(folder)/\(name)"), let certificate = try? Certificate.parse(pem: text) else {
+                wrong.append("\(name) is no certificate")
+                continue
+            }
+
+            if certificate.basicConstraints?.isAuthority == true {
+                roots.append(certificate)
+            } else {
+                wrong.append("\(name) is no authority")
+            }
+        }
+
+        if roots.isEmpty {
+            throw .Refused(folder, .NoRoots, "it has no roots\(wrong.isEmpty ? "" : ": \(wrong.joined(separator: "; "))")")
+        }
+
+        return TrustedRoots(roots, from: folder)
+    }
+
+    /// Who signed the bytes, if they did and are trusted. In this order: nothing
+    /// is said of a signature whose key anybody could have made. Whether a
+    /// certificate was revoked is not asked (#37).
+    fn signer(of bytes: U8[:], signature: U8[:], pem: U8[:], what: String, at time: UtcDateTime) throws(BundleError) -> Signer {
+        guard let text = try? String.fromUtf8(pem), let all = try? Certificate.parseAll(pem: text), let certificate = all.first else {
+            throw .Refused(what, .MalformedSignature, "it has no certificates that can be read")
+        }
+
+        var path: Certificate[] = []
+        do {
+            path = try CertificateVerifier(roots: TrustStore(certificates)).verify(certificate, intermediates: all.dropFirst(1).toArray(), purpose: .codeSigning, at: time)
+        } catch {
+            throw .Refused(what, .UntrustedSigner, "it is signed by \(certificate.subject), whom this system does not trust: \(error.description())")
+        }
+
+        // The verifier takes a certificate that says nothing for one of any
+        // purpose. Here it has to say it.
+        if certificate.purposes?.contains(.codeSigning) != true || certificate.basicConstraints?.isAuthority == true || certificate.keyUsage?.contains(.DigitalSignature) == false {
+            throw .Refused(what, .UntrustedSigner, "it is signed by \(certificate.subject), whose certificate is not for signing applications")
+        }
+
+        guard let any = try? certificate.publicKey(), let key = try? EcdsaPublicKey<P256>(any) else {
+            throw .Refused(what, .MalformedSignature, "the key of \(certificate.subject) is not of P-256")
+        }
+
+        guard let read = try? EcdsaSignature<P256>(der: signature), key.isValid(read, for: bytes, hash: .Sha256) else {
+            throw .Refused(what, .BadSignature, "its signature is not of what it has: it was changed after \(certificate.subject) signed it")
+        }
+
+        return Signer { certificate: certificate, root: path.last ?? certificate }
+    }
+}
+
+/// Who signed something, and the root that vouches for them.
+public struct Signer: Sendable {
+    public let certificate: Certificate
+    public let root: Certificate
+}

@@ -1,0 +1,121 @@
+module BundleTests
+
+import Bundle
+import Sable.Crypto
+import Sable.IO
+import Sable.Process
+import Sable.Testing
+import Sable.Time
+
+/// A signed image of what stands for a file system.
+struct ImageTrial {
+    let folder: TempDirectory = try! Temp.directory()
+    let payload: U8[] = "file system. ".repeated(700).utf8.toArray()
+    var path: FilePath => folder.path.appending("Hello.jdi")
+
+    init(as identity: SigningIdentity = testDeveloper) {
+        try! File.writeBytes(path, payload)
+        try! BundleImage.sign(path, as: identity)
+    }
+
+    /// Other bytes at a place; before the end, if it is less than none.
+    fn change(_ at: Int, _ bytes: U8[]) {
+        var all = try! File.readBytes(path)
+        let from = at < 0 ? all.count + at : at
+        for (index, byte) in bytes.enumerated() {
+            all[from + index] = byte
+        }
+
+        try! File.writeBytes(path, all)
+    }
+
+    fn failure() -> BundleFailure? => refusal { () throws(BundleError) in _ = try BundleImage.verify(path, by: testRoots, at: later) }?.failure
+}
+
+@test
+fn aSignedImageIsTaken() {
+    let trial = ImageTrial()
+    let image = try! BundleImage.read(trial.path)
+    expect(image.payloadSize == trial.payload.count && image.payloadHash == Sha256.hash(trial.payload).bytes)
+    expect(try! BundleImage.verify(trial.path, by: testRoots, at: later).certificate == testDeveloper.certificate)
+    // The file system is at the start as it was, and the format's name at the end.
+    let all = try! File.readBytes(trial.path)
+    expect(all[..<trial.payload.count].toArray() == trial.payload && all[(all.count - 8)...].toArray() == "JINXDIMG".utf8.toArray())
+}
+
+@test
+fn anImageThatWasChangedIsRefused() {
+    let content = ImageTrial()
+    content.change(100, [0])
+    expect(content.failure() == .ContentMismatch)
+    // Its hash as well, which the signature is of.
+    let hash = ImageTrial()
+    hash.change(-56, [0, 0, 0, 0])
+    expect(hash.failure() == .BadSignature)
+    let other = ImageTrial(as: try! SigningIdentity.root("Other", organization: "Other", from: start).issue("Other", organization: "Other", from: start))
+    expect(other.failure() == .UntrustedSigner)
+}
+
+/// Where a number is before the end, and what it is made.
+@test(arguments: [
+    (-64, [0, 0, 0, 0, 0, 0, 0, 0]), (-64, [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]), (-64, [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x7F]),
+    (-64, [1, 0]), (-24, [0, 0, 0, 0]), (-24, [0xFF, 0xFF, 0xFF, 0xFF]), (-20, [0, 0, 0, 0]), (-20, [0xFF, 0xFF, 0xFF, 0xFF]),
+    (-16, [2]), (-12, [65]), (-8, [0x58]),
+])
+fn anImageWhosePartsDoNotAddUpIsNone(_ at: Int, _ bytes: U8[]) {
+    let trial = ImageTrial()
+    trial.change(at, bytes)
+    expect(trial.failure() == .MalformedImage)
+}
+
+@test
+fn whatIsAddedToAnImageIsFound() {
+    let trial = ImageTrial()
+    let all = try! File.readBytes(trial.path)
+    try! File.appendBytes(trial.path, [0])
+    expect(trial.failure() == .MalformedImage)
+    // More file system, with the end as it was.
+    try! File.writeBytes(trial.path, joined([[0], all]))
+    expect(trial.failure() == .MalformedImage)
+    // Or taken from between the parts.
+    try! File.write(trial.path, "too short")
+    expect(trial.failure() == .MalformedImage)
+}
+
+@test
+fn whatIsSignedIsWhatTheFormatSays() {
+    let trial = ImageTrial()
+    let all = try! File.readBytes(trial.path)
+    // 9100 bytes are 0x238C.
+    let signed = joined(["jinx.image/1\n".utf8.toArray(), [0x8C, 0x23, 0, 0, 0, 0, 0, 0], Sha256.hash(trial.payload).bytes])
+    let size = all[all.count - 20] as Int
+    let signature = try! EcdsaSignature<P256>(der: all[(all.count - 64 - size)..<(all.count - 64)])
+    let key = try! EcdsaPublicKey<P256>(testDeveloper.key.publicKey)
+    expect(trial.payload.count == 0x238C && key.isValid(signature, for: signed, hash: .Sha256))
+}
+
+/// With the real `mkfs.erofs`, where there is one.
+@test
+fn anApplicationIsWholeInItsImage() async throws {
+    guard (try? await Command("mkfs.erofs").arguments(["--version"]).output()) != none else {
+        try skip("there is no mkfs.erofs here")
+    }
+
+    let trial = Trial()
+    let path = trial.folder.path.appending("Hello.jdi")
+    expect((try? await BundleImage.make(of: trial.path, at: path, as: testDeveloper, time: start)) == none, "it is not signed")
+    let manifest = trial.signed()
+    try! await BundleImage.make(of: trial.path, at: path, as: testDeveloper, time: start)
+    _ = try! BundleImage.verify(path, by: testRoots, at: later)
+    let first = try! BundleImage.read(path).payloadHash
+
+    // Again, over itself: the file system is the same to the byte.
+    try! await BundleImage.make(of: trial.path, at: path, as: testDeveloper, time: start)
+    expect(try! BundleImage.read(path).payloadHash == first)
+
+    // Taken out with what is behind the file system still there.
+    let taken = trial.folder.path.appending("out")
+    let checked = try! await Command("fsck.erofs").arguments(["--extract=\(taken)", "\(path)"]).output()
+    expect(checked.succeeded, checked.errors)
+    expect(try! Bundle.verify(taken.appending("Hello.app"), by: testRoots, at: later).manifest == manifest)
+}

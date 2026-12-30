@@ -1,0 +1,69 @@
+module Bundle
+
+/// What an application may ask for beyond what every one can do. Few and coarse,
+/// for the user to read all of them. Their names are under signatures, so to
+/// rename one is to change the format.
+@derive(Equatable, Hashable, CaseIterable, Debug)
+public enum Permission: Sendable {
+    Display
+    NetworkClient
+    NetworkServer
+    FilesHome
+    FilesRemovable
+    DevicesCamera
+    DevicesMicrophone
+    DevicesLocation
+    DevicesUsb
+    SystemNotificationsCritical
+    SystemAutomation
+    SystemBackground
+    SystemCapture
+    SystemInput
+
+    /// What `Info.json` calls it.
+    public var name: String => match self {
+        case .Display                     => "display"
+        case .NetworkClient               => "network.client"
+        case .NetworkServer               => "network.server"
+        case .FilesHome                   => "files.home"
+        case .FilesRemovable              => "files.removable"
+        case .DevicesCamera               => "devices.camera"
+        case .DevicesMicrophone           => "devices.microphone"
+        case .DevicesLocation             => "devices.location"
+        case .DevicesUsb                  => "devices.usb"
+        case .SystemNotificationsCritical => "system.notifications.critical"
+        case .SystemAutomation            => "system.automation"
+        case .SystemBackground            => "system.background"
+        case .SystemCapture               => "system.capture"
+        case .SystemInput                 => "system.input"
+    }
+
+    /// What the user is asked, as what the application would do; none of a
+    /// window, which nobody is asked about.
+    public var title: String? => match self {
+        case .Display                     => none
+        case .NetworkClient               => "Connect to the internet"
+        case .NetworkServer               => "Accept incoming connections"
+        case .FilesHome                   => "Access your files"
+        case .FilesRemovable              => "Access removable drives"
+        case .DevicesCamera               => "Use the camera"
+        case .DevicesMicrophone           => "Use the microphone"
+        case .DevicesLocation             => "Know your location"
+        case .DevicesUsb                  => "Talk to USB devices"
+        case .SystemNotificationsCritical => "Send urgent alerts"
+        case .SystemAutomation            => "Control other applications"
+        case .SystemBackground            => "Run in the background"
+        case .SystemCapture               => "Record the screen"
+        case .SystemInput                 => "Control your computer"
+    }
+
+    /// Those of the names, each once and in the order above however they were
+    /// written, so that two applications that may do the same say the same.
+    public static fn known(of names: String[]) -> Permission[] => Permission.cases().filter { names.contains($0.name) }
+
+    /// The names that are none of this system's, letter for letter.
+    public static fn unknown(of names: String[]) -> String[] {
+        let all = Permission.cases().map { $0.name }
+        return names.filter { !all.contains($0) }
+    }
+}

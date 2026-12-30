@@ -1,0 +1,127 @@
+module Bundle
+
+import Sable.Crypto
+import Sable.IO
+
+/// Where things are in a bundle, and which files it has.
+struct BundleLayout {
+    static let info: String = "Contents/Info.json"
+    static let signature: String = "Contents/_Signature"
+    static let manifest: String = "Contents/_Signature/manifest.json"
+    static let manifestSignature: String = "Contents/_Signature/manifest.sig"
+    static let certificates: String = "Contents/_Signature/certificates.pem"
+
+    /// A file as the folder has it.
+    struct Found {
+        let path: String
+        let size: Int
+        let isExecutable: Bool
+    }
+
+    /// Every file but the signature's, in the order of their paths' bytes. A link
+    /// could lead out of the bundle, and a pipe has nothing to sign: either is
+    /// refused, not passed over.
+    static fn files(of bundle: FilePath) throws(BundleError) -> Found[] {
+        var found: Found[] = []
+        var folders = [""]
+        while let folder = folders.popLast() {
+            for name in try names(in: folder, of: bundle) {
+                let path = folder.isEmpty ? name : "\(folder)/\(name)"
+                if path == signature { continue }
+                let about = try metadata(path, of: bundle)
+                if about.isDirectory {
+                    folders.append(path)
+                } else {
+                    found.append(Found { path: path, size: about.size, isExecutable: (about.permissions.mode & 0o100) != 0 })
+                }
+            }
+        }
+
+        return found.sorted { $0.path < $1.path }
+    }
+
+    /// That the signature is whole, and nothing is beside it: no signature covers
+    /// what is in its own folder.
+    static fn checkSignature(of bundle: FilePath) throws(BundleError) {
+        let folder = FilePath("\(bundle)/\(signature)")
+        guard (try? File.metadata(folder, followLinks: false)) != none else {
+            throw .Refused("\(bundle)", .NotSigned, "it is not signed")
+        }
+
+        if !(try metadata(signature, of: bundle)).isDirectory {
+            throw .Refused("\(bundle)", .UnsupportedEntry, "\(signature) is no folder")
+        }
+
+        let expected = [manifest, manifestSignature, certificates]
+        let there = try names(in: signature, of: bundle).map { "\(signature)/\($0)" }
+        if let missing = expected.first(where: { !there.contains($0) }) {
+            throw .Refused("\(bundle)", .NotSigned, "a part of its signature is missing: \(missing)")
+        }
+
+        if let other = there.first(where: { !expected.contains($0) }) {
+            throw .Refused("\(bundle)", .FileSetMismatch, "\(other) is in the signature's folder, which no signature covers")
+        }
+
+        for path in expected where !(try metadata(path, of: bundle)).isFile {
+            throw .Refused("\(bundle)", .UnsupportedEntry, "\(path) is no file")
+        }
+    }
+
+    static fn names(in folder: String, of bundle: FilePath) throws(BundleError) -> String[] {
+        do {
+            return try Directory.list("\(bundle)/\(folder)").sorted()
+        } catch {
+            throw .Refused("\(bundle)", .UnsupportedEntry, "its folder \(folder) cannot be read: \(error)")
+        }
+    }
+
+    static fn metadata(_ path: String, of bundle: FilePath) throws(BundleError) -> FileMetadata {
+        guard let about = try? File.metadata("\(bundle)/\(path)", followLinks: false) else {
+            throw .Refused("\(bundle)", .UnsupportedEntry, "\(path) cannot be read")
+        }
+
+        if about.isSymlink {
+            throw .Refused("\(bundle)", .UnsupportedEntry, "\(path) is a link, and an application has all of its files itself")
+        }
+
+        guard about.isFile || about.isDirectory else {
+            throw .Refused("\(bundle)", .UnsupportedEntry, "\(path) is neither a file nor a folder")
+        }
+
+        return about
+    }
+
+    /// One of the signature's files, which are small.
+    static fn read(_ path: String, of bundle: FilePath) throws(BundleError) -> U8[] {
+        if (try metadata(path, of: bundle)).size > 64 << 20 {
+            throw .Refused("\(bundle)", .MalformedSignature, "\(path) is too large")
+        }
+
+        guard let bytes = try? File.readBytes("\(bundle)/\(path)") else {
+            throw .Refused("\(bundle)", .MalformedSignature, "\(path) cannot be read")
+        }
+
+        return bytes
+    }
+
+    static fn hash(_ bytes: U8[]) -> U8[] => Sha256.hash(bytes).bytes
+
+    /// The SHA-256 of a file, or of its first bytes, a piece at a time.
+    static fn hash(_ path: some PathLike, upTo limit: Int? = none) throws(IoError) -> U8[] {
+        let file = try File.open(path)
+        defer {
+            file.close()
+        }
+
+        var sha = Sha256()
+        var left = limit ?? Int.max
+        while left > 0 {
+            let piece = try file.read(upTo: left < 65536 ? left : 65536)
+            if piece.isEmpty { break }
+            sha.update(piece)
+            left -= piece.count
+        }
+
+        return sha.finalize().bytes
+    }
+}

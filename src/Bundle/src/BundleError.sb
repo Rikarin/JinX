@@ -11,10 +11,20 @@ public union BundleError: Error, Sendable {
     /// Nobody opens it: what was asked for, and why.
     NotOpened(String, String)
 
+    /// It is not taken for what it says it is: what, which failure, and why.
+    Refused(String, BundleFailure, String)
+
     /// What the user is told.
     public var message: String => match self {
-        case .Missing(let path)            => "\(path) is not an application"
-        case .Invalid(let path, let wrong) => "\(path) is damaged: \(wrong.joined(separator: "; "))"
-        case .NotOpened(let what, let why) => "\(what) was not opened: \(why)"
+        case .Missing(let path)             => "\(path) is not an application"
+        case .Invalid(let path, let wrong)  => "\(path) is damaged: \(wrong.joined(separator: "; "))"
+        case .NotOpened(let what, let why)  => "\(what) was not opened: \(why)"
+        case .Refused(let path, _, let why) => "\(path) is refused: \(why)"
+    }
+
+    /// Which failure, of one that is refused.
+    public var failure: BundleFailure? => match self {
+        case .Refused(_, let failure, _) => failure
+        default                          => none
     }
 }

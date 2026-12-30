@@ -1,0 +1,106 @@
+module BundleTests
+
+import Bundle
+import Sable.Crypto
+import Sable.IO
+import Sable.Testing
+import Sable.Text
+
+fn leaf(_ path: String, _ text: String, runs: Bool = false, size: Int? = none) -> U8[] {
+    let bytes = text.utf8.toArray()
+    return MerkleTree.leaf(path, size: size ?? bytes.count, isExecutable: runs, hash: Sha256.hash(bytes).bytes)
+}
+
+@test
+fn aTreeIsFoldedAsTheFormatSays() {
+    let a = leaf("a", "1")
+    let b = leaf("b", "2")
+    let c = leaf("c", "3")
+    let both = MerkleTree.root([a, b])!
+    expect(MerkleTree.root([]) == none && MerkleTree.root([a]) == a && both.count == 32)
+    expect(both == Sha256.hash(joined([[1], a, b])).bytes && both != MerkleTree.root([b, a]))
+    // The odd one is taken up, not doubled.
+    expect(MerkleTree.root([a, b, c]) == MerkleTree.root([both, c]) && MerkleTree.root([a, b, c]) != MerkleTree.root([a, b, c, c]))
+    // What two are folded to is no file's.
+    expect(MerkleTree.leaf("x", size: 0, isExecutable: false, hash: both) != both)
+}
+
+@test
+fn aLeafIsOfAllThatAFileIs() {
+    let one = leaf("ab", "payload")
+    expect(one != leaf("a", "payload") && one != leaf("ab", "payloaD"))
+    expect(one != leaf("ab", "payload", runs: true) && one != leaf("ab", "payload", size: 8))
+    var bytes: U8[] = [0]
+    bytes.append(contentsOf: "ab".utf8)
+    bytes.append(contentsOf: [0, 0, 7, 0, 0, 0, 0, 0, 0, 0])
+    bytes.append(contentsOf: Sha256.hash("payload".utf8.toArray()).bytes)
+    expect(one == Sha256.hash(bytes).bytes)
+}
+
+@test
+fn aListIsReadAsItWasWritten() {
+    let hash = Hex.encode(Sha256.hash("{}".utf8.toArray()).bytes)
+    var manifest = BundleManifest(identifier: "io.jinx.Hello", version: "1.0", architecture: "arm64", signedAt: later, files: [BundleFile("Contents/Bin/hello", size: 2, isExecutable: true, sha256: hash), BundleFile("Contents/Info.json", size: 2, isExecutable: false, sha256: hash)])
+    manifest.root = manifest.computedRoot()!
+    expect(BundleManifest.parse(manifest.text()) == manifest)
+    expect(manifest.text().hasPrefix("{\"schema\":\"jinx.signature/1\""), "\(manifest.text())")
+    expect(BundleManifest.parse(manifest.text().replacing("signature/1", with: "signature/2")) == none)
+    manifest.files[0].sha256 = "no hash"
+    expect(manifest.computedRoot() == none)
+    manifest.files = []
+    expect(manifest.computedRoot() == none)
+}
+
+@test
+fn permissionsAreTheFourteen() {
+    let names = Permission.cases().map { $0.name }.toArray()
+    expect(names == ["display", "network.client", "network.server", "files.home", "files.removable", "devices.camera", "devices.microphone", "devices.location", "devices.usb", "system.notifications.critical", "system.automation", "system.background", "system.capture", "system.input"])
+    expect(Permission.cases().filter { $0.title == none }.toArray() == [.Display])
+    expect(Permission.known(of: ["system.capture", "display", "system.capture", "camera"]) == [.Display, .SystemCapture])
+    expect(Permission.unknown(of: ["display", "Display", " display", "camera", ""]) == ["Display", " display", "camera", ""])
+}
+
+@test
+fn whatAnApplicationAsksForIsKept() {
+    var info = BundleInfo(identifier: "io.jinx.Hello", name: "Hello", version: "1", entryPoint: "Contents/Bin/hello")
+    expect(!info.text().contains("permissions") && !info.text().contains("minimum"))
+    info.permissions = ["files.home", "devices.mind"]
+    info.usageDescriptions = ["files.home": "To open your notes."]
+    info.minimumSystemVersion = "0.3"
+    expect(try! BundleInfo.parse(info.text()) == info)
+    info.minimumSystemVersion = "0.3-rc1"
+    expect(info.problems() == ["its minimumSystemVersion 0.3-rc1 is not numbers with points between them"])
+    let nulls = "{\"schema\":\"jinx.bundle/1\",\"identifier\":\"a.b\",\"name\":\"B\",\"version\":\"1\",\"entryPoint\":\"Contents/Bin/b\",\"permissions\":null}"
+    expect(try! BundleInfo.parse(nulls).permissions.isEmpty)
+    for other in ["\"display\"", "[\"display\", 7]"] {
+        expect(wrong(nulls.replacing("null", with: other)) == ["its permissions are no list of names"])
+    }
+}
+
+@test(arguments: [
+    ("0.3", "0.3", true), ("0.4", "0.3", true), ("0.10", "0.9", true), ("2.0.0", "1.99.99", true), ("0.3.1", "0.3", true),
+    ("0.3", "0.4", false), ("0.9", "0.10", false), ("0.3", "0.3.1", false), ("1.99.99", "2.0.0", false),
+    ("0.3", "0.3.0", true), ("0.3.0.0", "0.3", true), ("1", "1.0.0", true),
+    ("", "0.3", true), ("0.3", "", true), ("unstable", "0.3", true), ("0.3", "unstable", true), ("v0.3", "0.3", true), ("-1.0", "0.3", true),
+])
+fn aNewerSystemIsEnough(_ system: String, _ required: String, _ isEnough: Bool) {
+    expect(SystemVersion.satisfies(system, required) == isEnough)
+}
+
+/// trinix2 dropped the whole part that a suffix is on, so that 0.4-rc1 was older
+/// than 0.3 and 0.3.1-rc1 was not.
+@test(arguments: [
+    ("0.3-rc1", "0.3", true), ("0.4-rc1", "0.3", true), ("0.4-rc1", "0.4", true), ("0.3.1-rc1", "0.3.1", true), ("1-beta", "0.9", true),
+    ("0.3-rc1", "0.4", false), ("0.3-rc1", "0.3.1", false), ("0.3-rc1.9", "0.3.1", false),
+])
+fn aReleaseToComeCountsAsItself(_ system: String, _ required: String, _ isEnough: Bool) {
+    expect(SystemVersion.satisfies(system, required) == isEnough)
+}
+
+@test
+fn onlyTheOwnersRightToRunCounts() {
+    let trial = Trial()
+    trial.write("Contents/Resources/one", "x", mode: 0o500)
+    trial.write("Contents/Resources/other", "x", mode: 0o411)
+    expect(trial.signed().files.filter { $0.isExecutable }.map { $0.path } == ["Contents/Bin/hello", "Contents/Resources/one"])
+}

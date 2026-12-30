@@ -1,0 +1,104 @@
+module Bundle
+
+import Sable.Serialize.Json
+import Sable.Text
+import Sable.Time
+
+/// A file as it was signed.
+@derive(Equatable)
+public struct BundleFile: Sendable {
+    /// From the bundle's folder.
+    public var path: String
+    public var size: Int
+
+    /// Whether its owner may run it.
+    public var isExecutable: Bool
+
+    /// Of what is in it, in hexadecimal.
+    public var sha256: String
+
+    public init(_ path: String, size: Int, isExecutable: Bool, sha256: String) {
+        self.path = path
+        self.size = size
+        self.isExecutable = isExecutable
+        self.sha256 = sha256
+    }
+}
+
+/// What a signature is of: all the files of an application, and which it is.
+@derive(Equatable)
+public struct BundleManifest: Sendable {
+    public static let schema: String = "jinx.signature/1"
+
+    public var identifier: String
+    public var version: String
+
+    /// `arm64`, `x86_64`, or `any` of one that has no programs of its own.
+    public var architecture: String
+
+    /// When its signer says that it was signed.
+    public var signedAt: UtcDateTime
+
+    /// What two builds are compared by: the root of the tree of all files.
+    public var root: String
+
+    /// In the order of their paths' bytes.
+    public var files: BundleFile[]
+
+    public init(identifier: String, version: String, architecture: String, signedAt: UtcDateTime, root: String = "", files: BundleFile[]) {
+        self.identifier = identifier
+        self.version = version
+        self.architecture = architecture
+        self.signedAt = signedAt
+        self.root = root
+        self.files = files
+    }
+
+    /// The root of its files; none if there are none, or a hash is no hash.
+    public fn computedRoot() -> String? {
+        var leaves: U8[][] = []
+        for file in files {
+            guard let hash = try? Hex.decode(file.sha256), hash.count == 32 else { return none }
+            leaves.append(MerkleTree.leaf(file.path, size: file.size, isExecutable: file.isExecutable, hash: hash))
+        }
+
+        return MerkleTree.root(leaves).map { Hex.encode($0) }
+    }
+
+    /// None if the text is no such list.
+    public static fn parse(_ text: String) -> BundleManifest? {
+        guard let json = try? JsonValue.parse(text), json["schema"]?.string == schema,
+            let identifier = json["identifier"]?.string, let version = json["version"]?.string,
+            let architecture = json["architecture"]?.string, let root = json["root"]?.string,
+            let time = json["signedAt"]?.string, let signedAt = try? UtcDateTime.parse(time),
+            let items = json["files"]?.items else { return none }
+        var files: BundleFile[] = []
+        for each in items {
+            guard let path = each["path"]?.string, let size = each["size"]?.int, let isExecutable = each["executable"]?.bool, let hash = each["sha256"]?.string else { return none }
+            files.append(BundleFile(path, size: size, isExecutable: isExecutable, sha256: hash))
+        }
+
+        return BundleManifest(identifier: identifier, version: version, architecture: architecture, signedAt: signedAt, root: root, files: files)
+    }
+
+    public fn text() -> String {
+        let items = files.map { file in
+            JsonValue.Object(members: [
+                Member("path", .Text(value: file.path)),
+                Member("size", .integer(file.size)),
+                Member("executable", .Bool(value: file.isExecutable)),
+                Member("sha256", .Text(value: file.sha256)),
+            ])
+        }
+
+        return JsonValue.Object(members: [
+            Member("schema", .Text(value: BundleManifest.schema)),
+            Member("identifier", .Text(value: identifier)),
+            Member("version", .Text(value: version)),
+            Member("architecture", .Text(value: architecture)),
+            Member("signedAt", .Text(value: signedAt.iso8601())),
+            Member("root", .Text(value: root)),
+            Member("files", .Array(items: items)),
+        ]).text()
+    }
+}

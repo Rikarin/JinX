@@ -1,0 +1,37 @@
+module Bundle
+
+/// Which of the things that can be wrong with a signed application it is, since
+/// what the user is told of one that was changed is not what they are told of one
+/// from somebody unknown.
+@derive(Equatable, Debug)
+public enum BundleFailure: Sendable {
+    /// It has no signature, or a part of one.
+    NotSigned
+
+    /// The signature's own files cannot be read as what they are.
+    MalformedSignature
+
+    /// The system has no roots to go by.
+    NoRoots
+
+    /// Who signed it is nobody this system trusts, or no longer.
+    UntrustedSigner
+
+    /// The signature is not of these bytes.
+    BadSignature
+
+    /// A file is not what was signed.
+    ContentMismatch
+
+    /// Files were added, taken away or renamed.
+    FileSetMismatch
+
+    /// It has what no bundle may have, such as a link.
+    UnsupportedEntry
+
+    /// It asks for what this system does not know: it is for a newer one.
+    UnknownPermission
+
+    /// An image that is none.
+    MalformedImage
+}

@@ -443,15 +443,15 @@ window that sees to its own edges: an application says which cursor it wants
 
 **An application is a folder,** `<Name>.app`, installed by copying it and removed
 by deleting it: `Contents/Info.json` says what it is, `Contents/Bin` has its
-program, `Contents/Resources` what it reads, and `Contents/_Signature` is kept for
-the list of its files and the signature. `src/Bundle` reads and checks one, and
+program, `Contents/Resources` what it reads, and `Contents/_Signature` the list of its
+files and its signature. `src/Bundle` reads, signs and verifies one, and
 `jinx-bundle pack` makes one. The system's own are in
 `/usr/lib/jinx/applications`, which nothing can change; `/Applications`, on
 `/data`, has what was installed for everybody, and `~/Applications` the user's.
 They are looked at in that order, and the first with an identifier is the one, so
-that none can replace the system's. Signatures, and asking about what was
-downloaded, are to come ([#35](https://github.com/Rikarin/JinX/issues/35),
-[#37](https://github.com/Rikarin/JinX/issues/37)), as is a registry that notices a
+that none can replace the system's. How one is signed, and the image it is handed on in,
+`<Name>.jdi`, are in [app-bundles.md](app-bundles.md); that `open` asks for a
+signature is to come ([#37](https://github.com/Rikarin/JinX/issues/37)), as is a registry that notices a
 new one while the shell runs ([#38](https://github.com/Rikarin/JinX/issues/38)).
 
 **An application is opened by asking at one socket,** `/run/jinx/open`, of which
@@ -605,8 +605,8 @@ program as root and allows for nothing skipped.
 The proof of concept's `Trinix.Conformance` was about something else, whether an
 application's bundle is fit to be signed and installed. From it come the reasons
 and the skipped checks; what looked at the running system was a self-test of
-its own. Checks of bundles belong to `src/Bundle`, with
-[signatures](https://github.com/Rikarin/JinX/issues/35).
+its own. Checks of bundles belong to
+`src/Bundle`, with [signatures](app-bundles.md).
 
 ## Sable on JinX
 

@@ -1,0 +1,58 @@
+module Bundle
+
+import Sable.Crypto
+
+/// One hash of a list of files, as of RFC 6962. That a leaf and a node begin
+/// differently keeps a node from being passed off as a file; that an odd one is
+/// taken up as it is, and not paired with itself, keeps two lists from having one
+/// root.
+public struct MerkleTree {
+    /// A file's. Its path, its size and whether it runs are hashed with what is
+    /// in it, for none of them to be changed alone.
+    public static fn leaf(_ path: String, size: Int, isExecutable: Bool, hash: U8[:]) -> U8[] {
+        var sha = Sha256()
+        sha.update([0])
+        sha.update(path.utf8.toArray())
+        sha.update([0, isExecutable ? 1 : 0])
+        sha.update(Numbers.bytes(size, count: 8))
+        sha.update(hash)
+        return sha.finalize().bytes
+    }
+
+    /// None of no files: nobody is to sign nothing.
+    public static fn root(_ leaves: U8[][]) -> U8[]? {
+        var level = leaves
+        while level.count > 1 {
+            var next: U8[][] = []
+            for at in 0..<level.count where at % 2 == 0 {
+                next.append(at + 1 < level.count ? node(level[at], level[at + 1]) : level[at])
+            }
+
+            level = next
+        }
+
+        return level.first
+    }
+
+    static fn node(_ left: U8[:], _ right: U8[:]) -> U8[] {
+        var sha = Sha256()
+        sha.update([1])
+        sha.update(left)
+        sha.update(right)
+        return sha.finalize().bytes
+    }
+}
+
+/// Numbers as the format has them: the smallest byte first.
+struct Numbers {
+    static fn bytes(_ value: Int, count: Int) -> U8[] => (0..<count).map { ((value >> ($0 * 8)) & 0xFF) as U8 }.toArray()
+
+    static fn read(_ bytes: U8[:]) -> Int {
+        var value = 0
+        for (at, byte) in bytes.enumerated() {
+            value |= (byte as Int) << (at * 8)
+        }
+
+        return value
+    }
+}

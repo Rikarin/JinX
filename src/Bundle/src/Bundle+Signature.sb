@@ -1,0 +1,139 @@
+module Bundle
+
+import Sable.IO
+import Sable.Text
+public import Sable.Time
+
+/// An application whose signature and files are what they should be.
+public struct VerifiedBundle: Sendable {
+    /// Of the bytes that were signed, not of the file as it may be by now.
+    public let info: BundleInfo
+    public let manifest: BundleManifest
+    public let signer: Signer
+}
+
+extension Bundle {
+    /// Signs the application in a folder, in place of a signature it may have.
+    /// Its program has to be there and to run, or it would only be found out by
+    /// who opens it.
+    public static fn sign(_ path: FilePath, as identity: SigningIdentity, architecture: String, at time: UtcDateTime = UtcDateTime.now()) throws(BundleError) -> BundleManifest {
+        let info = try Bundle(at: path).info
+        let unknown = Permission.unknown(of: info.permissions)
+        if !unknown.isEmpty {
+            throw .Invalid("\(path)", ["there is no permission \(unknown.joined(separator: ", "))"])
+        }
+
+        var files: BundleFile[] = []
+        for each in try BundleLayout.files(of: path) {
+            files.append(BundleFile(each.path, size: each.size, isExecutable: each.isExecutable, sha256: Hex.encode(try contents(of: each.path, in: path))))
+        }
+
+        if files.first(where: { $0.path == info.entryPoint })?.isExecutable != true {
+            throw .Invalid("\(path)", ["\(info.entryPoint) cannot be run"])
+        }
+
+        var manifest = BundleManifest(identifier: info.identifier, version: info.version, architecture: architecture, signedAt: time, files: files)
+        manifest.root = manifest.computedRoot() ?? ""
+        let bytes = "\(manifest.text())\n".utf8.toArray()
+        let signature = try identity.sign(bytes)
+        do {
+            let folder = "\(path)/\(BundleLayout.signature)"
+            if Directory.exists(folder) {
+                try Directory.remove(folder, recursive: true)
+            }
+
+            try Directory.create(folder)
+            try File.writeBytes("\(path)/\(BundleLayout.manifest)", bytes)
+            try File.writeBytes("\(path)/\(BundleLayout.manifestSignature)", signature)
+            try File.write("\(path)/\(BundleLayout.certificates)", identity.pem)
+        } catch {
+            throw .Refused("\(path)", .NotSigned, "its signature cannot be written: \(error)")
+        }
+
+        return manifest
+    }
+
+    /// Whether an application is what somebody trusted signed, all of it and
+    /// nothing else. Each step goes by what the one before has found: nothing of
+    /// the list of files is read before its signature is known to be good.
+    public static fn verify(_ path: FilePath, by roots: TrustedRoots, at time: UtcDateTime = UtcDateTime.now()) throws(BundleError) -> VerifiedBundle {
+        let what = "\(path)"
+        guard what.hasSuffix(".app"), let about = try? File.metadata("\(path)/\(BundleLayout.info)", followLinks: false), about.isFile, about.size < 1 << 20, let infoBytes = try? File.readBytes("\(path)/\(BundleLayout.info)") else {
+            throw .Missing(what)
+        }
+
+        let info = try BundleInfo.parse(.fromUtf8Lossy(infoBytes), of: what)
+        try BundleLayout.checkSignature(of: path)
+        let bytes = try BundleLayout.read(BundleLayout.manifest, of: path)
+        let signature = try BundleLayout.read(BundleLayout.manifestSignature, of: path)
+        let pem = try BundleLayout.read(BundleLayout.certificates, of: path)
+        let signer = try roots.signer(of: bytes, signature: signature, pem: pem, what: what, at: time)
+
+        // From here on the list is what its signer says.
+        guard let manifest = BundleManifest.parse(.fromUtf8Lossy(bytes)) else {
+            throw .Refused(what, .MalformedSignature, "what was signed is no \(BundleManifest.schema)")
+        }
+
+        if manifest.identifier != info.identifier || manifest.version != info.version {
+            throw .Refused(what, .ContentMismatch, "the signature is of \(manifest.identifier) \(manifest.version), and it says that it is \(info.identifier) \(info.version)")
+        }
+
+        if let outside = manifest.files.first(where: { !BundleInfo.isInside($0.path) }) {
+            throw .Refused(what, .ContentMismatch, "the signed list has \(outside.path), which is not in the application")
+        }
+
+        if manifest.computedRoot() != manifest.root {
+            throw .Refused(what, .ContentMismatch, "the signed list has a root that is not of its files")
+        }
+
+        try check(path, against: manifest, info: infoBytes)
+        let unknown = Permission.unknown(of: info.permissions)
+        if !unknown.isEmpty {
+            throw .Refused(what, .UnknownPermission, "it is for a newer JinX: it asks for \(unknown.joined(separator: ", ")), which this one does not know")
+        }
+
+        return VerifiedBundle { info: info, manifest: manifest, signer: signer }
+    }
+
+    /// That the folder has the files of the list and no others. Sizes come first,
+    /// since they cost nothing.
+    static fn check(_ path: FilePath, against manifest: BundleManifest, info: U8[]) throws(BundleError) {
+        let what = "\(path)"
+        let there = try BundleLayout.files(of: path)
+        let paths = there.map { $0.path }
+        let signed = manifest.files.map { $0.path }
+        if paths != signed {
+            let added = paths.filter { !signed.contains($0) }.prefix(3).joined(separator: ", ")
+            let missing = signed.filter { !paths.contains($0) }.prefix(3).joined(separator: ", ")
+            var told: String[] = []
+            if !added.isEmpty { told.append("added: \(added)") }
+            if !missing.isEmpty { told.append("missing: \(missing)") }
+            if told.isEmpty { told.append("the signed list is out of order") }
+            throw .Refused(what, .FileSetMismatch, "it does not have the files that were signed (\(told.joined(separator: "; ")))")
+        }
+
+        for (at, file) in manifest.files.enumerated() {
+            if there[at].size != file.size {
+                throw .Refused(what, .ContentMismatch, "\(file.path) has \(there[at].size) bytes, and \(file.size) were signed")
+            }
+
+            if there[at].isExecutable != file.isExecutable {
+                throw .Refused(what, .ContentMismatch, "\(file.path) is \(file.isExecutable ? "no program any more" : "a program now"), which is not what was signed")
+            }
+
+            // What was read of Info.json is what is told of the application.
+            let hash = file.path == BundleLayout.info ? BundleLayout.hash(info) : try contents(of: file.path, in: path)
+            if Hex.encode(hash) != file.sha256.lowercased() {
+                throw .Refused(what, .ContentMismatch, "\(file.path) was changed after it was signed")
+            }
+        }
+    }
+
+    static fn contents(of file: String, in path: FilePath) throws(BundleError) -> U8[] {
+        do {
+            return try BundleLayout.hash("\(path)/\(file)")
+        } catch {
+            throw .Refused("\(path)", .UnsupportedEntry, "\(file) cannot be read: \(error)")
+        }
+    }
+}
