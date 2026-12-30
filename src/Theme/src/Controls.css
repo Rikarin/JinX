@@ -400,5 +400,50 @@
     :root dialog:not(.tabbed) button:focus-visible { outline: none; }
 }
 
-/* The lines between a table's columns go on below its last row. */
-data-grid { --column-lines: full; }
+/* A table: every other row is a little darker, or lighter in the dark, also below
+   the last one, which keeps a line together without lines between the columns. */
+:root data-grid {
+    --selection-color: var(--accent);
+    --column-line-color: transparent;
+    --header-height: 28px;
+}
+:root data-grid .virtual-content {
+    /* It holds the rows in view and scrolls with them, but is no larger than the
+       view, and how far that scrolls is not its size (ScrollView.extent): so it
+       may be as large as any table. */
+    min-height: 1000000px;
+    min-width: 400%;
+    background-image: linear-gradient(180deg, transparent 50%, var(--stripe) 50%);
+    background-size: 100% calc(var(--row-height) * 2);
+}
+:root data-row:hover { background-color: transparent; }
+/* As a selected line in a menu. What is in it follows, an icon as well. */
+:root data-row:checked {
+    background-color: var(--accent);
+    color: var(--accent-text);
+    --text: var(--accent-text);
+    --text-muted: var(--accent-text);
+    --tint: var(--accent-text);
+    --color-fg: var(--accent-text);
+    --color-muted: var(--accent-text);
+    --color-tint: var(--accent-text);
+}
+/* Its headings are of the table, and quieter than what is in it; the one that it
+   is sorted by is not. Between them is a short line, by which one is resized. */
+:root data-header, :root data-header-cell { background-color: var(--surface); }
+:root data-header-cell {
+    border-color: transparent;
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--text-muted);
+}
+:root data-header-cell:hover { color: var(--text); }
+:root data-header-cell.sorted-ascending, :root data-header-cell.sorted-descending { color: var(--text); font-weight: 600; }
+:root data-resizer {
+    background-image: linear-gradient(180deg, var(--mark), var(--mark));
+    background-repeat: no-repeat;
+    background-position: right center;
+    background-size: 1px 14px;
+}
+/* None after the last one, behind which only those not in use are. */
+:root data-header-cell:not(:has(~ data-header-cell:not(.parked))) > data-resizer { background-image: none; }
