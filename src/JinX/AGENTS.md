@@ -139,6 +139,17 @@ Scroll bars are the theme's too: slim, and gone a second after the last move.
 - What is not there yet is left out or says so. No made-up data, no menu entry
   that does nothing.
 
+## Format and check
+
+`sable fmt` and `sable check --deny-warnings` are for the `.sb` files. The markup
+and its sheets have their own, in [Anbu's tool](https://github.com/SableLang/Anbu)
+at the commit we pin (`sable build --bin anbu` there), from `src`:
+
+```bash
+anbu fmt Hello/ui
+anbu check Hello/ui JinX/ui     # with ours, which says what `text-muted` and such are
+```
+
 ## Tests
 
 - The engine is tested as deep as it goes: tables of known answers, and
@@ -164,6 +175,10 @@ packs and opens. Beside `package.sb` are:
   of 108 × 108 and round corners of 26, a clear color that is lighter at the
   top, a bright edge, and one raised shape with a soft shadow. No outlines, and
   it can be told from the others at 16 pixels.
+
+`sable bundle` makes a signed `<Name>.app` of it, for a machine of your own
+([Making one](../../docs/app-bundles.md#making-one)). `.Question(size)` is the kind
+of a window that only asks one thing.
 
 A recipe of a few lines packs it with `jinx_sable_application`, as `jinx-hello`
 does. It gets no unit and no socket of its own. What came with it is read from
