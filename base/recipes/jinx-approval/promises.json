@@ -1,5 +1,5 @@
 [
   {"name": "polkit", "promise": "systemd finds who says what an administrator may do", "run": ["/usr/bin/bash", "-c", "busctl call org.freedesktop.PolicyKit1 /org/freedesktop/PolicyKit1/Authority org.freedesktop.DBus.Peer Ping && echo answers"], "says": "answers"},
-  {"name": "only-the-system", "promise": "Only the system asks what someone else may do", "run": ["/usr/bin/bash", "-c", "setpriv --reuid=jinx --regid=jinx --clear-groups busctl call org.freedesktop.PolicyKit1 /org/freedesktop/PolicyKit1/Authority org.freedesktop.PolicyKit1.Authority CancelCheckAuthorization s x 2>/dev/null && echo open || echo refused"], "says": "refused"},
+  {"name": "only-the-system", "promise": "Only the system asks what someone else may do", "run": ["/usr/bin/bash", "-c", "j() { systemd-run --uid=jinx --wait -P -q \"$@\"; }; j true || exit 1; j busctl call org.freedesktop.PolicyKit1 /org/freedesktop/PolicyKit1/Authority org.freedesktop.PolicyKit1.Authority CancelCheckAuthorization s x 2>/dev/null && echo open || echo refused"], "says": "refused"},
   {"name": "sandbox", "promise": "It sees which program asks, and can do nothing else to it", "unit": "jinx-approval.service", "has": {"NoNewPrivileges": "yes", "ProtectSystem": "strict"}}
 ]
