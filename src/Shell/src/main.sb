@@ -25,7 +25,7 @@ fn main() -> Int {
             case "--power" where !arguments.isEmpty        => power = arguments.remove(at: 0)
             case "--approval" where !arguments.isEmpty     => approval = arguments.remove(at: 0)
             case "--wallpaper" where !arguments.isEmpty    => picture = arguments.remove(at: 0)
-            // For the tests: it stays that time.
+            // For the tests: it stays that time, and the same day.
             case "--time" where !arguments.isEmpty => time = try? TimeOfDay.parse(arguments.remove(at: 0), pattern: "H:mm")
             case _ => {
                 say("usage: jinx-shell [--pictures <folder>] [--applications <folder>] [--socket <path>] [--power <folder>] [--approval <path>] [--wallpaper <name>] [--time <hour>:<minute>]")
@@ -83,8 +83,12 @@ fn main() -> Int {
                 now = .now()
             }
 
+            if let time {
+                now = ZonedDateTime.of(year: 2026, month: 12, day: 29, hour: time.hour, minute: time.minute, zone: now.zone) ?? now
+            }
+
             let isAsking = approvals.turn()
-            backdrops.draw(on: now.date, at: time ?? now.time)
+            backdrops.draw(on: now.date, at: now.time)
             let wantsFrames = bars.turn(now) || isAsking
             platform.waitForEvents(timeout: wantsFrames ? .milliseconds(16) : .seconds(1))
         }

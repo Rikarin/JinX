@@ -24,7 +24,7 @@ wait_for 'shot bare; [ "$(pixel bare 640 4)" != "$(pixel bare 640 40)" ] && [ "$
 "$client" status > "$work/said-status" 2>&1 & item=$!
 says shell '^status items: 1'
 
-# In the middle of it, however wide the day's name beside it is.
+# On it, beside a clock that says Tue 29 Dec 12:00 whatever the day is (--time).
 at=1132
 # Either button opens a menu that is all an item has.
 "$client" pointer "$at,14" down2 up2
