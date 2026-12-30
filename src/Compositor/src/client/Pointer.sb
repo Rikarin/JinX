@@ -73,7 +73,7 @@ async fn pointer(_ steps: String[]) throws {
 /// With `takesTouch` it hears of fingers too, and with `isLarge` it asks to fill
 /// the screen, and does or no longer does at every second press that asks for a
 /// move. One with a name has that as its application id, and a zoom button at
-/// 48,8.
+/// 48,8. The middle button has it make itself larger by 50.
 async fn window(takesTouch: Bool, isLarge: Bool = false, name: String? = none) throws {
     let client = try await Connection.open()
     let seat = try await client.bind("wl_seat")
@@ -179,6 +179,12 @@ async fn window(takesTouch: Bool, isLarge: Bool = false, name: String? = none) t
                     if isLarge && presses % 2 == 0 {
                         client.send(toplevel, isFull ? 10 : 9)
                     }
+                } else if event.number(2) == 0x112 && event.number(3) == 1 {
+                    size = (size.0 + 50, size.1 + 50)
+                    client.send(viewport, 2, Arguments().signed(I32(size.0)).signed(I32(size.1)))
+                    client.send(surface, 6)
+                    try await client.sync()
+                    tell("drawn \(size.0)x\(size.1)")
                 }
             }
             case _ => ()

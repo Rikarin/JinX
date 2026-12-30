@@ -118,7 +118,26 @@ extension Compositor {
             say("decoration shadow \(now.shadow) inset \(now.resizeInset) controls \(now.controls.count) drag \(drag)")
         }
 
+        leaveSize(to: window)
         castShadow(of: window)
+    }
+
+    /// Asks for no size any more once the window has the one it was asked for:
+    /// wlroots says the last one again with all else a client is told, such as
+    /// that it is active, and a window that has made itself another size since
+    /// would go back to it.
+    fn leaveSize(to window: Window) {
+        guard window.fit == none && window.anchor == none else { return }
+        unsafe {
+            let surface = window.toplevel.load().base.load()
+            let isTaken = surface.configure_idle.isNull && I32.truncating(surface.current.configure_serial &- surface.scheduled_serial) >= 0
+            let asked = field(window.toplevel, Offsets.toplevelScheduled, as: wlr_xdg_toplevel_configure.self)
+            var next = asked.load()
+            if isTaken && next.width != 0 {
+                (next.width, next.height) = (0, 0)
+                asked.store(next)
+            }
+        }
     }
 
     /// Leaves a window to the dock. Its client is told nothing, but that the
@@ -315,6 +334,7 @@ extension Compositor {
         }
 
         window.start = none
+        leaveSize(to: window)
         unsafe {
             wlr_scene_node_set_enabled(window.node, true)
         }

@@ -50,6 +50,21 @@ wait_for 'shows 90 90 ff0000'
 "$client" pointer 98,98 down up
 gone
 
+# A window that has the size it had last, and then makes itself another, keeps
+# that one when all it is told is that another is active.
+red one own
+own=$!
+at=$(shown one | sed 's/.* at //')
+[ "$(shown one)" = "window one 400x300 at $at" ] || fail "it is not as large as it was: $(shown one)"
+"$client" pointer $((at + 200)),$(($(awk -F '	' '$1 == "one" { print $7 }' "$kept/windows" | tail -n 1) + 200)) down3 up3
+drawn own 450x350
+told=$(grep -c '^drawn' "$work/said-own")
+red other back 2
+wait_for "[ \"\$(grep -c '^drawn' '$work/said-own')\" -gt $told ]"
+drawn own 450x350
+kill "$own" $!
+gone
+
 # On a screen that is pulled out and plugged in again. The pointer's places are
 # of 1280, and the screens are 1920 wide.
 kill -USR1 "$compositor"
