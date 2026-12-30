@@ -665,6 +665,6 @@ A recipe does that with `RECIPE_SABLE` and `jinx_sable_build`; see
 The `*-jinx-linux-gnu` triples are for the C and C++ of the base system, where
 Clang picks its sysroot and flags by them.
 
-Sable's library (0.29.0) needs `libc`, `libm` and `libgcc_s` at run time. The
+Sable's library (0.30.1) needs `libc`, `libm` and `libgcc_s` at run time. The
 base image has all three; the last is why the toolchain still builds GCC's
 runtime libraries.

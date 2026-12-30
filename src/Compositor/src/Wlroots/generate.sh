@@ -61,3 +61,6 @@ read -ra flags <<< "$(pkg-config --cflags wlroots-0.19 wayland-server xkbcommon)
 sable bindgen "$work/jinx_wlroots.h" -o Wlroots.sb --module Wlroots \
     --bind-from "$work/wlroots" --bind-from "$work/shared" --bind-from "$xkb" \
     -- -DWLR_USE_UNSTABLE -I"$work/wlroots" -I"$work/shared" "${flags[@]}" "$@"
+
+# Rikarin/Sable#6714: a macro that is -1 cast to an enum does not compile. Nothing uses it.
+perl -ni -e 'print unless /^public let XKB_KEYMAP_USE_ORIGINAL_FORMAT\b/' Wlroots.sb
