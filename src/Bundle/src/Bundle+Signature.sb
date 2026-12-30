@@ -10,14 +10,34 @@ public struct VerifiedBundle: Sendable {
     public let info: BundleInfo
     public let manifest: BundleManifest
     public let signer: Signer
+
+    /// That it runs here: on this version of the system (`VERSION_ID` in
+    /// os-release), and on this processor. Asked after its signature, since it is
+    /// in the wrong place and not suspicious.
+    public fn requireSystem(_ version: String?, architecture: String = Bundle.architecture) throws(BundleError) {
+        if let needed = info.minimumSystemVersion, !SystemVersion.satisfies(version, needed) {
+            throw .Refused(info.name, .NewerSystem, "it needs JinX \(needed), and this is \(version ?? "an unknown version")")
+        }
+
+        if manifest.architecture != "any" && manifest.architecture != architecture {
+            throw .Refused(info.name, .OtherMachine, "it is for \(manifest.architecture), and this machine is \(architecture)")
+        }
+    }
 }
 
 extension Bundle {
+    /// This machine's, as a signature names it.
+    public static var architecture: String => Platform.architecture == .Arm64 ? "arm64" : "x86_64"
+
     /// Signs the application in a folder, in place of a signature it may have.
     /// Its program has to be there and to run, or it would only be found out by
     /// who opens it.
     public static fn sign(_ path: FilePath, as identity: SigningIdentity, architecture: String, at time: UtcDateTime = UtcDateTime.now()) throws(BundleError) -> BundleManifest {
         let info = try Bundle(at: path).info
+        if time < identity.certificate.notBefore || time > identity.certificate.notAfter {
+            throw .Refused("\(path)", .UntrustedSigner, "the certificate of \(identity.certificate.subject) does not hold at \(time)")
+        }
+
         let unknown = Permission.unknown(of: info.permissions)
         if !unknown.isEmpty {
             throw .Invalid("\(path)", ["there is no permission \(unknown.joined(separator: ", "))"])
@@ -56,7 +76,12 @@ extension Bundle {
     /// Whether an application is what somebody trusted signed, all of it and
     /// nothing else. Each step goes by what the one before has found: nothing of
     /// the list of files is read before its signature is known to be good.
-    public static fn verify(_ path: FilePath, by roots: TrustedRoots, at time: UtcDateTime = UtcDateTime.now()) throws(BundleError) -> VerifiedBundle {
+    ///
+    /// `isSealed` is for what lies where nothing can write, as the system's own: it
+    /// was good when it was put there, so it is asked whether its signer was
+    /// trusted when they signed it. Else a system that nobody updates would stop
+    /// opening its applications on the day the certificate ends.
+    public static fn verify(_ path: FilePath, by roots: TrustedRoots, isSealed: Bool = false, at now: UtcDateTime = UtcDateTime.now()) throws(BundleError) -> VerifiedBundle {
         let what = "\(path)"
         guard what.hasSuffix(".app"), let about = try? File.metadata("\(path)/\(BundleLayout.info)", followLinks: false), about.isFile, about.size < 1 << 20, let infoBytes = try? File.readBytes("\(path)/\(BundleLayout.info)") else {
             throw .Missing(what)
@@ -67,6 +92,8 @@ extension Bundle {
         let bytes = try BundleLayout.read(BundleLayout.manifest, of: path)
         let signature = try BundleLayout.read(BundleLayout.manifestSignature, of: path)
         let pem = try BundleLayout.read(BundleLayout.certificates, of: path)
+        // Not to be believed yet, and only of use to somebody who can write there.
+        let time = isSealed ? BundleManifest.parse(.fromUtf8Lossy(bytes))?.signedAt ?? now : now
         let signer = try roots.signer(of: bytes, signature: signature, pem: pem, what: what, at: time)
 
         // From here on the list is what its signer says.

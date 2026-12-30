@@ -293,20 +293,22 @@ jinx_sable_libraries() {
     install_sable_libraries "$built" "$2"
 }
 
+# <library>: whether jinx-libraries has it. One of another recipe's is used by two
+# programs, and so is to be made by jinx-libraries: else it would depend on the
+# order which of them has it.
+system_has() {
+    [ -e "$SYSROOT/usr/lib/$1" ] || return 1
+    grep -qx "/usr/lib/$1" "$stampdir/jinx-libraries.files" \
+        || die "$1 is another recipe's too: add its package to jinx-libraries"
+}
+
 # <folder with a build> <folder>: the libraries of it that jinx-libraries does
-# not have. One of another recipe's is used by two programs, and so is to be made
-# by jinx-libraries: else it would depend on the order which of them has it.
+# not have.
 install_sable_libraries() {
-    local library name
+    local library
     for library in "$1"/lib*.so; do
-        name="${library##*/}"
         [ -e "$library" ] || continue
-        if [ -e "$SYSROOT/usr/lib/$name" ]; then
-            grep -qx "/usr/lib/$name" "$stampdir/jinx-libraries.files" \
-                || die "$name is another recipe's too: add its package to jinx-libraries"
-        else
-            install -D -m 755 "$library" "$2/$name"
-        fi
+        system_has "${library##*/}" || install -D -m 755 "$library" "$2/${library##*/}"
     done
 }
 
@@ -319,17 +321,19 @@ jinx_sable_build() {
     install_sable_libraries "$built" "$DESTDIR/usr/lib"
 }
 
-# <package> <binary> [<resource> ...]: the same, as
-# an application of the system's, from the package's Info.json, with its own
-# libraries beside the program, where it looks first. The recipe depends on
-# jinx-open, which has the program that packs it.
+# <package> <binary>: the same, as an application of the system's, from the
+# package's Info.json, with its own libraries beside the program, where it looks
+# first. The recipe depends on jinx-bundle, the program that packs it. It is
+# signed when all are there (sign_applications).
 jinx_sable_application() {
-    local package="$1" binary="$2" built folder; shift 2
+    local package="$1" binary="$2" built library
     built="$(sable_build "$package" --bin "$binary")"
+    for library in "$built"/lib*.so; do
+        [ ! -e "$library" ] || system_has "${library##*/}" || true
+    done
     install -d "$DESTDIR/usr/lib/jinx/applications"
-    folder="$("$QEMU" -L "$SYSROOT" "$SYSROOT/usr/bin/jinx-bundle" pack "$package/Info.json" \
-        "$built/$binary" "$DESTDIR/usr/lib/jinx/applications" "$@")"
-    install_sable_libraries "$built" "$folder/Contents/Bin"
+    "$QEMU" -L "$SYSROOT" "$SYSROOT/usr/bin/jinx-bundle" pack "$package" --unsigned \
+        --program "$built/$binary" --system "$SYSROOT" --output "$DESTDIR/usr/lib/jinx/applications"
 }
 
 # jinx_check_program <binary> [<binary> ...] — that each is for the right
@@ -623,6 +627,34 @@ for dir in var home root srv opt Applications; do
     fi
     ln -sfn "data/$dir" "$ROOTFS/$dir"
 done
+
+# ---------------------------------------------------------------------------
+# The signature of the system's applications, and the root that the image trusts.
+#
+# Here and not in their recipes: a recipe's result is kept from one build to the
+# next, and one that is signed would outlive the authority that this image trusts.
+#
+# Who signs is given to the build as secrets (scripts/build.sh --signing). Else it
+# is an authority of this image's alone, whose keys are in memory while this runs
+# and nowhere after it: nobody can sign anything else that the image trusts.
+# ---------------------------------------------------------------------------
+sign_applications() {
+    local identity=/run/jinx-signing made='' pki="$ROOTFS/usr/share/jinx/pki"
+    local tool=("$QEMU" -L "$ROOTFS" "$ROOTFS/usr/bin/jinx-bundle")
+    [ -d "$ROOTFS/usr/lib/jinx/applications" ] || return 0
+    log 'Signing the applications'
+    if [ ! -s "$identity/developer.key" ]; then
+        made="$(mktemp -d /dev/shm/jinx-signing.XXXXXX)"
+        identity="$made/identity"
+        "${tool[@]}" identity "$identity" --name 'JinX' --organization 'This image' > /dev/null
+        step 'by an authority of this image alone, whose keys are not kept'
+    fi
+    rm -rf "$pki"
+    install -D -m 644 "$identity/root.pem" "$pki/roots/jinx.pem"
+    "${tool[@]}" sign --identity "$identity" --architecture "$JINX_ARCH" "$ROOTFS"/usr/lib/jinx/applications/*.app
+    [ -z "$made" ] || rm -rf "$made"
+}
+sign_applications
 
 # ---------------------------------------------------------------------------
 # The index of the manual, which man, apropos and whatis read. It covers the

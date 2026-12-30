@@ -1,0 +1,28 @@
+@param notice: Notice
+<!-- The whole window. `notice` is in src/OpenDialog.sb. -->
+<page class="window-glass window-drag flex flex-col items-center grow min-h-0 text-[13px]">
+    <Icon name="@notice.icon"/>
+    <notice-title>@notice.title</notice-title>
+    <notice-text>@notice.message</notice-text>
+    @if (!notice.advice.isEmpty) {
+        <notice-text class="text-muted">@notice.advice</notice-text>
+    }
+    <notice-answers class="flex flex-col gap-2 w-full">
+        @if (notice.isQuestion) {
+            <Button label="Open" variant="primary" on:click="@agree"/>
+            <Button label="Cancel" on:click="@refuse"/>
+        } else {
+            <Button label="OK" variant="primary" on:click="@refuse"/>
+        }
+    </notice-answers>
+</page>
+
+@code {
+    fn agree() {
+        notice.answer(true)
+    }
+
+    fn refuse() {
+        notice.answer(false)
+    }
+}

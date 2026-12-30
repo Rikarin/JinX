@@ -1,0 +1,43 @@
+module Bundle
+
+import Sable.Crypto
+public import Sable.IO
+import Sable.Text
+
+/// Which applications the user has said yes to. All that did not come with the
+/// system is asked about before it first starts: a mark on what was downloaded
+/// would be lost by whoever unpacks or copies it, and then nobody was asked.
+///
+/// It is of the application and of who signed it: another version by the same
+/// developer is not asked about again, and one that somebody else signed is.
+public struct FirstStarts: Sendable {
+    let file: FilePath
+
+    public init(_ file: FilePath) {
+        self.file = file
+    }
+
+    /// The user's, in their state folder.
+    public static fn ofUser(home: String) -> FirstStarts => FirstStarts(FilePath("\(home)/.local/state/jinx/opened"))
+
+    public fn contains(_ bundle: VerifiedBundle) -> Bool => lines().contains(line(of: bundle))
+
+    public fn insert(_ bundle: VerifiedBundle) throws(IoError) {
+        if contains(bundle) { return }
+        if let folder = file.parent {
+            try Directory.create(folder, recursive: true)
+        }
+
+        var all = lines()
+        all.append(line(of: bundle))
+        try File.replaceContents(file, "\(all.joined(separator: "\n"))\n")
+    }
+
+    fn lines() -> String[] => ((try? File.read(file)) ?? "").split(separator: '\n').map { String($0) }
+
+    fn line(of bundle: VerifiedBundle) -> String {
+        var signer = bundle.signer.root.der.toArray()
+        signer.append(contentsOf: "\(bundle.signer.certificate.subject)".utf8)
+        return "\(bundle.info.identifier) \(Hex.encode(Sha256.hash(signer).bytes))"
+    }
+}

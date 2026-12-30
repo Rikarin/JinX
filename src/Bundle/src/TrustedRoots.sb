@@ -9,21 +9,67 @@ public import Sable.Time
 /// The authorities that a system lets vouch for who signs applications.
 public struct TrustedRoots: Sendable {
     /// Those of the system, where nothing can write.
-    public static let folder: String = "/usr/share/jinx/pki/roots"
+    public static let system: String = "/usr/share/jinx/pki"
+
+    /// Those that an administrator of this machine added: only root can write
+    /// there, so no application can trust itself.
+    public static let machine: String = "/var/lib/jinx-pki"
 
     /// Where they are from, for messages.
     public let source: String
     public let certificates: Certificate[]
 
-    public init(_ certificates: Certificate[], from source: String) {
+    /// Whose certificates hold no longer, by who issued them.
+    public let revocations: CertificateRevocationList[]
+
+    public init(_ certificates: Certificate[], from source: String, revocations: CertificateRevocationList[] = []) {
         self.certificates = certificates
         self.source = source
+        self.revocations = revocations
+    }
+
+    /// The system's and the machine's own: `roots/*.pem` and the revocation
+    /// lists in `revoked/*.pem` of both. Without a root of the system's nothing is
+    /// trusted. A list that cannot be read is told, and the others hold.
+    public static fn ofSystem(_ system: String = TrustedRoots.system, machine: String = TrustedRoots.machine, damaged: (String) -> () = { _ in }) throws(BundleError) -> TrustedRoots {
+        var all = try load(from: "\(system)/roots").certificates
+        if let more = try? load(from: "\(machine)/roots") {
+            all.append(contentsOf: more.certificates)
+        }
+
+        var lists: CertificateRevocationList[] = []
+        for folder in [system, machine] {
+            for name in ((try? Directory.list("\(folder)/revoked")) ?? []).sorted() where name.hasSuffix(".pem") {
+                if let text = try? File.read("\(folder)/revoked/\(name)"), let list = try? CertificateRevocationList.parse(pem: text) {
+                    lists.append(list)
+                } else {
+                    damaged("\(folder)/revoked/\(name) is no revocation list")
+                }
+            }
+        }
+
+        return TrustedRoots(all, from: system, revocations: lists)
+    }
+
+    /// The first certificate of a way to a root that who issued it took back. A
+    /// list counts however old it is: that there is no newer one here gives
+    /// nobody their trust back. One that its issuer did not sign is nobody's.
+    fn revoked(on path: Certificate[]) -> Certificate? {
+        for at in 0..<(path.count - 1) {
+            let issuer = path[at + 1]
+            guard issuer.keyUsage?.contains(.CrlSign) != false, let key = try? issuer.publicKey() else { continue }
+            if revocations.contains(where: { $0.issuer == issuer.subject && $0.isSigned(by: key) && $0.entry(for: path[at]) != none }) {
+                return path[at]
+            }
+        }
+
+        return none
     }
 
     /// Every `.pem` of a folder. One that is no authority, such as a developer's
     /// that was put there by mistake, is passed over; that none is left is an
     /// error, which names them.
-    public static fn load(from folder: String = TrustedRoots.folder) throws(BundleError) -> TrustedRoots {
+    public static fn load(from folder: String) throws(BundleError) -> TrustedRoots {
         guard let names = try? Directory.list(folder) else {
             throw .Refused(folder, .NoRoots, "the system has no roots there")
         }
@@ -51,8 +97,7 @@ public struct TrustedRoots: Sendable {
     }
 
     /// Who signed the bytes, if they did and are trusted. In this order: nothing
-    /// is said of a signature whose key anybody could have made. Whether a
-    /// certificate was revoked is not asked (#37).
+    /// is said of a signature whose key anybody could have made.
     fn signer(of bytes: U8[:], signature: U8[:], pem: U8[:], what: String, at time: UtcDateTime) throws(BundleError) -> Signer {
         guard let text = try? String.fromUtf8(pem), let all = try? Certificate.parseAll(pem: text), let certificate = all.first else {
             throw .Refused(what, .MalformedSignature, "it has no certificates that can be read")
@@ -71,6 +116,10 @@ public struct TrustedRoots: Sendable {
             throw .Refused(what, .UntrustedSigner, "it is signed by \(certificate.subject), whose certificate is not for signing applications")
         }
 
+        if let revoked = revoked(on: path) {
+            throw .Refused(what, .Revoked, "it is signed by \(certificate.subject), and \(revoked == certificate ? "that" : "\(revoked.subject), who vouched for them,") was revoked")
+        }
+
         guard let any = try? certificate.publicKey(), let key = try? EcdsaPublicKey<P256>(any) else {
             throw .Refused(what, .MalformedSignature, "the key of \(certificate.subject) is not of P-256")
         }
@@ -87,4 +136,7 @@ public struct TrustedRoots: Sendable {
 public struct Signer: Sendable {
     public let certificate: Certificate
     public let root: Certificate
+
+    /// What they are called, for the user.
+    public var name: String => certificate.subject.first(.commonName) ?? "\(certificate.subject)"
 }

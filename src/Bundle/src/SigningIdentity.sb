@@ -56,6 +56,20 @@ public struct SigningIdentity: Sendable {
         return try issue(builder)
     }
 
+    /// Takes back what was said of a certificate that this authority issued, in
+    /// place of the list before, whose certificates it goes on with.
+    public fn revoke(_ certificate: Certificate, after list: CertificateRevocationList? = none, at time: UtcDateTime = UtcDateTime.now()) throws(CertificateError) -> CertificateRevocationList {
+        if certificate.issuer != self.certificate.subject {
+            throw .Invalid(reason: "\(certificate.subject) was not issued by \(self.certificate.subject)")
+        }
+
+        var builder = list.map { CertificateRevocationListBuilder(after: $0) } ?? CertificateRevocationListBuilder(number: 1)
+        builder.thisUpdate = time
+        builder.nextUpdate = time.adding(.days(365))
+        builder.revoke(certificate, at: time)
+        return try builder.issued(by: self.certificate, signingKey: key)
+    }
+
     fn issue(_ builder: CertificateBuilder) throws(CertificateError) -> SigningIdentity {
         let own = EcdsaPrivateKey<P256>.generate().anyKey
         let issued = try builder.issued(to: own.publicKey, by: certificate, signingKey: key)
@@ -118,12 +132,13 @@ public struct SigningIdentity: Sendable {
     }
 
     /// Its signature of the bytes: ECDSA with SHA-256, in DER, as `openssl dgst
-    /// -verify` takes it.
+    /// -verify` takes it. Nothing in it is drawn at random (RFC 6979), so that two
+    /// builds with one key and time are the same to the last byte.
     fn sign(_ bytes: U8[:]) throws(BundleError) -> U8[] {
         guard let own = try? EcdsaPrivateKey<P256>(key) else {
             throw .Refused("\(certificate.subject)", .MalformedSignature, "its key is not of P-256")
         }
 
-        return own.sign(bytes, hash: .Sha256).der
+        return own.sign(bytes, hash: .Sha256, deterministic: true).der
     }
 }

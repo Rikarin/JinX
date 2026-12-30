@@ -19,27 +19,35 @@ public struct OpenRequest: Sendable {
     /// What it is started with: files to open.
     public var arguments: String[]
 
-    public init(_ bundle: String, _ arguments: String[] = []) {
+    /// Whether who asks reads the answer, as in a terminal. If not, the user is
+    /// told on the desktop why it did not start.
+    public var isHeard: Bool
+
+    public init(_ bundle: String, _ arguments: String[] = [], isHeard: Bool = true) {
         self.bundle = bundle
         self.arguments = arguments
+        self.isHeard = isHeard
     }
 
     /// One line.
-    public fn text() -> String => JsonValue.Object(members: [Member("bundle", .Text(value: bundle)), Member("arguments", .Array(items: arguments.map { JsonValue.Text(value: $0) }))]).text()
+    public fn text() -> String => JsonValue.Object(members: [Member("bundle", .Text(value: bundle)), Member("arguments", .Array(items: arguments.map { JsonValue.Text(value: $0) })), Member("isHeard", .Bool(value: isHeard))]).text()
 
     public static fn parse(_ text: String) -> OpenRequest? {
         guard let json = try? JsonValue.parse(text), let bundle = json["bundle"]?.string else { return none }
-        return OpenRequest(bundle, (json["arguments"]?.items ?? []).compactMap { $0.string })
+        return OpenRequest(bundle, (json["arguments"]?.items ?? []).compactMap { $0.string }, isHeard: json["isHeard"]?.bool ?? false)
     }
 
     /// Asks, and waits until it was started or was not. Without waiting, only
     /// that nobody listens is told, and the rest is in the journal.
     public fn send(to socket: String = OpenRequest.socket, waits: Bool = true) throws(BundleError) {
+        var asked = self
+        asked.isHeard = waits
+        let line = "\(asked.text())\n".utf8.toArray()
         let answer: String
         do {
             answer = try Thread.blockOn {
                 let stream = try await UnixStream.connect(socket)
-                try await stream.write("\(text())\n".utf8.toArray())
+                try await stream.write(line)
                 if !waits {
                     stream.close()
                     return "opened\n"
@@ -59,9 +67,9 @@ public struct OpenRequest: Sendable {
             throw .NotOpened(bundle, "\(error)")
         }
 
-        let line = answer.hasSuffix("\n") ? String(answer.dropLast(1)) : answer
-        if line != "opened" {
-            throw .NotOpened(bundle, line.isEmpty ? "it did not start" : line)
+        let said = answer.hasSuffix("\n") ? String(answer.dropLast(1)) : answer
+        if said != "opened" {
+            throw .NotOpened(bundle, said.isEmpty ? "it did not start" : said)
         }
     }
 }

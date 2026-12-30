@@ -1,0 +1,94 @@
+module Bundle
+
+public import Sable.IO
+import Sable.Text
+
+/// What a user asks to open, as they write it: an application, a file, a folder
+/// or a link.
+@derive(Equatable)
+public union OpenTarget: Sendable {
+    Application(FilePath)
+    Document(FilePath)
+    Folder(FilePath)
+
+    /// How it begins, in small letters, and all of it.
+    Link(String, String)
+
+    /// Tells which it is. A file that is there goes before a link of the same
+    /// letters.
+    ///
+    /// ```sable
+    /// assert(try! OpenTarget.read("HTTPS://example.org/a") == .Link("https", "HTTPS://example.org/a"))
+    /// ```
+    public static fn read(_ text: String) throws(BundleError) -> OpenTarget {
+        if !File.exists(text), !Directory.exists(text), let colon = text.firstIndex(of: ":") {
+            let scheme = String(text[..<colon]).lowercased()
+            if scheme == "file" { return try at(try path(of: text)) }
+            if isScheme(scheme) { return .Link(scheme, text) }
+        }
+
+        return try at(text)
+    }
+
+    /// From the root, since applications are started somewhere else.
+    static fn at(_ text: String) throws(BundleError) -> OpenTarget {
+        guard let path = try? FilePath(text).canonical() else { throw .NotOpened(text, "it is not there") }
+        if !Directory.exists(path) { return .Document(path) }
+        return "\(path)".hasSuffix(".app") ? .Application(path) : .Folder(path)
+    }
+
+    /// The path of `file:///a%20b`, which has to be of this machine.
+    static fn path(of link: String) throws(BundleError) -> String {
+        var rest = String(link.dropFirst(5))
+        if rest.hasPrefix("//") {
+            rest = String(rest.dropFirst(2))
+            if rest.hasPrefix("localhost/") { rest = String(rest.dropFirst(9)) }
+        }
+
+        guard rest.hasPrefix("/") else { throw .NotOpened(link, "it is not on this machine") }
+        var bytes: U8[] = []
+        let given = rest.utf8.toArray()
+        var at = 0
+        while at < given.count {
+            if given[at] == 37 {
+                guard at + 2 < given.count, let one = try? Hex.decode(String.fromUtf8Lossy(given[(at + 1)..<(at + 3)])), one[0] != 0 else {
+                    throw .NotOpened(link, "it is no link")
+                }
+
+                bytes.append(one[0])
+                at += 3
+            } else {
+                bytes.append(given[at])
+                at += 1
+            }
+        }
+
+        return .fromUtf8Lossy(bytes)
+    }
+
+    /// A letter, and then letters, digits, `+`, `-` and `.`.
+    static fn isScheme(_ text: String) -> Bool {
+        fn isLetter(_ one: Char) -> Bool => (one >= 'a' && one <= 'z') || (one >= 'A' && one <= 'Z')
+        guard let first = text.first, isLetter(first) else { return false }
+        return text.allSatisfy { isLetter($0) || ($0 >= '0' && $0 <= '9') || $0 == '+' || $0 == '-' || $0 == '.' }
+    }
+
+    /// Who opens it, of those there are.
+    public fn request(among all: Bundle[]) throws(BundleError) -> OpenRequest {
+        match self {
+            case .Application(let path) => return OpenRequest("\(path)")
+            case .Document(let path) => {
+                guard let its = all.first(where: { $0.opens(path) }) else { throw .NotOpened("\(path)", "no application opens files of this kind") }
+                return OpenRequest("\(its.path)", ["\(path)"])
+            }
+            case .Folder(let path) => {
+                guard let its = all.first(where: { $0.info.opensFolders }) else { throw .NotOpened("\(path)", "no application opens folders") }
+                return OpenRequest("\(its.path)", ["\(path)"])
+            }
+            case .Link(let scheme, let text) => {
+                guard let its = all.first(where: { $0.info.urlSchemes.contains(scheme) }) else { throw .NotOpened(text, "no application opens \(scheme) links") }
+                return OpenRequest("\(its.path)", [text])
+            }
+        }
+    }
+}

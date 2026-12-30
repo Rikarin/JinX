@@ -1,0 +1,82 @@
+module OpenDialogTests
+
+import Anbu
+import Bundle
+import JinX
+import OpenDialog
+import Sable.Testing
+
+fn shown(_ question: OpenQuestion, _ body: (AppTrial, Notice) -> ()) {
+    let notice = Notice(question)
+    let trial = AppTrial(.Question(notice.size), views: views()) { app in build(app, notice) }
+    expect(trial.app.viewProblems.isEmpty, "\(trial.app.viewProblems)")
+    body(trial, notice)
+    trial.end()
+}
+
+fn text(of element: Element) -> String => element.text + element.children.map { text(of: $0) }.joined()
+
+fn buttons(in element: Element) -> Button[] {
+    var found: Button[] = []
+    if let button = element as? Button { found.append(button) }
+    for child in element.children {
+        found.append(contentsOf: buttons(in: child))
+    }
+
+    return found
+}
+
+let first: OpenQuestion = OpenQuestion(.FirstStart, "Notes", "Ada King")
+
+@test
+fn onlyOpenIsAYes() {
+    shown(first) { trial, notice in
+        let answers = buttons(in: trial.app.root)
+        expect(answers.map { $0.label } == ["Open", "Cancel"])
+        expect(text(of: trial.app.root).contains("Ada King"))
+        trial.press(.Enter, [])
+        expect(!notice.isAgreed)
+        trial.click("Open")
+        expect(notice.isAgreed)
+    }
+
+    shown(first) { trial, notice in
+        trial.click("Cancel")
+        expect(!notice.isAgreed)
+    }
+
+    shown(first) { trial, notice in
+        trial.press(.Escape, [])
+        expect(!notice.isAgreed)
+    }
+}
+
+@test
+fn whatIsRefusedCannotBeAgreedTo() {
+    shown(OpenQuestion(.Refused, "Notes", "it was changed", "Get it again.")) { trial, notice in
+        let all = text(of: trial.app.root)
+        expect(all.contains("“Notes” can’t be opened.") && all.contains("It was changed.") && all.contains("Get it again."), all)
+        let answers = buttons(in: trial.app.root)
+        expect(answers.map { $0.label } == ["OK"])
+        trial.click("OK")
+        expect(!notice.isAgreed)
+    }
+}
+
+@test
+fn allOfItHasRoom() {
+    let why = "it is signed by O=This machine, CN=Developer, whom this system does not trust: no path leads from CN=Developer to a root that is trusted"
+    let advice = "Only if you know who that is, an administrator can trust them, by putting their root in /var/lib/jinx-pki/roots."
+    for question in [first, OpenQuestion(.Refused, "Notes", "it is not signed", ""), OpenQuestion(.Refused, "An Application With a Long Name", why, advice)] {
+        shown(question) { trial, notice in
+            let last = buttons(in: trial.app.root).last!
+            var above = trial.first("notice-title")
+            for each in trial.first("page").children where each.tag == "notice-text" {
+                above = each
+            }
+
+            expect(last.bounds.y + last.bounds.height <= F32(notice.size.y), "\(last.bounds) in \(notice.size)")
+            expect(above.bounds.y + above.bounds.height + 10 <= buttons(in: trial.app.root)[0].bounds.y, "\(above.bounds) over \(buttons(in: trial.app.root)[0].bounds)")
+        }
+    }
+}

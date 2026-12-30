@@ -1,0 +1,19 @@
+import Sable.Build
+
+// Makes applications: from a Sable package to a signed folder, and to the image
+// it is handed on in. What an application is and what a signature covers is
+// src/Bundle's.
+
+let manifest = Package {
+    name: "bundle-tool",
+    version: "0.1.0",
+    publish: false,
+    targets: [
+        .library(path: "src/BundleTool.sb"),
+        .executable("jinx-bundle", path: "src/bin/jinx-bundle.sb"),
+        // The same as `sable bundle`, for a package that has it among its tools
+        // or a machine it was installed on.
+        .executable("sable-bundle", path: "src/bin/sable-bundle.sb"),
+    ],
+    dependencies: [.path("bundle", "../Bundle")],
+}

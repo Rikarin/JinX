@@ -478,7 +478,7 @@ fn whatOpensAnotherMenuHasAChevron(_ isRightClick: Bool) {
     let trial = AppTrial { _ in }
     let document = trial.running.document
     let menu = isRightClick ? ContextMenu() : Menu()
-    _ = menu.addSubmenu("New")
+    menu.addSubmenu("New")
     document.root.append(menu)
     trial.turn()
     expect(document.styleText(of: trial.first("chevron"), "--chevron-shape") == "line")

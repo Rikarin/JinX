@@ -68,6 +68,7 @@ dark, and ⌘= in the menu and by the keyboard.
 | `.Window(size)` | A window under a title bar |
 | `.InsetWindow(size)` | One whose content reaches the top edge, with the window's buttons over it |
 | `.Panel(size)` | A window that is answered and goes, without a title bar |
+| `.Question(size)` | A panel that asks or tells one thing, always in that size |
 | `.MenuBar` | Items beside the clock, and no window but those it opens |
 
 ## What is in it

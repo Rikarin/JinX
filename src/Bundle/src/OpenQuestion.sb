@@ -1,0 +1,46 @@
+module Bundle
+
+import Sable.Serialize.Json
+
+/// What `open` has the user asked or told, by the program with the window for it.
+@derive(Equatable)
+public struct OpenQuestion: Sendable {
+    @derive(Equatable)
+    public enum Kind: Sendable {
+        /// Whether an application that did not come with the system is to be opened.
+        /// The detail is who signed it.
+        FirstStart
+
+        /// That one is not opened. The detail is why.
+        Refused
+    }
+
+    public var kind: Kind
+
+    /// The application's name, which it says itself.
+    public var application: String
+    public var detail: String
+
+    /// What can be done about it, or nothing.
+    public var advice: String
+
+    public init(_ kind: Kind, _ application: String, _ detail: String, _ advice: String = "") {
+        self.kind = kind
+        self.application = application
+        self.detail = detail
+        self.advice = advice
+    }
+
+    /// One line.
+    public fn text() -> String => JsonValue.Object(members: [
+        Member("kind", .Text(value: kind == .FirstStart ? "first" : "refused")),
+        Member("application", .Text(value: application)),
+        Member("detail", .Text(value: detail)),
+        Member("advice", .Text(value: advice)),
+    ]).text()
+
+    public static fn parse(_ text: String) -> OpenQuestion? {
+        guard let json = try? JsonValue.parse(text), let kind = json["kind"]?.string, kind == "first" || kind == "refused", let application = json["application"]?.string else { return none }
+        return OpenQuestion(kind == "first" ? .FirstStart : .Refused, application, json["detail"]?.string ?? "", json["advice"]?.string ?? "")
+    }
+}

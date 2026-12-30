@@ -770,6 +770,11 @@ if [ "$check" -eq 1 ]; then
                     # shellcheck disable=SC2016
                     type_line 'm=OPEN; o() { systemctl list-units --plain --no-legend --state=running "jinx-open@*" | wc -l; }; n=$(o); open -a hello && cp -r /usr/lib/jinx/applications/Hello.app /tmp/Copy.app && ! open /tmp/Copy.app && [ $(o) = $((n + 1)) ] && echo "$m-BY-NAME"'
                     await 'OPEN-BY-NAME' 60 || verdict="$verdict open"
+                    # Nor does one of the system's that says it is another: what
+                    # is signed cannot be changed.
+                    # shellcheck disable=SC2016
+                    type_line 'm=OPEN; a=/Applications/Other.app; cp -r /usr/lib/jinx/applications/Hello.app $a && i=$(<$a/Contents/Info.json) && echo "${i/io.jinx.Hello/io.jinx.Other}" > $a/Contents/Info.json; s=$(open $a 2>&1) || { [[ $s == *"signature is of"* ]] && echo "$m-NOT-CHANGED"; }; rm -r $a'
+                    await 'OPEN-NOT-CHANGED' 60 || verdict="$verdict open-changed"
                     echo "screendump $images/dock-$arch.ppm" >&5
                     sleep 2
                 else

@@ -1,0 +1,147 @@
+module BundleToolTests
+
+import Bundle
+import BundleTool
+import Sable.Crypto.X509
+import Sable.IO
+import Sable.Testing
+import Sable.Time
+
+let start: UtcDateTime = UtcDateTime.of(year: 2026, month: 1, day: 1, hour: 0, minute: 0, second: 0)!
+
+/// A package with a program that is built, and an identity.
+struct Trial {
+    let folder: TempDirectory
+    let identity: Identity
+
+    init(_ more: String = "") {
+        folder = try! Temp.directory()
+        identity = try! .make("\(folder.path)/identity", name: "Ada", organization: "Test", from: start)
+        write("package/Info.json", "{\"schema\": \"jinx.bundle/1\", \"identifier\": \"io.jinx.Notes\", \"name\": \"Notes\", \"version\": \"1.0\", \"entryPoint\": \"Contents/Bin/notes\", \"icon\": \"Contents/Resources/notes.svg\"\(more)}")
+        write("package/notes.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\"/>")
+        write("built/jinx-notes", "#!/bin/sh\necho notes\n")
+    }
+
+    fn at(_ path: String) -> FilePath => FilePath("\(folder.path)/\(path)")
+
+    fn write(_ path: String, _ text: String) {
+        try! Directory.create(at(path).parent!, recursive: true)
+        try! File.write(at(path), text)
+    }
+
+    fn pack(to output: String = "out", system: String? = none) throws -> FilePath {
+        let recipe = try PackageRecipe(at("package"))
+        return try recipe.pack(at("built/jinx-notes"), into: at(output), as: identity, system: system.map { at($0) }, at: start.adding(.days(1)))
+    }
+
+    fn verified(_ path: FilePath) throws -> VerifiedBundle {
+        let root = try Certificate.parse(pem: try File.read(at("identity/root.pem")))
+        return try Bundle.verify(path, by: TrustedRoots([root], from: "test"), at: start.adding(.days(2)))
+    }
+
+    /// Why it cannot be packed.
+    fn problem() -> String {
+        do {
+            _ = try pack()
+            return ""
+        } catch let error as ToolError {
+            return error.message
+        } catch let error as BundleError {
+            return error.message
+        } catch {
+            return "\(error)"
+        }
+    }
+}
+
+@test
+fn aPackageBecomesASignedApplication() throws {
+    let trial = Trial()
+    trial.write("package/Resources/words/en.txt", "hello")
+    let found = try trial.verified(try trial.pack())
+    expect(found.manifest.files.map { $0.path } == ["Contents/Bin/notes", "Contents/Info.json", "Contents/Resources/notes.svg", "Contents/Resources/words/en.txt"])
+    expect(found.manifest.files.map { $0.isExecutable } == [true, false, false, false])
+    expect(found.manifest.architecture == "any" && "\(found.signer.certificate.subject)".contains("Ada"))
+}
+
+@test
+fn twoBuildsAreTheSameToTheLastByte() throws {
+    let trial = Trial()
+    let first = try trial.pack(to: "one")
+    // Whatever rights the files had where they were built.
+    try File.setPermissions(trial.at("package/notes.svg"), FilePermissions(mode: 0o755))
+    let second = try trial.pack(to: "two")
+    for each in ["Info.json", "Bin/notes", "_Signature/manifest.json", "_Signature/manifest.sig", "_Signature/certificates.pem"] {
+        expect(try File.readBytes("\(first)/Contents/\(each)") == File.readBytes("\(second)/Contents/\(each)"), each)
+    }
+}
+
+@test
+fn anotherBuildTakesThePlaceOfTheOneBefore() throws {
+    let trial = Trial()
+    let path = try trial.pack()
+    trial.write("built/jinx-notes", "#!/bin/sh\necho more\n")
+    expect(try trial.pack() == path)
+    expect(try File.read("\(path)/Contents/Bin/notes").contains("more"))
+    expect(try Directory.list(trial.at("out")) == ["Notes.app"])
+    // But not of another application, which would be lost.
+    trial.write("out/Notes.app/Contents/Info.json", "{}")
+    expect(trial.problem().contains("another application"))
+}
+
+@test
+fn onlyLibrariesTheSystemLacksGoAlong() throws {
+    let trial = Trial()
+    for each in ["built/libours.so", "built/libtheirs.so", "system/usr/lib/libtheirs.so", "built/notes.o"] {
+        trial.write(each, each)
+    }
+
+    let found = try trial.verified(try trial.pack(system: "system"))
+    expect(found.manifest.files.map { $0.path }.filter { $0.contains(".so") } == ["Contents/Bin/libours.so"])
+}
+
+@test
+fn whatIsMissingIsNamed() throws {
+    let trial = Trial()
+    try File.remove(trial.at("package/notes.svg"))
+    expect(trial.problem().contains("notes.svg is not there"))
+    expect(!Directory.exists(trial.at("out/.new-Notes.app")) && !Directory.exists(trial.at("out/Notes.app")))
+    try File.remove(trial.at("package/Info.json"))
+    expect(trial.problem().contains("no Info.json"))
+    // A link would be out of the application's own files.
+    let linked = Trial()
+    linked.write("package/Resources/a", "a")
+    try File.createSymlink(at: linked.at("package/Resources/b"), to: FilePath("/etc/passwd"))
+    expect(linked.problem().contains("is a link"))
+}
+
+@test
+fn aProgramSaysWhichProcessorItIsFor() throws {
+    let trial = Trial()
+    for (code, name) in [(183, "arm64"), (62, "x86_64")] as (Int, String)[] {
+        var head = U8[](repeating: 0, count: 64)
+        head[0] = 0x7F
+        head[1] = 0x45
+        head[2] = 0x4C
+        head[3] = 0x46
+        head[18] = U8(code)
+        try File.writeBytes(trial.at("built/jinx-notes"), head)
+        expect(try trial.verified(try trial.pack()).manifest.architecture == name)
+    }
+}
+
+@test
+fn anIdentityIsNeverWrittenOver() throws {
+    let trial = Trial()
+    let folder = "\(trial.folder.path)/identity"
+    expect((try? Identity.make(folder, name: "Bob", organization: "Test")) == none)
+    expect((try File.metadata("\(folder)/developer.key").permissions.mode & 0o777) == 0o600)
+    expect((try File.metadata("\(folder)/root.key").permissions.mode & 0o777) == 0o600)
+    expect((try File.metadata(folder).permissions.mode & 0o777) == 0o700)
+}
+
+@test
+fn sableBundleAloneBuilds() {
+    expect(BundleTool.building([]) == ["build"] && BundleTool.building(["--image"]) == ["build", "--image"])
+    expect(BundleTool.building(["verify", "A.app"]) == ["verify", "A.app"] && BundleTool.building(["--help"]) == ["--help"])
+}

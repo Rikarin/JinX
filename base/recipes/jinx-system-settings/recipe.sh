@@ -7,12 +7,12 @@ RECIPE_EXTRA_SOURCES="anbu platform"
 RECIPE_SABLE="SystemSettings Readings JinX Theme Services DBus"
 # Platform opens the libraries it needs as it runs. The font is the one it
 # looks for.
-RECIPE_DEPENDS="glibc-runtime llvm-runtime jinx-libraries wayland libxkbcommon dbus jinx-open inter jetbrains-mono dejavu-fonts"
+RECIPE_DEPENDS="glibc-runtime llvm-runtime jinx-libraries wayland libxkbcommon dbus jinx-bundle inter jetbrains-mono dejavu-fonts"
 
 jinx_build() {
     jinx_sable_packages anbu=https://github.com/SableLang/Anbu \
                         platform=https://github.com/SableLang/Platform
-    jinx_sable_application SystemSettings jinx-system-settings SystemSettings/io.jinx.SystemSettings.svg
+    jinx_sable_application SystemSettings jinx-system-settings
     # Of the icons, which the program has in it.
     local symbols
     symbols="$(echo "$SABLE_HOME"/cache/git/checkouts/Anbu-*/*/src/Symbols)"

@@ -1,0 +1,74 @@
+module OpenDialog
+
+import Anbu
+import Anbu.Controls.Advanced
+import Anbu.Input
+import Anbu.Symbols
+import Bundle
+import JinX
+
+/// The documents in `ui`, compiled with the program.
+@markupCode
+enum Views { }
+
+/// Its views, whose icons are Material Design Icons by "mdi-" and their name.
+public fn views() -> AppViews {
+    let icons = IconSet.standard()
+    icons.include(SymbolLibrary.material, prefix: "mdi-")
+    return AppViews(Views.markupFiles(), code: Views.markupCode(), components: Views.markupComponents(), types: AdvancedTypes.registry(icons: icons))
+}
+
+/// One question of `open`, or what it has to tell.
+public final class Notice {
+    let question: OpenQuestion
+
+    /// Whether the application is to be opened.
+    public private(set) var isAgreed: Bool = false
+    var close: () -> () = { }
+
+    public init(_ question: OpenQuestion) {
+        self.question = question
+    }
+
+    var isQuestion: Bool => question.kind == .FirstStart
+    var icon: String => isQuestion ? "mdi-shield-check-outline" : "mdi-shield-alert-outline"
+    var title: String => isQuestion ? "Open “\(question.application)” for the first time?" : "“\(question.application)” can’t be opened."
+    var message: String => isQuestion ? "It did not come with JinX. It is signed by \(question.detail), and was not changed since." : Notice.sentence(question.detail)
+    var advice: String => isQuestion ? "Open it only if you know where it is from." : question.advice
+
+    static fn sentence(_ text: String) -> String {
+        guard let first = text.first else { return "" }
+        let whole = "\("\(first)".uppercased())\(String(text.dropFirst(1)))"
+        return whole.hasSuffix(".") ? whole : "\(whole)."
+    }
+
+    /// The panel is as high as what it says, by the letters in a line of it: it
+    /// does not grow once it is there.
+    public var size: Int2 {
+        get {
+            fn lines(_ text: String, of letters: Int) -> Int => text.isEmpty ? 0 : (text.count + letters - 1) / letters
+            let height = 132 + 18 * lines(title, of: 32) + 16 * (lines(message, of: 43) + lines(advice, of: 43)) + (isQuestion ? 72 : 36)
+            return Int2(300, I32(height < 560 ? height : 560))
+        }
+    }
+
+    fn answer(_ agrees: Bool) {
+        isAgreed = agrees && isQuestion
+        close()
+    }
+}
+
+/// The window. `notice` hears when it is answered.
+public fn build(_ app: App, _ notice: Notice) {
+    notice.close = [weak app] { app?.application?.stop() }
+    app.show("ui/notice.axml", "notice", notice)
+    // Return is no answer: it may be the one that opened the application, still
+    // held. A window that only tells goes by it.
+    EventRouter.addHandler(Anbu.Input.KeyEvent.self, on: app.root) { _, event in
+        guard event.args.phase == .Down else { return }
+        if event.args.key == .Escape || (event.args.key == .Enter && !notice.isQuestion) {
+            event.handled = true
+            notice.answer(false)
+        }
+    }
+}

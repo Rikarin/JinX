@@ -1,0 +1,72 @@
+module BundleTool
+
+import Sable.IO
+import Sable.Process
+import Sable.Serialize.Json
+
+/// Has Sable build a package, and finds the program it made.
+struct Builder {
+    let voice: Voice
+
+    init(_ voice: Voice) {
+        self.voice = voice
+    }
+
+    /// The program that was made: the one asked for, the only one, or that whose
+    /// name the bundle's program has, with or without a prefix (`jinx-hello`).
+    fn build(_ package: FilePath, program: String?, entry: String) async throws -> FilePath {
+        // Run by `sable bundle`, this is the compiler that runs it.
+        let sable = Environment.variables()["SABLE"] ?? "sable"
+        var command = Command(sable).arguments(["build", "--release", "--message-format", "json"]).workingDirectory(package).stdin(.Null).stdout(.Piped)
+        if let program {
+            command = command.arguments(["--bin", program])
+        }
+
+        let child: Child
+        do {
+            child = try command.spawn()
+        } catch {
+            throw ToolError("\(sable) cannot be started: \(error)")
+        }
+
+        var programs: FilePath[] = []
+        if let output = child.stdout {
+            for try await line in output.lines() {
+                if let made = heard(line) {
+                    programs.append(made)
+                }
+            }
+        }
+
+        guard (try await child.wait()).code == 0 else { throw ToolError("the package does not build") }
+        return try Builder.choose(programs, program: program, entry: FilePath(entry).fileName ?? entry)
+    }
+
+    static fn choose(_ programs: FilePath[], program: String?, entry: String) throws -> FilePath {
+        let named = programs.filter { path in
+            let name = path.fileName ?? ""
+            return program.map { name == $0 } ?? (name == entry || name.hasSuffix("-\(entry)"))
+        }
+
+        if named.count == 1 { return named[0] }
+        if programs.count == 1 && program == none { return programs[0] }
+        let names = programs.map { $0.fileName ?? "" }.sorted().joined(separator: ", ")
+        throw ToolError(programs.isEmpty ? "the package has no program" : "the package has the programs \(names): name one with --program")
+    }
+
+    /// A line of Sable's: an editor gets it as it is, and a person its text.
+    /// Gives a program that was made.
+    fn heard(_ line: String) -> FilePath? {
+        guard let json = try? JsonValue.parse(line) else { return none }
+        let type = json["type"]?.string ?? ""
+        if voice.isJson {
+            print(line)
+        } else if type == "diagnostic" {
+            Console.writeErrorLine(json["rendered"]?.string ?? json["message"]?.string ?? "")
+        } else if type == "message" {
+            Console.writeErrorLine(json["text"]?.string ?? "")
+        }
+
+        return type == "artifact" && json["kind"]?.string == "executable" ? json["path"]?.string.map { FilePath($0) } : none
+    }
+}

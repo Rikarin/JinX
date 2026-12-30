@@ -198,9 +198,14 @@ push() {
     # The screen stays as it was started, whichever monitor the window is on.
     local more=''
     [ "$1" != jinx-compositor ] || more=" --size $size --scale $scale"
-    # An application is the one in its bundle from the next time it is opened.
+    # An application is a copy of its bundle from the next time it is opened, with
+    # the program in it. `open` starts nothing that is not signed: this guest has
+    # who signs what is pushed, and trusts them until its disk is gone.
     if is_application "$1"; then
-        run "$(find_program "$1") && { umount \"\$its\" 2> /dev/null; mount --bind /data/live/$1 \"\$its\"; }"
+        run '[ -d /data/live/identity ] || { jinx-bundle identity /data/live/identity --name Live && install -D -m 644 /data/live/identity/root.pem /var/lib/jinx-pki/roots/live.pem; }' > /dev/null \
+            || die 'the guest cannot sign applications; is its image older than jinx-bundle?'
+        reset "$1"
+        run "$(find_program "$1") && of=\${its%/Contents/*} && new=/data/live/applications/\${of##*/} && rm -rf \"\$new\" && mkdir -p /data/live/applications && cp -r \"\$of\" \"\$new\" && cp /data/live/$1 \"\$new\${its#\"\$of\"}\" && jinx-bundle sign --identity /data/live/identity \"\$new\" && mount --bind \"\$new\" \"\$of\""
         return
     fi
     start_with "$1" "/data/live/$1" "$more"
@@ -212,7 +217,8 @@ reset() {
     for name in ${1:-$programs}; do
         port_of "$name" >/dev/null
         if is_application "$name"; then
-            run "$(find_program "$name") && umount \"\$its\" 2> /dev/null; true"
+            # Lazily: one that is open goes on until it is closed.
+            run "$(find_program "$name") && umount -l \"\${its%/Contents/*}\" 2> /dev/null; true"
             continue
         fi
         run "f=/run/systemd/$(manager_of "$name")/$name.service.d/live.conf; [ ! -e \$f ] || { rm -f \$f; $(control "$name" daemon-reload); $(control "$name" "try-restart $name"); }"

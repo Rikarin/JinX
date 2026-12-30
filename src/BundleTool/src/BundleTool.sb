@@ -1,0 +1,168 @@
+/// The commands that make, sign and look at applications.
+module BundleTool
+
+import Bundle
+import Sable.CommandLine
+import Sable.Crypto.X509
+import Sable.IO
+import Sable.Time
+
+public enum BundleTool {
+    /// Does what a command line says, and gives the exit status: 1 where it
+    /// failed, and 2 where nobody could tell what was meant.
+    public static fn run(_ name: String, _ arguments: String[]) async -> Int => await parser(name).run(arguments)
+
+    /// The same with `build` before it, where it names no command.
+    public static fn building(_ arguments: String[]) -> String[] {
+        let own = parser("").subcommands.map { $0.name }
+        if let first = arguments.first, own.contains(first) || ["--help", "-h"].contains(first) { return arguments }
+        var all = ["build"]
+        all.append(contentsOf: arguments)
+        return all
+    }
+
+    static fn parser(_ name: String) -> ArgumentParser {
+        fn signing(_ command: ArgumentParser) -> ArgumentParser => command.option("identity", help: "The folder with who signs: developer.pem and developer.key. This machine's own if not given, which is made if there is none", valueName: "folder", environment: "JINX_IDENTITY")
+        return ArgumentParser(name, about: "Makes, signs and checks JinX applications.")
+            .flag("json", help: "Say it as Sable does with --message-format json, an object to a line")
+            .subcommand(
+                signing(ArgumentParser("build", about: "Builds a Sable package and makes a signed application of it."))
+                .option("output", short: 'o', help: "Where the application goes: the package's target/bundles if not given", valueName: "folder")
+                .option("program", help: "Which program of the package it is, where it has several", valueName: "name")
+                .flag("image", help: "Make an image of it too, to hand it on")
+                .argument("package", help: "The package's folder, with an Info.json", defaultValue: ".", isRequired: false)
+                .action { given in
+                    await told(given) { voice in
+                        let package = FilePath(given.value("package") ?? ".")
+                        let recipe = try PackageRecipe(package)
+                        let identity = try Identity.open(given.value("identity"), voice)
+                        let program = try await Builder(voice).build(package, program: given.value("program"), entry: recipe.info.entryPoint)
+                        let output = given.value("output").map { FilePath($0) } ?? package.appending("target").appending("bundles")
+                        let path = try recipe.pack(program, into: output, as: identity, at: signingTime())
+                        try voice.made(path, by: identity)
+                        if given.flag("image") {
+                            try await voice.image(of: path, as: identity, at: none)
+                        }
+                    }
+                }
+            )
+            .subcommand(
+                signing(ArgumentParser("pack", about: "Makes an application of a program that is built already."))
+                .option("output", short: 'o', help: "Where the application goes", valueName: "folder", isRequired: true)
+                .option("program", help: "The program's file", valueName: "file", isRequired: true)
+                .option("system", help: "The program is linked to shared libraries. Those beside it go along, but for what this system has in usr/lib", valueName: "root")
+                .flag("unsigned", help: "Leave it to be signed later")
+                .argument("package", help: "The folder with the Info.json, its icon, and Resources if it has more")
+                .action { given in
+                    await told(given) { voice in
+                        let recipe = try PackageRecipe(FilePath(given.value("package") ?? "."))
+                        let identity = given.flag("unsigned") ? none : try Identity.open(given.value("identity"), voice)
+                        let system = given.value("system").map { FilePath($0) }
+                        let path = try recipe.pack(FilePath(given.value("program") ?? ""), into: FilePath(given.value("output") ?? "."), as: identity, system: system, at: signingTime())
+                        try voice.made(path, by: identity)
+                    }
+                }
+            )
+            .subcommand(
+                signing(ArgumentParser("sign", about: "Signs an application, in place of the signature it has."))
+                .option("architecture", help: "The processor it is for", choices: ["arm64", "x86_64", "any"], defaultValue: Bundle.architecture)
+                .argument("application", repeats: true)
+                .action { given in
+                    await told(given) { voice in
+                        let identity = try Identity.open(given.value("identity"), voice)
+                        for each in given.values("application") {
+                            _ = try Bundle.sign(FilePath(each), as: identity.developer, architecture: given.value("architecture") ?? Bundle.architecture, at: signingTime())
+                            try voice.made(FilePath(each), by: identity)
+                        }
+                    }
+                }
+            )
+            .subcommand(
+                ArgumentParser("verify", about: "Says who signed an application or an image, if it is as they did and they are trusted.")
+                .option("pki", help: "Go by the authorities in this folder's roots, and the lists in its revoked, and not by the system's", valueName: "folder")
+                .argument("file", repeats: true)
+                .action { given in
+                    await told(given) { voice in
+                        let roots = try given.value("pki").map { (folder) throws(BundleError) -> TrustedRoots in
+                            try .ofSystem(folder, machine: "", damaged: { voice.warn($0) })
+                        } ?? .ofSystem(damaged: { voice.warn($0) })
+
+                        for each in given.values("file") {
+                            if each.hasSuffix(BundleImage.fileExtension) {
+                                voice.verified(each, try BundleImage.verify(FilePath(each), by: roots))
+                            } else {
+                                voice.verified(try Bundle.verify(FilePath(each), by: roots), at: each)
+                            }
+                        }
+                    }
+                }
+            )
+            .subcommand(
+                signing(ArgumentParser("image", about: "Makes an image of a signed application, to hand it on."))
+                .option("output", short: 'o', help: "The image: beside the application if not given", valueName: "file")
+                .argument("application")
+                .action { given in
+                    await told(given) { voice in
+                        let identity = try Identity.open(given.value("identity"), voice)
+                        try await voice.image(of: FilePath(given.value("application") ?? ""), as: identity, at: given.value("output").map { FilePath($0) })
+                    }
+                }
+            )
+            .subcommand(
+                ArgumentParser("show", about: "Says what an application is, and trusts it in that.")
+                .argument("application")
+                .action { given in
+                    await told(given) { voice in voice.show(try Bundle(at: FilePath(given.value("application") ?? ""))) }
+                }
+            )
+            .subcommand(
+                ArgumentParser("identity", about: "Makes an authority and a developer it vouches for, in a new folder.")
+                .option("name", help: "The developer's name", valueName: "name", defaultValue: "Developer")
+                .option("organization", valueName: "name", defaultValue: "This machine")
+                .argument("folder")
+                .action { given in
+                    await told(given) { voice in
+                        let folder = given.value("folder") ?? ""
+                        _ = try Identity.make(folder, name: given.value("name") ?? "", organization: given.value("organization") ?? "")
+                        voice.say("\(folder)/root.pem", ["type": "identity", "path": folder, "root": "\(folder)/root.pem"])
+                    }
+                }
+            )
+            .subcommand(
+                signing(ArgumentParser("revoke", about: "Writes the list by which systems no longer trust a certificate that the identity's root issued."))
+                .option("output", short: 'o', help: "The list, which is added to if it is there", valueName: "file", isRequired: true)
+                .argument("certificate", help: "The certificate, or an application that it signed")
+                .action { given in
+                    await told(given) { voice in
+                        let output = given.value("output") ?? ""
+                        try Identity.open(given.value("identity"), voice).revoke(given.value("certificate") ?? "", in: output)
+                        voice.say(output, ["type": "revoked", "path": output])
+                    }
+                }
+            )
+    }
+
+    /// When it is signed: now, or as `SOURCE_DATE_EPOCH` says, for two builds to
+    /// be the same.
+    static fn signingTime() -> UtcDateTime {
+        guard let text = Environment.variables()["SOURCE_DATE_EPOCH"], let seconds = try? Int.parse(text) else { return .now() }
+        return .fromUnix(seconds)
+    }
+
+    /// Does it, and says why it could not be done.
+    static fn told(_ given: ParsedArguments, _ body: async (Voice) throws -> ()) async -> Int {
+        let voice = Voice(isJson: given.flag("json") || Environment.variables()["SABLE_MESSAGE_FORMAT"] == "json")
+        do {
+            try await body(voice)
+            return 0
+        } catch let error as BundleError {
+            voice.fail(error.message, error.advice)
+        } catch let error as ToolError {
+            voice.fail(error.message, none)
+        } catch {
+            voice.fail("\(error)", none)
+        }
+
+        return 1
+    }
+}

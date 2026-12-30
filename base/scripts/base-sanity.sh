@@ -176,6 +176,9 @@ for essential in usr/lib/libwlroots-0.19.so \
                  usr/lib/systemd/system/jinx-compositor.service \
                  usr/bin/jinx-wl-demo \
                  usr/bin/open \
+                 usr/lib/jinx/jinx-open-dialog \
+                 usr/bin/jinx-bundle \
+                 usr/share/jinx/pki/roots/jinx.pem \
                  usr/lib/systemd/system/jinx-open.socket \
                  usr/bin/jinx-picker \
                  usr/lib/systemd/system/jinx-picker.socket \
@@ -197,6 +200,18 @@ for essential in usr/lib/libwlroots-0.19.so \
                  usr/lib/systemd/system/seatd.service; do
     [ -e "$ROOTFS/$essential" ] && pass "$essential" || fail "$essential is missing"
 done
+
+# `open` starts nothing else: an application that is not signed by whom the image
+# trusts is an icon that does nothing.
+for application in "$ROOTFS"/usr/lib/jinx/applications/*.app; do
+    if said="$("$QEMU" -L "$ROOTFS" "$ROOTFS/usr/bin/jinx-bundle" verify --pki "$ROOTFS/usr/share/jinx/pki" "$application" 2>&1)"; then
+        pass "signed: ${said##*/}"
+    else
+        fail "$said"
+    fi
+done
+keys="$(grep -rlE --include='*.key' --include='*.pem' 'BEGIN [A-Z ]*PRIVATE KEY' "$ROOTFS/usr" "$ROOTFS/etc" 2>/dev/null || true)"
+if [ -z "$keys" ]; then pass 'no private key is in the image'; else fail "private keys are in the image: $keys"; fi
 
 # libxkbcommon has the config root compiled in; if the database is not at that
 # path, every key produces a keycode and no keysym.

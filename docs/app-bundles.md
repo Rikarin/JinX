@@ -3,13 +3,82 @@
 What an application is on disk, what its signature covers, and how one is handed
 on. This page is the format; [`src/Bundle`](../src/Bundle) reads, signs and
 verifies it, with no package but Sable's own library, since what decides whether
-a program runs has to be small. It comes from trinix2's
+a program runs has to be small. [`src/BundleTool`](../src/BundleTool) makes and
+signs one, and `open` starts what is signed and nothing else. It comes from trinix2's
 [app bundles](https://github.com/Rikarin/trinix2/blob/dd99e07/docs/app-bundles.md);
 [the end](#what-differs-from-trinix2) says what differs.
 
-Nothing in the image signs or asks for a signature yet: signing our own
-applications is [#36](https://github.com/Rikarin/JinX/issues/36), and `open`
-refusing what is not signed is [#37](https://github.com/Rikarin/JinX/issues/37).
+## Making one
+
+A package with an `Info.json` beside its `package.sb`, and the icon that names,
+becomes a signed application by one command:
+
+```bash
+jinx-bundle build src/Hello --image
+```
+
+It has Sable build the package, and leaves `Hello.app`, and with `--image`
+`Hello.jdi`, in the package's `target/bundles`. A folder `Resources` goes along if
+there is one. `sable bundle` is the same for the package it is run in, once the
+tool is installed (`sable install --path src/BundleTool`) or is among the package's
+`tools:`, as in [Hello](../src/Hello/package.sb). Den runs it from there too: its
+Packages window lists a package's tools.
+
+| Command | |
+|---|---|
+| `build [<package>]` | Builds, packs and signs |
+| `pack <package> --program <file> --output <folder>` | The same of a program that is built already |
+| `sign <application> ...` | Signs again, in place of the signature there is |
+| `verify <application or image> ...` | Who signed it, if it is whole and they are trusted; `--pki` goes by another folder than the system's |
+| `image <application>` | Its image; it needs `mkfs.erofs` |
+| `show <application>` | What it says it is |
+| `identity <folder>` | A new authority, and a developer it vouches for |
+| `revoke <certificate or application> --output <list>` | A list by which systems no longer trust a signer |
+
+Who signs is a folder with `developer.pem`, `developer.key` and `root.pem`, given
+with `--identity` or in `JINX_IDENTITY`. Without one it is this machine's own, in
+`~/.local/share/jinx/signing`, made the first time.
+
+**For an editor** each has `--json`, and goes by `SABLE_MESSAGE_FORMAT`, which
+`sable --message-format json bundle` sets. It passes on what Sable says of the
+build, and adds an object to a line: `{"type": "bundle", "path", "identifier",
+"name", "version", "architecture", "signer", "root"}` and `{"type": "image",
+"path", "identifier", "version"}`. An error is a `diagnostic`, as Sable's are.
+
+## Opening one
+
+`open` takes an application, files, folders and links, and finds who opens each by
+their `Info.json`; the first application in the order of the folders wins. `open -a
+<name>` names it. In a terminal and from the desktop it is the same request at
+`/run/jinx/open`, and what answers there does all of this each time:
+
+1. It is the application of its identifier in one of the folders for them, so that
+   none passes for the system's.
+2. It is signed, whole, and by somebody trusted who was not revoked
+   ([below](#verifying)).
+3. It is for this version of the system and this processor.
+4. If it did not come with the system, the user has said yes to it once. That is
+   kept by its identifier and who signed it, so another version is not asked about,
+   and one from somebody else is.
+
+A mark on what was downloaded would be lost by whoever unpacks it, so all that is
+not the system's is asked about, wherever it is from. What is refused is told with
+what can be done: in the terminal, or in a window where it was opened from the
+desktop.
+
+**Whom a machine trusts** is in `/usr/share/jinx/pki/roots`, where nothing can
+write, and in `/var/lib/jinx-pki/roots`, where only root can. A developer has their
+own machine open what they make by this:
+
+```bash
+sudo install -D -m 644 ~/.local/share/jinx/signing/root.pem /var/lib/jinx-pki/roots/own.pem
+```
+
+**Revocation** is by X.509 lists (CRL) in `revoked` beside either `roots`. One
+counts if who issued the certificate signed it, however old it is: that no newer
+one is here gives nobody their trust back. It is of a developer, with all they
+signed, or of an authority with all its developers. Lists come with a system's
+update or are put there; none is fetched yet.
 
 ## The folder
 
@@ -39,6 +108,8 @@ covered either, and one more or less is not noticed.
 | `entryPoint` | The program, from the bundle's folder and in its `Contents` |
 | `icon` | Optional: an SVG, from the bundle's folder |
 | `documentTypes` | Optional: `[{"name": "Text", "extensions": ["txt"]}]` |
+| `urlSchemes` | Optional: the links it opens, by how they begin, `["https"]` |
+| `opensFolders` | Optional: `true` for what shows folders |
 | `permissions` | Optional: what it asks for, by the names below |
 | `usageDescriptions` | Optional: for a permission's name, why it asks, in words the user reads |
 | `minimumSystemVersion` | Optional: the oldest JinX it runs on, as `version` is written |
@@ -86,8 +157,9 @@ node = SHA-256(01 left right)
 
 A leaf and a node begin differently, so that no node passes for a file, and an odd
 one is taken up as it is rather than paired with itself, so that no two lists have
-one root. **Two builds are the same if their roots are.** Their files are not:
-ECDSA draws at random, and `signedAt` is in the list.
+one root. **Two builds are the same if their roots are.** With one key and one
+`SOURCE_DATE_EPOCH`, which `signedAt` is then, they are to the last byte: a
+signature's nonce is worked out from the key and what is signed (RFC 6979).
 
 `manifest.sig` is ECDSA with P-256 and SHA-256, in DER, over the bytes of
 `manifest.json` as they are in the file. There is no canonical form, and so none
@@ -103,9 +175,11 @@ openssl dgst -sha256 -verify key.pem -signature manifest.sig manifest.json
 Each step goes by what the one before has found:
 
 1. `Info.json` can be read, and `_Signature` is whole with nothing beside it.
-2. The first certificate leads to a root in `/usr/share/jinx/pki/roots`, at this
-   time, and says that it is for signing code. The others in the file may be on
-   the way, and are not trusted for being there.
+2. The first certificate leads to a root that is trusted, says that it is for
+   signing code, and neither it nor one on the way was revoked. The others in the
+   file may be on the way, and are not trusted for being there. That is asked at
+   this time; for the system's own, which nothing can change, at the time they were
+   signed, or a system that nobody updates would stop opening them one day.
 3. The signature is of the bytes of `manifest.json`. Only now is it read.
 4. The list is of this identifier and version, has no path that leads out, and has
    the root of its own files.
@@ -115,10 +189,8 @@ Each step goes by what the one before has found:
 6. It asks for no permission that this system does not know.
 
 What fails has a name (`BundleFailure`), since one that was changed and one from
-somebody unknown are different news. Not covered: whether a certificate was
-revoked ([#37](https://github.com/Rikarin/JinX/issues/37)), and a file that is
-changed between this and its being run, which only the kernel can prevent, with
-fs-verity.
+somebody unknown are different news. Not covered: a file that is changed between
+this and its being run, which only the kernel can prevent, with fs-verity.
 
 ## Certificates
 
@@ -170,5 +242,7 @@ would take the page size of the machine that builds.
 - A certificate has to say that it is for signing code. There one that said nothing
   was taken.
 - A system 0.4-rc1 was older than 0.3 there, while 0.3.1-rc1 was not.
+- `open` asks at the first start, and goes by revocation lists. There it did
+  neither.
 - `usageDescriptions` stays; `shortVersion` and `categories` do not, as nothing
   reads them.

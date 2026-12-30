@@ -22,6 +22,29 @@ public union BundleError: Error, Sendable {
         case .Refused(let path, _, let why) => "\(path) is refused: \(why)"
     }
 
+    /// The same without the path, for where the application is named already.
+    public var reason: String => match self {
+        case .Missing(_)             => "it is not an application"
+        case .Invalid(_, let wrong)  => "it is damaged: \(wrong.joined(separator: "; "))"
+        case .NotOpened(_, let why)  => why
+        case .Refused(_, _, let why) => why
+    }
+
+    /// What the user can do about it, if there is something.
+    public var advice: String? => match self {
+        case .Invalid(_, _) => "Delete it, and get it again from who made it."
+        case .Refused(_, let failure, _) => match failure {
+            case .NotSigned                        => "Ask who made it for a signed copy. If that is you, jinx-bundle sign signs it."
+            case .UntrustedSigner                  => "Only if you know who that is, an administrator can trust them, by putting their root in \(TrustedRoots.machine)/roots."
+            case .Revoked                          => "Do not use it. Delete it, and ask who made it for a new copy."
+            case .UnknownPermission | .NewerSystem => "Update JinX, and open it again."
+            case .OtherMachine                     => "Ask who made it for a copy for this machine."
+            case .NoRoots                          => "The system is damaged, and has to be installed again."
+            default                                => "It is damaged, or somebody changed it. Delete it, and get it again from who made it."
+        }
+        default => none
+    }
+
     /// Which failure, of one that is refused.
     public var failure: BundleFailure? => match self {
         case .Refused(_, let failure, _) => failure

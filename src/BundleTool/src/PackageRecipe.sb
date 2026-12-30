@@ -1,0 +1,124 @@
+module BundleTool
+
+import Bundle
+public import Sable.IO
+public import Sable.Time
+
+/// A package that an application is made of: a folder with its `Info.json`, the
+/// icon that names, and a folder `Resources` if it reads other files.
+public struct PackageRecipe {
+    public let folder: FilePath
+    public let info: BundleInfo
+
+    public init(_ folder: FilePath) throws {
+        self.folder = folder
+        guard let text = try? File.read(folder.appending("Info.json")) else {
+            throw ToolError("\(folder) has no Info.json, which says what the application is")
+        }
+
+        info = try .parse(text, of: "\(folder)/Info.json")
+    }
+
+    /// Makes it, in place of an earlier one. It is made beside that and takes its
+    /// name once it is whole and signed.
+    public fn pack(_ program: FilePath, into output: FilePath, as identity: Identity?, system: FilePath? = none, at time: UtcDateTime = UtcDateTime.now()) throws -> FilePath {
+        let path = output.appending("\(info.name).app")
+        if Directory.exists(path), (try? Bundle(at: path))?.info.identifier != info.identifier {
+            throw ToolError("\(path) is there, and is another application")
+        }
+
+        let made = output.appending(".new-\(info.name).app")
+        if Directory.exists(made) {
+            try Directory.remove(made, recursive: true)
+        }
+
+        defer {
+            if Directory.exists(made) {
+                try? Directory.remove(made, recursive: true)
+            }
+        }
+
+        try add(program, as: info.entryPoint, to: made, isProgram: true)
+        if let icon = info.icon {
+            try add(folder.appending(FilePath(icon).fileName ?? icon), as: icon, to: made)
+        }
+
+        let resources = folder.appending("Resources")
+        if Directory.exists(resources) {
+            try addAll(resources, as: "Contents/Resources", to: made)
+        }
+
+        if let system {
+            let built = program.parent ?? FilePath(".")
+            let beside = FilePath(info.entryPoint).parent.map { "\($0)" } ?? "Contents/Bin"
+            for name in (try Directory.list(built)).sorted() where name.hasPrefix("lib") && name.hasSuffix(".so") && !File.exists("\(system)/usr/lib/\(name)") {
+                try add(built.appending(name), as: "\(beside)/\(name)", to: made, isProgram: true)
+            }
+        }
+
+        try write("\(info.text())\n", to: made.appending("Contents").appending("Info.json"))
+        _ = try Bundle(at: made)
+        if let identity {
+            _ = try Bundle.sign(made, as: identity.developer, architecture: try Machine.architecture(of: made.appending(info.entryPoint)), at: time)
+        }
+
+        if Directory.exists(path) {
+            try Directory.remove(path, recursive: true)
+        }
+
+        try File.rename(from: made, to: path)
+        return path
+    }
+
+    /// With the rights a bundle's files have, whatever theirs were: whether it
+    /// runs is in the signature.
+    fn add(_ file: FilePath, as name: String, to bundle: FilePath, isProgram: Bool = false) throws {
+        let target = FilePath("\(bundle)/\(name)")
+        guard File.exists(file) else { throw ToolError("\(file) is not there") }
+        try Directory.create(target.parent!, recursive: true)
+        try File.copy(from: file, to: target)
+        try File.setPermissions(target, FilePermissions(mode: isProgram ? 0o755 : 0o644))
+    }
+
+    /// A folder with all that is in it.
+    fn addAll(_ folder: FilePath, as name: String, to bundle: FilePath) throws {
+        for each in (try Directory.list(folder)).sorted() {
+            let path = folder.appending(each)
+            let about = try File.metadata(path, followLinks: false)
+            if about.isDirectory {
+                try addAll(path, as: "\(name)/\(each)", to: bundle)
+            } else if about.isFile {
+                try add(path, as: "\(name)/\(each)", to: bundle, isProgram: (about.permissions.mode & 0o100) != 0)
+            } else {
+                throw ToolError("\(path) is a link or no file, which an application cannot have")
+            }
+        }
+    }
+
+    fn write(_ text: String, to path: FilePath) throws {
+        try File.write(path, text)
+        try File.setPermissions(path, FilePermissions(mode: 0o644))
+    }
+}
+
+/// What processor a program is for, by the head of its file (ELF).
+enum Machine {
+    static fn architecture(of program: FilePath) throws -> String {
+        let file = try File.open(program)
+        defer {
+            file.close()
+        }
+
+        let head = try file.read(at: 0, upTo: 20)
+        guard head.count == 20, head[0] == 0x7F, head[1] == 0x45, head[2] == 0x4C, head[3] == 0x46 else {
+            // A script runs on any.
+            return "any"
+        }
+
+        match Int(head[18]) + Int(head[19]) * 256 {
+            case 183 => return "arm64"
+            case 62  => return "x86_64"
+            default  => throw ToolError("\(program) is for a processor that JinX does not run on")
+        }
+    }
+}

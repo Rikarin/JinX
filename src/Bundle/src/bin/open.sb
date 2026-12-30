@@ -5,16 +5,15 @@ import Sable.IO
 import Sable.Process
 
 let usage: String = """
-usage: open <application>.app [<file> ...]
-       open -a <name> [<file> ...]
-       open <file> ...
+usage: open <file, folder, link or application.app> ...
+       open -a <application> [<file or link> ...]
 """
 
-/// Opens applications and files, from a shell as from the desktop.
+/// Opens applications, files and links, from a shell as from the desktop.
 fn main() async -> Int {
     let arguments = Environment.arguments()
     if arguments == ["--serve"] { return await serve() }
-    guard let first = arguments.first, first != "--help" else {
+    guard let first = arguments.first, first != "--help" && first != "-h" else {
         Console.writeErrorLine(usage)
         return 2
     }
@@ -22,47 +21,41 @@ fn main() async -> Int {
     let folders = Bundle.folders(home: Environment.variables()["HOME"])
     let all = Bundle.all(in: folders, damaged: { Console.writeErrorLine("open: \($0.message)") })
     do {
-        if first == "-a" {
-            guard arguments.count > 1 else {
-                Console.writeErrorLine(usage)
-                return 2
-            }
-
-            let name = arguments[1]
-            guard let bundle = all.first(where: { $0.info.name.lowercased() == name.lowercased() || $0.info.identifier == name }) else {
-                Console.writeErrorLine("open: there is no application \(name)")
-                return 1
-            }
-
-            try OpenRequest("\(bundle.path)", files(arguments.dropFirst(2).toArray())).send()
-        } else if first.hasSuffix(".app") || first.hasSuffix(".app/") {
-            let bundle = try Bundle(at: FilePath(whole(first)))
-            try OpenRequest("\(bundle.path)", files(arguments.dropFirst(1).toArray())).send()
-        } else {
-            for file in arguments {
-                let path = FilePath(whole(file))
-                guard File.exists(path) else {
-                    Console.writeErrorLine("open: \(file) is not there")
-                    return 1
-                }
-
-                guard let bundle = all.first(where: { $0.opens(path) }) else {
-                    Console.writeErrorLine("open: no application opens \(file)")
-                    return 1
-                }
-
-                try OpenRequest("\(bundle.path)", ["\(path)"]).send()
-            }
+        for request in try requests(arguments, among: all) {
+            try request.send()
         }
 
         return 0
     } catch let error as BundleError {
         Console.writeErrorLine("open: \(error.message)")
+        if let advice = error.advice {
+            Console.writeErrorLine("open: \(advice)")
+        }
     } catch {
         Console.writeErrorLine("open: \(error)")
     }
 
     return 1
+}
+
+/// All of them, before the first is sent: where one cannot be, none is.
+fn requests(_ arguments: String[], among all: Bundle[]) throws -> OpenRequest[] {
+    if arguments[0] == "-a" {
+        guard arguments.count > 1 else { throw BundleError.NotOpened("-a", "it needs an application's name") }
+        let name = arguments[1]
+        guard let bundle = all.first(where: { $0.info.name.lowercased() == name.lowercased() || $0.info.identifier == name }) else {
+            throw BundleError.NotOpened(name, "there is no application of that name")
+        }
+
+        return [OpenRequest("\(bundle.path)", files(arguments.dropFirst(2).toArray()))]
+    }
+
+    // What follows an application is for it.
+    if case .Application(let path) = try OpenTarget.read(arguments[0]) {
+        return [OpenRequest("\(path)", files(arguments.dropFirst(1).toArray()))]
+    }
+
+    return try arguments.map { try (try OpenTarget.read($0)).request(among: all) }
 }
 
 /// From the root, since the application is started somewhere else. What is not
@@ -76,37 +69,91 @@ fn files(_ arguments: String[]) -> String[] => arguments.map { $0.hasPrefix("-")
 /// application that is asked for, says so, and ends with it. The unit's user is
 /// who asked, so nothing is opened here that they could not run themselves.
 fn serve() async -> Int {
-    fn answer(_ line: String) {
-        // For the journal: who asked may not have waited.
-        Console.writeErrorLine(line)
-        try? Console.standardInput.write("\(line)\n".utf8.toArray())
-    }
-
     guard let line = try? Console.readLine(), let request = OpenRequest.parse(line) else {
-        answer("that is no request")
+        answer("that is no request", isHeard: false)
         return 2
     }
 
-    let folders = Bundle.folders(home: Environment.variables()["HOME"])
+    let home = Environment.variables()["HOME"] ?? ""
+    let dialog = Dialog()
+    var name = String(FilePath(request.bundle).fileName?.dropLast(4) ?? "")
     do {
         let bundle = try Bundle(at: FilePath(request.bundle))
+        name = bundle.info.name
+        let folders = Bundle.folders(home: home)
         guard let found = Bundle.all(in: folders).first(where: { $0.info.identifier == bundle.info.identifier }), whole("\(found.path)") == whole("\(bundle.path)") else {
-            answer("it is not one of the applications in \(folders.map { "\($0)" }.joined(separator: " or "))")
-            return 1
+            throw BundleError.NotOpened(request.bundle, "it is not one of the applications in \(folders.map { "\($0)" }.joined(separator: " or "))")
         }
 
-        let child = try Command(bundle.program)
+        // Each time, and not only the first: nothing keeps a folder that the user
+        // can write to as it was.
+        let roots = try TrustedRoots.ofSystem(damaged: { Console.writeErrorLine("open: \($0)") })
+        let isSystem = whole("\(bundle.path)").hasPrefix("\(whole("\(folders[0])"))/")
+        let verified = try Bundle.verify(bundle.path, by: roots, isSealed: isSystem)
+        try verified.requireSystem(systemVersion())
+        let starts = FirstStarts.ofUser(home: home)
+        if !isSystem && !starts.contains(verified) {
+            if !(await dialog.agrees(to: verified)) {
+                answer("you did not agree to it, and it was not opened", isHeard: request.isHeard)
+                return 1
+            }
+
+            try starts.insert(verified)
+        }
+
+        let child = try Command(FilePath("\(bundle.path)/\(verified.info.entryPoint)"))
             .arguments(request.arguments)
             .environment("JINX_BUNDLE", "\(bundle.path)")
             .stdin(.Null)
             .spawn()
-        answer("opened")
+        answer("opened", isHeard: request.isHeard)
         return (try await child.wait()).code ?? 1
     } catch let error as BundleError {
-        answer(error.message)
+        answer("\(error.reason)\(error.advice.map { ". \($0)" } ?? "")", isHeard: request.isHeard)
+        if !request.isHeard {
+            await dialog.tell(name, error)
+        }
     } catch {
-        answer("\(error)")
+        answer("\(error)", isHeard: request.isHeard)
     }
 
     return 1
+}
+
+/// To the journal, and to who asked if they wait for it.
+fn answer(_ line: String, isHeard: Bool) {
+    Console.writeErrorLine(line)
+    if !isHeard { return }
+    try? Console.standardInput.write("\(line)\n".utf8.toArray())
+}
+
+/// `VERSION_ID` of os-release.
+fn systemVersion() -> String? {
+    let lines = ((try? File.read("/usr/lib/os-release")) ?? "").split(separator: '\n')
+    guard let line = lines.first(where: { $0.hasPrefix("VERSION_ID=") }) else { return none }
+    return String(line.dropFirst(11)).split("\"").first.map { String($0) }
+}
+
+/// The window that asks or tells, a program of its own: this one is to stay small.
+/// It is given a line of JSON and says `yes`, or nothing.
+struct Dialog {
+    let program: String = Environment.variables()["JINX_OPEN_DIALOG"] ?? "/usr/lib/jinx/jinx-open-dialog"
+
+    fn agrees(to application: VerifiedBundle) async -> Bool {
+        return await said(OpenQuestion(.FirstStart, application.info.name, application.signer.name)) == "yes"
+    }
+
+    fn tell(_ name: String, _ error: BundleError) async {
+        _ = await said(OpenQuestion(.Refused, name, error.reason, error.advice ?? ""))
+    }
+
+    fn said(_ question: OpenQuestion) async -> String {
+        do {
+            return (try await Command(program).output(input: "\(question.text())\n")).output.trimmed()
+        } catch {
+            // Nobody was asked, and so nobody agreed.
+            Console.writeErrorLine("open: \(program) cannot be started: \(error)")
+            return ""
+        }
+    }
 }

@@ -1,0 +1,80 @@
+module BundleTool
+
+import Bundle
+import Sable.Crypto.X509
+import Sable.IO
+import Sable.Time
+
+/// Who signs here: a folder with `developer.pem` and `developer.key`, and with the
+/// authority that vouches for them, `root.pem` and, where it is this machine's
+/// own, `root.key`.
+public struct Identity {
+    public let folder: String
+    public let developer: SigningIdentity
+
+    /// That of this machine, which is made the first time. It never leaves it, and
+    /// only systems that were told to trust it do.
+    static fn open(_ given: String?, _ voice: Voice) throws -> Identity {
+        if let given, !given.isEmpty { return try load(given) }
+        let variables = Environment.variables()
+        guard let home = variables["XDG_DATA_HOME"] ?? variables["HOME"].map({ "\($0)/.local/share" }) else {
+            throw ToolError("there is no home folder for an identity: name one with --identity")
+        }
+
+        let folder = "\(home)/jinx/signing"
+        if Directory.exists(folder) { return try load(folder) }
+        let made = try make(folder, name: "Developer", organization: "This machine")
+        voice.note("made an identity in \(folder). To open what it signs, have the system trust it: sudo install -D -m 644 \(folder)/root.pem \(TrustedRoots.machine)/roots/\(variables["USER"] ?? "own").pem")
+        return made
+    }
+
+    public static fn load(_ folder: String) throws(BundleError) -> Identity {
+        return Identity { folder: folder, developer: try .load(certificate: "\(folder)/developer.pem", key: "\(folder)/developer.key") }
+    }
+
+    /// From a day ago, for machines whose clocks differ a little.
+    public static fn make(_ folder: String, name: String, organization: String, from start: UtcDateTime = UtcDateTime.now().adding(.days(-1))) throws -> Identity {
+        if Directory.exists(folder) {
+            throw ToolError("\(folder) is there already, and an identity is never written over")
+        }
+
+        let root = try SigningIdentity.root("\(name)’s Authority", organization: organization, from: start)
+        let developer = try root.issue(name, organization: organization, from: start)
+        try Directory.create(folder, recursive: true)
+        try File.setPermissions(folder, FilePermissions(mode: 0o700))
+        try root.save(certificate: "\(folder)/root.pem", key: "\(folder)/root.key")
+        try developer.save(certificate: "\(folder)/developer.pem", key: "\(folder)/developer.key")
+        return Identity { folder: folder, developer: developer }
+    }
+
+    /// What it signed, as a system that trusts it sees it. Without a root here
+    /// that cannot be told, and only that the signature is good is.
+    fn check(_ path: FilePath) throws(BundleError) -> VerifiedBundle {
+        guard let text = try? File.read("\(folder)/root.pem"), let root = try? Certificate.parse(pem: text) else {
+            throw .Refused("\(folder)/root.pem", .NoRoots, "the certificate of who vouches for the developer has to be beside theirs")
+        }
+
+        return try Bundle.verify(path, by: TrustedRoots([root], from: folder))
+    }
+
+    /// `given` is a certificate, or an application or an image it signed.
+    fn revoke(_ given: String, in output: String) throws {
+        let authority = try SigningIdentity.load(certificate: "\(folder)/root.pem", key: "\(folder)/root.key")
+        let file = given.hasSuffix(".app") ? "\(given)/Contents/_Signature/certificates.pem" : given
+        guard let text = try? File.read(file), let certificate = (try? Certificate.parseAll(pem: text))?.first else {
+            throw ToolError("\(file) is no certificate")
+        }
+
+        var before: CertificateRevocationList? = none
+        if File.exists(output) {
+            // One that is lost would give everybody in it their trust back.
+            guard let written = try? CertificateRevocationList.parse(pem: try File.read(output)), written.isSigned(by: authority.key.publicKey) else {
+                throw ToolError("\(output) is there, and is no list of \(authority.certificate.subject)")
+            }
+
+            before = written
+        }
+
+        try File.replaceContents(output, (try authority.revoke(certificate, after: before)).pem)
+    }
+}

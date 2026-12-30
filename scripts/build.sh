@@ -2,7 +2,8 @@
 # Builds JinX, in Docker. Nothing is compiled on the host.
 #
 #   scripts/build.sh <stage>... [--arch arm64|x86_64|all] [--verify]
-#                    [--with-lavapipe] [--progress plain|auto] [--no-cache]
+#                    [--with-lavapipe] [--signing <folder>]
+#                    [--progress plain|auto] [--no-cache]
 #
 # Stages, in order:
 #   host-tools   the build container
@@ -20,6 +21,11 @@
 # the image, for running applications that need Vulkan where there is no GPU. It
 # compiles LLVM, which takes long.
 #
+# --signing has the image's applications signed by who is in the folder: root.pem,
+# developer.pem and developer.key, as `jinx-bundle identity` makes them. Without it
+# each image makes an authority of its own and forgets its keys. With it and
+# SOURCE_DATE_EPOCH two builds have the same signatures to the last byte.
+#
 # Runs under macOS's bash 3.2 as well.
 set -euo pipefail
 
@@ -35,6 +41,7 @@ esac
 stages=''
 verify=0
 with=''
+signing=''
 progress=auto
 extra=()
 
@@ -45,6 +52,7 @@ while [ $# -gt 0 ]; do
         --arch)      [ $# -gt 1 ] || die '--arch needs a value'; arches="$2"; shift ;;
         --verify)    verify=1 ;;
         --with-lavapipe) with='jinx-vk-probe' ;;
+        --signing)   [ $# -gt 1 ] || die '--signing needs a folder'; signing="$2"; shift ;;
         --progress)  [ $# -gt 1 ] || die '--progress needs a value'; progress="$2"; shift ;;
         --no-cache)  extra+=(--no-cache) ;;
         -h|--help)   usage; exit 0 ;;
@@ -54,6 +62,11 @@ while [ $# -gt 0 ]; do
 done
 
 [ -n "$stages" ] || { usage; exit 1; }
+if [ -n "$signing" ]; then
+    for file in root.pem developer.pem developer.key; do
+        [ -s "$signing/$file" ] || die "--signing: $signing has no $file"
+    done
+fi
 [ "$arches" != all ] || arches='arm64 x86_64'
 for arch in $arches; do
     case "$arch" in arm64|x86_64) ;; *) die "unknown architecture '$arch'" ;; esac
@@ -159,6 +172,17 @@ staged() {
     fi
 }
 
+# Who signs reaches the base as secrets, and by its public half another signer is
+# another build.
+signed=()
+if [ -n "$signing" ]; then
+    signed+=(--secret "id=jinx-signing-root,src=$signing/root.pem"
+             --secret "id=jinx-signing-certificate,src=$signing/developer.pem"
+             --secret "id=jinx-signing-key,src=$signing/developer.key"
+             --build-arg "JINX_SIGNER=$(cat "$signing/root.pem" "$signing/developer.pem" | git hash-object --stdin)")
+fi
+[ -z "${SOURCE_DATE_EPOCH:-}" ] || signed+=(--build-arg "SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH")
+
 for stage in host-tools toolchain base image; do
     case " $stages " in *" $stage "*) ;; *) continue ;; esac
 
@@ -177,6 +201,7 @@ for stage in host-tools toolchain base image; do
                 staged base base "jinx/base-$arch:dev" \
                     --build-arg "TOOLCHAIN_IMAGE=jinx/toolchain-$arch:dev" \
                     --build-arg "JINX_WITH=$with" \
+                    ${signed[@]+"${signed[@]}"} \
                     --build-arg "JINX_ARCH=$arch" ;;
             image)
                 staged image image "jinx/image-$arch:dev" \

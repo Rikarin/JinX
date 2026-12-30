@@ -1,0 +1,96 @@
+module BundleTool
+
+import Bundle
+import Sable.IO
+import Sable.Serialize.Json
+import Sable.Time
+
+/// Says what was done, to a person or, as Sable's commands do, to an editor.
+struct Voice {
+    let isJson: Bool
+
+    /// The text is the result alone, for a script to take.
+    fn say(_ text: String, _ members: Dictionary<String, String>) {
+        if isJson {
+            write(members.keys.sorted().map { ($0, members[$0] ?? "") })
+        } else {
+            print(text)
+        }
+    }
+
+    fn write(_ members: (String, String)[]) {
+        print(JsonValue.Object(members: members.map { Member($0.0, .Text(value: $0.1)) }).text())
+    }
+
+    /// Of Sable's own shape for an error, which an editor knows.
+    fn fail(_ message: String, _ advice: String?) {
+        let whole = advice.map { "\(message)\n\($0)" } ?? message
+        if isJson {
+            write([("type", "diagnostic"), ("severity", "error"), ("message", whole), ("rendered", "error: \(whole)")])
+        } else {
+            Console.writeErrorLine("error: \(whole)")
+        }
+    }
+
+    fn warn(_ message: String) => tell(message, as: "warning")
+    fn note(_ message: String) => tell(message, as: "note")
+
+    fn tell(_ message: String, as severity: String) {
+        if isJson {
+            write([("type", "diagnostic"), ("severity", severity), ("message", message), ("rendered", "\(severity): \(message)")])
+        } else {
+            Console.writeErrorLine("\(severity): \(message)")
+        }
+    }
+
+    fn made(_ path: FilePath, by identity: Identity?) throws {
+        let info = try Bundle(at: path).info
+        var members = ["type": "bundle", "path": "\(path)", "identifier": info.identifier, "name": info.name, "version": info.version]
+        if let identity {
+            // Nothing is handed out that would be refused.
+            let signed = try identity.check(path)
+            members["root"] = signed.manifest.root
+            members["architecture"] = signed.manifest.architecture
+            members["signer"] = "\(signed.signer.certificate.subject)"
+        }
+
+        say("\(path)", members)
+    }
+
+    fn image(of application: FilePath, as identity: Identity, at path: FilePath?) async throws {
+        let signed = try identity.check(application)
+        let output = path ?? FilePath("\(String("\(application)".dropLast(4)))\(BundleImage.fileExtension)")
+        try await BundleImage.make(of: application, at: output, as: identity.developer, time: signed.manifest.signedAt)
+        say("\(output)", ["type": "image", "path": "\(output)", "identifier": signed.info.identifier, "version": signed.info.version])
+    }
+
+    fn verified(_ found: VerifiedBundle, at path: String) {
+        let signer = "\(found.signer.certificate.subject)"
+        say("\(path): \(found.info.name) \(found.info.version), as \(signer) signed it", [
+            "type": "verified", "path": path, "identifier": found.info.identifier, "version": found.info.version, "signer": signer, "root": found.manifest.root,
+        ])
+    }
+
+    fn verified(_ path: String, _ signer: Signer) {
+        let who = "\(signer.certificate.subject)"
+        say("\(path): as \(who) signed it", ["type": "verified", "path": path, "signer": who])
+    }
+
+    fn show(_ bundle: Bundle) {
+        if isJson {
+            print(bundle.info.text())
+            return
+        }
+
+        print("\(bundle.info.name) \(bundle.info.version), \(bundle.info.identifier)")
+        for type in bundle.info.documentTypes {
+            print("opens \(type.name): \(type.extensions.joined(separator: ", "))")
+        }
+
+        if bundle.info.opensFolders { print("opens folders") }
+        if !bundle.info.urlSchemes.isEmpty { print("opens links: \(bundle.info.urlSchemes.joined(separator: ", "))") }
+        for each in bundle.info.permissions {
+            print("asks for \(each)\(bundle.info.usageDescriptions[each].map { ": \($0)" } ?? "")")
+        }
+    }
+}

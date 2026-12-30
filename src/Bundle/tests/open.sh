@@ -1,10 +1,17 @@
 #!/usr/bin/env bash
-# `jinx-bundle pack` and `open` with a socket as systemd's: what is asked for
-# starts, with its files, and nothing that is not an application does.
-# usage: open.sh <folder of open and jinx-bundle>    (in a container: it takes /run/jinx/open)
+# `open` with a socket as systemd's: what is asked for starts, with its files, and
+# nothing does that is not an application, not signed, not whole, not wanted or
+# not trusted any more.
+# usage: open.sh <folder of open> <folder of jinx-bundle>
+#   (in a container: it takes /run/jinx, /usr/share/jinx/pki, /var/lib/jinx-pki and
+#   /usr/lib/jinx/applications)
 set -euo pipefail
-programs=$(realpath "$1") work=$(mktemp -d) server=
-trap '[ -z "$server" ] || kill "$server"; rm -rf "$work" /run/jinx/open' EXIT
+open=$(realpath "$1")/open tool=$(realpath "$2")/jinx-bundle work=$(mktemp -d) server=
+pki=/usr/share/jinx/pki machine=/var/lib/jinx-pki system=/usr/lib/jinx/applications
+for each in /run/jinx/open "$pki" "$machine" "$system"; do
+    [ ! -e "$each" ] || { echo "open: $each is there already, and would be lost" >&2; exit 1; }
+done
+trap '[ -z "$server" ] || kill "$server"; rm -rf "$work" /run/jinx/open "$pki" "$machine" "$system"' EXIT
 fail() { echo "open: $*" >&2; exit 1; }
 # <what is expected in ran, a line each>
 ran() {
@@ -14,27 +21,48 @@ ran() {
     done
     fail "ran: $(cat "$work/ran")"
 }
-refuses() { ! "$programs/open" "$@" 2> "$work/said" || fail "it opened $*"; }
+# <what it says> <arguments of open>
+refuses() {
+    local what="$1"; shift
+    ! "$open" "$@" 2> "$work/said" || fail "it opened $*"
+    grep -q "$what" "$work/said" || fail "$*: $(cat "$work/said")"
+}
 
 cd "$work"
 export HOME=$work/home
-mkdir -p home/Applications elsewhere /run/jinx
+unset XDG_DATA_HOME JINX_IDENTITY
+mkdir -p notes home/Applications elsewhere /run/jinx "$pki/roots" "$system"
 # shellcheck disable=SC2016
 printf '#!/bin/sh\necho "${JINX_BUNDLE##*/} $*" >> %s/ran\n' "$work" > program
 chmod +x program
-echo '<svg xmlns="http://www.w3.org/2000/svg"/>' > icon.svg
-cat > Info.json <<'INFO'
-{"schema": "jinx.bundle/1", "identifier": "io.jinx.Notes", "name": "Notes", "version": "1.0",
- "entryPoint": "Contents/Bin/notes", "icon": "Contents/Resources/icon.svg",
- "documentTypes": [{"name": "Text", "extensions": ["txt"]}]}
+echo '<svg xmlns="http://www.w3.org/2000/svg"/>' > notes/icon.svg
+# <name> <more of its Info.json> <folder> <identity>
+make() {
+    cat > notes/Info.json <<INFO
+{"schema": "jinx.bundle/1", "identifier": "io.jinx.$1", "name": "$1", "version": "1.0",
+ "entryPoint": "Contents/Bin/it", "icon": "Contents/Resources/icon.svg"$2}
 INFO
-"$programs/jinx-bundle" pack Info.json program home/Applications icon.svg
-[ "$("$programs/jinx-bundle" show home/Applications/Notes.app)" = $'Notes 1.0, io.jinx.Notes\nopens Text: txt' ] || fail 'show'
-! "$programs/jinx-bundle" pack Info.json program home/Applications icon.svg 2> /dev/null || fail 'one was packed over another'
-"$programs/jinx-bundle" pack Info.json program elsewhere icon.svg
+    "$tool" pack notes --program program --output "$3" --identity "$4" > /dev/null
+}
+"$tool" identity ours --name Ours > /dev/null
+"$tool" identity ada --name Ada > /dev/null
+"$tool" identity eve --name Eve > /dev/null
+cp ours/root.pem "$pki/roots/ours.pem"
+text='"documentTypes": [{"name": "Text", "extensions": ["txt"]}]'
+make Notes ", $text" home/Applications ours
+make Notes ", $text" elsewhere ours
+make Folders ', "opensFolders": true, "urlSchemes": ["https"]' "$system" ours
 
-refuses -a notes
-grep -q 'was not opened' said || fail 'nobody listens, and that is not said'
+# In the place of the window: says what it was asked, and answers.
+cat > dialog <<'DIALOG'
+#!/bin/sh
+cat >> "$WORK/asked"
+[ ! -e "$WORK/agrees" ] || echo yes
+DIALOG
+chmod +x dialog
+export WORK=$work JINX_OPEN_DIALOG=$work/dialog
+
+refuses 'was not opened' -a notes
 rm -f /run/jinx/open
 python3 -c '
 import socket, subprocess, sys
@@ -46,35 +74,105 @@ while True:
     asked = server.accept()[0]
     subprocess.Popen([sys.argv[1], "--serve"], stdin=asked)
     asked.close()
-' "$programs/open" > listens 2> journal &
+' "$open" > listens 2> journal &
 server=$!
 until grep -q listening listens; do sleep 0.1; done
 
+# The first start of what did not come with the system asks, until there is a yes.
+refuses 'you did not agree' -a notes
+grep -q '"first".*"Notes".*"Ours"' asked || fail "it asked $(cat asked)"
+touch agrees
+"$open" -a notes
+rm agrees asked
 touch 'a b.txt' other.bin
-"$programs/open" home/Applications/Notes.app
-"$programs/open" "$work/home/../home/Applications/Notes.app/" other.bin --option
-"$programs/open" -a notes
-"$programs/open" -a io.jinx.Notes
-"$programs/open" 'a b.txt'
+"$open" home/Applications/Notes.app
+"$open" "$work/home/../home/Applications/Notes.app/" other.bin --option
+"$open" -a io.jinx.Notes
+"$open" 'a b.txt'
+"$open" "file://$work/a%20b.txt"
+# The system's own does not.
+"$open" "$work/elsewhere"
+"$open" https://example.org/a
 # One that does not wait for the answer, as the shell.
-python3 -c '
-import socket, sys
+unheard() {
+    python3 -c '
+import json, socket, sys
 one = socket.socket(socket.AF_UNIX)
 one.connect("/run/jinx/open")
-one.sendall(("{\"bundle\": \"%s\", \"arguments\": [\"gone\"]}\n" % sys.argv[1]).encode())
+one.sendall((json.dumps({"bundle": sys.argv[1], "arguments": ["gone"], "isHeard": False}) + "\n").encode())
 one.close()
-' "$work/home/Applications/Notes.app"
-all=('Notes.app ' "Notes.app $work/other.bin --option" 'Notes.app ' 'Notes.app ' "Notes.app $work/a b.txt" 'Notes.app gone')
+' "$1"
+}
+unheard "$work/home/Applications/Notes.app"
+all=('Notes.app ' 'Notes.app ' "Notes.app $work/other.bin --option" 'Notes.app ' "Notes.app $work/a b.txt" "Notes.app $work/a b.txt"
+    "Folders.app $work/elsewhere" 'Folders.app https://example.org/a' 'Notes.app gone')
+ran "${all[@]}"
+[ ! -e asked ] || fail "it asked again: $(cat asked)"
+
+refuses 'no application opens files' other.bin
+refuses 'not there' none.txt
+refuses 'no application opens gopher links' gopher://example.org
+refuses 'no application of that name' -a Nobody
+refuses 'not one of the applications' elsewhere/Notes.app
+# Where one of several cannot be opened none is.
+refuses 'not there' 'a b.txt' none.txt
+
+# Somebody else's in its place: not trusted, and once trusted asked about again.
+make Notes ", $text" home/Applications ada
+refuses 'does not trust' -a notes
+grep -q "$machine/roots" said || fail "it does not say what can be done: $(cat said)"
+install -D -m 644 ada/root.pem "$machine/roots/ada.pem"
+refuses 'you did not agree' -a notes
+grep -q '"Ada"' asked || fail "it asked $(cat asked)"
+touch agrees
+"$open" -a notes
+all+=('Notes.app ')
 ran "${all[@]}"
 
-refuses other.bin
-refuses none.txt
-refuses -a Nobody
-refuses elsewhere/Notes.app
-grep -q 'not one of the applications' said || fail "elsewhere: $(cat said)"
-refuses /bin
+# Trusted, agreed to, and changed: by a byte, by a file, and by its Info.json.
+cp -R home/Applications/Notes.app whole
+restore() { rm -rf home/Applications/Notes.app; cp -R whole home/Applications/Notes.app; }
+printf 'echo more\n' >> home/Applications/Notes.app/Contents/Bin/it
+refuses 'were signed' -a notes
+grep -q 'get it again' said || fail "it does not say what can be done: $(cat said)"
+restore
+echo x > home/Applications/Notes.app/Contents/Resources/more
+refuses 'does not have the files' -a notes
+restore
+sed -i 's/"1.0"/"1.1"/' home/Applications/Notes.app/Contents/Info.json
+refuses 'the signature is of' -a notes
 echo '{}' > home/Applications/Notes.app/Contents/Info.json
-refuses home/Applications/Notes.app
-grep -q 'it has no identifier' said || fail "damaged: $(cat said)"
+refuses 'it has no identifier' home/Applications/Notes.app
+restore
+rm -r home/Applications/Notes.app/Contents/_Signature
+refuses 'it is not signed' -a notes
+# On the desktop there is a window for it.
+rm -f asked
+unheard "$work/home/Applications/Notes.app"
+for _ in $(seq 100); do [ ! -s asked ] || break; sleep 0.1; done
+grep -q '"refused".*"Notes".*it is not signed' asked || fail "nobody was told: $(cat asked)"
+
+# One that trusts itself, with its own root beside it, is still nobody.
+make Notes ", $text" home/Applications eve
+cat eve/root.pem >> home/Applications/Notes.app/Contents/_Signature/certificates.pem
+refuses 'does not trust' -a notes
+# Nor does one pass for the system's.
+make Folders ', "opensFolders": true' home/Applications ours
+refuses 'not one of the applications' home/Applications/Folders.app
+
+# What was trusted and is revoked.
+restore
+"$open" -a notes
+all+=('Notes.app ')
 ran "${all[@]}"
-echo 'open: by folder, name and file, and nothing else'
+mkdir -p "$machine/revoked"
+"$tool" revoke whole/Contents/_Signature/certificates.pem --identity ada --output "$machine/revoked/ada.pem" > /dev/null
+refuses 'was revoked' -a notes
+grep -q 'Do not use it' said || fail "it does not say what can be done: $(cat said)"
+ran "${all[@]}"
+
+# Without a root there is no telling, and nothing starts.
+rm "$pki/roots/ours.pem"
+refuses 'no roots' "$system/Folders.app"
+ran "${all[@]}"
+echo 'open: what is signed, whole, trusted and wanted, and nothing else'

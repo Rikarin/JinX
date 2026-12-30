@@ -1,0 +1,22 @@
+module Main
+
+import Bundle
+import JinX
+import OpenDialog
+
+/// Takes a line on its standard input, and says `yes` if the application is to be
+/// opened. Anything else, as that nobody can be asked, is no.
+fn main() -> Int {
+    guard let line = try? Console.readLine(), let question = OpenQuestion.parse(line) else {
+        Console.writeErrorLine("jinx-open-dialog: that is no question")
+        return 2
+    }
+
+    let notice = Notice(question)
+    let status = App.run("io.jinx.Open", .Question(notice.size), views: views()) { app in build(app, notice) }
+    if notice.isAgreed {
+        print("yes")
+    }
+
+    return status
+}

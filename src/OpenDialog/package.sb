@@ -1,0 +1,23 @@
+import Sable.Build
+
+// The window in which `open` asks whether an application is to start that did not
+// come with the system, and says why one does not. Apart from `open`, which has
+// no window and nothing it does not need to decide.
+
+let manifest = Package {
+    name: "open-dialog",
+    version: "0.1.0",
+    publish: false,
+    targets: [
+        // Apart from the program, so that the tests can build it.
+        .library(path: "src/OpenDialog.sb"),
+        .executable("jinx-open-dialog", path: "src/bin/jinx-open-dialog.sb"),
+    ],
+    generatorInputs: ["ui/"],
+    dependencies: [
+        .path("jinx", "../JinX"),
+        .path("bundle", "../Bundle"),
+        // For @markupCode alone, at the commit jinx names: Rikarin/JinX#140
+        .git("anbu", "https://github.com/SableLang/Anbu", rev: "5b6beb4d81704e91b2d1fc7695b34f722a9a8b83"),
+    ],
+}

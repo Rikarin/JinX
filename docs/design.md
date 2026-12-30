@@ -445,14 +445,21 @@ window that sees to its own edges: an application says which cursor it wants
 by deleting it: `Contents/Info.json` says what it is, `Contents/Bin` has its
 program, `Contents/Resources` what it reads, and `Contents/_Signature` the list of its
 files and its signature. `src/Bundle` reads, signs and verifies one, and
-`jinx-bundle pack` makes one. The system's own are in
+`jinx-bundle` (`src/BundleTool`) makes one of a Sable package. The system's own are in
 `/usr/lib/jinx/applications`, which nothing can change; `/Applications`, on
 `/data`, has what was installed for everybody, and `~/Applications` the user's.
 They are looked at in that order, and the first with an identifier is the one, so
 that none can replace the system's. How one is signed, and the image it is handed on in,
-`<Name>.jdi`, are in [app-bundles.md](app-bundles.md); that `open` asks for a
-signature is to come ([#37](https://github.com/Rikarin/JinX/issues/37)), as is a registry that notices a
-new one while the shell runs ([#38](https://github.com/Rikarin/JinX/issues/38)).
+`<Name>.jdi`, are in [app-bundles.md](app-bundles.md). A registry that notices a
+new one while the shell runs is to come
+([#38](https://github.com/Rikarin/JinX/issues/38)).
+
+**Nothing starts that is not signed by somebody trusted.** `open` verifies an
+application each time, asks the user once about what did not come with the system,
+and says what is wrong and what can be done. An administrator adds to who is
+trusted, and takes it back. The image's own applications are signed as it is built,
+by an authority of that image alone whose keys are forgotten right after, unless
+`build.sh --signing` is given who signs.
 
 **An application is opened by asking at one socket,** `/run/jinx/open`, of which
 systemd starts `open --serve` for each connection, in a unit of its own, and that

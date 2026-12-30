@@ -17,6 +17,9 @@ public enum BundleFailure: Sendable {
     /// Who signed it is nobody this system trusts, or no longer.
     UntrustedSigner
 
+    /// Who signed it was trusted, and an authority has taken that back.
+    Revoked
+
     /// The signature is not of these bytes.
     BadSignature
 
@@ -31,6 +34,12 @@ public enum BundleFailure: Sendable {
 
     /// It asks for what this system does not know: it is for a newer one.
     UnknownPermission
+
+    /// It needs a newer system.
+    NewerSystem
+
+    /// It is for another processor.
+    OtherMachine
 
     /// An image that is none.
     MalformedImage

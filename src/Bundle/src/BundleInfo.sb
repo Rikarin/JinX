@@ -38,6 +38,12 @@ public struct BundleInfo: Sendable {
     public var icon: String?
     public var documentTypes: DocumentType[]
 
+    /// The links it opens, by how they begin: `https`, `mailto`.
+    public var urlSchemes: String[] = []
+
+    /// Whether it is what shows folders.
+    public var opensFolders: Bool = false
+
     /// What it may do beyond what every application can, by the names `Permission`
     /// has. One that this system does not know is kept as it is: whether it is
     /// for a newer JinX can only be told once its signature is known to be good.
@@ -85,12 +91,21 @@ public struct BundleInfo: Sendable {
             info.documentTypes.append(DocumentType(name, extensions: extensions))
         }
 
-        if let asked = json["permissions"], !asked.isNull {
-            info.permissions = (asked.items ?? []).compactMap { $0.string }
-            if info.permissions.count != asked.items?.count {
-                wrong.append("its permissions are no list of names")
+        for (name, isSchemes) in [("permissions", false), ("urlSchemes", true)] {
+            guard let asked = json[name], !asked.isNull else { continue }
+            let names = (asked.items ?? []).compactMap { $0.string }
+            if names.count != asked.items?.count {
+                wrong.append("its \(name) are no list of names")
+            }
+
+            if isSchemes {
+                info.urlSchemes = names
+            } else {
+                info.permissions = names
             }
         }
+
+        info.opensFolders = json["opensFolders"]?.bool ?? false
 
         for each in json["usageDescriptions"]?.members ?? [] {
             if let why = each.value.string {
@@ -136,6 +151,10 @@ public struct BundleInfo: Sendable {
             wrong.append("a document's extension is \(each), and has to be small letters without a point")
         }
 
+        for each in urlSchemes where !OpenTarget.isScheme(each) || each != each.lowercased() || each == "file" {
+            wrong.append("a link cannot begin with \(each)")
+        }
+
         return wrong
     }
 
@@ -175,6 +194,14 @@ public struct BundleInfo: Sendable {
             }
 
             members.append(Member("documentTypes", .Array(items: types)))
+        }
+
+        if !urlSchemes.isEmpty {
+            members.append(Member("urlSchemes", .Array(items: urlSchemes.map { JsonValue.Text(value: $0) })))
+        }
+
+        if opensFolders {
+            members.append(Member("opensFolders", .Bool(value: true)))
         }
 
         if !permissions.isEmpty {

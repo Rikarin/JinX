@@ -44,7 +44,7 @@ Helpers the driver provides, callable from `jinx_build`:
 | `jinx_check_program <binary> [<binary> ...]` | In `jinx_check`: that a program is for the right machine, and that the libraries it needs are there. That it runs is for the recipe to try, under `$QEMU`. |
 | `jinx_sable_build <package> <program>` | A recipe with `RECIPE_SABLE` builds a program for the target, linked to the shared libraries of `jinx-libraries`, and installs it in `/usr/bin`, with what libraries are its alone in `/usr/lib`. The recipe depends on `jinx-libraries`. |
 | `jinx_sable_libraries <package> <folder>` | Builds a package and all it depends on as shared libraries. For `jinx-libraries`, which has every package that two programs use: a second recipe that comes with one is stopped, and says which. |
-| `jinx_sable_application <package> <program> [<resource> ...]` | The same for an application: packs it, by the package's `Info.json`, as `<Name>.app` in `/usr/lib/jinx/applications`, with the libraries that are its alone beside the program. The recipe depends on `jinx-open`. |
+| `jinx_sable_application <package> <program>` | The same for an application: packs it, by the package's `Info.json`, as `<Name>.app` in `/usr/lib/jinx/applications`, with the libraries that are its alone beside the program. The recipe depends on `jinx-bundle`. All are signed together at the end of the base's build. |
 | `jinx_merge_usr` | Upstream installs into `$DESTDIR/usr/sbin` or `$DESTDIR/sbin` whatever `--sbindir` says — shadow does it with the account tools, systemd with `init`. Folds them into `/usr/bin`, so the staging tree, the file list and `jinx_check` all describe the layout that ships. |
 
 ## Promises

@@ -33,7 +33,9 @@ PowerShell. JinX keeps its build system and its base, and does the rest again.
 | `src/Wire/` | A small Wayland client, for the protocols that are JinX's own |
 | `src/Wallpaper/` | The wallpapers, which change their colors with the time of day; `wallpaper-image` draws one into a file |
 | [`src/JinX/`](src/JinX/README.md) | The SDK, the one package an application is written with: Anbu, Platform, and what every application shares: its menus and shortcuts, light and dark, a window of settings, a document and its file |
-| `src/Bundle/` | An application as a folder, `<Name>.app`: reading, packing (`jinx-bundle`), signing, verifying and opening it (`open`); [the format](docs/app-bundles.md) |
+| `src/Bundle/` | An application as a folder, `<Name>.app`: reading, signing, verifying and opening it (`open`); [the format](docs/app-bundles.md) |
+| `src/BundleTool/` | From a Sable package to a signed application and its image: `jinx-bundle`, and `sable bundle` |
+| `src/OpenDialog/` | The window in which `open` asks about an application's first start, and says why one does not start |
 | `src/Hello/` | The smallest application on that, which the graphics check clicks and types into |
 | `src/Calculator/`, `src/CalculatorEngine/` | The calculator, and what it works out |
 | `src/Chess/`, `src/ChessEngine/` | Chess, and its rules and the player |

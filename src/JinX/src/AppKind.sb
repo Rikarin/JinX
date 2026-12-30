@@ -24,6 +24,10 @@ public union AppKind {
     /// through, blurred, where its background does.
     Panel(Int2)
 
+    /// A panel that asks or tells one thing, in the size that takes: it cannot be
+    /// made another, and does not get that of the one before it.
+    Question(Int2)
+
     /// It lives in the desktop's bar, as the Meters do: it has no window but
     /// those it opens, only what `showStatusItems` shows, and runs until it is
     /// quit.
@@ -33,6 +37,7 @@ public union AppKind {
         case .Window(let size)      => size
         case .InsetWindow(let size) => size
         case .Panel(let size)       => size
+        case .Question(let size)    => size
         // Of the window that is there for the platform and never shown.
         case .MenuBar => Int2(460, 320)
     }
@@ -43,8 +48,14 @@ public union AppKind {
     }
 
     var isPanel: Bool => match self {
-        case .Panel(_) => true
-        case _         => false
+        case .Panel(_)    => true
+        case .Question(_) => true
+        case _            => false
+    }
+
+    var isResizable: Bool => match self {
+        case .Question(_) => false
+        case _            => true
     }
 
     var isInBar: Bool => match self {

@@ -34,11 +34,20 @@ COPY base/recipes /usr/local/lib/jinx/recipes
 # Our own programs, which recipes name in RECIPE_SABLE.
 COPY src /usr/local/lib/jinx/src
 
+# Who signs the applications: public, so that another signer is another layer. The
+# files are secrets, which no layer keeps.
+ARG JINX_SIGNER=
+ARG SOURCE_DATE_EPOCH
+
 RUN --mount=type=bind,from=sources,target=/sources-seed,ro \
+    --mount=type=secret,id=jinx-signing-root,target=/run/jinx-signing/root.pem \
+    --mount=type=secret,id=jinx-signing-certificate,target=/run/jinx-signing/developer.pem \
+    --mount=type=secret,id=jinx-signing-key,target=/run/jinx-signing/developer.key \
     --mount=type=cache,target=/sources,sharing=locked \
     --mount=type=cache,target=/build,sharing=locked \
     chmod +x /usr/local/lib/jinx/scripts/build-base.sh \
  && jinx-seed-sources \
+ && echo "signer: ${JINX_SIGNER:-of this image alone}" \
  && /usr/local/lib/jinx/scripts/build-base.sh "${JINX_ARCH}"
 
 # ---------------------------------------------------------------------------
