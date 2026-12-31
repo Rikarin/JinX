@@ -41,6 +41,21 @@ fn whatIsWrittenIsRead() {
 }
 
 @test
+fn aKindOfFileMayHaveAnIconThatIsThere() {
+    trial { folder in
+        var plain = info
+        plain.documentTypes = [DocumentType("Note", extensions: ["note"], icon: "Contents/Resources/note.svg")]
+        expect(try! BundleInfo.parse(plain.text()) == plain)
+        let path = make(plain, in: folder)
+        expect((try? Bundle(at: path)) == none)
+        try! File.write(FilePath("\(path)/Contents/Resources/note.svg"), "x")
+        expect((try? Bundle(at: path))?.info == plain)
+        plain.documentTypes[0].icon = "Contents/../../other.svg"
+        expect(plain.problems().count == 1)
+    }
+}
+
+@test
 fn allThatIsWrongIsToldAtOnce() {
     expect(wrong("nothing") == ["it is no JSON object"] && wrong("[]") == ["it is no JSON object"])
     expect(wrong("{}").count == 5)

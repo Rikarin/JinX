@@ -70,19 +70,26 @@ public struct FolderItem: Sendable {
         get {
             if opens { return hasContent ? "art-folder" : "art-folder-empty" }
             if isFolder { return "art-application" }
-            let ending = FilePath(name).pathExtension?.lowercased() ?? ""
-            for (endings, art) in [
-                (["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "tiff", "heic"], "art-picture"),
-                (["mp3", "flac", "ogg", "wav", "m4a", "opus"], "art-sound"),
-                (["mp4", "mkv", "mov", "webm", "avi"], "art-movie"),
-                (["zip", "gz", "xz", "zst", "tar", "7z"], "art-archive"),
-                (["txt", "md", "pdf", "rtf", "doc", "docx", "odt"], "art-text"),
-                (["sb", "c", "h", "cpp", "cs", "rs", "py", "js", "ts", "sh", "json", "xml", "html", "css", "axml", "acss", "toml", "yaml", "yml"], "art-code"),
-            ] {
-                if endings.contains(ending) { return art }
-            }
-
-            return "art-document"
+            return FolderItem.art(for: ending) ?? "art-document"
         }
+    }
+
+    /// The ending of its name, in small letters.
+    var ending: String => FilePath(name).pathExtension?.lowercased() ?? ""
+
+    /// Which picture of `FileArt` a format has.
+    static fn art(for ending: String) -> String? {
+        for (endings, art) in [
+            (["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "tiff", "heic"], "art-picture"),
+            (["mp3", "flac", "ogg", "wav", "m4a", "opus"], "art-sound"),
+            (["mp4", "mkv", "mov", "webm", "avi"], "art-movie"),
+            (["zip", "gz", "xz", "zst", "tar", "7z"], "art-archive"),
+            (["txt", "md", "pdf", "rtf", "doc", "docx", "odt"], "art-text"),
+            (["sb", "c", "h", "cpp", "cs", "rs", "py", "js", "ts", "sh", "json", "xml", "html", "css", "axml", "acss", "toml", "yaml", "yml"], "art-code"),
+        ] {
+            if endings.contains(ending) { return art }
+        }
+
+        return none
     }
 }

@@ -107,7 +107,7 @@ covered either, and one more or less is not noticed.
 | `version` | Numbers with points between them, which can be put in order |
 | `entryPoint` | The program, from the bundle's folder and in its `Contents` |
 | `icon` | Optional: an SVG, from the bundle's folder |
-| `documentTypes` | Optional: `[{"name": "Text", "extensions": ["txt"]}]` |
+| `documentTypes` | Optional: `[{"name": "Text", "extensions": ["txt"]}]`. One may have an `icon` too, an SVG from the bundle's folder that its files are shown by |
 | `urlSchemes` | Optional: the links it opens, by how they begin, `["https"]` |
 | `opensFolders` | Optional: `true` for what shows folders |
 | `permissions` | Optional: what it asks for, by the names below |

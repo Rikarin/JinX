@@ -88,7 +88,7 @@ public struct BundleInfo: Sendable {
                 continue
             }
 
-            info.documentTypes.append(DocumentType(name, extensions: extensions))
+            info.documentTypes.append(DocumentType(name, extensions: extensions, icon: each["icon"]?.string))
         }
 
         for (name, isSchemes) in [("permissions", false), ("urlSchemes", true)] {
@@ -124,6 +124,16 @@ public struct BundleInfo: Sendable {
         return info
     }
 
+    /// The files of its own that it names: its program and its icons.
+    var files: String[] {
+        get {
+            var all = [entryPoint]
+            if let icon { all.append(icon) }
+            all.append(contentsOf: documentTypes.compactMap { $0.icon })
+            return all
+        }
+    }
+
     /// All that is wrong with what it says.
     public fn problems() -> String[] {
         var wrong: String[] = []
@@ -143,7 +153,7 @@ public struct BundleInfo: Sendable {
             wrong.append("its \(what) \(text) is not numbers with points between them")
         }
 
-        for path in [entryPoint, icon ?? ""] where !path.isEmpty && !(BundleInfo.isInside(path) && path.hasPrefix("Contents/")) {
+        for path in files where !path.isEmpty && !(BundleInfo.isInside(path) && path.hasPrefix("Contents/")) {
             wrong.append("\(path) is not in its Contents")
         }
 
@@ -190,7 +200,12 @@ public struct BundleInfo: Sendable {
 
         if !documentTypes.isEmpty {
             let types = documentTypes.map { type in
-                JsonValue.Object(members: [Member("name", .Text(value: type.name)), Member("extensions", .Array(items: type.extensions.map { JsonValue.Text(value: $0) }))])
+                var its = [Member("name", .Text(value: type.name)), Member("extensions", .Array(items: type.extensions.map { JsonValue.Text(value: $0) }))]
+                if let icon = type.icon {
+                    its.append(Member("icon", .Text(value: icon)))
+                }
+
+                return JsonValue.Object(members: its)
             }
 
             members.append(Member("documentTypes", .Array(items: types)))

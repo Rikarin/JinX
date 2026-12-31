@@ -1,6 +1,8 @@
 module FoldersTests
 
+import Bundle
 import Folders
+import Sable.Drawing
 import Sable.IO
 import Sable.Testing
 import Sable.Time
@@ -300,5 +302,40 @@ fn favoritesAreKeptInTheirOrder() {
         expect(its.all()!.count == 3, "one that is not there is kept")
         try! its.keep([])
         expect(FolderList.places(its.all(), among: known).map { $0.name } == ["Computer"])
+    }
+}
+
+let drawing: String = """
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><linearGradient id="paper"/></defs><rect width="64" height="64" fill="url(#paper)"/></svg>
+"""
+
+/// An application that is a folder with its icons in it.
+fn application(_ name: String, in folder: FilePath, _ types: DocumentType[]) -> Bundle {
+    let info = BundleInfo(identifier: "io.jinx.\(name)", name: name, version: "1", entryPoint: "Contents/Bin/it", icon: "Contents/Resources/it.svg", documentTypes: types)
+    let path = folder.appending("\(name).app")
+    for (file, text) in [("Bin/it", "x"), ("Resources/it.svg", drawing), ("Resources/own.svg", drawing.replacing("64", with: "32")), ("Info.json", info.text())] {
+        let full = FilePath("\(path)/Contents/\(file)")
+        try! Directory.create(full.parent!, recursive: true)
+        try! File.write(full, text)
+    }
+
+    return try! Bundle(at: path)
+}
+
+@test
+fn applicationsBringThePicturesOfTheirFiles() {
+    trial([]) { folder in
+        fn art(_ of: FormatArt, _ name: String, isFolder: Bool = false) -> String => of.art(of: FolderItem(folder.appending(name), name: name, isFolder: isFolder, modified: UtcDateTime.now()))
+        let chess = application("Chess", in: folder, [DocumentType("Game", extensions: ["pgn"], icon: "Contents/Resources/own.svg"), DocumentType("Board", extensions: ["fen", "txt"])])
+        let other = application("Other", in: folder, [DocumentType("Game", extensions: ["pgn", "txt"], icon: "Contents/Resources/own.svg")])
+        let its = FormatArt([chess, other])
+        // Its own; the page with the application's icon; and what there is a
+        // picture of already, unless an application has one for it.
+        expect(art(its, "a.PGN") == "format-io.jinx.Chess-0" && art(its, "a.fen") == "format-io.jinx.Chess-1")
+        expect(art(its, "a.txt") == "format-io.jinx.Other-0" && art(its, "a.md") == "art-text" && art(its, "a.pgn", isFolder: true) == "art-folder-empty")
+        expect(its.pictures.map { $0.path } == ["format-io.jinx.Chess-0.svg", "format-io.jinx.Chess-1.svg", "format-io.jinx.Other-0.svg"])
+        let page = its.pictures[1].bytes.toString()
+        expect(page.contains("viewBox=\"0 0 64 64\"") && page.ranges(of: "id=\"paper\"").count == 1 && (try? SvgDocument.parse(page)) != none, page)
+        expect(art(FormatArt(), "a.pgn") == "art-document")
     }
 }

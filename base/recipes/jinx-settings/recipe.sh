@@ -4,7 +4,7 @@
 
 RECIPE_SOURCE=""
 RECIPE_EXTRA_SOURCES="clients"
-RECIPE_SABLE="Settings SettingsStore Services Folders DBus ServiceHost DBusTesting"
+RECIPE_SABLE="Settings SettingsStore Services Folders Bundle DBus ServiceHost DBusTesting"
 RECIPE_DEPENDS="glibc-runtime llvm-runtime jinx-libraries dbus sqlite"
 
 jinx_build() {

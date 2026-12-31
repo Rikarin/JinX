@@ -1,0 +1,69 @@
+module Folders
+
+import Bundle
+import Sable.IO
+
+/// The pictures of files that applications bring: a format's own icon, or a
+/// page with the application's on it where neither the application nor
+/// `FileArt` has one for the format.
+public struct FormatArt: Sendable {
+    /// An icon larger than this is not one.
+    static let most: Int = 512 * 1024
+
+    /// By the ending of a file's name, in small letters.
+    let names: [String: String]
+
+    /// The pictures themselves, by the names that `art(of:)` gives.
+    public let pictures: (path: String, bytes: U8[])[]
+
+    /// What applications bring. Of two with one format the first is asked, as
+    /// where a file is opened.
+    public init(_ bundles: Bundle[] = []) {
+        var names: [String: String] = [:]
+        var pictures: (path: String, bytes: U8[])[] = []
+        for bundle in bundles {
+            for (at, type) in bundle.info.documentTypes.enumerated() {
+                let endings = type.extensions.filter { names[$0] == none && (type.icon != none || FolderItem.art(for: $0) == none) }
+                if endings.isEmpty { continue }
+                let its = type.icon.flatMap { FormatArt.read(FilePath("\(bundle.path)/\($0)")) }
+                guard let picture = its ?? bundle.icon.flatMap({ FormatArt.read($0) }).flatMap({ FormatArt.page(with: $0) }) else { continue }
+                let name = "format-\(bundle.info.identifier)-\(at)"
+                pictures.append((path: "\(name).svg", bytes: picture.utf8.toArray()))
+                for ending in endings {
+                    names[ending] = name
+                }
+            }
+        }
+
+        self.names = names
+        self.pictures = pictures
+    }
+
+    /// The picture of one thing in a folder: the name of one of these, or of
+    /// `FileArt`.
+    public fn art(of item: FolderItem) -> String {
+        if item.isFolder { return item.art }
+        return names[item.ending] ?? item.art
+    }
+
+    static fn read(_ path: FilePath) -> String? {
+        guard let size = (try? File.metadata(path))?.size, size <= most else { return none }
+        return try? File.read(path)
+    }
+
+    /// The empty page of `FileArt` with an icon on it.
+    static fn page(with icon: String) -> String? {
+        let page = FileArt.pictures.first { $0.path.hasSuffix("art-document.svg") }!.bytes.toString()
+        guard let end = page.lastRange(of: "</svg>"), let root = icon.firstRange(of: "<svg") else { return none }
+        let all = icon[root.upperBound...]
+        guard let opened = all.firstRange(of: ">"), let closed = all.lastRange(of: "</svg>") else { return none }
+        let head = all[..<opened.lowerBound]
+        guard let box = head.firstRange(of: "viewBox=\"") else { return none }
+        let numbers = head[box.upperBound...].prefix { $0 != '"' }
+
+        // What the two define is in one drawing now, so the page's has a name
+        // that no application's has.
+        let own = page[..<end.lowerBound].replacing("paper", with: "jinx-page").replacing("fold", with: "jinx-page-fold")
+        return "\(own)<svg x=\"37.500\" y=\"48\" width=\"56\" height=\"56\" viewBox=\"\(numbers)\">\(all[opened.upperBound..<closed.lowerBound])</svg></svg>"
+    }
+}
