@@ -1,0 +1,30 @@
+module Main
+
+import Sable.Math
+import Sable.Time
+
+/// The clock of what is pressed (`ScreenPlatform.heard`) and what moves. It stands while the shell is
+/// busy: a release that came while a frame was drawn is only read after it, and
+/// on a slow machine a click would have been held for as long as the frame took,
+/// which is a long press.
+struct ListeningClock {
+    // What a frame may take of it: things move on where they are drawn slowly.
+    static let most: Duration = .milliseconds(50)
+
+    var now: Instant = .now()
+
+    // Since when it is as it is.
+    var since: Instant = .now()
+
+    /// Before it waits for what comes: what was done until then is over.
+    mutating fn rest() => pass(atMost: ListeningClock.most)
+
+    /// After it has waited, which it did for no longer than this.
+    mutating fn wake(after timeout: Duration) => pass(atMost: timeout)
+
+    mutating fn pass(atMost most: Duration) {
+        let real = Instant.now()
+        now = now + min(real - since, most)
+        since = real
+    }
+}

@@ -155,5 +155,19 @@ wait_for 'shot bare; [ "$(pixel bare 577 682)" = 00ff00 ]'
 wait_for 'shot menu; [ "$(pixel menu 577 600)" != "$(pixel bare 577 600)" ]'
 "$client" pointer 1000,200 down up
 wait_for 'shot now; [ "$(pixel now 577 600)" = "$(pixel bare 577 600)" ]'
+
+# A frame that takes long is no time that the button was held: a click whose
+# release is only read after it opens all the same, and no menu.
+mkfifo "$work/hold"
+"$client" pointer 577,682 down wait up 640,300 < "$work/hold" & clicks=$!
+exec 9> "$work/hold"
+sleep 0.1
+kill -STOP "$shell"
+sleep 0.8
+echo >&9
+wait "$clicks"
+exec 9>&-
+kill -CONT "$shell"
+wait_for '[ "$(grep -c "^opened Lime" "$work/said-open")" = 3 ]'
 stop
 echo 'dock: opened, switched, brought back, moved, kept, and out of the way'

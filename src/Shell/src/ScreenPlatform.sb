@@ -12,7 +12,7 @@ final class ScreenPlatform: Platform {
 
     /// When the shell last asked for events, which is the time of the frame
     /// after them. A later one would pass a release that has come meanwhile, and
-    /// what was only pressed would be held.
+    /// what was only pressed would be held. By `ListeningClock`, once it has turned.
     var asked: Instant = .now()
 
     init(_ whole: any Platform) {
@@ -20,9 +20,31 @@ final class ScreenPlatform: Platform {
     }
 
     fn pumpEvents() -> PlatformEvent[] {
-        let given = waiting
+        let given = waiting.map { heard($0) }.toArray()
         waiting = []
         return given
+    }
+
+    // The same event at the time the shell heard of it. The compositor says when
+    // something was pressed, and where it is slow the release comes long after
+    // that: a click would be a long press before it is over.
+    fn heard(_ event: PlatformEvent) -> PlatformEvent => match event.kind {
+        case .MouseMoved => .mouseMoved(
+            windowId: event.windowId, at: asked, position: event.position, delta: event.delta, modifiers: event.modifiers
+        )
+        case .MouseButtonDown, .MouseButtonUp => .mouseButton(
+            event.kind, windowId: event.windowId, at: asked, button: event.mouseButton, position: event.position, clickCount: event.clickCount,
+            modifiers: event.modifiers
+        )
+        case .MouseWheel => .mouseWheel(
+            windowId: event.windowId, at: asked, position: event.position, delta: event.delta, modifiers: event.modifiers, isNotched: event.isNotched
+        )
+        case .TouchDown, .TouchMoved, .TouchUp => .touch(
+            event.kind, windowId: event.windowId, at: asked, finger: event.finger, position: event.position, delta: event.delta,
+            pressure: event.pressure, isCanceled: event.isCanceled
+        )
+        case .WindowMouseEntered, .WindowMouseLeft => .window(event.kind, windowId: event.windowId, at: asked)
+        case _                                     => event
     }
 
     /// The shell waits for all of them.

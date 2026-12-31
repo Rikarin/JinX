@@ -50,9 +50,10 @@ fn main() -> Int {
         bars.follow()
         Systemd.notify("READY=1")
         var minute = -1
+        var clock = ListeningClock()
         while true {
-            bars.ask()
-            approvals.ask()
+            bars.ask(at: clock.now)
+            approvals.ask(at: clock.now)
             for event in platform.pumpEvents() {
                 bars.take(event)
                 approvals.take(event)
@@ -87,7 +88,10 @@ fn main() -> Int {
             let isAsking = approvals.turn()
             backdrops.draw(on: now.date, at: now.time)
             let wantsFrames = bars.turn(now) || isAsking
-            platform.waitForEvents(timeout: wantsFrames ? .milliseconds(16) : .seconds(1))
+            let timeout: Duration = wantsFrames ? .milliseconds(16) : .seconds(1)
+            clock.rest()
+            platform.waitForEvents(timeout: timeout)
+            clock.wake(after: timeout)
         }
     } catch let error as WaylandUnavailable {
         say("no session: \(error.description())")

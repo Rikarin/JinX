@@ -232,8 +232,7 @@ final class Bars {
     var desk: DeskPart? => desks.keys.toArray().min().flatMap { desks[$0] }
 
     /// Called before the events are asked for.
-    fn ask() {
-        let now = Instant.now()
+    fn ask(at now: Instant) {
         for bar in all.values {
             bar.platform.asked = now
         }
