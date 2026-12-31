@@ -23,6 +23,8 @@ RUN apt-get update -qq \
       libdbus-1-dev dbus-daemon dbus-bin libsqlite3-dev \
       `# what checks a password` \
       libcrypt-dev libpam0g-dev \
+      `# what makes the image of an application` \
+      erofs-utils \
  && rm -rf /var/lib/apt/lists/*
 
 COPY docker/scripts/jinx-fetch /usr/local/bin/

@@ -34,7 +34,7 @@ chmod +x sable
 export SABLE=$work/sable ASKED=$work/asked
 
 # One command, with an identity that is made the first time.
-made=$(cd notes && "$programs/sable-bundle" --image 2> "$work/said")
+made=$(cd notes && "$programs/sable-bundle" --image 2> "$work/said") || fail "it made nothing: $(cat said)"
 [ "$made" = $'./target/bundles/Notes.app\n./target/bundles/Notes.jdi' ] || fail "it made $made"
 grep -q 'made an identity in .*/home/.local/share/jinx/signing' said || fail "the identity: $(cat said)"
 grep -q "^$work/notes build --release" asked || fail "sable was asked: $(cat asked)"
