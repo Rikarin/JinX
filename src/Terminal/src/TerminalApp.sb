@@ -84,6 +84,7 @@ fn addCommands(_ app: App, _ desk: Desk) {
         app.add(EditorCommand(id, title: title, run: { run() }), chord, to: menu)
     }
 
+    add("window.new", "New Window", KeyChord(.N, command), "Shell") { app.openAnother(desk.nextFolder) }
     add("tab.new", "New Tab", KeyChord(.T, command), "Shell") { desk.addTab() }
     app.separate(in: "Shell")
     add("pane.beside", "Split Beside", KeyChord(.D, command), "Shell") { desk.split(beside: true) }

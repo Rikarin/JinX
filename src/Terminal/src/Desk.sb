@@ -40,7 +40,7 @@ public final class Desk {
         size = preferences.setting("size", 13, in: 10...32, "The size of the text")
         scrollback = preferences.setting("scrollback", 10000, in: 0...1_000_000, "How many lines are kept of what scrolled away")
         altIsMeta = preferences.setting("altIsMeta", true, "Whether Alt with a key is Escape and the key, and types nothing else")
-        sameFolder = preferences.setting("sameFolder", true, "Whether a new tab opens in the folder of the one before")
+        sameFolder = preferences.setting("sameFolder", true, "Whether a new tab or window opens in the folder of the one before")
         open(in: folder)
         colors.changed = [weak self] { _ in self?.change() }
         size.changed = [weak self] { _ in self?.change() }
@@ -78,8 +78,11 @@ public final class Desk {
 
     // MARK: Tabs
 
+    /// Where a new tab or window is; none is the user's own.
+    var nextFolder: FilePath? => sameFolder.peek() ? current.folder : none
+
     package fn addTab() {
-        open(in: sameFolder.peek() ? current.folder : none)
+        open(in: nextFolder)
         change()
         current.focus()
     }

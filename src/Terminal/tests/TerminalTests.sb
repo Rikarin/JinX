@@ -127,6 +127,20 @@ fn tabsOpenInTheSameFolderAndCloseWithTheirShell() {
 }
 
 @test
+fn anotherWindowIsInTheSameFolder() {
+    trial { trial, desk, shells in
+        shells.all[0].say("\u{1B}]7;file:///srv\u{7}")
+        trial.turn()
+        trial.press(.N, .Meta)
+        expect(trial.others == ["/srv"], "\(trial.others)")
+        desk.sameFolder.value = false
+        trial.choose("Shell", "New Window")
+        expect(trial.others == ["/srv", "new"], "\(trial.others)")
+        expect(shells.all.count == 1, "this window has no more than it had")
+    }
+}
+
+@test
 fn panesShareTheTab() {
     trial { trial, desk, shells in
         let columns = shells.all[0].size.0
