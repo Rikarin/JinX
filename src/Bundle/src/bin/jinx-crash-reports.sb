@@ -63,9 +63,7 @@ final class Teller: Sendable {
         if !isNew { return }
         do {
             let last = await lines(of: entry.unit)
-            // A task of its own, as in OpenRequest.send:
-            // https://github.com/Rikarin/JinX/issues/146
-            let stream = try await withTimeout(.seconds(30)) { try await UnixStream.connect(socket) }
+            let stream = try await UnixStream.connect(socket)
             defer {
                 stream.close()
             }

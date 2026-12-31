@@ -45,13 +45,8 @@ public struct OpenRequest: Sendable {
         let line = "\(asked.text())\n".utf8.toArray()
         let answer: String
         do {
-            // A task of its own: with shared libraries, Sable 0.29 makes the
-            // frame of `connect` 48 bytes too small, and one that is not among
-            // the first of its task writes over what is behind it
-            // (https://github.com/Rikarin/JinX/issues/146,
-            // https://github.com/Rikarin/Sable/issues/6706).
-            let stream = try Thread.blockOn { try await UnixStream.connect(socket) }
             answer = try Thread.blockOn {
+                let stream = try await UnixStream.connect(socket)
                 try await stream.write(line)
                 if !waits {
                     stream.close()
