@@ -2,14 +2,32 @@ module Main
 
 import Anbu.Controls
 import Anbu.Input
+import Bundle
+import Folders
 import Platform
 import Anbu.Input.{ KeyModifiers }
 import Sable.IO
 import TopBar
 
+/// What the desktop's menus go by.
+@derive(Equatable)
+struct DeskState {
+    /// Whether there is Files, and whether there is a folder for the desktop.
+    var hasFiles = false
+    var hasFolder = false
+    var hasIcons = false
+
+    /// How many are selected.
+    var chosen = 0
+    var canPaste = false
+    var canUndo = false
+    var canRedo = false
+    var order: Order? = none
+}
+
 /// The menus of the desktop itself: those in the bar while no window is active,
 /// and the one that a press on the wallpaper opens. They are those of Files,
-/// which does not run for it; what it alone can do is disabled.
+/// which does not run for it.
 struct DesktopMenus {
     static let application = "io.jinx.Files"
 
@@ -17,27 +35,60 @@ struct DesktopMenus {
     static let anyWallpaper: U32 = 100
     static let firstWallpaper: U32 = 101
 
+    // By what they are sorted always, and once; and the applications that open
+    // what is selected.
+    static let firstOrder: U32 = 70
+    static let firstCleaning: U32 = 80
+    static let firstOpener: U32 = 1000
+
     /// What works where there is Files to open a window.
-    static fn bar(hasFiles: Bool) -> MenuEntry[] => [
-        MenuEntry(id: 1, .Submenu, "File"),
-        MenuEntry(id: 2, in: 1, .Item, "New Files Window", isEnabled: hasFiles, chord: KeyChord(.N, .Control)),
-        MenuEntry(id: 3, in: 1, .Item, "New Folder", isEnabled: false, chord: KeyChord(.N, KeyModifiers.Control | .Shift)),
-        MenuEntry(id: 4, in: 1, .Separator),
-        MenuEntry(id: 5, in: 1, .Item, "Get Info", isEnabled: false, chord: KeyChord(.I, .Control)),
-        MenuEntry(id: 10, .Submenu, "Edit"),
-        MenuEntry(id: 11, in: 10, .Item, "Undo", isEnabled: false, chord: KeyChord(.Z, .Control)),
-        MenuEntry(id: 12, in: 10, .Separator),
-        MenuEntry(id: 13, in: 10, .Item, "Copy", isEnabled: false, chord: KeyChord(.C, .Control)),
-        MenuEntry(id: 14, in: 10, .Item, "Paste", isEnabled: false, chord: KeyChord(.V, .Control)),
-        MenuEntry(id: 15, in: 10, .Item, "Select All", isEnabled: false, chord: KeyChord(.A, .Control)),
-        MenuEntry(id: 20, .Submenu, "View"),
-        MenuEntry(id: 21, in: 20, .Item, "Clean Up", isEnabled: false),
-        MenuEntry(id: 22, in: 20, .Item, "Sort By", isEnabled: false),
-        MenuEntry(id: 30, .Submenu, "Go"),
-        MenuEntry(id: 31, in: 30, .Item, "Documents", isEnabled: hasFiles && folder(31) != none, chord: KeyChord(.O, KeyModifiers.Control | .Shift)),
-        MenuEntry(id: 32, in: 30, .Item, "Home", isEnabled: hasFiles && folder(32) != none, chord: KeyChord(.H, KeyModifiers.Control | .Shift)),
-        MenuEntry(id: 33, in: 30, .Item, "Applications", isEnabled: hasFiles && folder(33) != none, chord: KeyChord(.A, KeyModifiers.Control | .Shift)),
-    ]
+    static fn bar(_ state: DeskState) -> MenuEntry[] {
+        let hasFiles = state.hasFiles
+        let hasChosen = state.chosen > 0
+        var all = [
+            MenuEntry(id: 1, .Submenu, "File"),
+            MenuEntry(id: 2, in: 1, .Item, "New Files Window", isEnabled: hasFiles, chord: KeyChord(.N, .Control)),
+            MenuEntry(id: 3, in: 1, .Item, "New Folder", isEnabled: state.hasFolder, chord: KeyChord(.N, KeyModifiers.Control | .Shift)),
+            MenuEntry(id: 4, in: 1, .Separator),
+            MenuEntry(id: 6, in: 1, .Item, "Open", isEnabled: hasChosen, chord: KeyChord(.O, .Control)),
+            MenuEntry(id: 5, in: 1, .Item, "Get Info", isEnabled: hasFiles && state.hasFolder, chord: KeyChord(.I, .Control)),
+            MenuEntry(id: 7, in: 1, .Item, "Rename", isEnabled: state.chosen == 1),
+            MenuEntry(id: 8, in: 1, .Item, "Duplicate", isEnabled: hasChosen, chord: KeyChord(.D, .Control)),
+            MenuEntry(id: 17, in: 1, .Separator),
+            MenuEntry(id: 9, in: 1, .Item, "Move to Trash", isEnabled: hasChosen, chord: KeyChord(.Backspace, .Control)),
+            MenuEntry(id: 10, .Submenu, "Edit"),
+            MenuEntry(id: 11, in: 10, .Item, "Undo", isEnabled: state.canUndo, chord: KeyChord(.Z, .Control)),
+            MenuEntry(id: 16, in: 10, .Item, "Redo", isEnabled: state.canRedo, chord: KeyChord(.Z, KeyModifiers.Control | .Shift)),
+            MenuEntry(id: 12, in: 10, .Separator),
+            MenuEntry(id: 13, in: 10, .Item, "Copy", isEnabled: hasChosen, chord: KeyChord(.C, .Control)),
+            MenuEntry(id: 14, in: 10, .Item, "Paste", isEnabled: state.canPaste, chord: KeyChord(.V, .Control)),
+            MenuEntry(id: 15, in: 10, .Item, "Select All", isEnabled: state.hasIcons, chord: KeyChord(.A, .Control)),
+            MenuEntry(id: 20, .Submenu, "View"),
+            MenuEntry(id: 21, in: 20, .Item, "Clean Up", isEnabled: state.hasIcons),
+            MenuEntry(id: 22, in: 20, .Submenu, "Sort By"),
+            MenuEntry(id: 30, .Submenu, "Go"),
+            MenuEntry(id: 31, in: 30, .Item, "Documents", isEnabled: hasFiles && folder(31) != none, chord: KeyChord(.O, KeyModifiers.Control | .Shift)),
+            MenuEntry(id: 32, in: 30, .Item, "Home", isEnabled: hasFiles && folder(32) != none, chord: KeyChord(.H, KeyModifiers.Control | .Shift)),
+            MenuEntry(id: 33, in: 30, .Item, "Applications", isEnabled: hasFiles && folder(33) != none, chord: KeyChord(.A, KeyModifiers.Control | .Shift)),
+        ]
+
+        all.append(contentsOf: sorting(in: 22, state))
+        return all
+    }
+
+    // None, and what there is to sort by.
+    static fn sorting(in menu: U32, _ state: DeskState) -> MenuEntry[] {
+        var all = [
+            MenuEntry(id: 62, in: menu, .CheckBox, "None", isEnabled: state.hasFolder, isChecked: state.order == none),
+            MenuEntry(id: 63, in: menu, .Separator),
+        ]
+
+        for (at, order) in Order.all.enumerated() {
+            all.append(MenuEntry(id: firstOrder + U32(at), in: menu, .CheckBox, order.title, isEnabled: state.hasFolder, isChecked: state.order == order))
+        }
+
+        return all
+    }
 
     /// Where Files opens a window for one of them.
     static fn folder(_ id: U32) -> FilePath? {
@@ -53,9 +104,25 @@ struct DesktopMenus {
 
     /// Which of these the keys are for, that are also in the menus above.
     static fn shortcut(_ key: Platform.Key, _ held: Platform.KeyModifiers) -> U32? {
-        if held.exactly(.Meta) { return key == .N ? 2 : none }
+        if held.exactly(.Meta) {
+            return match key {
+                case .N         => 2
+                case .O, .Down  => 6
+                case .I         => 5
+                case .D         => 8
+                case .Backspace => 9
+                case .Z         => 11
+                case .C         => 13
+                case .V         => 14
+                case .A         => 15
+                case _          => none
+            }
+        }
+
         guard held.exactly([.Meta, .Shift]) else { return none }
         return match key {
+            case .N => 3
+            case .Z => 16
             case .O => 31
             case .H => 32
             case .A => 33
@@ -63,38 +130,48 @@ struct DesktopMenus {
         }
     }
 
-    /// What icons are sorted by.
-    static let orders: String[] = ["Name", "Kind", "Date Last Opened", "Date Added", "Date Modified", "Date Created", "Size", "Tags"]
+    /// The one of what is selected.
+    static fn context(_ state: DeskState, copying name: String, openers: Bundle[]) -> MenuEntry[] {
+        var all = [MenuEntry(id: 6, .Item, "Open")]
+        if !openers.isEmpty {
+            all.append(MenuEntry(id: 40, .Submenu, "Open With"))
+            for (at, bundle) in openers.enumerated() {
+                all.append(MenuEntry(id: firstOpener + U32(at), in: 40, .Item, bundle.info.name))
+            }
+        }
 
-    /// The one at the pointer, with the wallpapers there are and which is chosen;
-    /// none for another each day.
-    static fn context(_ wallpapers: String[], chosen: String?) -> MenuEntry[] {
+        all.append(MenuEntry(id: 41, .Separator))
+        all.append(MenuEntry(id: 9, .Item, "Move to Trash"))
+        all.append(MenuEntry(id: 42, .Separator))
+        all.append(MenuEntry(id: 5, .Item, "Get Info", isEnabled: state.hasFiles))
+        if state.chosen == 1 { all.append(MenuEntry(id: 7, .Item, "Rename")) }
+        all.append(MenuEntry(id: 8, .Item, "Duplicate"))
+        all.append(MenuEntry(id: 43, .Separator))
+        all.append(MenuEntry(id: 13, .Item, "Copy \(name)"))
+        return all
+    }
+
+    /// The one beside the icons, with the wallpapers there are and which is
+    /// chosen; none for another each day.
+    static fn context(_ state: DeskState, _ wallpapers: String[], chosen: String?) -> MenuEntry[] {
         var all = [
-            MenuEntry(id: 50, .Item, "New Folder", isEnabled: false),
-            MenuEntry(id: 51, .Item, "Paste Item", isEnabled: false),
+            MenuEntry(id: 3, .Item, "New Folder", isEnabled: state.hasFolder),
+            MenuEntry(id: 14, .Item, "Paste", isEnabled: state.canPaste),
             MenuEntry(id: 52, .Separator),
-            MenuEntry(id: 53, .Item, "Get Info", isEnabled: false),
+            MenuEntry(id: 5, .Item, "Get Info", isEnabled: state.hasFiles && state.hasFolder),
             MenuEntry(id: 54, .Submenu, "Change Wallpaper"),
             MenuEntry(id: 55, .Separator),
-            MenuEntry(id: 56, .Item, "Use Stacks", isEnabled: false),
             MenuEntry(id: 57, .Submenu, "Sort By"),
-            MenuEntry(id: 58, .Item, "Clean Up", isEnabled: false),
+            MenuEntry(id: 21, .Item, "Clean Up", isEnabled: state.hasIcons),
             MenuEntry(id: 59, .Submenu, "Clean Up By"),
-            MenuEntry(id: 60, .Item, "Show View Options", isEnabled: false),
             // Ticks, as in every menu here, though one of them is chosen.
             MenuEntry(id: anyWallpaper, in: 54, .CheckBox, "Another Each Day", isChecked: chosen == none),
             MenuEntry(id: 61, in: 54, .Separator),
-            MenuEntry(id: 62, in: 57, .CheckBox, "None", isEnabled: false, isChecked: true),
-            MenuEntry(id: 63, in: 57, .Separator),
-            MenuEntry(id: 64, in: 57, .CheckBox, "Snap to Grid", isEnabled: false),
-            MenuEntry(id: 65, in: 57, .Separator),
         ]
 
-        for (at, order) in orders.enumerated() {
-            all.append(MenuEntry(id: 70 + U32(at), in: 57, .CheckBox, order, isEnabled: false))
-            if order != "Date Last Opened" && order != "Date Added" {
-                all.append(MenuEntry(id: 80 + U32(at), in: 59, .Item, order, isEnabled: false))
-            }
+        all.append(contentsOf: sorting(in: 57, state))
+        for (at, order) in Order.all.enumerated() {
+            all.append(MenuEntry(id: firstCleaning + U32(at), in: 59, .Item, order.title, isEnabled: state.hasIcons))
         }
 
         for (at, name) in wallpapers.enumerated() {

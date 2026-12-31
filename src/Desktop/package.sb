@@ -1,0 +1,17 @@
+import Sable.Build
+
+// The icons on the desktop: where each is, which are selected, and what is done
+// with them. In a document as any other, so that it is tested without a screen
+// or a compositor.
+
+let manifest = Package {
+    name: "desktop",
+    version: "0.1.0",
+    publish: false,
+    targets: [.library(path: "src/Desktop.sb")],
+    dependencies: [
+        .path("folders", "../Folders"),
+        .path("theme", "../Theme"),
+        .git("anbu", "https://github.com/SableLang/Anbu", rev: "36a0f0d666687f18330882df87947d1a476167ce"),
+    ],
+}

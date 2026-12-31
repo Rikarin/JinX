@@ -5,8 +5,9 @@ import FilesApp
 import Folders
 import JinX
 
-/// A window on the folder it is given, or on the user's home.
-fn main() -> Int => App.run("io.jinx.Files", .InsetWindow(Int2(920, 560)), views: views()) { app in
+/// A window on the folder it is given, or on the user's home; with `--info` one
+/// about each of the files it is given.
+fn main() -> Int => App.run("io.jinx.Files", .InsetWindow(isAbout ? Int2(320, 640) : Int2(920, 560)), views: views()) { app in
     let home = Environment.homeDirectory ?? FilePath("/")
     let given = app.arguments.first.map { FilePath($0) }
     let wake = app.platform.waker
@@ -27,7 +28,14 @@ fn main() -> Int => App.run("io.jinx.Files", .InsetWindow(Int2(920, 560)), views
         wake: { wake.wake() }
     )
 
+    if isAbout && !app.arguments.isEmpty {
+        build(app, files, about: app.arguments.map { FilePath($0) }.toArray())
+        return
+    }
+
     let options = Environment.arguments()
     let command = options.contains("--find") ? "file.find" : options.contains("--go-to") ? "go.to" : options.contains("--empty-trash") ? "file.empty" : none
     build(app, files, recent: .ofUser(home: home), begins: command)
 }
+
+var isAbout: Bool => Environment.arguments().contains("--info")

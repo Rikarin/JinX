@@ -1,0 +1,76 @@
+module Desktop
+
+import Sable.Math
+
+/// The places that a screen has for icons.
+struct Grid {
+    let columns: Int
+    let rows: Int
+
+    fn holds(_ cell: Cell) -> Bool => cell.column >= 0 && cell.column < columns && cell.row >= 0 && cell.row < rows
+
+    /// The one nearest to a place that is not taken; none where all are.
+    fn free(near wanted: Cell, _ taken: Cell[]) -> Cell? {
+        var best: (cell: Cell, far: Int)? = none
+        for column in 0..<columns {
+            for row in 0..<rows {
+                let cell = Cell(column, row)
+                if taken.contains(cell) { continue }
+                let (across, down) = (column - wanted.column, row - wanted.row)
+                let far = across * across + down * down
+                if best == none || far < best!.far { best = (cell, far) }
+            }
+        }
+
+        return best?.cell
+    }
+
+    /// The first that is not taken, down from the right corner at the top.
+    fn next(_ taken: Cell[]) -> Cell? {
+        for column in 0..<columns {
+            for row in 0..<rows where !taken.contains(Cell(column, row)) {
+                return Cell(column, row)
+            }
+        }
+
+        return none
+    }
+
+    /// Where each is: those that have a place on this screen there, and then the
+    /// others in what is left. With more than there is room for, the last are
+    /// over each other.
+    fn arrange(_ names: String[], _ kept: [String: Cell]) -> [String: Cell] {
+        var cells: [String: Cell] = [:]
+        var taken: Cell[] = []
+        for name in names {
+            if let cell = kept[name], holds(cell), !taken.contains(cell) {
+                cells[name] = cell
+                taken.append(cell)
+            }
+        }
+
+        for name in names where cells[name] == none {
+            let cell = next(taken) ?? Cell(max(0, columns - 1), max(0, rows - 1))
+            cells[name] = cell
+            taken.append(cell)
+        }
+
+        return cells
+    }
+
+    /// The same with some moved as far as each other; one that comes to where
+    /// another is goes beside it.
+    fn move(_ names: String[], by step: Cell, _ cells: [String: Cell]) -> [String: Cell] {
+        var moved = cells
+        var taken = cells.filter { !names.contains($0) }.map { $0.1 }.toArray()
+        for name in names {
+            guard let from = cells[name] else { continue }
+            let wanted = Cell(min(max(0, from.column + step.column), columns - 1), min(max(0, from.row + step.row), rows - 1))
+            let to = taken.contains(wanted) ? free(near: wanted, taken) ?? from : wanted
+            moved[name] = to
+            taken.append(to)
+        }
+
+        return moved
+    }
+}

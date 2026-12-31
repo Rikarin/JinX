@@ -1,18 +1,16 @@
-module FilesApp
-
-import Folders
+module Folders
 
 /// What the files of a folder are sorted by.
 @derive(Equatable)
-enum Order {
+public enum Order: Sendable {
     Name
     Kind
     Modified
     Size
 
-    static let all: Order[] = [.Name, .Kind, .Modified, .Size]
+    public static let all: Order[] = [.Name, .Kind, .Modified, .Size]
 
-    var title: String => match self {
+    public var title: String => match self {
         case .Name     => "Name"
         case .Kind     => "Kind"
         case .Modified => "Date Modified"
@@ -21,7 +19,7 @@ enum Order {
 
     /// Sorts what is in the order of the names. As a Mac does, the newest and
     /// the largest are first.
-    fn sort(_ items: FolderItem[]) -> FolderItem[] => match self {
+    public fn sort(_ items: FolderItem[]) -> FolderItem[] => match self {
         case .Name     => items
         case .Kind     => Order.sorted(items) { a, b in a.kindText < b.kindText }
         case .Modified => Order.sorted(items) { a, b in a.modified > b.modified }

@@ -1,0 +1,38 @@
+module Desktop
+
+import Anbu
+import Anbu.Controls
+import Folders
+
+/// One file: its picture and its name below.
+final class DeskIcon: Element {
+    let item: FolderItem
+    let source: String
+    var art: Element => children[0]
+    var name: Element => children[1]
+
+    init(_ item: FolderItem, _ source: String) {
+        self.item = item
+        self.source = source
+        super.init("desk-icon")
+        let art = Element("desk-art")
+        let name = Element("desk-name")
+        art.append(Picture(source: source))
+        if item.isLink {
+            let mark = Picture(source: "art-link")
+            mark.addClass("link")
+            art.append(mark)
+        }
+
+        let lines = Element("name-lines")
+        lines.text = item.name
+        name.append(lines)
+        append(art)
+        append(name)
+    }
+
+    fn mark(_ name: String, _ isSo: Bool) {
+        if isSo == hasClass(name) { return }
+        if isSo { addClass(name) } else { removeClass(name) }
+    }
+}

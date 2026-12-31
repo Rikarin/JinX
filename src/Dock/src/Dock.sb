@@ -362,6 +362,20 @@ public final class Dock {
         return all
     }
 
+    /// Where the Trash is, down to the edge of the screen; none where there is
+    /// none.
+    public var trashPlace: Rect? => trashTile.map { tile in
+        var its = Glass.cells(of: tile.bounds)
+        its.height = Dock.height - its.y
+        return its
+    }
+
+    /// Whether something from outside the dock is held over the Trash, which
+    /// takes it.
+    public fn light(trash isLit: Bool) {
+        if dragged == none { trashTile?.mark("takes", isLit) }
+    }
+
     /// Where a press is for it: on the dock, down to the edge of the screen,
     /// and on the tiles as large as they are. All of it for as long as a menu
     /// is open or a tile is dragged.

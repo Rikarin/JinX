@@ -1,0 +1,41 @@
+module Desktop
+
+import Folders
+
+/// Where the user put the icons, or what they are always sorted by. It is kept as
+/// text, a line for each.
+@derive(Equatable)
+public struct Places: Sendable {
+    /// None where each stays where it was put.
+    public var order: Order? = none
+    public var cells: [String: Cell] = [:]
+
+    public init() { }
+
+    /// What is not understood is left out.
+    public init(_ text: String) {
+        for line in text.split(separator: '\n') {
+            let parts = line.split(" ", maxSplits: 2).map { String($0) }.toArray()
+            if parts.count >= 2 && parts[0] == "by" {
+                let title = String(line.dropFirst(3))
+                order = Order.all.first { $0.title == title }
+            } else if parts.count == 3, let column = try? Int.parse(parts[0]), let row = try? Int.parse(parts[1]), column >= 0, row >= 0 {
+                cells[parts[2]] = Cell(column, row)
+            }
+        }
+    }
+
+    public var text: String {
+        get {
+            var lines: String[] = []
+            if let order { lines.append("by \(order.title)") }
+            // A name may have a line's end in it, and is then not kept.
+            for name in cells.keys.toArray().sorted() where !name.contains("\n") {
+                let cell = cells[name]!
+                lines.append("\(cell.column) \(cell.row) \(name)")
+            }
+
+            return lines.map { "\($0)\n" }.joined()
+        }
+    }
+}

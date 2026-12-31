@@ -2,13 +2,17 @@ module Main
 
 import Anbu
 import Anbu.Input
+import Bundle
+import Desktop
 import Dock
 import FileWork
+import Folders
 import Platform
 import Platform.Ui
 import Platform.Wayland
 import Sable.Collections
 import Sable.Drawing
+import Sable.IO
 import Sable.Math.Geometry
 import Sable.Time
 import Theme
@@ -38,6 +42,13 @@ final class Bars {
     let computer: Computer
     let backdrops: Backdrops
 
+    /// The icons over the wallpapers: the files are on the first display, as the
+    /// others have the wallpaper alone.
+    var desks: [U32: DeskPart] = [:]
+    let deskFiles: DeskFiles
+    var deskState = DeskState()
+    let deskList: String?
+
     /// What waits for the windows to close.
     var departure: Departure? = none
 
@@ -49,11 +60,16 @@ final class Bars {
         let waker = platform.waker
         trash = TrashWatch(.ofUser()) { waker.wake() }
         folders = DockFolders { waker.wake() }
+        deskFiles = DeskFiles { waker.wake() }
+        deskList = Environment.variables()["STATE_DIRECTORY"].map { "\($0)/desktop" }
         do {
             link = try DesktopLink(waker: platform.waker)
         } catch {
             say("no menus: \(error)")
         }
+
+        deskFiles.tells = [weak self] { title, text in self?.first?.top.show(problem: title, text) }
+        deskFiles.made = [weak self] { name in self?.desk?.desktop.rename(whenThere: name) }
     }
 
     /// Has one on each display, and none for a display that has gone.
@@ -72,6 +88,21 @@ final class Bars {
         for (id, switcher) in switchers where !displays.contains(where: { $0.id == id }) {
             switcher.end()
             switchers[id] = none
+        }
+
+        for (id, desk) in desks where !displays.contains(where: { $0.id == id }) {
+            desk.end()
+            desks[id] = none
+        }
+
+        for display in displays where desks[display.id] == none {
+            do {
+                let desk = try DeskPart(on: platform, display.index, applications, places: Places(deskList.flatMap { try? File.read($0) } ?? ""))
+                listen(to: desk, of: display.id)
+                desks[display.id] = desk
+            } catch {
+                say("no icons on \(display.name): \(error)")
+            }
         }
 
         for display in displays where switchers[display.id] == none {
@@ -108,7 +139,9 @@ final class Bars {
             do {
                 let bar = try Bar(on: platform, display.index, link, applications)
                 bar.show(windows, hidden: hidden, active.shown)
+                bar.deskState = deskState
                 bar.show(active, isSame: false)
+                bar.choseDesktop = [weak self] { id in self?.chose(id) }
                 bar.top.choseContext = [weak self] { id in self?.chose(id) }
                 bar.top.show(recent: applications.recent)
                 bar.top.show(status: status)
@@ -195,6 +228,9 @@ final class Bars {
     /// The bar that says what belongs to no display.
     var first: Bar? => all.keys.toArray().min().flatMap { all[$0] }
 
+    /// The icons that are of files.
+    var desk: DeskPart? => desks.keys.toArray().min().flatMap { desks[$0] }
+
     /// Called before the events are asked for.
     fn ask() {
         let now = Instant.now()
@@ -209,6 +245,10 @@ final class Bars {
         for switcher in switchers.values {
             switcher.platform.asked = now
         }
+
+        for desk in desks.values {
+            desk.platform.asked = now
+        }
     }
 
     fn take(_ event: PlatformEvent) {
@@ -219,6 +259,17 @@ final class Bars {
                 all[id] = none
             } else if event.windowId == bar.window.id || event.windowId == 0 {
                 bar.platform.waiting.append(event)
+            }
+        }
+
+        for (id, desk) in desks {
+            if event.kind == .WindowCloseRequested && event.windowId == desk.window.id {
+                desk.end()
+                desks[id] = none
+            } else if event.windowId == desk.window.id {
+                takeDesktop(event, desk)
+            } else if event.windowId == 0 {
+                desk.platform.waiting.append(event)
             }
         }
 
@@ -241,50 +292,148 @@ final class Bars {
         }
     }
 
-    /// Something was done on the wallpaper of a display. Any press closes the
-    /// menus, which may be another display's; one of the second button, which one
-    /// with Control is to the compositor, opens the desktop's.
-    fn take(_ event: PlatformEvent, onDesktopOf display: U32) {
+    /// Something was done on the desktop. Any press closes the menus, which may
+    /// be another display's; and while one is open the keys are its, though the
+    /// desktop has the keyboard.
+    fn takeDesktop(_ event: PlatformEvent, _ desk: DeskPart) {
         match event.kind {
-            case .MouseButtonDown => {
-                for bar in all.values {
-                    bar.top.close()
-                }
-
-                if event.mouseButton == .Secondary, let bar = all[display] {
-                    let entries = DesktopMenus.context(backdrops.pictures.names, chosen: backdrops.chosen)
-                    bar.top.open(entries, at: PointF(x: event.position.x, y: event.position.y))
-                }
-            }
-            case .TouchDown => {
+            case .MouseButtonDown, .TouchDown => {
                 for bar in all.values {
                     bar.top.close()
                 }
             }
-            // The wallpaper has the keyboard, and the menu is in the bar.
             case .KeyDown, .KeyUp => {
-                if event.kind == .KeyDown && !event.isRepeat && active.isDesktop && !all.values.contains(where: { $0.top.isOpen }), let id = DesktopMenus.shortcut(event.key, event.modifiers) {
-                    first?.openFiles(id)
+                let open = all.values.filter { $0.top.isOpen }.toArray()
+                if !open.isEmpty {
+                    let isDown = event.kind == .KeyDown
+                    for bar in open {
+                        bar.platform.waiting.append(.keyboard(event.kind, windowId: bar.window.id, at: event.timestamp, key: event.key, modifiers: event.modifiers,
+                            isRepeat: event.isRepeat, character: isDown ? event.character : "", isCanceled: event.isCanceled))
+                    }
+
                     return
                 }
 
-                for bar in all.values where bar.top.isOpen {
-                    let isDown = event.kind == .KeyDown
-                    bar.platform.waiting.append(.keyboard(event.kind, windowId: bar.window.id, at: event.timestamp, key: event.key, modifiers: event.modifiers,
-                        isRepeat: event.isRepeat, character: isDown ? event.character : "", isCanceled: event.isCanceled))
+                // A name that is typed has its own.
+                if event.kind == .KeyDown && !event.isRepeat && active.isDesktop && !desk.desktop.isNaming, let id = DesktopMenus.shortcut(event.key, event.modifiers) {
+                    if DesktopMenus.folder(id) != none { first?.openFiles(id) } else { chose(id) }
+                    return
                 }
             }
             case _ => ()
         }
+
+        desk.platform.waiting.append(event)
     }
 
-    /// Does what was chosen in the menu on the wallpaper.
+    // What is done with the icons of a display.
+    fn listen(to desk: DeskPart, of display: U32) {
+        let desktop = desk.desktop
+        desktop.opens = [weak self] { files in self?.open(files) }
+        desktop.puts = [weak self] { files, folder, copies in self?.deskFiles.put(files, in: folder, copies: copies) }
+        desktop.trashes = [weak self] { files in self?.deskFiles.toTrash(files) }
+        desktop.renames = [weak self] { file, name in self?.deskFiles.rename(file, to: name) }
+        desktop.kept = [weak self] { places in self?.keep(places) }
+        desktop.menus = [weak self, weak desktop] { point in
+            guard let self, let desktop, let bar = self.all[display] else { return }
+            let files = desktop.selection
+            self.refresh()
+            let entries = files.isEmpty
+                ? DesktopMenus.context(self.deskState, self.backdrops.pictures.names, chosen: self.backdrops.chosen)
+                : DesktopMenus.context(self.deskState, copying: files.count == 1 ? "“\(files[0].fileName ?? "")”" : "\(files.count) Items", openers: self.applications.openers(of: files))
+            bar.top.open(entries, at: point)
+        }
+
+        // The dock is at the bottom of the same screen, in a window of its own.
+        desktop.isTrash = [weak self, weak desk] { point in
+            guard let place = self?.docks[display]?.dock.trashPlace, let desk else { return false }
+            let y = point.y - F32(desk.window.size.y) + F32(Dock.height)
+            return point.x >= F32(place.x) && point.x < F32(place.x + place.width) && y >= F32(place.y)
+        }
+
+        desktop.lightsTrash = [weak self] { isLit in self?.docks[display]?.dock.light(trash: isLit) }
+    }
+
+    fn keep(_ places: Places) {
+        if let deskList {
+            do {
+                try File.write(deskList, places.text)
+            } catch {
+                say("the places of the icons are not kept: \(error)")
+            }
+        }
+    }
+
+    fn open(_ files: FilePath[], with bundle: Bundle? = none) {
+        let left = applications.open(files: files, with: bundle)
+        if let one = left.first {
+            first?.top.show(problem: "There is no application for “\(one.fileName ?? "")”.", "None of those installed opens a file of this kind.")
+        }
+    }
+
+    // What the desktop's menus go by, and the menus where that is other now.
+    fn refresh() {
+        guard let desk else { return }
+        let desktop = desk.desktop
+        let now = DeskState(
+            hasFiles: applications.bundles[DesktopMenus.application] != none,
+            hasFolder: deskFiles.folder != none,
+            hasIcons: !desktop.isEmpty,
+            chosen: desktop.selection.count,
+            canPaste: deskFiles.folder != none && active.isDesktop && !platform.clipboard.files().isEmpty,
+            canUndo: deskFiles.canUndo,
+            canRedo: deskFiles.canRedo,
+            order: desktop.places.order
+        )
+
+        if now == deskState { return }
+        deskState = now
+        for bar in all.values {
+            bar.deskState = now
+            if active.isDesktop { bar.show(active, isSame: true) }
+        }
+    }
+
+    /// Does what was chosen in the menus of the desktop.
     fn chose(_ id: U32) {
         let names = backdrops.pictures.names
-        if id == DesktopMenus.anyWallpaper {
-            backdrops.choose(none)
-        } else if id >= DesktopMenus.firstWallpaper, Int(id - DesktopMenus.firstWallpaper) < names.count {
-            backdrops.choose(names[Int(id - DesktopMenus.firstWallpaper)])
+        guard let desktop = desk?.desktop else { return }
+        let files = desktop.selection
+        match id {
+            case DesktopMenus.anyWallpaper => backdrops.choose(none)
+            case 3                         => deskFiles.newFolder()
+            case 5 => {
+                let about = files.isEmpty ? [deskFiles.folder].compactMap { $0 }.toArray() : files
+                _ = applications.open(DesktopMenus.application, [["--info"], about.map { "\($0)" }].flatMap { $0 }.toArray())
+            }
+            case 6  => desktop.open()
+            case 7  => desktop.rename()
+            case 8  => deskFiles.duplicate(files)
+            case 9  => deskFiles.toTrash(files)
+            case 11 => deskFiles.undo()
+            case 16 => deskFiles.redo()
+            case 13 => {
+                if !files.isEmpty {
+                    platform.clipboard.setContents(ClipboardContents(text: files.map { $0.fileName ?? "" }.joined(separator: "\n"), files: files))
+                }
+            }
+            case 14 => deskFiles.put(platform.clipboard.files(), in: deskFiles.folder, copies: true)
+            case 15 => desktop.selectAll()
+            case 21 => desktop.cleanUp()
+            case 62 => desktop.sort(by: none)
+            case _ => {
+                fn from(_ first: U32, of count: Int) -> Int? => id >= first && Int(id - first) < count ? Int(id - first) : none
+                if let at = from(DesktopMenus.firstOrder, of: Order.all.count) {
+                    desktop.sort(by: Order.all[at])
+                } else if let at = from(DesktopMenus.firstCleaning, of: Order.all.count) {
+                    desktop.cleanUp(by: Order.all[at])
+                } else if let at = from(DesktopMenus.firstWallpaper, of: names.count) {
+                    backdrops.choose(names[at])
+                } else {
+                    let openers = applications.openers(of: files)
+                    if let at = from(DesktopMenus.firstOpener, of: openers.count) { open(files, with: openers[at]) }
+                }
+            }
         }
     }
 
@@ -374,6 +523,19 @@ final class Bars {
 
         let time = now.format(pattern: "ddd d MMM  HH:mm")
         var wantsFrames = false
+        let files = deskFiles.items
+        let its = desk
+        for desk in desks.values {
+            desk.show(desk === its ? files : [])
+            desk.desktop.isActive = active.isDesktop
+        }
+
+        deskFiles.turn()
+        for desk in desks.values {
+            wantsFrames = desk.turn() || wantsFrames
+        }
+
+        refresh()
         for bar in all.values {
             bar.top.show(time: time)
             wantsFrames = bar.turn() || wantsFrames
@@ -421,6 +583,8 @@ final class Bar {
     /// Whether the menus are the desktop's, of which the compositor knows
     /// nothing.
     var isDesktop = false
+    var deskState = DeskState()
+    var choseDesktop: (U32) -> () = { _ in }
     var isTall = false
     var isFrosted = false
 
@@ -462,7 +626,7 @@ final class Bar {
         top.chosen = [weak self] { id in
             guard let self else { return }
             if self.isDesktop {
-                self.openFiles(id)
+                if DesktopMenus.folder(id) != none { self.openFiles(id) } else { self.choseDesktop(id) }
             } else {
                 self.tell { $0.choose(serial: $1, id: id) }
             }
@@ -564,7 +728,7 @@ final class Bar {
     fn show(_ active: ActiveMenus, isSame: Bool) {
         serial = active.serial
         isDesktop = active.isDesktop
-        top.show(active.shown, isDesktop ? DesktopMenus.bar(hasFiles: applications.bundles[DesktopMenus.application] != none) : active.entries, isSame: isSame, isDesktop: isDesktop, canQuit: active.shown != DesktopMenus.application)
+        top.show(active.shown, isDesktop ? DesktopMenus.bar(deskState) : active.entries, isSame: isSame, isDesktop: isDesktop, canQuit: active.shown != DesktopMenus.application)
     }
 
     fn show(_ windows: DockWindow[], hidden: U32[], _ application: String) {
@@ -594,6 +758,10 @@ final class Bar {
 
         if top.isOpen != isTall {
             isTall = top.isOpen
+            if !isTall {
+                tell { $0.closeMenus(serial: $1) }
+            }
+
             // As high as the display while a menu needs it: a press beside the
             // menu is then the bar's too, and closes it.
             window.size = Int2(0, (isTall ? room : TopBar.height) as I32)

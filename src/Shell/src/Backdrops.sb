@@ -55,9 +55,6 @@ final class Backdrops {
         }
     }
 
-    /// The display whose wallpaper a window is.
-    fn display(of window: U32) -> U32? => all.keys.first { all[$0]?.window.id == window }
-
     /// Has one on each display, and none for a display that has gone.
     fn follow() {
         let displays = platform.displays.displays
@@ -70,7 +67,7 @@ final class Backdrops {
             var options = WindowOptions(title: "wallpaper")
             options.displayIndex = display.index
             do {
-                let window = try platform.create(options, layer: WaylandLayer(level: .Background, edges: .All, reserved: -1, keyboard: .Asked))
+                let window = try platform.create(options, layer: WaylandLayer(level: .Background, edges: .All, reserved: -1, keyboard: .Never))
                 window.show()
                 all[display.id] = Backdrop(window, display.name)
             } catch {

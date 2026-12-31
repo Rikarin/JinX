@@ -1,0 +1,250 @@
+module DesktopTests
+
+import Anbu
+import Anbu.Controls
+import Anbu.Input
+import Anbu.Testing
+import Desktop
+import Folders
+import Sable.Drawing
+import Sable.IO.{ FilePath }
+import Sable.Testing
+import Sable.Time
+import Theme
+
+final class Said {
+    var lines: String[] = []
+    var places: Places = Places()
+
+    var desktop: Desktop? = none // sable:allow unused_internal: its handlers do not keep it, and it has to last as long as the test
+}
+
+fn item(_ name: String, isFolder: Bool = false, size: Int = 0) -> FolderItem => FolderItem(FilePath("/d/\(name)"), name: name, isFolder: isFolder, size: size, modified: .unixEpoch)
+
+/// A folder and two files on a screen of 6 columns and 4 rows.
+let three: FolderItem[] = [item("a.txt", size: 1), item("b.txt", size: 9), item("Things", isFolder: true)]
+
+fn shown(_ items: FolderItem[] = three, places: Places = Places()) -> (TestDocument, Desktop, Said) {
+    let ui = TestDocument(width: 700, height: 560)
+    ControlTheme.install(in: ui.document)
+    for sheet in Look.sheets(with: Desktop.sheet) {
+        ui.load(sheet)
+    }
+
+    for (path, bytes) in FileArt.pictures {
+        _ = try? ui.document.images.add(encoded: bytes, named: FilePath(path).stem ?? path)
+    }
+
+    let desktop = Desktop(in: ui.document, places: places, top: 28, bottom: 74)
+    let said = Said()
+    said.desktop = desktop
+    fn names(_ files: FilePath[]) -> String => files.map { $0.fileName! }.joined(separator: " ")
+    desktop.opens = { said.lines.append("open \(names($0))") }
+    desktop.puts = { said.lines.append("\($2 ? "copy" : "move") \(names($0)) to \($1.fileName!)") }
+    desktop.trashes = { said.lines.append("trash \(names($0))") }
+    desktop.renames = { said.lines.append("rename \($0.fileName!) to \($1)") }
+    desktop.menus = { _ in said.lines.append("menu") }
+    desktop.kept = { said.places = $0 }
+    ui.run(.Layout)
+    desktop.show(items) { $0.art }
+    turn(ui, desktop)
+    return (ui, desktop, said)
+}
+
+fn turn(_ ui: TestDocument, _ desktop: Desktop) {
+    ui.run(.Layout)
+    desktop.settle()
+    ui.run(.Layout)
+}
+
+/// The middle of the picture of one.
+fn at(_ ui: TestDocument, _ name: String) -> (F32, F32) {
+    let icon = ui.query("desk-icon").elements.first { its in its.children[1].children[0].text == name && its.parent?.tag == "desk-icons" }!
+    let its = icon.children[0].bounds
+    return (its.x + its.width / 2, its.y + its.height / 2)
+}
+
+fn click(_ ui: TestDocument, _ point: (F32, F32), _ modifiers: KeyModifiers = .None, _ button: PointerButton = .Primary) {
+    ui.document.dispatch(PointerEvent(phase: .Down, x: point.0, y: point.1, button: button, modifiers: modifiers))
+    ui.document.dispatch(PointerEvent(phase: .Up, x: point.0, y: point.1, button: button, modifiers: modifiers))
+    ui.advance(frames: 60, every: 0.016)
+}
+
+fn press(_ ui: TestDocument, _ key: KeyCode, _ modifiers: KeyModifiers = .None) {
+    ui.document.dispatch(KeyEvent(key: key, phase: .Down, modifiers: modifiers))
+    ui.document.dispatch(KeyEvent(key: key, phase: .Up, modifiers: modifiers))
+    ui.run(.Layout)
+}
+
+fn chosen(_ desktop: Desktop) -> String => desktop.selection.map { $0.fileName! }.joined(separator: " ")
+
+@test
+fn iconsGoDownFromTheRightCorner() {
+    let (ui, _, said) = shown()
+    let (a, b, c) = (at(ui, "a.txt"), at(ui, "b.txt"), at(ui, "Things"))
+    expect(a.0 == b.0 && b.0 == c.0 && a.0 > 600, "\(a) \(b) \(c)")
+    expect(b.1 - a.1 == 112 && c.1 - b.1 == 112 && a.1 > 28, "\(a) \(b) \(c)")
+    expect(said.places.text == "0 2 Things\n0 0 a.txt\n0 1 b.txt\n", said.places.text)
+}
+
+@test
+fn eachStaysWhereItIsWhenAnotherGoesOrComes() {
+    let (ui, desktop, _) = shown()
+    let before = at(ui, "b.txt")
+    desktop.show([three[1], item("c.txt"), three[2]]) { $0.art }
+    turn(ui, desktop)
+    expect(at(ui, "b.txt") == before)
+    // In the gap.
+    expect(at(ui, "c.txt").1 == before.1 - 112)
+}
+
+@test
+fn placesAreKeptAsText() {
+    var places = Places("by Size\n3 1 a b.txt\nnonsense\n-1 2 c\n")
+    expect(places.order == .Size && places.cells == ["a b.txt": Cell(3, 1)])
+    expect(places.text == "by Size\n3 1 a b.txt\n")
+    places.order = none
+    let (ui, _, _) = shown([item("a b.txt")], places: places)
+    let (x, y) = at(ui, "a b.txt")
+    expect(x > 250 && x < 310 && y > 140 && y < 220, "\(x) \(y)")
+}
+
+@test
+fn aClickSelectsAndCommandAdds() {
+    let (ui, desktop, said) = shown()
+    click(ui, at(ui, "a.txt"))
+    expect(chosen(desktop) == "a.txt")
+    click(ui, at(ui, "Things"), .Meta)
+    expect(chosen(desktop) == "a.txt Things")
+    click(ui, at(ui, "a.txt"), .Meta)
+    expect(chosen(desktop) == "Things")
+    click(ui, at(ui, "b.txt"), .Shift)
+    expect(chosen(desktop) == "b.txt Things")
+    // Of several one that is clicked is the only one then.
+    click(ui, at(ui, "Things"))
+    expect(chosen(desktop) == "Things" && said.lines.isEmpty)
+    // The clicks have no time, so this is the second of two.
+    click(ui, at(ui, "Things"))
+    expect(said.lines == ["open Things"], "\(said.lines)")
+    click(ui, (60, 300))
+    expect(chosen(desktop) == "")
+}
+
+@test
+fn theSecondButtonOpensAMenuForWhatIsThere() {
+    let (ui, desktop, said) = shown()
+    desktop.selectAll()
+    click(ui, at(ui, "a.txt"), .None, .Secondary)
+    expect(chosen(desktop) == "a.txt b.txt Things" && said.lines == ["menu"])
+    click(ui, (60, 300), .None, .Secondary)
+    expect(chosen(desktop) == "" && said.lines == ["menu", "menu"])
+}
+
+@test
+fn arrowsGoToTheNextAndReturnRenames() {
+    let (ui, desktop, said) = shown()
+    press(ui, .Down)
+    expect(chosen(desktop) == "a.txt")
+    press(ui, .Down)
+    press(ui, .Down, .Shift)
+    expect(chosen(desktop) == "b.txt Things")
+    press(ui, .Up)
+    expect(chosen(desktop) == "b.txt")
+    press(ui, .Enter)
+    expect(desktop.isNaming)
+    // The keys are the name's now.
+    press(ui, .Escape)
+    turn(ui, desktop)
+    expect(!desktop.isNaming && said.lines.isEmpty && chosen(desktop) == "b.txt")
+    press(ui, .Enter)
+    let box = ui.query("textbox").elements[0] as! TextBox
+    expect(box.value == "b.txt")
+    box.value = "z.txt"
+    // A press beside it takes the name.
+    click(ui, (60, 300))
+    turn(ui, desktop)
+    expect(said.lines == ["rename b.txt to z.txt"] && !desktop.isNaming, "\(said.lines)")
+    // And it stays where it was.
+    let before = at(ui, "b.txt")
+    desktop.show([three[0], item("z.txt"), three[2]]) { $0.art }
+    turn(ui, desktop)
+    expect(at(ui, "z.txt") == before)
+}
+
+@test
+fn aFolderThatWasMadeIsNamedOnceItIsThere() {
+    let (ui, desktop, _) = shown()
+    desktop.rename(whenThere: "Unnamed")
+    expect(!desktop.isNaming)
+    desktop.show([three[0], three[1], three[2], item("Unnamed", isFolder: true)]) { $0.art }
+    turn(ui, desktop)
+    expect(desktop.isNaming && chosen(desktop) == "Unnamed")
+}
+
+@test
+fn aFrameSelectsWhatItReaches() {
+    let (ui, desktop, _) = shown()
+    let (x, y) = at(ui, "b.txt")
+    ui.movePointer(x: 400, y: 40)
+    ui.press()
+    ui.movePointer(x: 420, y: 60)
+    ui.movePointer(x: x, y: y)
+    ui.run(.Layout)
+    expect(chosen(desktop) == "a.txt b.txt" && ui.query("desk-frame").elements.count == 1, chosen(desktop))
+    ui.release()
+    ui.run(.Layout)
+    expect(ui.query("desk-frame").elements.isEmpty && chosen(desktop) == "a.txt b.txt")
+}
+
+@test
+fn oneIsDraggedToAPlaceIntoAFolderAndToTheTrash() {
+    let (ui, desktop, said) = shown()
+    desktop.isTrash = { $0.y > 500 }
+    var isLit = false
+    desktop.lightsTrash = { isLit = $0 }
+    fn drag(_ from: (F32, F32), _ to: (F32, F32), looks: () -> () = { }) {
+        ui.movePointer(x: from.0, y: from.1)
+        ui.press()
+        ui.movePointer(x: from.0 - 12, y: from.1)
+        ui.movePointer(x: to.0, y: to.1)
+        looks()
+        ui.release()
+        turn(ui, desktop)
+    }
+
+    let before = at(ui, "a.txt")
+    drag(before, (before.0 - 230, before.1 + 100)) { expect(ui.query("desk-held").elements.count == 1) }
+    let after = at(ui, "a.txt")
+    expect(after == (before.0 - 224, before.1 + 112), "\(before) \(after)")
+    expect(said.places.cells["a.txt"] == Cell(2, 1) && said.lines.isEmpty && ui.query("desk-held").elements.isEmpty)
+    // Onto another it goes beside that.
+    drag(after, at(ui, "b.txt"))
+    expect(at(ui, "a.txt") != at(ui, "b.txt") && said.lines.isEmpty)
+    drag(at(ui, "a.txt"), at(ui, "Things"))
+    expect(said.lines == ["move a.txt to Things"], "\(said.lines)")
+    drag(at(ui, "b.txt"), (300, 530)) { expect(isLit) }
+    expect(said.lines.last == "trash b.txt" && !isLit, "\(said.lines)")
+}
+
+@test
+fn theyAreSortedAndCleanedUp() {
+    let (ui, desktop, said) = shown()
+    desktop.sort(by: .Size)
+    turn(ui, desktop)
+    expect(at(ui, "b.txt").1 < at(ui, "a.txt").1 && said.places.order == .Size)
+    desktop.sort(by: none)
+    turn(ui, desktop)
+    expect(at(ui, "b.txt").1 < at(ui, "a.txt").1 && said.places.order == none)
+    desktop.cleanUp(by: .Name)
+    turn(ui, desktop)
+    expect(at(ui, "a.txt").1 < at(ui, "b.txt").1)
+}
+
+@test
+fn moreThanThereIsRoomForAreAllThere() {
+    let many = (0..<40).map { item("\($0 + 10)") }.toArray()
+    let (ui, desktop, _) = shown(many)
+    expect(ui.query("desk-icon").elements.count == 40)
+    desktop.selectAll()
+    expect(desktop.selection.count == 40)
+}

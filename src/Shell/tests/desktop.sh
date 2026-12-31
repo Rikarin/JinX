@@ -65,7 +65,9 @@ while True:
 PY
 says opener '^listening'
 export HOME=$work/home
-mkdir "$HOME"
+mkdir -p "$HOME/Desktop"
+echo text > "$HOME/Desktop/a.txt"
+export XDG_DATA_HOME=$HOME/.local/share
 "$2" --pictures "$3" --time 12:00 --applications "$work/applications" --socket "$work/open" > "$work/said-again" 2>&1 &
 says again "^wallpaper ${name%.svg} of 12:00"
 "$client" pointer 1000,500 down up
@@ -77,5 +79,39 @@ for number in $(seq 48); do before+=(-p "$(printf 'U%04X' $((0x400 + number)))")
 wtype "${before[@]}" -M logo -k n -m logo
 says opener "Files.app.*$HOME"
 
+# The file is over the wallpaper, in the corner at the top right; one that comes
+# from elsewhere is below it, and goes as it does there. (In places of 112, 8 from
+# the edges, below the bar.)
+wait_for 'differs 1216 74'
+same 1216 186 || fail 'there is something where no icon is'
+echo text > "$HOME/Desktop/b.txt"
+wait_for 'differs 1216 186'
+rm "$HOME/Desktop/b.txt"
+wait_for 'same 1216 186'
+
+# New Folder in the menu makes one, and what is typed then is its name. Return
+# is the key 28: the others are let go first, as in approval.sh.
+"$client" pointer 700,300 down2 up2
+wait_for 'differs 720 330'
+"$client" pointer 760,318 down up
+wait_for '[ -d "$HOME/Desktop/Unnamed" ]'
+wait_for 'differs 1216 186'
+before=()
+for number in $(seq 27); do before+=(-p "F$number"); done
+wtype -p x New
+wtype "${before[@]}" -k Return
+wait_for '[ -d "$HOME/Desktop/New" ] && [ ! -e "$HOME/Desktop/Unnamed" ]'
+
+# Dragged onto it the file is in it, and the folder goes to the Trash with it.
+"$client" pointer 1216,74 down 1200,90 1216,186 up
+wait_for '[ -f "$HOME/Desktop/New/a.txt" ] && [ ! -e "$HOME/Desktop/a.txt" ]'
+wait_for 'same 1216 74'
+"$client" pointer 1216,186 down up
+before=()
+for number in $(seq 13); do before+=(-p "$(printf 'U%04X' $((0x500 + number)))"); done
+wtype "${before[@]}" -M logo -k BackSpace -m logo
+wait_for '[ -f "$XDG_DATA_HOME/Trash/files/New/a.txt" ] && [ ! -e "$HOME/Desktop/New" ]'
+wait_for 'same 1216 186'
+
 stop
-echo 'desktop: active after a press on it, with its menus, another wallpaper from there, and Files by a shortcut'
+echo 'desktop: active after a press on it, with its menus, another wallpaper from there, Files by a shortcut, and the files of the Desktop folder'

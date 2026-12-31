@@ -77,5 +77,19 @@ says window '^button 272 0'
 "$client" pointer "$((at + 14)),$((at + 28 + 14))" down up
 says window '^activated'
 
+# The bar has the keyboard for its menu, and the window again after that.
+"$client" pointer 25,14 down up
+wait_for 'shot now; [ "$(pixel now 60 60)" != "$(pixel bare 60 60)" ]'
+"$client" pointer 900,600 down up
+wait_for 'shot now; [ "$(pixel now 60 60)" = "$(pixel bare 60 60)" ]'
+foot --app-id=typed --window-size-pixels=300x200 sh -c 'read line; echo "$line" > "$0"' "$work/typed" 2> "$work/said-typed" &
+says shell '^menus of typed'
+"$client" pointer 25,14 down up
+wait_for 'shot now; [ "$(pixel now 60 60)" != "$(pixel bare 60 60)" ]'
+wtype -k Escape
+wait_for 'shot now; [ "$(pixel now 60 60)" = "$(pixel bare 60 60)" ]'
+wtype -p x hello -k Return
+wait_for '[ "$(cat "$work/typed" 2> /dev/null)" = hello ]'
+
 stop
 echo 'menus: opened, chosen from and closed, over the desktop protocol'

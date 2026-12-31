@@ -1,0 +1,521 @@
+module Desktop
+
+import Anbu
+import Anbu.Controls
+import Anbu.Input
+import Folders
+import Sable.Drawing
+import Sable.IO.{ FilePath }
+import Sable.Math
+
+/// The icons of the files in a folder, over the wallpaper of a screen.
+///
+/// It is in a document as large as the screen. It says what is to be done with
+/// files and does none of it, and is told what there is.
+public final class Desktop {
+    /// Its look, for a document that has that of 'Look'.
+    public static let sheet: String = #embed("Desktop.css")
+
+    /// Files are to be opened.
+    public var opens: (FilePath[]) -> () = { _ in }
+
+    /// Files are to go into one of the folders here, or with Option a copy.
+    public var puts: (FilePath[], FilePath, Bool) -> () = { _, _, _ in }
+    public var trashes: (FilePath[]) -> () = { _ in }
+    public var renames: (FilePath, String) -> () = { _, _ in }
+
+    /// The menu is to be opened at a point: that of what is selected, or of the
+    /// desktop where that is nothing.
+    public var menus: (PointF) -> () = { _ in }
+
+    /// The icons are at other places, to be kept.
+    public var kept: (Places) -> () = { _ in }
+
+    /// Whether the dock's Trash is at a point; and it is told whether files are
+    /// held over it. The pointer is this window's until it lets go.
+    public var isTrash: (PointF) -> Bool = { _ in false }
+    public var lightsTrash: (Bool) -> () = { _ in }
+
+    static let cell: F32 = 112
+    static let margin: F32 = 8
+
+    let document: Document
+    let field: Element = Element("desk-icons")
+
+    // What the bar and the dock take of the screen.
+    let top: F32
+    let bottom: F32
+
+    var items: FolderItem[] = []
+    var icons: DeskIcon[] = []
+    public private(set) var places: Places
+    var cells: [String: Cell] = [:]
+    var size: (F32, F32) = (0, 0)
+
+    var chosen: String[] = []
+
+    // From where the arrow keys go on.
+    var last: String? = none
+
+    // What was selected before a frame is drawn, and the frame.
+    var before: String[] = []
+    var frame: Element? = none
+
+    // The icons that are dragged, and the folder they are over.
+    var held: (names: String[], shown: Element)? = none
+    var target: DeskIcon? = none
+    var isOverTrash = false
+
+    // The name that is typed; and what was in it as something else was pressed,
+    // which is taken with the next frame.
+    var naming: (icon: DeskIcon, box: TextBox)? = none
+    var left: String? = none
+    var toName: String? = none
+
+    public init(in document: Document, places: Places = Places(), top: Int, bottom: Int) {
+        self.document = document
+        self.places = places
+        self.top = F32(top)
+        self.bottom = F32(bottom)
+        document.root.append(field)
+        listen()
+    }
+
+    // What there is.
+
+    /// Shows these, which are in the order of their names.
+    public fn show(_ items: FolderItem[], art: @escaping (FolderItem) -> String) {
+        self.items = items
+        let names = items.map { $0.name }.toArray()
+        chosen = chosen.filter { names.contains($0) }
+        if let its = held, its.names.contains(where: { !names.contains($0) }) { endDrag() }
+        place()
+        let old = icons
+        icons = []
+        for item in items {
+            let source = art(item)
+            if let same = old.first(where: { $0.item.name == item.name && $0.item.isFolder == item.isFolder && $0.item.isLink == item.isLink && $0.source == source }) {
+                icons.append(same)
+            } else {
+                let made = DeskIcon(item, source)
+                field.append(made)
+                icons.append(made)
+            }
+        }
+
+        for gone in old where !icons.contains(where: { $0 === gone }) {
+            if naming?.icon === gone {
+                naming = none
+                left = none
+            }
+
+            gone.removeFromParent()
+        }
+
+        draw()
+        if let wanted = toName, names.contains(wanted) {
+            toName = none
+            select([wanted])
+            rename()
+        }
+    }
+
+    var grid: Grid => Grid(columns: max(1, Int((size.0 - 2 * Desktop.margin) / Desktop.cell)), rows: max(1, Int((size.1 - top - bottom - Desktop.margin) / Desktop.cell)))
+
+    // Gives each its place on this screen. What the user chose is kept as it is,
+    // for the screen that has room for it.
+    fn place() {
+        let bounds = document.root.bounds
+        size = (bounds.width, bounds.height)
+        let sorted = places.order?.sort(items) ?? items
+        cells = grid.arrange(sorted.map { $0.name }.toArray(), places.order == none ? places.cells : [:])
+        if places.order == none && size.0 > 0 { adopt() }
+    }
+
+    // One that came by itself stays where it was put too, whatever goes after it;
+    // and one that is gone has no place any more. One that has just got its name
+    // may not be there yet.
+    fn adopt() {
+        let kept = places.cells
+        var now = kept.filter { name, _ in cells[name] != none || name == last }
+        for (name, cell) in cells where now[name] == none {
+            now[name] = cell
+        }
+
+        if now != kept {
+            places.cells = now
+            self.kept(places)
+        }
+    }
+
+    fn corner(of cell: Cell) -> PointF => PointF(x: size.0 - Desktop.margin - F32(cell.column + 1) * Desktop.cell, y: top + Desktop.margin + F32(cell.row) * Desktop.cell)
+
+    fn draw() {
+        for icon in icons {
+            if let cell = cells[icon.item.name] {
+                let at = corner(of: cell)
+                icon.setStyle("left", "\(at.x)px")
+                icon.setStyle("top", "\(at.y)px")
+            }
+
+            icon.mark("chosen", chosen.contains(icon.item.name))
+            icon.mark("drop", target === icon)
+            icon.mark("naming", naming?.icon === icon)
+        }
+    }
+
+    /// Once in each frame, after the document was laid out: a screen may have
+    /// another size, and a name may have been left.
+    public fn settle() {
+        let bounds = document.root.bounds
+        if bounds.width != size.0 || bounds.height != size.1 {
+            place()
+            draw()
+        }
+
+        if let text = left {
+            left = none
+            name(as: text)
+        }
+    }
+
+    /// Whether the desktop itself is active, and no window.
+    public var isActive: Bool {
+        get => !document.root.hasClass("away")
+        set {
+            if newValue { document.root.removeClass("away") } else { document.root.addClass("away") }
+        }
+    }
+
+    // What is selected.
+
+    /// The files that are selected, in the order of their names.
+    public var selection: FilePath[] => items.filter { chosen.contains($0.name) }.map { $0.path }.toArray()
+    public var isEmpty: Bool => items.isEmpty
+
+    public fn selectAll() => select(items.map { $0.name }.toArray())
+
+    fn select(_ names: String[]) {
+        chosen = names
+        if let only = names.last { last = only }
+        draw()
+    }
+
+    fn toggle(_ name: String) => select(chosen.contains(name) ? chosen.filter { $0 != name }.toArray() : [chosen, [name]].flatMap { $0 }.toArray())
+
+    // The one whose picture or name is there; beside them is the desktop.
+    fn icon(_ source: Element) -> DeskIcon? {
+        var at: Element? = source
+        var isOn = false
+        while let one = at {
+            if one.tag == "desk-art" || one.tag == "name-lines" || one.tag == "textbox" { isOn = true }
+            if let icon = one as? DeskIcon { return isOn ? icon : none }
+            at = one.parent
+        }
+
+        return none
+    }
+
+    fn icon(at point: PointF) -> DeskIcon? => icons.first { $0.art.bounds.contains(point) || $0.name.bounds.contains(point) }
+
+    // What the pointer and the keys do.
+
+    fn listen() {
+        EventRouter.addHandler(PointerEvent.self, on: field, [weak self] { _, event in
+            if let self, event.args.phase == .Down { self.press(event.args, on: self.icon(event.source)) }
+        })
+
+        EventRouter.addHandler(TapEvent.self, on: field, [weak self] { _, event in
+            guard let self, let icon = self.icon(event.source), self.naming?.icon !== icon else { return }
+            if event.args.count == 2 {
+                self.open()
+            } else if event.args.count == 1 && !Desktop.adds(event.args.modifiers) && self.chosen.count > 1 {
+                // Not as it was pressed: all of them may have been dragged.
+                self.select([icon.item.name])
+            }
+        })
+
+        EventRouter.addHandler(DragEvent.self, on: field, [weak self] { _, event in
+            guard let self else { return }
+            let its = event.args
+            if its.phase == .Started {
+                let icon = self.icon(event.source)
+                if self.naming != none { return }
+                if icon != none { self.lift() } else { self.startFrame(its) }
+            }
+
+            if self.held != none {
+                self.carry(its)
+                event.handled = true
+            } else if self.frame != none {
+                self.sweep(its)
+                event.handled = true
+            }
+        })
+
+        EventRouter.addHandler(KeyEvent.self, on: document.root, [weak self] { _, event in
+            if let self, !event.handled, event.args.phase == .Down, self.naming == none { event.handled = self.key(event.args.key, event.args.modifiers) }
+        })
+    }
+
+    static fn adds(_ modifiers: KeyModifiers) -> Bool => modifiers.contains(.Meta) || modifiers.contains(.Shift)
+
+    fn press(_ event: PointerEvent, on icon: DeskIcon?) {
+        if let naming {
+            if naming.icon === icon { return }
+            name(as: naming.box.value)
+        }
+
+        guard event.button == .Primary || event.button == .Secondary else { return }
+        if let icon {
+            let name = icon.item.name
+            if event.button == .Primary && Desktop.adds(event.modifiers) {
+                toggle(name)
+            } else if !chosen.contains(name) {
+                select([name])
+            }
+        } else if event.button == .Secondary || !Desktop.adds(event.modifiers) {
+            select([])
+        }
+
+        if event.button == .Secondary { menus(event.point) }
+    }
+
+    fn key(_ key: KeyCode, _ modifiers: KeyModifiers) -> Bool {
+        let extends = modifiers == .Shift
+        if modifiers != .None && !extends { return false }
+        match key {
+            case .Left                 => step(1, 0, extends)
+            case .Right                => step(-1, 0, extends)
+            case .Up                   => step(0, -1, extends)
+            case .Down                 => step(0, 1, extends)
+            case .Enter where !extends => rename()
+            case .Escape => {
+                if held != none { endDrag() } else { select([]) }
+            }
+            case _ => return false
+        }
+
+        return true
+    }
+
+    // To the nearest that way; one beside the way is further than one on it.
+    fn step(_ across: Int, _ down: Int, _ extends: Bool) {
+        if items.isEmpty { return }
+        guard let last, let from = cells[last], !chosen.isEmpty else {
+            let first = items.sorted { a, b in
+                let (one, other) = (cells[a.name]!, cells[b.name]!)
+                return one.column != other.column ? one.column < other.column : one.row < other.row
+            }.first
+
+            if let first { select([first.name]) }
+            return
+        }
+
+        var best: (name: String, far: Int)? = none
+        for item in items {
+            let cell = cells[item.name]!
+            let (x, y) = (cell.column - from.column, cell.row - from.row)
+            let along = x * across + y * down
+            let beside = (x * down).abs() + (y * across).abs()
+            if along <= 0 { continue }
+            let far = along + beside * 3
+            if best == none || far < best!.far { best = (item.name, far) }
+        }
+
+        guard let next = best?.name else { return }
+        if extends {
+            select([chosen.filter { $0 != next }.toArray(), [next]].flatMap { $0 }.toArray())
+        } else {
+            select([next])
+        }
+    }
+
+    public fn open() {
+        let files = selection
+        if !files.isEmpty { opens(files) }
+    }
+
+    // A frame around several.
+
+    fn startFrame(_ event: DragEvent) {
+        before = Desktop.adds(event.modifiers) ? chosen : []
+        let made = Element("desk-frame")
+        document.root.append(made)
+        frame = made
+    }
+
+    fn sweep(_ event: DragEvent) {
+        guard let frame else { return }
+        if !event.phase.isRunning {
+            frame.removeFromParent()
+            self.frame = none
+            return
+        }
+
+        let (fromX, fromY) = (event.x - event.totalX, event.y - event.totalY)
+        let area = RectF(x: min(fromX, event.x), y: min(fromY, event.y), width: event.totalX.abs(), height: event.totalY.abs())
+        frame.setStyle("left", "\(area.x)px")
+        frame.setStyle("top", "\(area.y)px")
+        frame.setStyle("width", "\(area.width)px")
+        frame.setStyle("height", "\(area.height)px")
+        let within = icons.filter { Desktop.meet($0.art.bounds, area) || Desktop.meet($0.name.bounds, area) }.map { $0.item.name }.toArray()
+        // With Command what was selected is not any more.
+        let stays = before.filter { !within.contains($0) || !event.modifiers.contains(.Meta) }.toArray()
+        let comes = within.filter { !before.contains($0) }.toArray()
+        let now = [stays, comes].flatMap { $0 }.toArray()
+        if now != chosen { select(now) }
+    }
+
+    static fn meet(_ a: RectF, _ b: RectF) -> Bool => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+
+    // Dragging. The icons stay, and what is seen at the pointer is another of each.
+
+    fn lift() {
+        if chosen.isEmpty { return }
+        let shown = Element("desk-held")
+        for icon in icons where chosen.contains(icon.item.name) {
+            let copy = DeskIcon(icon.item, icon.source)
+            let at = corner(of: cells[icon.item.name]!)
+            copy.setStyle("left", "\(at.x)px")
+            copy.setStyle("top", "\(at.y)px")
+            shown.append(copy)
+        }
+
+        document.root.append(shown)
+        held = (chosen, shown)
+    }
+
+    fn carry(_ event: DragEvent) {
+        guard let held else { return }
+        held.shown.setStyle("translate", "\(event.totalX)px \(event.totalY)px")
+        let point = event.point
+        isOverTrash = event.phase != .Canceled && isTrash(point)
+        lightsTrash(isOverTrash && event.phase.isRunning)
+        let under = isOverTrash ? none : icon(at: point)
+        target = under.flatMap { $0.item.opens && !held.names.contains($0.item.name) ? $0 : none }
+        if event.phase.isRunning {
+            draw()
+            return
+        }
+
+        let files = items.filter { held.names.contains($0.name) }.map { $0.path }.toArray()
+        let into = target
+        let isTaken = isOverTrash
+        endDrag()
+        if event.phase == .Canceled { return }
+        if isTaken {
+            trashes(files)
+        } else if let into {
+            puts(files, into.item.path, event.modifiers.contains(.Alt))
+        } else if places.order == none {
+            // To the place that is nearest to where the first of them is seen.
+            let step = Cell(-Desktop.whole(event.totalX / Desktop.cell), Desktop.whole(event.totalY / Desktop.cell))
+            if step != Cell(0, 0) { keep(grid.move(held.names, by: step, cells)) }
+        }
+    }
+
+    static fn whole(_ value: F32) -> Int => Int((value + 0.5).floor())
+
+    fn endDrag() {
+        held?.shown.removeFromParent()
+        held = none
+        target = none
+        isOverTrash = false
+        lightsTrash(false)
+        draw()
+    }
+
+    // Where they are.
+
+    fn keep(_ now: [String: Cell]) {
+        cells = now
+        // Those that are not there now have a place here no more.
+        places.cells = now
+        kept(places)
+        draw()
+    }
+
+    /// Has them always sorted, or each where it is put.
+    public fn sort(by order: Order?) {
+        places.order = order
+        if order == none { places.cells = cells }
+        kept(places)
+        place()
+        draw()
+    }
+
+    /// Closes the gaps between them once: in the order they are in, or another.
+    public fn cleanUp(by order: Order? = none) {
+        let sorted = order?.sort(items) ?? items.sorted { a, b in
+            let (one, other) = (cells[a.name]!, cells[b.name]!)
+            return one.column != other.column ? one.column < other.column : one.row < other.row
+        }.toArray()
+
+        places.order = none
+        keep(grid.arrange(sorted.map { $0.name }.toArray(), [:]))
+    }
+
+    // Names.
+
+    public var isNaming: Bool => naming != none
+    public var canRename: Bool => chosen.count == 1
+
+    /// Has one named as soon as it is there: a folder that was just made.
+    public fn rename(whenThere name: String) {
+        if items.contains(where: { $0.name == name }) {
+            select([name])
+            rename()
+        } else {
+            toName = name
+        }
+    }
+
+    public fn rename() {
+        guard naming == none, chosen.count == 1, let icon = icons.first(where: { $0.item.name == chosen[0] }) else { return }
+        let box = TextBox(value: icon.item.name)
+        icon.append(box)
+        naming = (icon, box)
+        draw()
+        EventRouter.addHandler(SubmitEvent.self, on: box, [weak self] { _, event in
+            event.handled = true
+            self?.name(as: event.args.text)
+        })
+
+        EventRouter.addHandler(KeyEvent.self, on: box, [weak self] { _, event in
+            if event.args.phase == .Down && event.args.key == .Escape {
+                event.handled = true
+                self?.name(as: "")
+            }
+        })
+
+        // Before the focus has moved, so that it is taken with the next frame.
+        EventRouter.addHandler(FocusEvent.self, on: box, [weak self, weak box] { _, event in
+            if let self, let box, !event.args.gained, self.naming?.box === box { self.left = box.value }
+        })
+
+        document.focus(box)
+        box.selectAll()
+    }
+
+    // An empty name leaves it as it was.
+    fn name(as typed: String) {
+        guard let its = naming else { return }
+        naming = none
+        left = none
+        its.box.removeFromParent()
+        draw()
+        let name = String(typed.trimmed())
+        if !name.isEmpty && name != its.icon.item.name {
+            // It stays where it is.
+            if let cell = cells[its.icon.item.name], places.order == none {
+                places.cells[name] = cell
+                kept(places)
+            }
+
+            chosen = [name]
+            last = name
+            renames(its.icon.item.path, name)
+        }
+    }
+}

@@ -198,9 +198,18 @@ starts with is 1 or 2, by how small its pixels are; another is chosen with
 **The shell is one process of small parts.** `jinx-shell` starts with the
 session, and systemd starts it again when it dies, with no harm to windows. What
 it shows is in packages that know of no screen and are tested without one, as
-`src/Wallpaper`, `src/TopBar` and `src/Dock` are. It has one connection to the compositor for
+`src/Wallpaper`, `src/Desktop`, `src/TopBar` and `src/Dock` are. It has one connection to the compositor for
 its windows, which is Platform's, and one for the menus, which speaks our own
 protocol (`src/Wire`).
+
+**The shell draws the icons on the desktop, not Files.** It is always there, and
+Files is not to run for a desktop to be seen. What is done with files is the
+library that Files does it by (`src/FileWork`), so both undo alike and use the same
+Trash; what neither the shell nor a menu can do, Files is opened for. The icons
+are in a window of their own over the wallpaper, in the same layer, since the
+wallpaper is drawn anew as the day goes. Each has a place in a grid that is
+counted from the right corner at the top and kept in the shell's state; the files
+are those of the Desktop folder, on the first display.
 
 **The bar shows the active application's menus, and only passes on what is done
 with them.** It says which menu is about to be shown, so that the application

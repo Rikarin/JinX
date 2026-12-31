@@ -282,6 +282,11 @@ public final class TopBar {
         panel.show(request.interrupted, "The system did not answer.", [(label: "OK", variant: "primary", run: { })])
     }
 
+    /// Says that something went wrong on the desktop, which has no window for it.
+    public fn show(problem title: String, _ text: String) {
+        panel.show(title, text, [(label: "OK", variant: "primary", run: { })])
+    }
+
     fn choose(_ choice: SystemMenu.Choice) {
         match choice {
             case .About     => showComputer()

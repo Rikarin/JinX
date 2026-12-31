@@ -11,6 +11,9 @@ import TopBar
 /// and pass for the shell. It asks systemd, by a socket.
 final class Applications {
     var bundles: [String: FilePath] = [:]
+
+    /// The same, with what each opens.
+    let all: Bundle[]
     var icons: [String: U8[]] = [:]
     var names: [String: String] = [:]
 
@@ -48,7 +51,8 @@ final class Applications {
             order = StatusOrder(text.split(separator: '\n').map { String($0) })
         }
 
-        for bundle in Bundle.all(in: folders, damaged: { say($0.message) }) {
+        all = Bundle.all(in: folders, damaged: { say($0.message) })
+        for bundle in all {
             bundles[bundle.info.identifier] = bundle.path
             places[bundle.info.identifier] = "\((try? bundle.path.canonical()) ?? bundle.path)/"
             names[bundle.info.identifier] = bundle.info.name
@@ -129,6 +133,53 @@ final class Applications {
                 say("the dock is not kept: \(error)")
             }
         }
+    }
+
+    /// Opens files in what they are for: folders in Files, and an application
+    /// itself. Those that nothing opens are given back.
+    fn open(files: FilePath[], with chosen: Bundle? = none) -> FilePath[] {
+        var left: FilePath[] = []
+        var groups: (String, String[])[] = []
+        for file in files {
+            let isFolder = Directory.exists(file)
+            if isFolder && file.pathExtension?.lowercased() == "app" {
+                let whole = (try? file.canonical()) ?? file
+                if let its = all.first(where: { $0.path == whole || $0.path == file }) {
+                    _ = open(its.info.identifier)
+                } else {
+                    left.append(file)
+                }
+
+                continue
+            }
+
+            let to = chosen?.info.identifier ?? (isFolder ? DesktopMenus.application : all.first { $0.opens(file) }?.info.identifier)
+            guard let its = to, bundles[its] != none else {
+                left.append(file)
+                continue
+            }
+
+            // Files has a window for each folder.
+            if !isFolder, let at = groups.firstIndex(where: { $0.0 == its }) {
+                groups[at].1.append("\(file)")
+            } else {
+                groups.append((its, ["\(file)"]))
+            }
+        }
+
+        for (application, its) in groups {
+            _ = open(application, its)
+        }
+
+        return left
+    }
+
+    /// Those that open all of these.
+    fn openers(of files: FilePath[]) -> Bundle[] {
+        if files.isEmpty || files.contains(where: { Directory.exists($0) }) { return [] }
+        return all.filter { bundle in
+            files.allSatisfy { bundle.opens($0) }
+        }.toArray()
     }
 
     /// For one that has no icon.

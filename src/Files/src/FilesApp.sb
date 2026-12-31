@@ -7,6 +7,7 @@ import FileWork
 import Folders
 import JinX
 import Sable.Drawing
+import Sable.Math
 import Sable.Time
 
 /// The documents in `ui`, compiled with the program.
@@ -449,12 +450,62 @@ fn ask(_ app: App, _ question: Question, _ zone: TimeZone) {
     }, then: { answer in question.answer.trySend(answer) })
 }
 
-/// A window about one file.
-fn inform(_ app: App, _ path: FilePath, _ files: Files) -> (any Anbu.Window, Info)? {
+/// Windows about files alone, which the desktop asks for: the first is the
+/// application's own.
+public fn build(_ app: App, _ files: Files, about paths: FilePath[]) {
+    app.addPictures(FileArt.pictures)
+    files.formats = FormatArt(files.bundles()).shown { name, bytes in (try? app.document.images.add(encoded: bytes, named: name)) != none }
+    files.tells = { title, message in
+        app.dialogs.choose(title, message: message, choices: ["OK"]) { _ in }
+    }
+
+    guard let first = paths.first else { return }
+    let info = about(first, app, files)
+    // As the page of a window beside the application's, whose look it has.
+    let page = Element("window-page")
+    app.root.append(page)
+    app.show("ui/info.axml", "info", info, in: page)
+    var height: I32 = 0
+    var others: (any Anbu.Window, Info)[] = []
+    app.started = { running in
+        for path in paths.dropFirst(1).prefix(9) {
+            if let opened = inform(app, path, files) { others.append(opened) }
+        }
+    }
+
+    app.frame = { running in
+        files.turn()
+        info.turn()
+        let title = "\(info.item.name) Info"
+        if running.window.title != title { running.window.title = title }
+        // As high as what is in it, which may be folded.
+        app.document.update()
+        let needed = I32((page.children.map { $0.bounds.y + $0.bounds.height }.max() ?? 0).rounded(.Up))
+        if needed > 1 && needed != height {
+            height = needed
+            running.window.size = Int2(320, needed)
+        }
+
+        for (window, its) in others {
+            its.turn()
+            if window.isClosed { its.isClosed.store(true) }
+        }
+
+        others = others.filter { !$0.0.isClosed }
+    }
+}
+
+fn about(_ path: FilePath, _ app: App, _ files: Files) -> Info {
     let waker = app.platform.waker
     let info = Info(path, zone: files.zone, formats: files.formats, wake: { waker.wake() })
     info.renames = { path, name in files.start(.Rename(path, name)) }
     info.tells = { title, message in files.tells(title, message) }
+    return info
+}
+
+/// A window about one file.
+fn inform(_ app: App, _ path: FilePath, _ files: Files) -> (any Anbu.Window, Info)? {
+    let info = about(path, app, files)
     guard let window = app.openWindow("\(info.item.name) Info", width: 320, "ui/info.axml", "info", info) else { return none }
     return (window, info)
 }

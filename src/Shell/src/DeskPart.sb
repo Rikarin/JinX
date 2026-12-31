@@ -1,0 +1,70 @@
+module Main
+
+import Desktop
+import Folders
+import Platform
+import Platform.Ui
+import Platform.Wayland
+import Sable.Drawing
+import Sable.IO
+import Sable.Math.Geometry
+import Theme
+import Dock
+import TopBar
+
+/// The icons over the wallpaper of one display. They are in a window of their
+/// own over it, which one can see through: the wallpaper is drawn anew as the day
+/// goes, and they are not for that.
+final class DeskPart {
+    let platform: ScreenPlatform
+    let window: WaylandWindow
+    let application: UiApplication
+    let desktop: Desktop
+    let formats: FormatArt
+    var shown: FolderItem[]? = none
+
+    init(on whole: WaylandPlatform, _ display: Int, _ applications: Applications, places: Places) throws {
+        platform = ScreenPlatform(whole)
+        var place = WindowOptions(title: "desktop")
+        place.displayIndex = display
+        window = try whole.create(place, layer: WaylandLayer(level: .Background, edges: .All, reserved: -1, keyboard: .Asked, isTransparent: true))
+        var options = UiApplicationOptions()
+        options.title = "desktop"
+        options.renderer = .Software
+        options.clock = [platform] { platform.asked }
+        options.ground = Color(r: 0, g: 0, b: 0, a: 0)
+        options.styles = Look.sheets(with: Desktop.sheet)
+        options.editingKeymap = .MacOs
+        application = UiApplication(options, platform: platform, window: window)
+        application.host.opensPopups = false
+        let images = application.document.images
+        for (path, bytes) in FileArt.pictures {
+            _ = try images.add(encoded: bytes, named: FilePath(path).stem ?? path)
+        }
+
+        formats = FormatArt(applications.all).shown { name, bytes in (try? images.add(encoded: bytes, named: name)) != none }
+        desktop = Desktop(in: application.document, places: places, top: TopBar.height, bottom: Dock.reserved)
+        application.begin()
+        window.show()
+    }
+
+    /// The icons of these; none on a display that has none.
+    fn show(_ items: FolderItem[]) {
+        if items == shown { return }
+        shown = items
+        let formats = formats
+        desktop.show(items) { formats.art(of: $0) }
+    }
+
+    fn turn() -> Bool {
+        application.document.update()
+        desktop.settle()
+        application.turnFrame()
+        return application.document.wantsFrames
+    }
+
+    fn end() {
+        _ = application.end()
+        window.dispose()
+    }
+}

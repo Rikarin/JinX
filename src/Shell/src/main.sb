@@ -56,9 +56,6 @@ fn main() -> Int {
             for event in platform.pumpEvents() {
                 bars.take(event)
                 approvals.take(event)
-                if let display = backdrops.display(of: event.windowId) {
-                    bars.take(event, onDesktopOf: display)
-                }
 
                 match event.kind {
                     case .Quit => {

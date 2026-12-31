@@ -1,0 +1,29 @@
+/* With the colors of src/Theme. The wallpaper is behind it, in a window of its
+   own, and may be as light or as dark as it likes: names are white with a
+   shadow that is dark enough for both. */
+root { font-size: 12px; }
+desk-icons { position: absolute; left: 0px; top: 0px; right: 0px; bottom: 0px; }
+desk-icon { position: absolute; display: flex; flex-direction: column; align-items: center; width: 112px; height: 112px; padding-top: 2px; }
+desk-art { position: relative; display: flex; align-items: center; justify-content: center; flex-shrink: 0; width: 72px; height: 72px; border-radius: 10px; }
+desk-art image { width: 60px; height: 60px; }
+desk-art image.link { position: absolute; left: 6px; bottom: 6px; width: 20px; height: 20px; }
+desk-name { display: block; width: 108px; text-align: center; line-height: 17px; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+name-lines {
+    display: inline;
+    padding: 1px 6px;
+    border-radius: 4px;
+    box-decoration-break: clone;
+    color: #ffffff;
+    font-weight: 500;
+    text-shadow: 0px 1px 1px rgba(0, 0, 0, 0.9), 0px 0px 3px rgba(0, 0, 0, 0.9), 0px 0px 8px rgba(0, 0, 0, 0.6);
+}
+/* The same on any wallpaper, so not the theme's mark. */
+desk-icon.chosen > desk-art { background-color: rgba(0, 0, 0, 0.3); box-shadow: inset 0px 0px 0px 1px rgba(255, 255, 255, 0.35); }
+desk-icon.chosen > desk-name > name-lines { background-color: var(--accent); color: var(--accent-text); text-shadow: none; }
+/* No window is active but the desktop while this is so. */
+:root.away desk-icon.chosen > desk-name > name-lines { background-color: #6e6e73; }
+desk-icon.drop > desk-art { background-color: var(--accent); }
+desk-icon.naming > desk-name { display: none; }
+desk-icon > textbox { width: 108px; text-align: center; }
+desk-held { position: absolute; left: 0px; top: 0px; opacity: 0.75; pointer-events: none; }
+desk-frame { position: absolute; background-color: rgba(255, 255, 255, 0.2); box-shadow: inset 0px 0px 0px 1px rgba(255, 255, 255, 0.6); pointer-events: none; }
