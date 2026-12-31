@@ -414,8 +414,8 @@ in last from a list (`RecentFolders`) that Files writes and the shell reads.
 **Folders are in the dock beside the Trash,** where they stay as windows come and
 go; Downloads is there until the user takes it out, and the shell makes it. A click
 has what is in one come up out of its tile, in a bow as on a Mac: the eight that
-came last, the newest the lowest, and the folder itself on top, which opens in
-Files. The second button opens it in Files too. Files
+came last, the newest the lowest, and on top a round arrow, which opens the
+folder in Files. The second button opens it in Files too. Files
 adds them to a list of the user's (`FolderList`), which the shell reads and
 changes as one is moved or taken out. The favorites
 at the side of Files and of the Open panel are such a list too. A folder that is

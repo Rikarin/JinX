@@ -416,6 +416,11 @@ public final class Dock {
             Glass.round(Glass.cells(of: name), corner: Dock.labelCorner, into: &parts)
         }
 
+        if let round = fan?.round {
+            let cells = Glass.cells(of: round)
+            Glass.round(cells, corner: cells.height / 2, into: &parts)
+        }
+
         return parts
     }
 

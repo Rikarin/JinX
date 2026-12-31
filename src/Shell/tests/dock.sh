@@ -194,6 +194,8 @@ sleep_for_picture fan
 wait_for 'shot now; [ "$(pixel now 674 606)" = "$(pixel closed 674 606)" ]'
 "$client" pointer 674,682 down up
 wait_for 'shot now; [ "$(pixel now 674 606)" != "$(pixel closed 674 606)" ]'
+# Only what is out of the tile takes a click.
+wait_for 'shot now; sleep 0.1; shot then; cmp -s "$work/now.ppm" "$work/then.ppm"'
 opened=$(grep -c '^opened Blue' "$work/said-open")
 "$client" pointer 674,606 down up
 wait_for '[ "$(grep -c "^opened Blue" "$work/said-open")" -gt "$opened" ]'

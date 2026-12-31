@@ -3,6 +3,7 @@ module Dock
 import Anbu
 import Anbu.Controls
 import Anbu.Input
+import Anbu.Symbols
 import Sable.Drawing
 import Sable.Math
 
@@ -24,7 +25,8 @@ public struct DockFile: Sendable {
 
 /// What a folder of the dock has in it, above its tile: one over the other in a
 /// bow, the first the lowest, and the folder itself on top. They come out of the
-/// tile one after the other, and go back into it.
+/// tile one after the other, and go back into it. The folder has an arrow, as it
+/// leads on.
 final class Fan {
     /// How many of a folder's there is room for.
     static let most: Int = 8
@@ -51,11 +53,11 @@ final class Fan {
     init(_ tile: Tile, _ files: DockFile[], more: Int, folder: DockFolder, chosen: @escaping (String) -> ()) {
         self.tile = tile
         for file in files {
-            items.append(FanItem(file.name, icon: file.art))
+            items.append(FanItem(file.name, Picture(source: file.art)))
         }
 
         let paths = [files.map { $0.path }, [folder.path]].flatMap { $0 }.toArray()
-        items.append(FanItem(more > 0 ? "\(more) More in Files" : "Open in Files", icon: folder.isFull ? "dock:folder-full" : "dock:folder-empty"))
+        items.append(FanItem(more > 0 ? "\(more) More in Files" : "Open in Files", Fan.arrow(), share: 0.8))
         for (item, path) in zip(items, paths) {
             EventRouter.addHandler(TapEvent.self, on: item) { _, event in
                 event.handled = true
@@ -66,6 +68,15 @@ final class Fan {
         }
 
         show()
+    }
+
+    // On glass of its own.
+    static fn arrow() -> Element {
+        let round = Element("fan-arrow")
+        let icon = Icon()
+        icon.art = SymbolLibrary.material.art(named: "share")
+        round.append(icon)
+        return round
     }
 
     // One step; whether there is another.
@@ -103,18 +114,25 @@ final class Fan {
 
     /// Where the glass of the names is, of those that are out.
     var names: RectF[] => items.filter { $0.isOut }.map { $0.name.bounds }.toArray()
+
+    /// And that of the arrow.
+    var round: RectF? => items.last.flatMap { $0.isOut ? $0.picture.bounds : none }
 }
 
 /// One in it: its picture, with its name on the left.
 final class FanItem: Control {
-    let picture: Picture
+    // Both are held by their place in it.
+    unowned let picture: Element
 
-    // Held by its place in it.
+    // Of the size that a file's has.
+    let share: F64
+
     unowned let name: Element
     var isOut = false
 
-    init(_ title: String, icon: String) {
-        picture = Picture(source: icon)
+    init(_ title: String, _ picture: Element, share: F64 = 1) {
+        self.picture = picture
+        self.share = share
         let name = Element("fan-name")
         self.name = name
         super.init("fan-item")
@@ -127,7 +145,8 @@ final class FanItem: Control {
     override var nativeAccessibleName: String? => name.text
 
     // By the middle of its picture, which is at its right end.
-    fn place(x: F64, y: F64, size: F64, opacity: F64, isOut: Bool) {
+    fn place(x: F64, y: F64, size whole: F64, opacity: F64, isOut: Bool) {
+        let size = whole * share
         self.isOut = isOut
         // On the way it is over the tile, whose clicks are not its own.
         setStyle("pointer-events", isOut ? "auto" : "none")
