@@ -277,7 +277,6 @@ PARTLABEL=jinx-data   /data              btrfs   rw,noatime,compress=zstd:1,disc
 PARTLABEL=jinx-data   /data/home         btrfs   rw,noatime,compress=zstd:1,discard=async,subvol=/@home        0 0
 PARTLABEL=jinx-data   /data/Applications btrfs   rw,noatime,compress=zstd:1,discard=async,subvol=/@apps        0 0
 PARTLABEL=jinx-data   /data/var          btrfs   rw,noatime,compress=zstd:1,discard=async,subvol=/@var         0 0
-PARTLABEL=jinx-data   /data/containers   btrfs   rw,noatime,compress=zstd:1,discard=async,subvol=/@containers  0 0
 PARTLABEL=jinx-esp    /boot              vfat    ro,noatime,umask=0077,nofail                                 0 2
 tmpfs                   /tmp               tmpfs   rw,nosuid,nodev,mode=1777,size=50%                           0 0
 EOF
@@ -654,7 +653,7 @@ jinx_check() {
     # symlink pointing at it resolves into an empty directory in the top level
     # and the system boots with, say, an /Applications that is simply not there.
     local mount
-    for mount in /data /data/home /data/Applications /data/var /data/containers; do
+    for mount in /data /data/home /data/Applications /data/var; do
         grep -qE "^PARTLABEL=jinx-data[[:space:]]+${mount}[[:space:]]+btrfs[[:space:]]" \
             "$DESTDIR/etc/fstab" \
             || { echo "jinx-system: /etc/fstab does not mount $mount as btrfs — see image/README.md § Mount options" >&2; return 1; }

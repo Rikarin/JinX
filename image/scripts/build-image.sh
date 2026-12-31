@@ -7,7 +7,7 @@
 #   1  jinx-esp     FAT32   systemd-boot, loader entries, kernels
 #   2  jinx-root-a  ext4    the base system, mounted read-only
 #   3  jinx-root-b  ext4    empty — the target of the first A/B update
-#   4  jinx-data    btrfs   @home, @apps, @var, @containers
+#   4  jinx-data    btrfs   @home, @apps, @var
 #
 # Nothing here mounts anything. Docker containers cannot attach loop devices
 # without privileges, and requiring --privileged for a build would undo the
@@ -124,8 +124,7 @@ if ! grep -qE '^[^#][^[:space:]]*[[:space:]]+/data[[:space:]]+btrfs[[:space:]]' 
        PARTLABEL=jinx-data /data              btrfs $DATA_MOUNT_OPTS,subvolid=5           0 0
        PARTLABEL=jinx-data /data/home         btrfs $DATA_MOUNT_OPTS,subvol=/@home        0 0
        PARTLABEL=jinx-data /data/Applications btrfs $DATA_MOUNT_OPTS,subvol=/@apps        0 0
-       PARTLABEL=jinx-data /data/var          btrfs $DATA_MOUNT_OPTS,subvol=/@var         0 0
-       PARTLABEL=jinx-data /data/containers   btrfs $DATA_MOUNT_OPTS,subvol=/@containers  0 0"
+       PARTLABEL=jinx-data /data/var          btrfs $DATA_MOUNT_OPTS,subvol=/@var         0 0"
 fi
 
 kernel_release="$(cat "$ROOTFS/usr/lib/jinx/kernel-release" 2>/dev/null)" \
@@ -232,7 +231,7 @@ step "root filesystem: ${rootfs_mib} MiB of content in a ${root_size_mib} MiB sl
 # directories — was relocated by the base driver into /usr/share/factory/data,
 # and this is where it comes back.
 #
-# The layout, per trinix2 docs/plan/10 § Rewind. Four subvolumes, one per thing that
+# The layout, per trinix2 docs/plan/10 § Rewind. Three subvolumes, one per thing that
 # should be restorable on its own, plus somewhere to keep the snapshots:
 #
 #   top level (subvolid 5)        mounted at /data — mount points, and the
@@ -240,7 +239,6 @@ step "root filesystem: ${rootfs_mib} MiB of content in a ${root_size_mib} MiB sl
 #   ├── @home        → /data/home          ← /home is a symlink to this
 #   ├── @apps        → /data/Applications  ← /Applications is a symlink to this
 #   ├── @var         → /data/var           ← /var is a symlink to this
-#   ├── @containers  → /data/containers    ← ~/Library/Containers points here
 #   ├── .snapshots                          Rewind's snapshot store
 #   └── root, srv, opt                      plain directories, not subvolumes
 #
@@ -250,14 +248,8 @@ step "root filesystem: ${rootfs_mib} MiB of content in a ${root_size_mib} MiB sl
 # /var churns constantly — journal, caches, dbus state — so leaving it inside
 # @home would mean every hourly home snapshot pinned an hour of log writes.
 #
-# ⚠ ~/Library/Containers is the awkward one, because trinix2 docs/plan/01 and
-# trinix2 docs/plan/04 put it *inside* the home directory while doc 10 wants it as a
-# peer subvolume. It is resolved with a symlink rather than by nesting: the
-# documented path stays literally what those documents say, and a `btrfs send`
-# of @home carries the symlink instead of a few gigabytes of app state. The
-# alternative — a nested subvolume under @home — appears as an empty directory
-# inside any snapshot of its parent, which is a genuinely confusing thing to
-# meet while restoring.
+# What applications keep is in their user's home, at ~/Library/Containers, as on a
+# Mac: a home that is restored has it too.
 #
 # root/srv/opt stay plain directories in the top level. /root is a home
 # directory in name only here (root's shell is reachable from the rescue entry
@@ -272,8 +264,8 @@ data="$WORK/data"
 # that mkfs turns into subvolumes, and the bare mount points they get mounted
 # over once /etc/fstab has its say. Both have to exist — a subvolume mounted at
 # /data/home needs /data/home to be a directory in the top level first.
-mkdir -p "$data"/{@home,@apps,@var,@containers,.snapshots}
-mkdir -p "$data"/{home,Applications,var,containers}
+mkdir -p "$data"/{@home,@apps,@var,.snapshots}
+mkdir -p "$data"/{home,Applications,var}
 mkdir -p "$data"/{srv,opt,root}
 chmod 700 "$data/root"
 
@@ -304,22 +296,6 @@ if [ -d "$factory" ]; then
     done
     step "seeded /data from the factory image ($(du -sh "$factory" | cut -f1))"
 fi
-
-# One container root per baked-in user, and the symlink that makes
-# ~/Library/Containers reach it. The users are decided at build time by the
-# jinx-system recipe, so the home directories that exist here are the whole
-# list; deriving it from them rather than hard-coding a name means adding a
-# second user does not silently leave them without a container root.
-for home in "$data"/@home/*/; do
-    [ -d "$home" ] || continue
-    user="$(basename "$home")"
-    owner="$(stat -c '%u:%g' "$home")"
-    mkdir -p "$data/@containers/$user" "$home/Library"
-    chown "$owner" "$data/@containers/$user" "$home/Library"
-    ln -sfn "/data/containers/$user" "$home/Library/Containers"
-    chown -h "$owner" "$home/Library/Containers"
-    step "container root for $user"
-done
 
 data_img="$WORK/data.img"
 truncate -s "${DATA_SIZE_MIB}M" "$data_img"
@@ -364,7 +340,6 @@ mkfs.btrfs --quiet \
        --subvol rw:@home \
        --subvol rw:@apps \
        --subvol rw:@var \
-       --subvol rw:@containers \
        --subvol rw:.snapshots \
        "$data_img"
 

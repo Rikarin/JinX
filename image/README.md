@@ -15,7 +15,7 @@ firmware boots without any further installation step.
 | 1 | `jinx-esp` | FAT32, 256 MiB | systemd-boot, loader entries, the kernel |
 | 2 | `jinx-root-a` | ext4, sized to content + 25 % | The base system, mounted **read-only** |
 | 3 | `jinx-root-b` | ext4-sized, empty | Target of the first A/B update |
-| 4 | `jinx-data` | **Btrfs**, 2 GiB | `/var`, `/home`, `/root`, `/Applications`, containers |
+| 4 | `jinx-data` | **Btrfs**, 2 GiB | `/var`, `/home`, `/root`, `/Applications` |
 
 `/data` used to be ext4 with `-O verity`. It is Btrfs now, which is
 [doc 10 § Rewind](https://github.com/Rikarin/trinix2/blob/dd99e07/docs/plan/10-updates-recovery-and-backup.md) and
@@ -54,7 +54,7 @@ key (the space bar) as the machine starts brings up the menu with both.
 
 ## `/data` — subvolumes
 
-Doc 10 asks for four subvolumes, "so a restore of the home directory does not
+Doc 10 asks for subvolumes, "so a restore of the home directory does not
 roll back installed applications, and `@var`'s churn does not bloat a home
 snapshot". A snapshot in Btrfs is per-subvolume, so the subvolume boundaries
 *are* the restore boundaries, and the split is a decision about what should be
@@ -65,7 +65,6 @@ top level (subvolid 5)          mounted at /data
 ├── @home         → /data/home           /home is a symlink to this
 ├── @apps         → /data/Applications   /Applications is a symlink to this
 ├── @var          → /data/var            /var is a symlink to this
-├── @containers   → /data/containers     ~/Library/Containers points here
 ├── .snapshots                           Rewind's snapshot store
 └── root, srv, opt                       plain directories, not subvolumes
 ```
@@ -85,23 +84,14 @@ unmapped factory directory is a `die`, not a silent drop.
 | `/var → /data/var` | `@var` | The churn: journal, caches, dbus and systemd state. Doc 10 wants it out of the home snapshot, and it wants a different retention |
 | `/home → /data/home` | `@home` | The thing Rewind is actually for |
 | `/Applications → /data/Applications` | `@apps` | Doc 10's exact argument: restoring yesterday's home must not uninstall today's application. Also the fs-verity-sealed tree, which has no business being rolled back by a document restore |
-| `~/Library/Containers/<id>/{Data,Caches}` (docs 01, 04) | `@containers` | ⚠ See below |
+| `~/Library/Containers/<id>` | `@home` | See below |
 | `/root`, `/srv`, `/opt` | top level | `/root` is a home directory in name only — root's shell is reachable from the rescue entry and nothing else — and the other two are empty. The top level is the volume that is never rolled back, which is what you want of the one holding the snapshots |
 
-⚠ **`~/Library/Containers` is the awkward one.** Docs 01 and 04 put it *inside*
-the home directory (`app.Paths.Data` is `~/Library/Containers/<id>/Data`, and
-the sandbox binds it as the app's `$HOME`), while doc 10 wants `@containers` as
-a peer of `@home`. Both can be true, and it is resolved with a symlink:
-`~/Library/Containers → /data/containers/<user>`. The documented path stays
-literally what those documents say, a `btrfs send` of `@home` carries a symlink
-instead of gigabytes of app state, and per-app container data gets its own
-retention — which is what doc 10 needs in order to exclude containers' `Caches`
-by default.
-
-The alternative was a *nested* subvolume under `@home`. It is rejected because
-Btrfs snapshots are not recursive: a nested subvolume appears as an **empty
-directory** inside every snapshot of its parent, which is a genuinely confusing
-thing to meet halfway through a restore.
+What applications keep is in their user's home, `~/Library/Containers/<id>`, and has
+no subvolume of its own, though doc 10 asks for one. It is so on a Mac as well: a
+home that is restored has what its applications kept, and a user that is added later
+has what the first one has. The caches in there are for Rewind to leave out
+([#85](https://github.com/Rikarin/JinX/issues/85)).
 
 `.snapshots` is a subvolume rather than a directory for the usual reason: it
 keeps a snapshot of the top level from recursing into the snapshot store, and
@@ -120,7 +110,6 @@ PARTLABEL=jinx-data /data              btrfs rw,noatime,compress=zstd:1,discard=
 PARTLABEL=jinx-data /data/home         btrfs rw,noatime,compress=zstd:1,discard=async,subvol=/@home        0 0
 PARTLABEL=jinx-data /data/Applications btrfs rw,noatime,compress=zstd:1,discard=async,subvol=/@apps        0 0
 PARTLABEL=jinx-data /data/var          btrfs rw,noatime,compress=zstd:1,discard=async,subvol=/@var         0 0
-PARTLABEL=jinx-data /data/containers   btrfs rw,noatime,compress=zstd:1,discard=async,subvol=/@containers  0 0
 ```
 
 | Option | Argument |

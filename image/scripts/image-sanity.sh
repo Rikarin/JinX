@@ -173,7 +173,7 @@ fi
 # assertion trinix2 docs/plan/10 § Rewind actually depends on.
 subvols="$(btrfs inspect-internal dump-tree -t root "$WORK/data.img" 2>/dev/null \
            | awk '/root ref key/ { print $NF }' | sort -u)"
-for required in '@home' '@apps' '@var' '@containers' '.snapshots'; do
+for required in '@home' '@apps' '@var' '.snapshots'; do
     if printf '%s\n' "$subvols" | grep -qxF "$required"; then
         pass "subvolume $required"
     else

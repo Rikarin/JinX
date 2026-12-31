@@ -16,8 +16,8 @@
 #                     every promise kept, and as the user, to see that they land
 #                     in a working zsh.
 #   --data-check      read the /data layout back off a running system —
-#                     filesystem type, subvolumes, mount options, the
-#                     ~/Library/Containers symlink — and then take a snapshot,
+#                     filesystem type, subvolumes, mount options,
+#                     symlinks — and then take a snapshot,
 #                     delete the file it captured, and read the file back out
 #                     of the snapshot. trinix2 docs/plan/10 § Rewind as a test.
 #   --graphics-check  run a Wayland client under the compositor, look at the
@@ -391,7 +391,7 @@ if [ "$check" -eq 1 ]; then
                 # belongs at. The subvol= option is what distinguishes them, so
                 # matching on it is matching on the thing that could be wrong.
                 local_missing=''
-                for sv in '/@home' '/@apps' '/@var' '/@containers'; do
+                for sv in '/@home' '/@apps' '/@var'; do
                     await "subvol=$sv" 30 || local_missing="$local_missing $sv"
                 done
                 [ -z "$local_missing" ] || verdict="$verdict subvol-mounts($local_missing )"
@@ -402,7 +402,7 @@ if [ "$check" -eq 1 ]; then
                 # mount check above cannot see it and this is the only place it
                 # is observed on a running system.
                 type_line 'btrfs subvolume list /data'
-                for sv in '@home' '@apps' '@var' '@containers' '.snapshots'; do
+                for sv in '@home' '@apps' '@var' '.snapshots'; do
                     await "path $sv" 30 || verdict="$verdict subvolume($sv)"
                 done
 
@@ -410,18 +410,13 @@ if [ "$check" -eq 1 ]; then
                 # `stat -c %m` prints the mount point a path resolves onto,
                 # which is exactly the question: /var is a symlink into /data,
                 # and what matters is not that it resolves but that it resolves
-                # into @var rather than into the top level. The last one is the
-                # awkward case from image/README.md — ~/Library/Containers is a
-                # symlink out of @home into @containers, so a snapshot of the
-                # home directory carries a link rather than gigabytes of app
-                # state.
+                # into @var rather than into the top level.
                 # ⚠ -L is not optional. GNU stat does not dereference by
-                # default, so without it /Applications and
-                # ~/Library/Containers — both symlinks in their final component
-                # — would report the mount point the *link* sits on rather than
+                # default, so without it /Applications, a symlink in its
+                # final component, would report the mount point the *link* sits on rather than
                 # the one it points into, and this check would pass on a system
                 # where every symlink was broken.
-                type_line "stat -L -c '%m %n' /var/log /Applications /home/$JINX_LOGIN_USER /home/$JINX_LOGIN_USER/Library/Containers"
+                type_line "stat -L -c '%m %n' /var/log /Applications /home/$JINX_LOGIN_USER"
 
                 if ! await '/data/var /var/log' 60; then
                     verdict="$verdict var-on-@var"
@@ -431,9 +426,6 @@ if [ "$check" -eq 1 ]; then
                 fi
                 if ! await "/data/home /home/$JINX_LOGIN_USER" 30; then
                     verdict="$verdict home-on-@home"
-                fi
-                if ! await "/data/containers /home/$JINX_LOGIN_USER/Library/Containers" 30; then
-                    verdict="$verdict containers-symlink"
                 fi
 
                 # --- The snapshot, which is the entire point ----------------
