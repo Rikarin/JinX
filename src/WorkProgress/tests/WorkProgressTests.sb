@@ -1,0 +1,10 @@
+module WorkProgressTests
+
+import Sable.Testing
+import WorkProgress
+
+@test
+fn howLongItTakesIsSaidRoughly() {
+    let said = [0.2, 12, 55, 58, 100, 1500, 3590, 7300, 200_000].map { Running.left($0) }
+    expect(said.joined(separator: ", ") == "About 5 seconds left, About 15 seconds left, About 55 seconds left, About a minute left, About 2 minutes left, About 25 minutes left, About an hour left, About 2 hours left, About 2 days left", said.joined(separator: ", "))
+}

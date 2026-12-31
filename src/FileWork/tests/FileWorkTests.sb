@@ -441,3 +441,44 @@ fn whatIsSkippedIsNoWork() {
     let its = worker.progress
     expect(its.doneBytes == 8 && its.skippedBytes == 5 && its.worked == 3 && its.fraction == 1)
 }
+
+@test
+fn whatWasDoneIsUndoneByWhoeverHasTheList() {
+    let bench = Bench()
+    let list = bench.at("state/undo")
+    let (one, other) = (History(in: list, session: "now"), History(in: list, session: "now"))
+    let odd = FilePath(bytes: [0x2f, 0x61, 0xff, 0x09, 0x0a, 0x20, 0x62])
+    let first = Deed("Move of “a\tb”", [.Moved(odd, FilePath("/b")), .Made(FilePath("/ü c"))])
+    let second = Deed("Copy", [.Made(FilePath("/d"))])
+    expect(one.undoes == none)
+    one.add(first)
+    other.add(second)
+    expect(one.undoes == second && other.undoes == second)
+    // Taken once, it is nobody's.
+    expect(one.takeUndo() == second && other.takeUndo() == first && one.takeUndo() == none)
+    one.finish(second, wasUndo: true)
+    expect(other.redoes == second)
+    // Something new, wherever it is done, ends what could be done again.
+    other.add(first)
+    expect(one.redoes == none && one.undoes == first)
+    // Another start of the computer knows nothing of it.
+    expect(History(in: list, session: "later").undoes == none)
+    try! File.write(list, "session now\ndone\t61\tmoved 2f\ndone\t62\tmade 2f62\nnonsense\n")
+    expect(one.undoes == Deed("b", [.Made(FilePath("/b"))]))
+}
+
+@test
+fn whatIsGoneFromTheTrashIsNotUndone() {
+    let bench = Bench()
+    bench.write("here/a", "a")
+    bench.write("here/b", "b")
+    let history = History()
+    for name in ["a", "b"] {
+        history.add(bench.run(.Trash([bench.at("here/\(name)")])).deed!)
+    }
+
+    let result = bench.run(.Empty(bench.trash.items().filter { $0.original == bench.at("here/b") }.map { $0.path }))
+    expect(result.problems.isEmpty && result.deed == none)
+    history.forgetGone()
+    expect(history.undoes?.title == "Move of “a” to the Trash")
+}

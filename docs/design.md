@@ -204,8 +204,15 @@ protocol (`src/Wire`).
 
 **The shell draws the icons on the desktop, not Files.** It is always there, and
 Files is not to run for a desktop to be seen. What is done with files is the
-library that Files does it by (`src/FileWork`), so both undo alike and use the same
-Trash; what neither the shell nor a menu can do, Files is opened for. The icons
+library that Files does it by (`src/FileWork`), so both use the same Trash. They
+have one list of what was done, in a file of the user's
+(`~/.local/state/jinx/undo`): Command-Z takes back the last thing, in whichever
+window or on the desktop it was done, as on a Mac. The list ends with the computer's
+run, and what was deleted for good leaves it. What takes longer than a second is in
+a window that says how far it is (`src/WorkProgress`), the same in both; the
+desktop's comes in front without taking the keyboard, and is no application in the
+dock or for Command-Tab. Where two have one name on the desktop, both stay: it does
+not ask yet. What neither the shell nor a menu can do, Files is opened for. The icons
 are in a window of their own over the wallpaper, in the same layer, since the
 wallpaper is drawn anew as the day goes. Each has a place in a grid that is
 counted from the right corner at the top and kept in the shell's state; the files

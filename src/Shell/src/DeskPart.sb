@@ -56,6 +56,9 @@ final class DeskPart {
         desktop.show(items) { formats.art(of: $0) }
     }
 
+    /// The picture of a file, wherever it is.
+    fn art(of path: FilePath) -> String => Folders.item(at: path).map { formats.art(of: $0) } ?? "art-document"
+
     fn turn() -> Bool {
         application.document.update()
         desktop.settle()

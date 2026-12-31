@@ -9,6 +9,8 @@ import Wire
 
 /// The active application and its menus, as the compositor told of them.
 struct ActiveMenus: Sendable {
+    /// What the compositor calls a window of the shell's, as that of its work.
+    static let own = "io.jinx.Shell"
     var serial: U32 = 0
     var application: String = ""
 
@@ -77,7 +79,7 @@ final class DesktopLink {
                     var candidates: String[] = []
                     while true {
                         match desktop.heard(try await connection.next()) {
-                            case .MenuBar(let serial, let application, let isDesktop) => next = ActiveMenus(serial: serial, application: application, isDesktop: isDesktop == 1)
+                            case .MenuBar(let serial, let application, let isDesktop) => next = ActiveMenus(serial: serial, application: application, isDesktop: isDesktop == 1 || application == ActiveMenus.own)
                             case .MenuItem(let id, let parent, let kind, let state, let keysym, let modifiers, let label) => {
                                 next.entries.append(MenuEntry(id: id, parent: parent, kind: kind, state: state, keysym: keysym, modifiers: modifiers, label: label))
                             }

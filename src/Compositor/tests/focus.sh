@@ -59,6 +59,17 @@ at=$(sed -n 's/^window two .* at //p' "$log")
 hears 'application two'
 state 2 1
 
+# A window of the shell's own comes in front without the keys, and is no
+# application to go to.
+red io.jinx.Shell work
+[ "$(tail -n 1 "$work/said-menus")" = 'application two' ] || fail 'the window of the shell took the keys'
+state 2 1
+wtype -M logo -k Tab -k Tab -m logo
+hears 'application two'
+kill %% 2> /dev/null || true
+wait_for "grep -qx 'closed 3' '$work/said-windows'"
+[ "$(tail -n 1 "$work/said-menus")" = 'application two' ] || fail 'another is active for its closing'
+
 # All others hidden, from the desktop, is all of them.
 "$client" pointer 1000,600 down up
 hears 'the desktop'

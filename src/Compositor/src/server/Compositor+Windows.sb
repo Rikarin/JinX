@@ -304,6 +304,31 @@ extension Compositor {
     /// the middle of the screen, wherever the one before it was left.
     fn asksOfAll(_ window: Window) -> Bool => window.application == "io.jinx.Open"
 
+    /// Whether it comes by itself some time after what the user did, as the window
+    /// of the desktop's work: it is in front, and the keys stay where they are.
+    /// No application can have one: what it calls itself is not enough.
+    fn comesByItself(_ window: Window) -> Bool {
+        guard window.application == "io.jinx.Shell" else { return false }
+        unsafe {
+            return isShell(wl_resource_get_client(window.toplevel.load().resource))
+        }
+    }
+
+    // In front of all, and as if the one that is active had been so after it.
+    fn showQuietly(_ window: Window) {
+        windows.removeAll { $0 === window }
+        windows.insert(window, at: focused.flatMap { its in
+            windows.firstIndex { $0 === its }
+        } ?? windows.count)
+
+        unsafe {
+            wlr_scene_node_raise_to_top(window.node)
+        }
+
+        settleSpaces()
+        showWindows()
+    }
+
     fn show(_ window: Window) {
         var at = CInt(48 + opened % 6 * 36)
         window.isShown = true
@@ -355,7 +380,7 @@ extension Compositor {
         }
 
         say("\(window.isPanel ? "panel" : "window") \(window.name) \(window.box.width)x\(window.box.height) at \(window.isPanel ? window.box.x : at)")
-        focus(window)
+        if comesByItself(window) { showQuietly(window) } else { focus(window) }
         remember(window)
         point()
 

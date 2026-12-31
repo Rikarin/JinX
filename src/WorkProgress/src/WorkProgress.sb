@@ -1,0 +1,177 @@
+module WorkProgress
+
+import FileWork
+import Folders
+import Sable.Concurrency
+import Sable.Time
+
+/// The work that is under way for one window or for the desktop. It is done on
+/// threads of its own, and `turn` takes what they have for the one that shows it.
+public final class WorkProgress {
+    /// What was done, for it to be undone.
+    public let history: History
+    let trash: Trash
+
+    // How long work goes on before its window is shown; never, where there is
+    // none.
+    let patience: Duration?
+    let wake: @Sendable () -> ()
+
+    // Run where the work was done, before anybody hears of it.
+    let ended: @Sendable () -> ()
+    public private(set) var running: Running[] = []
+    var numbers: Int = 0
+    let results: Channel<(Int, WorkResult)> = Channel()
+    let questions: Channel<Question> = Channel()
+    let isMoving: Atomic<Bool> = Atomic(false)
+
+    /// Whether the user closed the window, until something new takes long.
+    public var isHidden: Bool = false
+
+    /// What to do where something is in the way, which is to be answered by
+    /// `answer`. Without it both stay: nothing is lost by that.
+    public var asks: ((Question) -> ())? = none
+
+    public init(trash: Trash, history: History = History(), patience: Duration? = .seconds(1), wake: @escaping @Sendable () -> (), ended: @escaping @Sendable () -> () = { }) {
+        self.trash = trash
+        self.history = history
+        self.patience = patience
+        self.wake = wake
+        self.ended = ended
+    }
+
+    public var hasWork: Bool => !running.isEmpty
+
+    /// What is in the window of what takes long. There is none while the user is
+    /// asked something: it would be over the question.
+    public var long: Running[] => running.contains(where: { $0.isAsking }) ? [] : running.filter { $0.isLong }.toArray()
+
+    /// Whether the window is to be there.
+    public var isShown: Bool => !isHidden && !long.isEmpty
+
+    /// Does it, on another thread. `art` is the picture of what it is done to.
+    public fn start(_ work: Work, _ purpose: Purpose = .Do, art: String = "art-document") {
+        numbers += 1
+        let number = numbers
+        let (isMoving, results, questions) = (isMoving, results, questions)
+        let wake = wake
+        let ended = ended
+        let isAsked = asks != none
+        let worker = Worker(work, trash: trash) {
+            if !isMoving.exchange(true) { wake() }
+        }
+
+        let its = Running(number, worker, purpose, art: art)
+        if let patience {
+            its.alarm = Task.detached {
+                do {
+                    try await Task.sleep(for: patience)
+                    wake()
+                } catch { }
+            }
+        }
+
+        running.append(its)
+        _ = Thread.spawn {
+            let result = worker.run { conflict in
+                if !isAsked { return (.KeepBoth, true) }
+                let answer: Channel<(ConflictAnswer, Bool)> = Channel()
+                questions.trySend(Question(number: number, conflict: conflict, answer: answer))
+                wake()
+                return Thread.blockOn { await answer.receive() } ?? (.Stop, true)
+            }
+
+            ended()
+            results.trySend((number, result))
+            wake()
+        }
+    }
+
+    /// Once in each frame: what has ended since, which is in the history then.
+    public fn turn() -> (purpose: Purpose, result: WorkResult)[] {
+        var done: (purpose: Purpose, result: WorkResult)[] = []
+        while let (number, result) = results.tryReceive() {
+            guard let at = running.firstIndex(where: { $0.number == number }) else { continue }
+            let its = running.remove(at: at)
+            its.alarm?.cancel()
+            match its.purpose {
+                case .Undo => history.finish(result.deed, wasUndo: true)
+                case .Redo => history.finish(result.deed, wasUndo: false)
+                case _ => {
+                    if let deed = result.deed { history.add(deed) }
+                }
+            }
+
+            // What is gone for good is not brought back.
+            match its.worker.work {
+                case .Delete(_), .Empty(_) => history.forgetGone()
+                case _                     => { }
+            }
+
+            done.append((purpose: its.purpose, result: result))
+        }
+
+        let now = Instant.now()
+        if isMoving.exchange(false) {
+            for each in running {
+                each.measure(now)
+            }
+        }
+
+        while let question = questions.tryReceive() {
+            pause(question.number, true)
+            asks?(question)
+        }
+
+        if let patience {
+            for each in running where !each.isLong && !each.isAsking && now - each.began >= patience {
+                each.isLong = true
+                isHidden = false
+            }
+        }
+
+        return done
+    }
+
+    /// What the user said to a question.
+    public fn answer(_ question: Question, _ said: (ConflictAnswer, Bool)) {
+        pause(question.number, false)
+        question.answer.trySend(said)
+    }
+
+    fn pause(_ number: Int, _ isAsking: Bool) {
+        guard let its = running.first(where: { $0.number == number }) else { return }
+        its.isAsking = isAsking
+        // The time that the user took is not the work's.
+        its.began = .now()
+        its.pace.restart()
+    }
+
+    public var canUndo: Bool => history.undoes != none && !hasWork
+    public var canRedo: Bool => history.redoes != none && !hasWork
+
+    public fn undo() {
+        if canUndo, let deed = history.takeUndo() { start(.Undo(deed), .Undo) }
+    }
+
+    public fn redo() {
+        if canRedo, let deed = history.takeRedo() { start(.Undo(deed), .Redo) }
+    }
+
+    /// Stops all of it; what is whole by then stays.
+    public fn end() {
+        for each in running {
+            each.worker.cancel()
+            each.alarm?.cancel()
+        }
+    }
+
+    /// What went wrong, for the user: a title and a line for each; none where
+    /// nothing did.
+    public static fn problem(of result: WorkResult) -> (title: String, text: String)? {
+        if result.problems.isEmpty { return none }
+        let more = result.problems.count - 6
+        let text = result.problems.prefix(6).toArray().joined(separator: "\n")
+        return (title: result.deed == none ? "That could not be done." : "Not all of it could be done.", text: text + (more > 0 ? "\nAnd \(more) more." : ""))
+    }
+}

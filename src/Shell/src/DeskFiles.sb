@@ -6,6 +6,7 @@ import Sable.Collections
 import Sable.Concurrency
 import Sable.IO
 import Sable.Time
+import WorkProgress
 
 /// The user's Desktop folder: what is in it, and what is done with that. It is
 /// looked at once a second and worked on beside the loop, which a disk that does
@@ -13,15 +14,14 @@ import Sable.Time
 final class DeskFiles {
     /// None for who has no home.
     let folder: FilePath?
-    let trash: Trash = .ofUser()
-    let history: History = History()
+    let work: WorkProgress
 
     // Counted with each work that ends here, so that what was read before it is
     // not shown after it.
     let state: Mutex<(items: FolderItem[], changes: Int)> = Mutex(([], 0))
-    let results: Channel<(Purpose, WorkResult)> = Channel()
-    let wake: @Sendable () -> ()
-    var running = 0
+
+    /// The picture of a file, for what is being done to it.
+    var art: (FilePath) -> String = { _ in "art-document" }
 
     /// What went wrong is to be told.
     var tells: (String, String) -> () = { _, _ in }
@@ -29,20 +29,22 @@ final class DeskFiles {
     /// A folder was made, which is to get its name.
     var made: (String) -> () = { _ in }
 
-    @derive(Equatable)
-    enum Purpose: Sendable {
-        Do
-        MakeFolder
-        Undo
-        Redo
-    }
-
     var items: FolderItem[] => state.withLock { $0.items }
-    var isWorking: Bool => running > 0
 
     init(_ wake: @escaping @Sendable () -> ()) {
-        self.wake = wake
-        folder = Environment.knownFolder(.Desktop).flatMap { $0 == Environment.homeDirectory ? none : $0 }
+        let its = Environment.knownFolder(.Desktop).flatMap { $0 == Environment.homeDirectory ? none : $0 }
+        folder = its
+        let state = state
+        work = WorkProgress(trash: .ofUser(), history: Environment.homeDirectory.map { History.ofUser(home: $0) } ?? History(), wake: wake) {
+            // What is there now is shown at once.
+            let changes = state.withLock { all in
+                all.changes += 1
+                return all.changes
+            }
+
+            if let its { _ = DeskFiles.look(its, state, after: changes) }
+        }
+
         guard let folder else { return }
         if !Directory.exists(folder) {
             do {
@@ -52,7 +54,6 @@ final class DeskFiles {
             }
         }
 
-        let state = state
         _ = Thread.spawn {
             while true {
                 let before = state.withLock { $0.changes }
@@ -75,44 +76,18 @@ final class DeskFiles {
 
     // Work.
 
-    fn start(_ work: Work, _ purpose: Purpose = .Do) {
-        guard let folder else { return }
-        running += 1
-        let (state, results) = (state, results)
-        let wake = wake
-        let worker = Worker(work, trash: trash)
-        _ = Thread.spawn {
-            // Where a name is there already, both stay: nothing is lost by it,
-            // and there is no window here to ask in.
-            let result = worker.run { _ in (.KeepBoth, true) }
-            let changes = state.withLock { its in
-                its.changes += 1
-                return its.changes
-            }
-
-            _ = DeskFiles.look(folder, state, after: changes)
-            results.trySend((purpose, result))
-            wake()
+    fn start(_ its: Work, _ purpose: Purpose = .Do) {
+        // Where a name is there already, both stay: nothing is lost by it.
+        if folder != none {
+            work.start(its, purpose, art: its.files.first.map { art($0) } ?? "art-document")
         }
     }
 
     /// Takes what has ended.
     fn turn() {
-        while let (purpose, result) = results.tryReceive() {
-            running -= 1
-            match purpose {
-                case .Undo => history.finish(result.deed, wasUndo: true)
-                case .Redo => history.finish(result.deed, wasUndo: false)
-                case _ => {
-                    if let deed = result.deed { history.add(deed) }
-                }
-            }
-
+        for (purpose, result) in work.turn() {
             if purpose == .MakeFolder, let name = result.made.first?.fileName { made(name) }
-            if !result.problems.isEmpty {
-                let more = result.problems.count - 6
-                tells(result.deed == none ? "That could not be done." : "Not all of it could be done.", result.problems.prefix(6).toArray().joined(separator: "\n") + (more > 0 ? "\nAnd \(more) more." : ""))
-            }
+            if let (title, text) = WorkProgress.problem(of: result) { tells(title, text) }
         }
     }
 
@@ -141,16 +116,5 @@ final class DeskFiles {
         guard let target, let first = files.first else { return }
         let isElsewhere = (try? File.metadata(first, followLinks: false))?.device != (try? File.metadata(target))?.device
         start(copies || isElsewhere ? .Copy(files, target) : .Move(files, target))
-    }
-
-    var canUndo: Bool => history.undoes != none && !isWorking
-    var canRedo: Bool => history.redoes != none && !isWorking
-
-    fn undo() {
-        if canUndo, let deed = history.takeUndo() { start(.Undo(deed), .Undo) }
-    }
-
-    fn redo() {
-        if canRedo, let deed = history.takeRedo() { start(.Undo(deed), .Redo) }
     }
 }

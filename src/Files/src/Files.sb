@@ -9,6 +9,7 @@ import Sable.Collections
 import Sable.Concurrency
 import Sable.IO
 import Sable.Time
+import WorkProgress
 
 /// The window, as its views show it: the tabs, the work under way, and what a
 /// user does.
@@ -28,21 +29,13 @@ public final class Files {
     private(set) var panes: Pane[]
     private(set) var current: Int = 0
     let reader: Reader
-    let history: History = History()
+
+    /// What is being done, and what was.
+    package let work: WorkProgress
 
     /// Counts what has changed; what is read below reads it too.
     let version: Signal<Int> = Signal(0)
     let search: Signal<String> = Signal("")
-
-    /// How long work goes on before its window is shown; never, where there is
-    /// none.
-    let patience: Duration?
-
-    /// Whether the user closed that window, until something new takes long.
-    package var hidesWork: Bool = false
-
-    /// Changes with the bytes that are copied, for the bars alone.
-    let progress: Signal<Int> = Signal(0)
 
     /// What a name is being typed for.
     let naming: Signal<FilePath?> = Signal(none)
@@ -59,13 +52,6 @@ public final class Files {
     // The new folder, until it is seen.
     var toName: FilePath? = none
 
-    private(set) var running: Running[] = []
-    var numbers: Int = 0
-    let results: Channel<(Int, WorkResult)> = Channel()
-    let questions: Channel<Question> = Channel()
-    let isMoving: Atomic<Bool> = Atomic(false)
-    let wake: @Sendable () -> ()
-
     /// The applications there are, and how one is opened with files; why not,
     /// where it was not.
     let bundles: () -> Bundle[]
@@ -77,7 +63,6 @@ public final class Files {
     // What the window does for it.
     var begins: () -> () = { }
     var tells: (String, String) -> () = { _, _ in }
-    var asks: (Question) -> () = { _ in }
 
     public var informs: (FilePath[]) -> () = { _ in }
     var menus: (ContextMenu) -> () = { _ in }
@@ -93,18 +78,17 @@ public final class Files {
     var shownFree: (FilePath, Int?)? = none
 
     public init(
-        _ folder: FilePath, places: Place[], trash: Trash, look: Look = .Icons, showsHidden: Bool = false, favorites: FolderList? = none, docked: FolderList? = none, patience: Duration? = .seconds(1),
+        _ folder: FilePath, places: Place[], trash: Trash, look: Look = .Icons, showsHidden: Bool = false, favorites: FolderList? = none, docked: FolderList? = none, history: History = History(), patience: Duration? = .seconds(1),
         bundles: @escaping () -> Bundle[], launch: @escaping (FilePath, FilePath[]) -> String?, wake: @escaping @Sendable () -> ()
     ) {
         self.places = [places, [Place("Trash", trash.folder, icon: "trash-can-outline")]].flatMap { $0 }.toArray()
         self.docked = docked
-        self.patience = patience
+        work = WorkProgress(trash: trash, history: history, patience: patience, wake: wake)
         self.favorites = favorites
         kept = favorites?.all()
         self.trash = trash
         self.bundles = bundles
         self.launch = launch
-        self.wake = wake
         reader = Reader(trash: trash, wake)
         panes = [Pane(folder, look: look, showsHidden: showsHidden)]
         reader.read(folder)
@@ -168,28 +152,12 @@ public final class Files {
             isOther = true
         }
 
-        while let (number, result) = results.tryReceive() {
-            finish(number, result)
+        for (purpose, result) in work.turn() {
+            finish(purpose, result)
             isOther = true
         }
 
         if isOther { change(isOther: true) }
-        if isMoving.exchange(false) {
-            let now = Instant.now()
-            for each in running {
-                each.measure(now)
-            }
-
-            progress.value = progress.peek() + 1
-        }
-
-        while let question = questions.tryReceive() {
-            pause(question.number, true)
-            asks(question)
-        }
-
-        notice()
-
         if let made = toName, now.selection == Set([made]) {
             toName = none
             namesPlace = false
@@ -225,11 +193,7 @@ public final class Files {
     }
 
     public fn end() {
-        for each in running {
-            each.worker.cancel()
-            each.alarm?.cancel()
-        }
-
+        work.end()
         reader.end()
     }
 
@@ -782,85 +746,15 @@ public final class Files {
 
     // Work.
 
-    package var hasWork: Bool => !running.isEmpty
+    package var hasWork: Bool => work.hasWork
 
-    /// What is in the window of what takes long. There is none while the user is
-    /// asked something: it would be over the question.
-    var long: Running[] => running.contains(where: { $0.isAsking }) ? [] : running.filter { $0.isLong }.toArray()
-
-    // What takes long by now.
-    fn notice() {
-        guard let patience else { return }
-        let now = Instant.now()
-        for each in running where !each.isLong && !each.isAsking && now - each.began >= patience {
-            each.isLong = true
-            hidesWork = false
-            change()
-        }
-    }
-
-    fn pause(_ number: Int, _ isAsking: Bool) {
-        guard let its = running.first(where: { $0.number == number }) else { return }
-        its.isAsking = isAsking
-        // The time that the user took is not the work's.
-        its.began = .now()
-        its.pace.restart()
+    fn start(_ its: Work, _ purpose: Purpose = .Do) {
+        let first = its.files.first
+        work.start(its, purpose, art: first.flatMap { FileWork.isThere($0) ? art(of: Folders.item(at: $0)) : none } ?? "art-document")
         change()
     }
 
-    /// What the user said to a question.
-    fn answer(_ question: Question, _ said: (ConflictAnswer, Bool)) {
-        pause(question.number, false)
-        question.answer.trySend(said)
-    }
-
-    fn start(_ work: Work, _ purpose: Purpose = .Do) {
-        numbers += 1
-        let number = numbers
-        let (isMoving, results, questions) = (isMoving, results, questions)
-        let wake = wake
-        let worker = Worker(work, trash: trash) {
-            if !isMoving.exchange(true) { wake() }
-        }
-
-        let first = work.files.first
-        let its = Running(number, worker, purpose, art: first.flatMap { FileWork.isThere($0) ? art(of: Folders.item(at: $0)) : none } ?? "art-document")
-        if let patience {
-            its.alarm = Task.detached {
-                do {
-                    try await Task.sleep(for: patience)
-                    wake()
-                } catch { }
-            }
-        }
-
-        running.append(its)
-        change()
-        _ = Thread.spawn {
-            let result = worker.run { conflict in
-                let answer: Channel<(ConflictAnswer, Bool)> = Channel()
-                questions.trySend(Question(number: number, conflict: conflict, answer: answer))
-                wake()
-                return Thread.blockOn { await answer.receive() } ?? (.Stop, true)
-            }
-
-            results.trySend((number, result))
-            wake()
-        }
-    }
-
-    fn finish(_ number: Int, _ result: WorkResult) {
-        guard let at = running.firstIndex(where: { $0.number == number }) else { return }
-        let its = running.remove(at: at)
-        its.alarm?.cancel()
-        match its.purpose {
-            case .Undo => history.finish(result.deed, wasUndo: true)
-            case .Redo => history.finish(result.deed, wasUndo: false)
-            case _ => {
-                if let deed = result.deed { history.add(deed) }
-            }
-        }
-
+    fn finish(_ purpose: Purpose, _ result: WorkResult) {
         for change in result.deed?.changes ?? [] {
             if case .Moved(let from, let to) = change { follow(from, to) }
         }
@@ -869,7 +763,7 @@ public final class Files {
         if !result.made.isEmpty {
             now.wanted = result.made
             now.settle()
-            if its.purpose == .MakeFolder { toName = result.made[0] }
+            if purpose == .MakeFolder { toName = result.made[0] }
         }
 
         // Where the disk says nothing of changes, as one on the network.
@@ -877,15 +771,7 @@ public final class Files {
             reader.read(folder)
         }
 
-        if !result.problems.isEmpty {
-            let shown = result.problems.prefix(6).toArray()
-            let more = result.problems.count - shown.count
-            tells(result.deed == none ? "That could not be done." : "Not all of it could be done.", shown.joined(separator: "\n") + (more > 0 ? "\nAnd \(more) more." : ""))
-        }
-    }
-
-    fn cancel(_ number: Int) {
-        running.first { $0.number == number }?.worker.cancel()
+        if let (title, text) = WorkProgress.problem(of: result) { tells(title, text) }
     }
 
     // What a user does with what is selected.
@@ -940,7 +826,7 @@ public final class Files {
         }
     }
 
-    fn emptyTrash() => start(.Delete(trash.items().map { $0.path }))
+    fn emptyTrash() => start(.Empty(trash.items().map { $0.path }))
 
     fn paste(_ files: FilePath[], moves: Bool) => put(files, in: now.folder, moves: moves)
 
@@ -962,15 +848,14 @@ public final class Files {
         put(coming, in: folder, moves: !copies && !(isElsewhere && folder != trash.folder))
     }
 
-    var canUndo: Bool => history.undoes != none && !hasWork
-    var canRedo: Bool => history.redoes != none && !hasWork
-
     fn undo() {
-        if canUndo, let deed = history.takeUndo() { start(.Undo(deed), .Undo) }
+        work.undo()
+        change()
     }
 
     fn redo() {
-        if canRedo, let deed = history.takeRedo() { start(.Undo(deed), .Redo) }
+        work.redo()
+        change()
     }
 
     /// A window about each that is selected, or about the folder.

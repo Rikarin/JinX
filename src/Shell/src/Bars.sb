@@ -46,6 +46,7 @@ final class Bars {
     /// others have the wallpaper alone.
     var desks: [U32: DeskPart] = [:]
     let deskFiles: DeskFiles
+    let workWindow: WorkWindow
     var deskState = DeskState()
     let deskList: String?
 
@@ -61,6 +62,7 @@ final class Bars {
         trash = TrashWatch(.ofUser()) { waker.wake() }
         folders = DockFolders { waker.wake() }
         deskFiles = DeskFiles { waker.wake() }
+        workWindow = WorkWindow(on: platform, deskFiles.work)
         deskList = Environment.variables()["STATE_DIRECTORY"].map { "\($0)/desktop" }
         do {
             link = try DesktopLink(waker: platform.waker)
@@ -69,6 +71,7 @@ final class Bars {
         }
 
         deskFiles.tells = [weak self] { title, text in self?.first?.top.show(problem: title, text) }
+        deskFiles.art = [weak self] { path in self?.desk?.art(of: path) ?? "art-document" }
         deskFiles.made = [weak self] { name in self?.desk?.desktop.rename(whenThere: name) }
     }
 
@@ -248,9 +251,12 @@ final class Bars {
         for desk in desks.values {
             desk.platform.asked = now
         }
+
+        workWindow.ask(at: now)
     }
 
     fn take(_ event: PlatformEvent) {
+        workWindow.take(event)
         for (id, bar) in all {
             if event.kind == .WindowCloseRequested && event.windowId == bar.window.id {
                 // The compositor closes one as its display goes.
@@ -380,8 +386,9 @@ final class Bars {
             hasIcons: !desktop.isEmpty,
             chosen: desktop.selection.count,
             pasting: deskFiles.folder != none && active.isDesktop ? platform.clipboard.files().count : 0,
-            canUndo: deskFiles.canUndo,
-            canRedo: deskFiles.canRedo,
+            canUndo: deskFiles.work.canUndo,
+            canRedo: deskFiles.work.canRedo,
+            hidesWork: deskFiles.work.isHidden && !deskFiles.work.long.isEmpty,
             order: desktop.places.order,
             snaps: !desktop.places.isFree
         )
@@ -413,8 +420,9 @@ final class Bars {
             case 18 => deskFiles.compress(files)
             case 19 => deskFiles.makeAlias(files)
             case 44 => deskFiles.put(platform.clipboard.files(), in: desktop.chosenFolder, copies: true)
-            case 11 => deskFiles.undo()
-            case 16 => deskFiles.redo()
+            case 11 => deskFiles.work.undo()
+            case 16 => deskFiles.work.redo()
+            case 23 => deskFiles.work.isHidden = false
             case 13 => {
                 if !files.isEmpty {
                     platform.clipboard.setContents(ClipboardContents(text: files.map { $0.fileName ?? "" }.joined(separator: "\n"), files: files))
@@ -535,6 +543,7 @@ final class Bars {
         }
 
         deskFiles.turn()
+        wantsFrames = workWindow.turn() || wantsFrames
         for desk in desks.values {
             wantsFrames = desk.turn() || wantsFrames
         }
@@ -562,7 +571,8 @@ final class Bars {
     /// The applications that have windows, in the order of their names.
     static fn applications(of windows: DockWindow[]) -> String[] {
         var all = Set<String>()
-        for window in windows where !window.application.isEmpty {
+        // The desktop's own cannot be ended.
+        for window in windows where !window.application.isEmpty && window.application != ActiveMenus.own {
             all.insert(window.application)
         }
 

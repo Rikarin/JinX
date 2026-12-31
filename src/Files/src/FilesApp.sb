@@ -9,6 +9,7 @@ import JinX
 import Sable.Drawing
 import Sable.Math
 import Sable.Time
+import WorkProgress
 
 /// The documents in `ui`, compiled with the program.
 @markupCode
@@ -43,7 +44,7 @@ public fn build(_ app: App, _ files: Files, recent: RecentFolders? = none, begin
         app.dialogs.choose(title, message: message, choices: ["OK"]) { _ in }
     }
 
-    files.asks = { question in ask(app, question, files) }
+    files.work.asks = { question in ask(app, question, files) }
     files.menus = { menu in fill(menu, app, files) }
     files.placeMenus = { menu, place in fill(menu, app, files, place) }
     files.waits = { app.document.requestFrames(for: app.root) }
@@ -68,7 +69,7 @@ public fn build(_ app: App, _ files: Files, recent: RecentFolders? = none, begin
         }
     }
 
-    var work: (any Anbu.Window)? = none
+    var work: (any Anbu.Window, WorkView)? = none
     app.frame = { running in
         files.turn()
         work = showWork(app, files, work)
@@ -116,21 +117,26 @@ public fn build(_ app: App, _ files: Files, recent: RecentFolders? = none, begin
 
 /// The window of what takes long, while there is such. Where the user closes it the
 /// work goes on.
-fn showWork(_ app: App, _ files: Files, _ shown: (any Anbu.Window)?) -> (any Anbu.Window)? {
-    let work = files.long
-    if let shown {
-        if shown.isClosed {
-            files.hidesWork = true
+fn showWork(_ app: App, _ files: Files, _ shown: (any Anbu.Window, WorkView)?) -> (any Anbu.Window, WorkView)? {
+    let work = files.work
+    if let (window, view) = shown {
+        if window.isClosed {
+            work.isHidden = true
             return none
         }
 
-        if !work.isEmpty { return shown }
-        shown.close()
+        if work.isShown {
+            view.turn()
+            return shown
+        }
+
+        window.close()
         return none
     }
 
-    guard let first = work.first, !files.hidesWork else { return none }
-    return app.openWindow(first.worker.work.name, width: 440, "ui/work.axml", "files", files)
+    guard work.isShown, let window = app.openWindow(WorkView.title(of: work), width: WorkView.width, "ui/work.axml", "files", files) else { return none }
+    let page = window.surface.root.children[0]
+    return (window, WorkView(work, strip: page.children[0], list: page.children[1]))
 }
 
 /// What is seen of files that are dragged: the picture of the first, one or two
@@ -210,8 +216,8 @@ fn addCommands(_ app: App, _ files: Files) {
 
     // Those of Edit, where no text field has them.
     let root = app.root
-    CommandRoute.handle(UndoCommands.undo, on: root, enablement: { files.canUndo }, run: { files.undo() })
-    CommandRoute.handle(UndoCommands.redo, on: root, enablement: { files.canRedo }, run: { files.redo() })
+    CommandRoute.handle(UndoCommands.undo, on: root, enablement: { files.work.canUndo }, run: { files.undo() })
+    CommandRoute.handle(UndoCommands.redo, on: root, enablement: { files.work.canRedo }, run: { files.redo() })
     CommandRoute.handle(UndoCommands.copy, on: root, enablement: { files.hasTargets }, run: { copy(app, files) })
     CommandRoute.handle(UndoCommands.paste, on: root, enablement: { files.canPut && !app.platform.clipboard.files().isEmpty }, run: { files.paste(app.platform.clipboard.files(), moves: false) })
     CommandRoute.handle(UndoCommands.selectAll, on: root, enablement: { !files.now.items.isEmpty }, run: { files.selectAll() })
@@ -232,7 +238,7 @@ fn addCommands(_ app: App, _ files: Files) {
     }
 
     app.separate(in: "View")
-    add("view.work", "Show Progress", to: "View", if: { files.hidesWork && !files.long.isEmpty }) { files.hidesWork = false }
+    add("view.work", "Show Progress", to: "View", if: { files.work.isHidden && !files.work.long.isEmpty }) { files.work.isHidden = false }
     add("view.hidden", "Show Hidden Files", KeyChord(.Period, shift), to: "View", on: { files.now.showsHidden }) {
         let shows = !files.now.showsHidden
         files.setHidden(shows)
@@ -478,7 +484,7 @@ fn ask(_ app: App, _ question: Question, _ files: Files) {
         for (label, answer) in [("Stop", ConflictAnswer.Stop), ("Skip", .Skip), ("Keep Both", .KeepBoth), ("Replace", .Replace)] {
             session.addButton(label, result: { (answer, forAll.isChecked) }, variant: answer == .Replace ? .Primary : .Default)
         }
-    }, then: { answer in files.answer(question, answer) })
+    }, then: { answer in files.work.answer(question, answer) })
 }
 
 /// Windows about files alone, which the desktop asks for: the first is the

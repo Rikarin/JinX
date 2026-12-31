@@ -24,16 +24,5 @@ public struct Words {
         return "\(text) \(number == 1 ? "byte" : "bytes")"
     }
 
-    /// How long something takes yet, as roughly as that is known.
-    public static fn left(_ seconds: F64) -> String {
-        let fives = Int((seconds / 5).rounded(.Up)) * 5
-        if fives < 60 { return "About \(fives.max(other: 5)) seconds left" }
-        let minutes = Int((seconds / 60).rounded())
-        if minutes < 2 { return "About a minute left" }
-        if minutes < 60 { return "About \(minutes) minutes left" }
-        let hours = Int((seconds / 3600).rounded())
-        return hours < 2 ? "About an hour left" : (hours < 48 ? "About \(hours) hours left" : "About \(hours / 24) days left")
-    }
-
     static fn count(_ number: Int, _ one: String) -> String => number == 1 ? "1 \(one)" : "\(number) \(one)s"
 }

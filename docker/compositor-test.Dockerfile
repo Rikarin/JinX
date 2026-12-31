@@ -83,6 +83,7 @@ RUN cd /work/BundleTool && sable fmt --check && sable test --locked --offline &&
 RUN cd /work/Bundle && sable fmt --check && sable test --locked --offline && sable build --release --locked --offline && tests/open.sh target/release /work/BundleTool/target/release
 RUN cd /work/Folders && sable fmt --check && sable test --locked --offline
 RUN cd /work/FileWork && sable fmt --check && sable test --locked --offline
+RUN cd /work/WorkProgress && sable fmt --check && sable test --locked --offline
 RUN cd /work/Files && sable fmt --check && sable test --locked --offline
 RUN cd /work/TextEdit && sable fmt --check && sable test --locked --offline
 RUN cd /work/Picker && sable fmt --check && sable test --locked --offline

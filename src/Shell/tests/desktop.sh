@@ -117,6 +117,21 @@ python3 -c 'import sys, zipfile; assert zipfile.ZipFile(sys.argv[1]).read("a.txt
 rm "$HOME/Desktop/a alias.txt" "$HOME/Desktop/a.txt.zip"
 wait_for 'same 1216 298 && same 1216 410'
 
+# What takes long has a window with a button that stops it, and nothing is left of
+# a copy that was stopped. (So large a file is copied for minutes, and has nothing
+# in it that takes room.)
+truncate -s 500G "$HOME/Desktop/a.txt"
+"$client" pointer 1216,74 down2 up2
+wait_for 'differs 1160 278'
+"$client" pointer 1160,230 down up
+wait_for "grep -q '^window io.jinx.Shell 440x' '$log'"
+at=$(sed -n 's/^window io.jinx.Shell .* at //p' "$log")
+if [ -n "${PICTURE:-}" ]; then sleep 5; grim "$PICTURE-work.png"; fi
+"$client" pointer "$((at + 412)),$((at + 28 + 68))" down up
+wait_for "grep -q '^window closed, 1 left' '$log'"
+wait_for '[ -z "$(find "$HOME/Desktop" -name "*copy*" -o -name ".jinx-part*")" ]'
+echo text > "$HOME/Desktop/a.txt"
+
 # Dragged onto it the file is in it, and the folder goes to the Trash with it.
 "$client" pointer 1216,74 down 1200,90 1216,186 up
 wait_for '[ -f "$HOME/Desktop/New/a.txt" ] && [ ! -e "$HOME/Desktop/a.txt" ]'
@@ -127,6 +142,34 @@ for number in $(seq 13); do before+=(-p "$(printf 'U%04X' $((0x500 + number)))")
 wtype "${before[@]}" -M logo -k BackSpace -m logo
 wait_for '[ -f "$XDG_DATA_HOME/Trash/files/New/a.txt" ] && [ ! -e "$HOME/Desktop/New" ]'
 wait_for 'same 1216 186'
+
+# Command-Z takes back one after the other, Command-Shift-Z does it again.
+command() {
+    local number before=()
+    for number in $(seq 43); do before+=(-p "$(printf 'U%04X' $((0x500 + number)))"); done
+    if [ "$1" = undo ]; then wtype "${before[@]}" -M logo -k z -m logo; else wtype "${before[@]}" -M logo -M shift -k z -m shift -m logo; fi
+}
+command undo
+wait_for '[ -f "$HOME/Desktop/New/a.txt" ] && [ ! -e "$XDG_DATA_HOME/Trash/files/New" ]'
+# Where it was.
+wait_for 'differs 1216 186'
+same 1216 74 || fail 'it came back to another place'
+command undo
+wait_for '[ -f "$HOME/Desktop/a.txt" ] && [ ! -e "$HOME/Desktop/New/a.txt" ]'
+command redo
+wait_for '[ -f "$HOME/Desktop/New/a.txt" ] && [ ! -e "$HOME/Desktop/a.txt" ]'
+
+# What was done in a window of Files last is taken back here, too: they have one
+# list, in which this is as Files writes it.
+list=$HOME/.local/state/jinx/undo
+hex() { printf %s "$1" | od -An -v -tx1 | tr -d ' \n'; }
+wait_for "[ \"\$(grep -c '^done' '$list')\" -gt 1 ]"
+echo text > "$HOME/there.txt"
+{ cat "$list"; printf 'done\t%s\tmoved %s %s\n' "$(hex 'Move of “there.txt”')" "$(hex "$HOME/here.txt")" "$(hex "$HOME/there.txt")"; } > "$list.new"
+mv "$list.new" "$list"
+command undo
+wait_for '[ -f "$HOME/here.txt" ] && [ ! -e "$HOME/there.txt" ]'
+[ -f "$HOME/Desktop/New/a.txt" ] || fail 'more was taken back than the last'
 
 stop
 echo 'desktop: active after a press on it, with its menus, another wallpaper from there, Files by a shortcut, and the files of the Desktop folder'

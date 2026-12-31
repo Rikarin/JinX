@@ -24,6 +24,9 @@ struct DeskState {
     var pasting = 0
     var canUndo = false
     var canRedo = false
+
+    /// Whether something takes long whose window was closed.
+    var hidesWork = false
     var order: Order? = none
     var snaps = true
 }
@@ -71,6 +74,7 @@ struct DesktopMenus {
             MenuEntry(id: 20, .Submenu, "View"),
             MenuEntry(id: 21, in: 20, .Item, "Clean Up", isEnabled: state.hasIcons),
             MenuEntry(id: 22, in: 20, .Submenu, "Sort By"),
+            MenuEntry(id: 23, in: 20, .Item, "Show Progress", isEnabled: state.hidesWork),
             MenuEntry(id: 30, .Submenu, "Go"),
             MenuEntry(id: 31, in: 30, .Item, "Documents", isEnabled: hasFiles && folder(31) != none, chord: KeyChord(.O, KeyModifiers.Control | .Shift)),
             MenuEntry(id: 32, in: 30, .Item, "Home", isEnabled: hasFiles && folder(32) != none, chord: KeyChord(.H, KeyModifiers.Control | .Shift)),

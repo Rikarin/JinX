@@ -1,0 +1,98 @@
+module WorkProgress
+
+import Anbu
+import Anbu.Controls
+
+/// What is in the window: its title in the strip that has the window's buttons,
+/// and a row for each work that takes long.
+public final class WorkView {
+    /// How wide the window is.
+    public static let width: F32 = 440
+    let work: WorkProgress
+
+    // In the strip, where the window's buttons are beside it.
+    let name: Element = Element("work-name")
+    let list: Element
+    var rows: WorkRow[] = []
+
+    public init(_ work: WorkProgress, strip: Element, list: Element) {
+        self.work = work
+        strip.append(name)
+        self.list = list
+        turn()
+    }
+
+    /// What the window is called.
+    public var title: String => WorkView.title(of: work)
+
+    public static fn title(of work: WorkProgress) -> String {
+        let long = work.long
+        return long.count == 1 ? long[0].worker.work.name : "\(long.count) Operations"
+    }
+
+    /// Once in each frame.
+    public fn turn() {
+        let long = work.long
+        // The window goes with the last; it is not emptied before.
+        if long.isEmpty { return }
+        for row in rows where !long.contains(where: { $0 === row.its }) {
+            list.remove(row)
+        }
+
+        rows = rows.filter { row in
+            long.contains { $0 === row.its }
+        }.toArray()
+
+        for each in long where !rows.contains(where: { $0.its === each }) {
+            let row = WorkRow(each)
+            rows.append(row)
+            list.append(row)
+        }
+
+        if name.text != title { name.text = title }
+        for row in rows {
+            row.turn()
+        }
+    }
+}
+
+/// Something that is being done, how far it is, how long it takes yet, and to
+/// stop it.
+public final class WorkRow: Control {
+    public static let styles: TypeStyles = TypeStyles("work-row", #embed("WorkRow.css"))
+    public override var typeStyles: TypeStyles? => WorkRow.styles
+    let its: Running
+    let bar: ProgressBar = ProgressBar()
+
+    // Held by its place in the row.
+    unowned let said: Element
+
+    init(_ its: Running) {
+        self.its = its
+        let said = Element("work-text")
+        self.said = said
+        super.init("work-row")
+        append(Picture(source: its.art))
+        let side = Element("work-side")
+        let title = Element("work-title")
+        title.text = its.title
+        let line = Element("work-line")
+        let stop = IconButton(ControlIcons.close, label: "Stop", classes: ["variant-subtle"])
+        EventRouter.addHandler(ClickEvent.self, on: stop) { _, _ in its.worker.cancel() }
+        line.append(bar)
+        line.append(stop)
+        for part in [title, line, said] {
+            side.append(part)
+        }
+
+        append(side)
+    }
+
+    fn turn() {
+        let far = its.worker.progress.fraction
+        bar.isIndeterminate = far == none
+        if let far { bar.value = far }
+        let now = its.text
+        if said.text != now { said.text = now }
+    }
+}

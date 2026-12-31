@@ -15,7 +15,7 @@ fn main() -> Int => App.run("io.jinx.Files", .InsetWindow(isAbout ? Int2(320, 64
     let files = Files(
         given.flatMap { Files.start(at: $0, home: home) } ?? home,
         places: Folders.places(), trash: .ofUser(),
-        look: chosen.look.peek(), showsHidden: chosen.showsHidden.peek(), favorites: .ofSide(home: home), docked: .ofDock(home: home),
+        look: chosen.look.peek(), showsHidden: chosen.showsHidden.peek(), favorites: .ofSide(home: home), docked: .ofDock(home: home), history: .ofUser(home: home),
         bundles: { Bundle.all(in: Bundle.folders(home: "\(home)")) },
         launch: { application, files in
             do {

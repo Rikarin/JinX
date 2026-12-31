@@ -47,7 +47,7 @@ public final class Worker: Sendable {
             case .Trash(let files) => {
                 each(files, &result, "could not be moved to the Trash") { file throws(IoError) in changes.append(.Trashed(try trash.put(file))) }
             }
-            case .Delete(let files) => {
+            case .Delete(let files), .Empty(let files) => {
                 for file in files {
                     let its = Worker.measure(file, until: { self.isStopped.load() }).items
                     // The folder itself is one more than what is in it.

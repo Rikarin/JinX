@@ -12,11 +12,12 @@ struct Switching {
 
 // From one application to another, and between the windows of one.
 extension Compositor {
-    /// The applications that have windows, the one that was active last first.
+    /// The applications that have windows, the one that was active last first. The
+    /// desktop is none.
     var applications: String[] {
         get {
             var all: String[] = []
-            for window in windows.reversed() where window.isShown && !window.isPanel && !all.contains(window.application) {
+            for window in windows.reversed() where window.isShown && !window.isPanel && !comesByItself(window) && !all.contains(window.application) {
                 all.append(window.application)
             }
 

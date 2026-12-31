@@ -35,7 +35,7 @@ fn trial(_ look: Look, bringing: (FilePath) -> Bundle[] = { _ in [] }, patience:
         let waker = app.platform.waker
         let its = Files(
             folder, places: [Place("home", folder, isFavorite: true), Place("Computer", FilePath("/"))],
-            trash: Trash(data: whole.appending("data"), disks: { [] }), look: look, favorites: FolderList(in: whole.appending("favorites")), docked: FolderList(in: whole.appending("docked")), patience: patience,
+            trash: Trash(data: whole.appending("data"), disks: { [] }), look: look, favorites: FolderList(in: whole.appending("favorites")), docked: FolderList(in: whole.appending("docked")), history: History(in: whole.appending("undo")), patience: patience,
             bundles: { brought },
             launch: { application, files in
                 opened.lines.append("\(application.fileName!) \(files.count)")
@@ -870,7 +870,7 @@ fn whatTakesLongHasAWindow() {
 
         // Closed it stays away until it is asked for, and the work goes on.
         trial.running.host.windows.last!.close()
-        trial.turn(until: { files.hidesWork })
+        trial.turn(until: { files.work.isHidden })
         expect(strips().isEmpty && files.hasWork)
         trial.choose("View", "Show Progress")
         trial.turn(until: { !strips().isEmpty })
@@ -880,7 +880,7 @@ fn whatTakesLongHasAWindow() {
         expect(names(in: folder.appending("d")) == "b.txt e.txt", names(in: folder.appending("d")))
 
         // Deleting goes by how many there are.
-        trial.turn(until: { names(trial).contains("e.txt") })
+        trial.turn(until: { names(trial).contains("b.txt") && names(trial).contains("e.txt") })
         files.selectAll()
         trial.turn()
         trial.choose("File", "Delete Immediately…")
@@ -892,6 +892,45 @@ fn whatTakesLongHasAWindow() {
         hold.isHeld.store(false)
         trial.turn(until: { !files.hasWork && strips().isEmpty })
         expect(names(in: folder.appending("d")) == "")
+    }
+}
+
+@test
+fn whatWasDoneElsewhereIsUndoneHere() {
+    trial(.Icons, patience: none) { trial, files, folder, _ in
+        // Another window's, or the desktop's: it has the same list.
+        let other = History(in: folder.parent!.appending("undo"))
+        try! File.move(from: folder.appending("b.txt"), to: folder.appending("d/b.txt"))
+        other.add(Deed("Move of “b.txt”", [.Moved(folder.appending("b.txt"), folder.appending("d/b.txt"))]))
+        trial.turn(until: { names(trial) == "a.png c.txt d" })
+        trial.press(.Z, .Meta)
+        trial.turn(until: { names(in: folder) == ".hidden a.png b.txt c.txt d" && !files.hasWork })
+        expect(other.undoes == none && other.redoes != none)
+        trial.press(.Z, [.Meta, .Shift])
+        trial.turn(until: { names(in: folder) == ".hidden a.png c.txt d" && !files.hasWork })
+        expect(other.undoes != none && other.redoes == none)
+    }
+}
+
+@test
+fn emptyingTheTrashHasAWindow() {
+    let hold = Hold()
+    trial(.Icons, patience: .zero, holds: { hold.wait() }) { trial, files, folder, _ in
+        click(trial, "b.txt")
+        trial.press(.Backspace, .Meta)
+        trial.turn(until: { names(trial) == "a.png c.txt d" && !files.hasWork })
+        trial.choose("File", "Empty Trash…")
+        trial.turn(until: { trial.app.dialogs.isOpen })
+        hold.isHeld.store(true)
+        trial.click("Empty Trash")
+        fn rows() -> Element[] => all("work-row", in: trial.running.document.root)
+        trial.turn(until: { !rows().isEmpty })
+        expect(text(of: trial.first("work-strip")) == "Empty Trash", text(of: trial.first("work-strip")))
+        expect(text(of: rows()[0]).contains("Emptying the Trash") && text(of: rows()[0]).contains("0 of 1 item"), text(of: rows()[0]))
+        hold.isHeld.store(false)
+        trial.turn(until: { !files.hasWork && rows().isEmpty })
+        // It cannot be put back any more.
+        expect(!files.work.canUndo)
     }
 }
 
@@ -916,10 +955,4 @@ fn noProgressIsOverAQuestion() {
         trial.click("Skip")
         trial.turn(until: { !files.hasWork })
     }
-}
-
-@test
-fn howLongItTakesIsSaidRoughly() {
-    let said = [0.2, 12, 55, 58, 100, 1500, 3590, 7300, 200_000].map { Words.left($0) }
-    expect(said.joined(separator: ", ") == "About 5 seconds left, About 15 seconds left, About 55 seconds left, About a minute left, About 2 minutes left, About 25 minutes left, About an hour left, About 2 hours left, About 2 days left", said.joined(separator: ", "))
 }

@@ -15,6 +15,9 @@ public union Work: Sendable {
     /// For good.
     Delete(FilePath[])
 
+    /// All that is in the Trash, for good.
+    Empty(FilePath[])
+
     /// Puts what is in the Trash back where it was.
     PutBack(FilePath[])
 
@@ -38,6 +41,7 @@ public union Work: Sendable {
         case .Move(_, _)    => "Move"
         case .Trash(_)      => "Move to Trash"
         case .Delete(_)     => "Delete"
+        case .Empty(_)      => "Empty Trash"
         case .PutBack(_)    => "Put Back"
         case .MakeFolder(_) => "New Folder"
         case .Rename(_, _)  => "Rename"
@@ -48,10 +52,10 @@ public union Work: Sendable {
 
     /// What it is done to, and the folder that it goes to.
     public var files: FilePath[] => match self {
-        case .Copy(let files, _), .Move(let files, _)                                                                => files
-        case .Trash(let files), .Delete(let files), .PutBack(let files), .Compress(let files), .MakeAlias(let files) => files
-        case .Rename(let file, _)                                                                                    => [file]
-        case .MakeFolder(_), .Undo(_)                                                                                => []
+        case .Copy(let files, _), .Move(let files, _)                                                                                   => files
+        case .Trash(let files), .Delete(let files), .Empty(let files), .PutBack(let files), .Compress(let files), .MakeAlias(let files) => files
+        case .Rename(let file, _)                                                                                                       => [file]
+        case .MakeFolder(_), .Undo(_)                                                                                                   => []
     }
 
     public var target: FilePath? => match self {
@@ -65,6 +69,7 @@ public union Work: Sendable {
         case .Move(let files, _)   => "Moving \(Work.named(files))"
         case .Trash(let files)     => "Moving \(Work.named(files)) to the Trash"
         case .Delete(let files)    => "Deleting \(Work.named(files))"
+        case .Empty(_)             => "Emptying the Trash"
         case .PutBack(let files)   => "Putting \(Work.named(files)) back"
         case .MakeFolder(_)        => "Making a Folder"
         case .Rename(let file, _)  => "Renaming \(Work.named([file]))"
@@ -79,6 +84,7 @@ public union Work: Sendable {
         case .Move(let files, _)   => "Move of \(Work.named(files))"
         case .Trash(let files)     => "Move of \(Work.named(files)) to the Trash"
         case .Delete(let files)    => "Delete of \(Work.named(files))"
+        case .Empty(_)             => "Empty Trash"
         case .PutBack(let files)   => "Put Back of \(Work.named(files))"
         case .MakeFolder(_)        => "New Folder"
         case .Rename(let file, _)  => "Rename of \(Work.named([file]))"

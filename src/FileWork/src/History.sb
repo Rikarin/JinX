@@ -1,36 +1,207 @@
 module FileWork
 
-/// What was done and can be undone, and what was undone and can be done again.
-public final class History {
+import Sable.IO
+import Sable.Text
+import Sable.Time
+
+/// What was done and can be undone, and what was undone and can be done again,
+/// the last at the end.
+struct Deeds {
     var done: Deed[] = []
     var undone: Deed[] = []
+}
 
+/// What was done to files. One in a file is the same for all that have it: what
+/// was done in one window is undone in another, or on the desktop.
+public final class History {
     // More than anybody goes back.
     static let most: Int = 100
+    let list: FilePath?
 
-    public init() { }
+    // What is in the file is of this start of the computer, or it counts for
+    // nothing: who does not know any more what they did would undo it.
+    let session: String
+    var deeds: Deeds = Deeds()
 
-    public var undoes: Deed? => done.last
-    public var redoes: Deed? => undone.last
+    // Which file was read last, for it to be read only when it is another.
+    var seen: FileStamp? = none
+
+    /// One of its own, or that in a file.
+    public init(in list: FilePath? = none, session: String = "") {
+        self.list = list
+        self.session = session
+    }
+
+    /// The one that Files and the desktop share.
+    public static fn ofUser(home: FilePath) -> History {
+        let started = (try? File.read(FilePath("/proc/sys/kernel/random/boot_id"))) ?? ""
+        return History(in: home.appending(".local/state/jinx/undo"), session: started.trimmed())
+    }
+
+    public var undoes: Deed? {
+        get {
+            look()
+            return deeds.done.last
+        }
+    }
+
+    public var redoes: Deed? {
+        get {
+            look()
+            return deeds.undone.last
+        }
+    }
 
     /// Something new was done, after which nothing is done again.
     public fn add(_ deed: Deed) {
-        done.append(deed)
-        undone = []
-        if done.count > History.most { done.remove(at: 0) }
+        change { all in
+            all.done.append(deed)
+            all.undone = []
+        }
     }
 
-    /// Takes the last one to undo it. `finish` gets what came of it.
-    public fn takeUndo() -> Deed? => done.popLast()
-    public fn takeRedo() -> Deed? => undone.popLast()
+    /// Takes the last one to undo it, which nobody else then does. `finish` gets
+    /// what came of it.
+    public fn takeUndo() -> Deed? {
+        var taken: Deed? = none
+        change { all in taken = all.done.popLast() }
+        return taken
+    }
+
+    public fn takeRedo() -> Deed? {
+        var taken: Deed? = none
+        change { all in taken = all.undone.popLast() }
+        return taken
+    }
 
     /// What undoing did, which is how it is done again; or the other way round.
     public fn finish(_ deed: Deed?, wasUndo: Bool) {
         guard let deed else { return }
-        if wasUndo {
-            undone.append(deed)
-        } else {
-            done.append(deed)
+        change { all in
+            if wasUndo {
+                all.undone.append(deed)
+            } else {
+                all.done.append(deed)
+            }
         }
+    }
+
+    /// Forgets what cannot be brought back any more, since it is no longer in the
+    /// Trash.
+    public fn forgetGone() {
+        fn isThere(_ deed: Deed) -> Bool => deed.changes.allSatisfy { change in
+            if case .Trashed(let item) = change { return FileWork.isThere(item.path) }
+            return true
+        }
+
+        change { all in
+            all.done = all.done.filter { isThere($0) }
+            all.undone = all.undone.filter { isThere($0) }
+        }
+    }
+
+    // The file.
+
+    fn look() {
+        guard let list else { return }
+        let now = FileStamp.of(list)
+        if now == seen { return }
+        seen = now
+        deeds = History.read((try? File.read(list)) ?? "", session)
+    }
+
+    // No other does so meanwhile. Where nothing can be kept it is this one's
+    // alone.
+    fn change(_ body: (inout Deeds) -> ()) {
+        var lock: FileHandle? = none
+        if let list, let folder = list.parent {
+            do {
+                try Directory.create(folder, recursive: true)
+                var options = OpenOptions()
+                options.write = true
+                options.create = true
+                let its = try File.open(folder.appending("\(list.fileName ?? "undo").lock"), options: options)
+                try its.lock()
+                lock = its
+            } catch { }
+        }
+
+        look()
+        body(&deeds)
+        while deeds.done.count > History.most {
+            deeds.done.remove(at: 0)
+        }
+
+        if let list, let lock {
+            try? File.replaceContents(list, History.text(deeds, session))
+            seen = FileStamp.of(list)
+            try? lock.unlock()
+        }
+    }
+
+    // A line for each, its parts between tabs and every path as the numbers of its
+    // bytes, which need not be text.
+
+    static fn text(_ deeds: Deeds, _ session: String) -> String {
+        fn hex(_ path: FilePath) -> String => Hex.encode(path.bytes)
+        fn line(_ mark: String, _ deed: Deed) -> String {
+            var parts = [mark, Hex.encode(deed.title.utf8.toArray())]
+            for change in deed.changes {
+                parts.append(match change {
+                    case .Moved(let from, let to) => "moved \(hex(from)) \(hex(to))"
+                    case .Made(let path)          => "made \(hex(path))"
+                    case .Trashed(let item)       => "trashed \(hex(item.path)) \(hex(item.original))"
+                })
+            }
+
+            return parts.joined(separator: "\t") + "\n"
+        }
+
+        return "session \(session)\n" + deeds.done.map { line("done", $0) }.joined() + deeds.undone.map { line("undone", $0) }.joined()
+    }
+
+    static fn read(_ text: String, _ session: String) -> Deeds {
+        var all = Deeds()
+        let lines = text.split(separator: '\n').toArray()
+        guard let first = lines.first, "\(first)" == "session \(session)" else { return all }
+        for line in lines.dropFirst(1) {
+            let parts = line.split(separator: '\t').toArray()
+            guard parts.count > 1, let title = try? Hex.decode(String(parts[1])) else { continue }
+            let changes = parts.dropFirst(2).map { History.change(String($0)) }.toArray()
+            // Half of one is none.
+            if changes.contains(where: { $0 == none }) { continue }
+            let deed = Deed(.fromUtf8Lossy(title), changes.compactMap { $0 }.toArray())
+            if parts[0] == "done" { all.done.append(deed) } else { all.undone.append(deed) }
+        }
+
+        return all
+    }
+
+    static fn change(_ text: String) -> Change? {
+        let words = text.split(separator: ' ').toArray()
+        let paths = words.dropFirst(1).compactMap { word in
+            (try? Hex.decode(String(word))).map { FilePath(bytes: $0) }
+        }.toArray()
+
+        guard paths.count == words.count - 1 else { return none }
+        return match (String(words[0]), paths.count) {
+            case ("moved", 2)   => .Moved(paths[0], paths[1])
+            case ("made", 1)    => .Made(paths[0])
+            case ("trashed", 2) => .Trashed(TrashItem(path: paths[0], original: paths[1]))
+            case _              => none
+        }
+    }
+}
+
+/// Which file is at a path: another is there once it was written anew.
+@derive(Equatable)
+struct FileStamp {
+    let inode: Int?
+    let size: Int
+    let modified: UtcDateTime
+
+    static fn of(_ path: FilePath) -> FileStamp? {
+        guard let its = try? File.metadata(path) else { return none }
+        return FileStamp(inode: its.inode, size: its.size, modified: its.modified)
     }
 }

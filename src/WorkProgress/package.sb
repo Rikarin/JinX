@@ -1,0 +1,17 @@
+import Sable.Build
+
+// What a user does to files, as Files and the desktop both show it: the work
+// that is under way, how far it is and how long it takes yet, in a window that
+// is the same in both. What does the work is in src/FileWork.
+
+let manifest = Package {
+    name: "work-progress",
+    version: "0.1.0",
+    publish: false,
+    targets: [.library(path: "src/WorkProgress.sb")],
+    dependencies: [
+        .path("file-work", "../FileWork"),
+        .path("folders", "../Folders"),
+        .git("anbu", "https://github.com/SableLang/Anbu", rev: "36a0f0d666687f18330882df87947d1a476167ce"),
+    ],
+}

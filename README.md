@@ -46,6 +46,7 @@ PowerShell. JinX keeps its build system and its base, and does the rest again.
 | `src/Console/` | What the system and its programs wrote in the journal, and what crashed |
 | `src/Terminal/` | The user's shell, in tabs and panes |
 | `src/Files/`, `src/FileWork/` | The files on the machine, and what copies, moves, trashes and undoes |
+| `src/WorkProgress/` | The window that says how far a copy or a deletion is, for Files and the desktop |
 | `src/TextEdit/` | Plain texts in any encoding, Markdown and RTF |
 | `src/Folders/` | What is in a folder and what can be chosen there, without a window |
 | `src/Picker/` | The window in which files and folders are chosen, for every application |
