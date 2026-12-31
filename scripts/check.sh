@@ -71,6 +71,20 @@ for path in pathlib.Path("src").glob("*/package.sb"):
         if not any(pin["url"].startswith(url + "/archive/") and pin["version"] == rev for pin in pins.values()):
             problems.append(f"{path} takes {url} at {rev}, which is not pinned")
 
+# What a package takes is in its lock, or a build with --locked, as all of CI's are,
+# refuses it.
+for path in pathlib.Path("src").glob("*/package.sb"):
+    lock = path.parent / "sable.lock"
+    written = path.read_text()
+    needs = re.findall(r'\.(?:path|git)\("([^"]*)"', written)
+    if needs and not lock.is_file():
+        problems.append(f"{path.parent} has no sable.lock")
+        continue
+    own = re.search(r'name: "([^"]*)"', written).group(1)
+    entry = next((part for part in lock.read_text().split("[[package]]") if f'name = "{own}"' in part), "") if needs else ""
+    problems += [f"{lock} does not have {name}, which the package takes: check it once without --locked"
+                 for name in needs if not re.search(rf'"{re.escape(name)} [^"]*"', entry)]
+
 # A recipe is given the folders it names and no others, so all that its packages
 # take by path are among them. What a package has for its tests alone is asked for
 # only where it is the one that is built, which is named first.
