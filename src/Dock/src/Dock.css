@@ -12,11 +12,12 @@ dock-strip {
     align-items: flex-end;
     border-radius: 18px;
     background-color: var(--glass);
-    box-shadow: inset 0px 0px 0px 0.5px var(--glass-edge), inset 0px 1px 0px var(--glass-highlight), 0px 4px 16px rgba(0, 0, 0, 0.25);
+    box-shadow: inset 0px 0px 0px 0.5px var(--glass-edge), inset 0px 1px 0px var(--dock-highlight), 0px 4px 16px rgba(0, 0, 0, 0.25);
 }
 :root.frosted dock-strip { background-color: var(--dock); }
-:root { --dock: rgba(255, 255, 255, 0.4); }
-@media (prefers-color-scheme: dark) { :root { --dock: rgba(46, 46, 49, 0.45); } }
+/* The light along its top is stronger than that of other glass. */
+:root { --dock: rgba(255, 255, 255, 0.4); --dock-highlight: rgba(255, 255, 255, 0.5); }
+@media (prefers-color-scheme: dark) { :root { --dock: rgba(46, 46, 49, 0.45); --dock-highlight: rgba(255, 255, 255, 0.1); } }
 dock-strip.empty { display: none; }
 dock-tile { position: relative; flex-shrink: 0; padding: 4px; }
 dock-tile > image, dock-letter { width: 100%; height: 100%; }
@@ -69,7 +70,7 @@ dock-label {
 @media (prefers-color-scheme: dark) { :root { --name: rgba(46, 46, 49, 0.94); } }
 :root.frosted dock-label {
     background-color: var(--glass);
-    box-shadow: inset 0px 0px 0px 0.5px var(--glass-edge), inset 0px 1px 0px var(--glass-highlight), 0px 2px 8px rgba(0, 0, 0, 0.3);
+    box-shadow: inset 0px 0px 0px 0.5px var(--glass-edge), inset 0px 1px 0px var(--dock-highlight), 0px 2px 8px rgba(0, 0, 0, 0.3);
 }
 dock-tile.pointed > dock-label { display: block; }
 
