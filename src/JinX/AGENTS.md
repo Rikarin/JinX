@@ -11,7 +11,7 @@ copy how it is laid out. For a large one, read
 
 | Path | What it is |
 |---|---|
-| `package.sb` | Depends on `../JinX`, and names `anbu` for `@markupCode` alone (#140); `generatorInputs: ["ui/"]` has the views compiled |
+| `package.sb` | Depends on `../JinX`, which brings Anbu; `generatorInputs: ["ui/"]` has the views compiled |
 | `src/<Name>App.sb` | The package's library: the `@markupCode` enum, and `build`, which shows the views and adds the commands |
 | `src/bin/<program>.sb` | `main`, which only runs that: a test can build the application without it |
 | `src/<Model>.sb` | What the application knows and does, a type a file |

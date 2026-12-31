@@ -283,9 +283,8 @@ count it, and counting it takes more rights than an application has.
 
 **The SDK is one package and one import,** `jinx`, in `src/JinX`. An application
 writes `import JinX`, and Anbu and Platform come with it, at the commits the
-system has. It still names Anbu in its manifest, for the attribute that compiles
-its views, and imports it where that is (#140). Our own applications have nothing another developer's
-would not. It stays in this repository, since it changes together with the bar
+system has, with what compiles its views. Our own applications have nothing
+another developer's would not. It stays in this repository, since it changes together with the bar
 and the shell, and Sable takes one package out of a repository by its address.
 Its version is `0.x` until the first release: what it hands out may change, but
 not unseen.
@@ -573,9 +572,9 @@ What is installed apart from the image is not built together with it, so an
 update of the image would break it. Whether such an application carries its own
 copies, or the image keeps the libraries of earlier releases, is still open.
 
-A program names Anbu and Platform by commit, the ones `base/sources.json` pins,
+The SDK names Anbu and Platform by commit, the ones `base/sources.json` pins,
 and the recipe puts them where Sable keeps what it fetched from git, so it
-builds without a network, and a new commit rebuilds only the programs that name
+builds without a network, and a new commit rebuilds only what is made with
 it.
 
 **A theme is data, and there is one of it.** The look is not compiled in. It is

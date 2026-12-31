@@ -14,8 +14,6 @@ How an application should look and behave is in [AGENTS.md](AGENTS.md).
 ```sable ignore
 dependencies: [
     .git("jinx", "https://github.com/Rikarin/JinX", rev: "<a commit>"),
-    // For @markupCode alone, at the commit jinx names (Rikarin/JinX#140).
-    .git("anbu", "https://github.com/SableLang/Anbu", rev: "<that commit>"),
 ],
 generatorInputs: ["ui/"],
 ```
@@ -34,7 +32,6 @@ generatorInputs: ["ui/"],
 `src/main.sb`:
 
 ```sable ignore
-import Anbu // for @markupCode, in its file alone (Rikarin/JinX#140)
 import JinX
 
 @markupCode
