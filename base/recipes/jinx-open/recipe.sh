@@ -24,6 +24,6 @@ jinx_check() {
 
     # Only what is an application is asked for at all.
     said="$("$QEMU" -L "$SYSROOT" "$DESTDIR/usr/bin/open" /nowhere/None.app 2>&1 || true)"
-    [[ "$said" == *'/nowhere/None.app is not an application'* ]] \
+    [[ "$said" == *'/nowhere/None.app was not opened: it is not there'* ]] \
         || { echo "jinx-open: does not run: $said" >&2; return 1; }
 }
