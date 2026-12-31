@@ -226,15 +226,15 @@ final class Compositor {
                 plugOnSignals(loop)
             }
 
-            listen(field(backend, Offsets.backendNewOutput, as: wl_signal.self), [weak self] { self?.add(output: $0.cast(to: wlr_output.self)) })
+            listen(backend.pointer(to: \.events.new_output), [weak self] { self?.add(output: $0.cast(to: wlr_output.self)) })
             watchInput()
             offerExtensions()
             offerRequests()
 
             let shell = wlr_xdg_shell_create(display, 3)
-            field(shell, Offsets.shellPingTimeout, as: U32.self).store(Sails.patience)
-            listen(field(shell, Offsets.shellNewToplevel, as: wl_signal.self), [weak self] { self?.add(toplevel: $0.cast(to: wlr_xdg_toplevel.self)) })
-            listen(field(shell, Offsets.shellNewPopup, as: wl_signal.self), [weak self] { self?.add(popup: $0.cast(to: wlr_xdg_popup.self)) })
+            shell.pointer(to: \.ping_timeout).store(Sails.patience)
+            listen(shell.pointer(to: \.events.new_toplevel), [weak self] { self?.add(toplevel: $0.cast(to: wlr_xdg_toplevel.self)) })
+            listen(shell.pointer(to: \.events.new_popup), [weak self] { self?.add(popup: $0.cast(to: wlr_xdg_popup.self)) })
 
             let socket = try listenAt(name)
             if !wlr_backend_start(backend) {

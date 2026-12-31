@@ -10,7 +10,7 @@ extension Compositor {
             // The scene tells each surface the scale of the screen it is on.
             _ = wlr_fractional_scale_manager_v1_create(display, 1)
             _ = wlr_primary_selection_v1_device_manager_create(display)
-            listen(field(seat, Offsets.seatRequestPrimary, as: wl_signal.self), [weak self] { event in
+            listen(seat.pointer(to: \.events.request_set_primary_selection), [weak self] { event in
                 unsafe {
                     let asked = event.cast(to: wlr_seat_request_set_primary_selection_event.self).load()
                     if let self {
@@ -30,7 +30,7 @@ extension Compositor {
     // of the drag, and asks its source for what is dropped.
     fn offerDrags() {
         unsafe {
-            listen(field(seat, Offsets.seatRequestDrag, as: wl_signal.self), [weak self] { event in
+            listen(seat.pointer(to: \.events.request_start_drag), [weak self] { event in
                 unsafe {
                     let asked = event.cast(to: wlr_seat_request_start_drag_event.self).load()
                     guard let self else { return }
@@ -44,7 +44,7 @@ extension Compositor {
                 }
             })
 
-            listen(field(seat, Offsets.seatStartDrag, as: wl_signal.self), [weak self] { event in
+            listen(seat.pointer(to: \.events.start_drag), [weak self] { event in
                 let drag = event.cast(to: wlr_drag.self)
                 guard let self else { return }
                 unsafe {
@@ -58,7 +58,7 @@ extension Compositor {
                     let watch = Watch()
                     self.watches[drag.address] = watch
                     watch.listeners = [
-                        Listener(field(drag, Offsets.dragDestroy, as: wl_signal.self), [weak self] { _ in
+                        Listener(drag.pointer(to: \.events.destroy), [weak self] { _ in
                             guard let self else { return }
                             unsafe {
                                 wlr_scene_node_destroy(tree.cast(to: wlr_scene_node.self))
@@ -89,7 +89,7 @@ extension Compositor {
     fn offerActivation() {
         unsafe {
             let activation = wlr_xdg_activation_v1_create(display)
-            listen(field(activation, Offsets.activationRequest, as: wl_signal.self), [weak self] { event in
+            listen(activation.pointer(to: \.events.request_activate), [weak self] { event in
                 unsafe {
                     let asked = event.cast(to: wlr_xdg_activation_v1_request_activate_event.self).load()
                     let token = asked.token.load()
@@ -112,7 +112,7 @@ extension Compositor {
             idleness = wlr_idle_notifier_v1_create(display)
             keepForShell(idleness.load().global)
             let inhibitors = wlr_idle_inhibit_v1_create(display)
-            listen(field(inhibitors, Offsets.newInhibitor, as: wl_signal.self), [weak self] { event in
+            listen(inhibitors.pointer(to: \.events.new_inhibitor), [weak self] { event in
                 let inhibitor = event.cast(to: wlr_idle_inhibitor_v1.self)
                 guard let self else { return }
                 unsafe {
@@ -120,7 +120,7 @@ extension Compositor {
                     let watch = Watch()
                     self.watches[inhibitor.address] = watch
                     watch.listeners = [
-                        Listener(field(inhibitor, Offsets.inhibitorDestroy, as: wl_signal.self), [weak self] { _ in
+                        Listener(inhibitor.pointer(to: \.events.destroy), [weak self] { _ in
                             self?.wakeful[inhibitor.address] = none
                             self?.watches[inhibitor.address] = none
                             self?.tellIdle()

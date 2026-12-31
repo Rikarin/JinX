@@ -3,22 +3,26 @@ module Main
 import Sable.Interop
 import Wlroots
 
-// The binding knows timespec by pointer alone (Rikarin/Sable#6505), so the two
-// longs it is made of are passed as such below.
 @extern("c", "clock_gettime")
 unsafe fn clockGetTime(_ clock: CInt, _ time: RawPtr<timespec>) -> CInt
 
-/// Milliseconds as input events count them.
-fn milliseconds() -> U32 {
-    unsafe {
-        var now: I64[2] = [0, 0]
-        return Memory.withPointer(to: &now) { now in
-            unsafe {
-                _ = clockGetTime(1, now.cast(to: timespec.self))
-                return .truncating(now.load()[0] * 1000 + now.load()[1] / 1_000_000)
-            }
+/// The time as the kernel stamps frames and input events with it.
+fn monotonicTime() -> timespec {
+    var now = timespec()
+    // CLOCK_MONOTONIC.
+    Memory.withPointer(to: &now) {
+        unsafe {
+            _ = clockGetTime(1, $0)
         }
     }
+
+    return now
+}
+
+/// Milliseconds as input events count them.
+fn milliseconds() -> U32 {
+    let now = monotonicTime()
+    return .truncating(now.tv_sec * 1000 + now.tv_nsec / 1_000_000)
 }
 
 struct SignalAct {
@@ -38,10 +42,10 @@ extension Compositor {
     /// the one it prefers.
     unsafe fn mode(for output: RawPtr<wlr_output>) -> RawPtr<wlr_output_mode> {
         if let (width, height) = size {
-            let modes = field(output, Offsets.outputModes, as: wl_list.self)
+            let modes = output.pointer(to: \.modes)
             var next = modes.load().next
             while !next.isNull && next != modes {
-                let mode = next.cast(to: U8.self).advanced(by: -Offsets.modeLink).cast(to: wlr_output_mode.self)
+                let mode = next.cast(to: U8.self).advanced(by: -MemoryLayout<wlr_output_mode>.offset(of: \.link)).cast(to: wlr_output_mode.self)
                 if mode.load().width == width && mode.load().height == height {
                     return mode
                 }
@@ -112,7 +116,7 @@ extension Compositor {
             let watch = Watch()
             watches[output.address] = watch
             watch.listeners = [
-                Listener(field(output, Offsets.outputFrame, as: wl_signal.self), [weak self] { _ in
+                Listener(output.pointer(to: \.events.frame), [weak self] { _ in
                     unsafe {
                         self?.turnSails(on: output)
                         self?.placeFlights(on: output)
@@ -120,22 +124,20 @@ extension Compositor {
                         self?.placeGlass(on: shown)
                         _ = wlr_scene_output_commit(shown, .null)
                         self?.keepFlying(on: output)
-                        var now: I64[2] = [0, 0]
+                        var now = monotonicTime()
                         Memory.withPointer(to: &now) { time in
                             unsafe {
-                                let spec = time.cast(to: timespec.self)
-                                _ = clockGetTime(1, spec)
-                                wlr_scene_output_send_frame_done(shown, spec)
+                                wlr_scene_output_send_frame_done(shown, time)
                             }
                         }
                     }
                 }),
-                Listener(field(output, Offsets.outputRequestState, as: wl_signal.self)) { event in
+                Listener(output.pointer(to: \.events.request_state)) { event in
                     unsafe {
                         _ = wlr_output_commit_state(output, event.cast(to: wlr_output_event_request_state.self).load().state)
                     }
                 },
-                Listener(field(output, Offsets.outputDestroy, as: wl_signal.self), [weak self] { _ in
+                Listener(output.pointer(to: \.events.destroy), [weak self] { _ in
                     self?.lose(output)
                     self?.watches[output.address] = none
                 }),

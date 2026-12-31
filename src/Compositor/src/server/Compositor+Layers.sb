@@ -100,8 +100,8 @@ extension Compositor {
         unsafe {
             let shell = wlr_layer_shell_v1_create(display, 4)
             keepForShell(shell.load().global)
-            listen(field(shell, Offsets.layerNewSurface, as: wl_signal.self), [weak self] { self?.add(part: $0.cast(to: wlr_layer_surface_v1.self)) })
-            listen(field(layout, Offsets.layoutChange, as: wl_signal.self), [weak self] { _ in self?.arrange() })
+            listen(shell.pointer(to: \.events.new_surface), [weak self] { self?.add(part: $0.cast(to: wlr_layer_surface_v1.self)) })
+            listen(layout.pointer(to: \.events.change), [weak self] { _ in self?.arrange() })
         }
     }
 
@@ -110,7 +110,7 @@ extension Compositor {
             if surface.load().output.isNull {
                 let (x, y) = position
                 let under = wlr_output_layout_output_at(layout, x, y)
-                field(surface, Offsets.layerOutput, as: RawPtr<wlr_output>.self).store(under.isNull ? wlr_output_layout_get_center_output(layout) : under)
+                surface.pointer(to: \.output).store(under.isNull ? wlr_output_layout_get_center_output(layout) : under)
             }
 
             let output = surface.load().output
@@ -124,28 +124,28 @@ extension Compositor {
             parts.append(part)
             let content = surface.load().surface
             part.listeners = [
-                Listener(field(content, Offsets.surfaceCommit, as: wl_signal.self), [weak self, weak part] { _ in
+                Listener(content.pointer(to: \.events.commit), [weak self, weak part] { _ in
                     if let self, let part {
                         self.committed(part)
                     }
                 }),
-                Listener(field(content, Offsets.surfaceMap, as: wl_signal.self), [weak self, weak part] { _ in
+                Listener(content.pointer(to: \.events.map), [weak self, weak part] { _ in
                     if let self, let part {
                         say("part \(part.name) on \(self.name(of: part.output))")
                         self.changed()
                     }
                 }),
-                Listener(field(content, Offsets.surfaceUnmap, as: wl_signal.self), [weak self, weak part] { _ in
+                Listener(content.pointer(to: \.events.unmap), [weak self, weak part] { _ in
                     if let self, part != none {
                         self.changed()
                     }
                 }),
-                Listener(field(surface, Offsets.layerNewPopup, as: wl_signal.self), [weak self, weak part] { event in
+                Listener(surface.pointer(to: \.events.new_popup), [weak self, weak part] { event in
                     if let self, let part {
                         self.add(popup: event.cast(to: wlr_xdg_popup.self), under: part.shown.load().tree)
                     }
                 }),
-                Listener(field(surface, Offsets.layerDestroy, as: wl_signal.self), [weak self, weak part] { _ in
+                Listener(surface.pointer(to: \.events.destroy), [weak self, weak part] { _ in
                     // wlroots stops the program where one is left listening,
                     // and the part may be in use up the stack.
                     part?.listeners = []

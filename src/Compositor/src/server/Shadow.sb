@@ -99,7 +99,7 @@ final class Shadow {
             let picture = Shadow.picture(blur: Int(blur), strength: strength)
             for _ in 0..<8 {
                 let piece = wlr_scene_buffer_create(tree, picture)
-                field(piece, Offsets.scenePointAccepts, as: wlr_scene_buffer_point_accepts_input_func_t.self).store(cFunction(acceptNoInput))
+                piece.pointer(to: \.point_accepts_input).store(cFunction(acceptNoInput))
                 pieces.append(piece)
             }
 

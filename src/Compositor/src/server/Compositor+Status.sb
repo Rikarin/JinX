@@ -84,8 +84,8 @@ final class StatusItem: JinxStatusItemV1Requests {
             listeners = []
             if let its {
                 listeners = [
-                    Listener(field(its, Offsets.surfaceCommit, as: wl_signal.self), [weak self] { _ in self?.drew() }),
-                    Listener(field(its, Offsets.surfaceDestroy, as: wl_signal.self), [weak self] { _ in
+                    Listener(its.pointer(to: \.events.commit), [weak self] { _ in self?.drew() }),
+                    Listener(its.pointer(to: \.events.destroy), [weak self] { _ in
                         self?.surface = none
                         self?.listeners = []
                         self?.drew()
@@ -135,11 +135,11 @@ final class StatusItem: JinxStatusItemV1Requests {
         unsafe {
             if nodes[name] == none {
                 let made = wlr_scene_surface_create(bar.shown.load().tree, surface).load().buffer
-                field(made, Offsets.scenePointAccepts, as: wlr_scene_buffer_point_accepts_input_func_t.self).store(cFunction(acceptNoInput))
+                made.pointer(to: \.point_accepts_input).store(cFunction(acceptNoInput))
                 let node = made.cast(to: wlr_scene_node.self)
                 nodes[name] = node
                 // With the bar, or with the surface.
-                watches[name] = Listener(field(node, Offsets.nodeDestroy, as: wl_signal.self), [weak self] { _ in
+                watches[name] = Listener(node.pointer(to: \.events.destroy), [weak self] { _ in
                     self?.nodes[name] = none
                     self?.watches[name] = none
                 })

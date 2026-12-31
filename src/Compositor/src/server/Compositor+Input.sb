@@ -10,8 +10,8 @@ extension Compositor {
             // Both from the start: a client told of the keyboard only as it is
             // first typed on may ask for it too late for that key.
             tellDevices()
-            listen(field(backend, Offsets.backendNewInput, as: wl_signal.self), [weak self] { self?.add(device: $0.cast(to: wlr_input_device.self)) })
-            listen(field(seat, Offsets.seatRequestSelection, as: wl_signal.self), [weak self] { event in
+            listen(backend.pointer(to: \.events.new_input), [weak self] { self?.add(device: $0.cast(to: wlr_input_device.self)) })
+            listen(seat.pointer(to: \.events.request_set_selection), [weak self] { event in
                 unsafe {
                     let asked = event.cast(to: wlr_seat_request_set_selection_event.self).load()
                     if let self {
@@ -26,9 +26,9 @@ extension Compositor {
             guard testing else { return }
             _ = wlr_screencopy_manager_v1_create(display)
             let keyboards = wlr_virtual_keyboard_manager_v1_create(display)
-            listen(field(keyboards, Offsets.newVirtualKeyboard, as: wl_signal.self), [weak self] { self?.add(keyboard: $0.cast(to: wlr_keyboard.self)) })
+            listen(keyboards.pointer(to: \.events.new_virtual_keyboard), [weak self] { self?.add(keyboard: $0.cast(to: wlr_keyboard.self)) })
             let pointers = wlr_virtual_pointer_manager_v1_create(display)
-            listen(field(pointers, Offsets.newVirtualPointer, as: wl_signal.self), [weak self] { event in
+            listen(pointers.pointer(to: \.events.new_virtual_pointer), [weak self] { event in
                 unsafe {
                     let made = event.cast(to: wlr_virtual_pointer_v1_new_pointer_event.self).load().new_pointer
                     if let self {
@@ -90,11 +90,11 @@ extension Compositor {
             let watch = Watch()
             watches[keyboard.address] = watch
             watch.listeners = [
-                Listener(field(keyboard, Offsets.keyboardModifiersSignal, as: wl_signal.self), [weak self] { _ in
+                Listener(keyboard.pointer(to: \.events.modifiers), [weak self] { _ in
                     guard let self else { return }
                     unsafe {
                         wlr_seat_set_keyboard(self.seat, keyboard)
-                        wlr_seat_keyboard_notify_modifiers(self.seat, field(keyboard, Offsets.keyboardModifiers, as: wlr_keyboard_modifiers.self))
+                        wlr_seat_keyboard_notify_modifiers(self.seat, keyboard.pointer(to: \.modifiers))
                     }
 
                     self.tellCommand()
@@ -102,12 +102,12 @@ extension Compositor {
                         self.endSwitching(isMeant: true)
                     }
                 }),
-                Listener(field(keyboard, Offsets.keyboardKey, as: wl_signal.self), [weak self] { event in
+                Listener(keyboard.pointer(to: \.events.key), [weak self] { event in
                     unsafe {
                         self?.key(event.cast(to: wlr_keyboard_key_event.self).load(), of: keyboard)
                     }
                 }),
-                Listener(field(keyboard, Offsets.inputDestroy, as: wl_signal.self), [weak self] { _ in
+                Listener(keyboard.pointer(to: \.base.events.destroy), [weak self] { _ in
                     self?.endSwitching(isMeant: false)
                     self?.watches[keyboard.address] = none
                     self?.tellCommand()

@@ -60,7 +60,7 @@ extension Compositor {
 
     fn watchPointer() {
         unsafe {
-            listen(field(cursor, Offsets.cursorMotion, as: wl_signal.self), [weak self] { event in
+            listen(cursor.pointer(to: \.events.motion), [weak self] { event in
                 unsafe {
                     let moved = event.cast(to: wlr_pointer_motion_event.self).load()
                     guard let self else { return }
@@ -70,7 +70,7 @@ extension Compositor {
                 }
             })
 
-            listen(field(cursor, Offsets.cursorMotionAbsolute, as: wl_signal.self), [weak self] { event in
+            listen(cursor.pointer(to: \.events.motion_absolute), [weak self] { event in
                 unsafe {
                     let moved = event.cast(to: wlr_pointer_motion_absolute_event.self).load()
                     guard let self else { return }
@@ -93,7 +93,7 @@ extension Compositor {
                 }
             })
 
-            listen(field(cursor, Offsets.cursorButton, as: wl_signal.self), [weak self] { event in
+            listen(cursor.pointer(to: \.events.button), [weak self] { event in
                 unsafe {
                     let its = event.cast(to: wlr_pointer_button_event.self).load()
                     guard let self else { return }
@@ -105,7 +105,7 @@ extension Compositor {
                 }
             })
 
-            listen(field(cursor, Offsets.cursorAxis, as: wl_signal.self), [weak self] { event in
+            listen(cursor.pointer(to: \.events.axis), [weak self] { event in
                 unsafe {
                     let turned = event.cast(to: wlr_pointer_axis_event.self).load()
                     guard let self else { return }
@@ -114,7 +114,7 @@ extension Compositor {
                 }
             })
 
-            listen(field(cursor, Offsets.cursorFrame, as: wl_signal.self), [weak self] { _ in
+            listen(cursor.pointer(to: \.events.frame), [weak self] { _ in
                 unsafe {
                     if let self {
                         wlr_seat_pointer_notify_frame(self.seat)
@@ -122,7 +122,7 @@ extension Compositor {
                 }
             })
 
-            listen(field(seat, Offsets.seatRequestCursor, as: wl_signal.self), [weak self] { event in
+            listen(seat.pointer(to: \.events.request_set_cursor), [weak self] { event in
                 unsafe {
                     let asked = event.cast(to: wlr_seat_pointer_request_set_cursor_event.self).load()
                     // Only the client the pointer is with has a say.
@@ -137,7 +137,7 @@ extension Compositor {
         // So a client only says what it is over, and all have the same cursors.
         unsafe {
             let shapes = wlr_cursor_shape_manager_v1_create(display, 1)
-            listen(field(shapes, Offsets.shapeRequest, as: wl_signal.self), [weak self] { event in
+            listen(shapes.pointer(to: \.events.request_set_shape), [weak self] { event in
                 unsafe {
                     let asked = event.cast(to: wlr_cursor_shape_manager_v1_request_set_shape_event.self).load()
                     if let self, self.seat.load().pointer_state.focused_client == asked.seat_client {

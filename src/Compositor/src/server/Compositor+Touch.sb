@@ -19,7 +19,7 @@ extension Compositor {
 
     fn watchTouch() {
         unsafe {
-            listen(field(cursor, Offsets.cursorTouchDown, as: wl_signal.self), [weak self] { event in
+            listen(cursor.pointer(to: \.events.touch_down), [weak self] { event in
                 unsafe {
                     let its = event.cast(to: wlr_touch_down_event.self).load()
                     if let self {
@@ -28,7 +28,7 @@ extension Compositor {
                 }
             })
 
-            listen(field(cursor, Offsets.cursorTouchMotion, as: wl_signal.self), [weak self] { event in
+            listen(cursor.pointer(to: \.events.touch_motion), [weak self] { event in
                 unsafe {
                     let its = event.cast(to: wlr_touch_motion_event.self).load()
                     if let self {
@@ -37,21 +37,21 @@ extension Compositor {
                 }
             })
 
-            listen(field(cursor, Offsets.cursorTouchUp, as: wl_signal.self), [weak self] { event in
+            listen(cursor.pointer(to: \.events.touch_up), [weak self] { event in
                 unsafe {
                     let its = event.cast(to: wlr_touch_up_event.self).load()
                     self?.touchUp(its.touch_id, its.time_msec)
                 }
             })
 
-            listen(field(cursor, Offsets.cursorTouchCancel, as: wl_signal.self), [weak self] { event in
+            listen(cursor.pointer(to: \.events.touch_cancel), [weak self] { event in
                 unsafe {
                     let its = event.cast(to: wlr_touch_cancel_event.self).load()
                     self?.touchCanceled(its.touch_id, its.time_msec)
                 }
             })
 
-            listen(field(cursor, Offsets.cursorTouchFrame, as: wl_signal.self), [weak self] { _ in
+            listen(cursor.pointer(to: \.events.touch_frame), [weak self] { _ in
                 unsafe {
                     if let self {
                         wlr_seat_touch_notify_frame(self.seat)

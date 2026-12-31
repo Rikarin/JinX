@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Compares the offsets and sizes the compositor works out with those C has.
+# Compares the sizes that wlroots' structs have in the binding with C's.
 # usage: [CC=<compiler>] [PROTOCOLS=<JinX's protocol directory>] layout.sh [<what runs programs of the target>...] <program>
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -19,16 +19,11 @@ wayland-scanner server-header \
 wayland-scanner server-header "$protocols/wlr-layer-shell-unstable-v1.xml" "$work/wlr-layer-shell-unstable-v1-protocol.h"
 "$@" --layout > "$work/sable.txt"
 {
-    printf '#include <stddef.h>\n#include <stdio.h>\n'
+    printf '#include <stdio.h>\n'
     sed 's/.*/#include <&>/' "$here/../src/Wlroots/headers.txt"
     echo 'int main(void) {'
-    while read -r name rest; do
-        if [ "$name" = sizeof ]; then
-            type=${rest% *}
-            echo "printf(\"sizeof $type %zu\\n\", sizeof(struct $type));"
-        else
-            echo "printf(\"$name %zu\\n\", offsetof(struct ${name%%.*}, ${name#*.}));"
-        fi
+    while read -r name _; do
+        echo "printf(\"$name %zu\\n\", sizeof(struct $name));"
     done < "$work/sable.txt"
     echo '}'
 } > "$work/layout.c"
@@ -37,4 +32,4 @@ read -ra flags <<< "$(pkg-config --cflags wlroots-0.19 wayland-server xkbcommon)
 "${@:1:$#-1}" "$work/layout" > "$work/c.txt"
 [ -s "$work/c.txt" ]
 diff "$work/c.txt" "$work/sable.txt"
-echo "layout: $(wc -l < "$work/c.txt") offsets and sizes are C's"
+echo "layout: $(wc -l < "$work/c.txt") sizes are C's"

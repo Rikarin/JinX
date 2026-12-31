@@ -1,0 +1,42 @@
+module Main
+
+import Wlroots
+
+/// What the binding makes of C's structs.
+enum Layout {
+    /// The size of each struct whose fields are used, for tests/layout.sh to
+    /// compare with C's.
+    static let sizes: (String, Int)[] = [
+        ("wlr_output", MemoryLayout<wlr_output>.size),
+        ("wlr_surface", MemoryLayout<wlr_surface>.size),
+        ("wlr_xdg_surface", MemoryLayout<wlr_xdg_surface>.size),
+        ("wlr_xdg_toplevel", MemoryLayout<wlr_xdg_toplevel>.size),
+        ("wlr_output_state", MemoryLayout<wlr_output_state>.size),
+        ("wlr_seat", MemoryLayout<wlr_seat>.size),
+        ("wlr_scene_buffer", MemoryLayout<wlr_scene_buffer>.size),
+        ("wlr_buffer", MemoryLayout<wlr_buffer>.size),
+        ("wlr_cursor", MemoryLayout<wlr_cursor>.size),
+        ("wlr_scene_node", MemoryLayout<wlr_scene_node>.size),
+        ("wlr_scene", MemoryLayout<wlr_scene>.size),
+        ("wlr_layer_surface_v1", MemoryLayout<wlr_layer_surface_v1>.size),
+        ("wlr_scene_layer_surface_v1", MemoryLayout<wlr_scene_layer_surface_v1>.size),
+        ("wlr_keyboard", MemoryLayout<wlr_keyboard>.size),
+        ("wlr_pointer_constraint_v1", MemoryLayout<wlr_pointer_constraint_v1>.size),
+        ("wlr_backend", MemoryLayout<wlr_backend>.size),
+        ("wlr_cursor_shape_manager_v1", MemoryLayout<wlr_cursor_shape_manager_v1>.size),
+        ("wlr_drag", MemoryLayout<wlr_drag>.size),
+        ("wlr_idle_inhibit_manager_v1", MemoryLayout<wlr_idle_inhibit_manager_v1>.size),
+        ("wlr_idle_inhibitor_v1", MemoryLayout<wlr_idle_inhibitor_v1>.size),
+        ("wlr_input_device", MemoryLayout<wlr_input_device>.size),
+        ("wlr_layer_shell_v1", MemoryLayout<wlr_layer_shell_v1>.size),
+        ("wlr_output_layout", MemoryLayout<wlr_output_layout>.size),
+        ("wlr_output_mode", MemoryLayout<wlr_output_mode>.size),
+        ("wlr_pointer_constraints_v1", MemoryLayout<wlr_pointer_constraints_v1>.size),
+        ("wlr_scene_output", MemoryLayout<wlr_scene_output>.size),
+        ("wlr_virtual_keyboard_manager_v1", MemoryLayout<wlr_virtual_keyboard_manager_v1>.size),
+        ("wlr_virtual_pointer_manager_v1", MemoryLayout<wlr_virtual_pointer_manager_v1>.size),
+        ("wlr_xdg_activation_v1", MemoryLayout<wlr_xdg_activation_v1>.size),
+        ("wlr_xdg_popup", MemoryLayout<wlr_xdg_popup>.size),
+        ("wlr_xdg_shell", MemoryLayout<wlr_xdg_shell>.size),
+    ]
+}
