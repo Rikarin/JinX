@@ -457,8 +457,6 @@ public final class App {
         root.append(bar)
         listen(in: root)
         build(self)
-        // What its bindings show is there before the first frame.
-        EffectScheduler.shared.flush()
         filing?.addCommands()
         if !settingsPages.isEmpty {
             commands.add(EditorCommand("app.settings", title: "Settings…", run: [weak self] { self?.showSettings() }))
@@ -482,10 +480,8 @@ public final class App {
     fn begin(_ application: UiApplication) {
         self.application = application
         follow(application)
-        // A signal that changes while the loop waits, such as by a task's
-        // answer, is shown at once.
+        // What another thread leaves for the application is taken at once.
         let waker = platform.waker
-        EffectScheduler.shared.onWake { waker.wake() }
         one?.listen { waker.wake() }
         preferences.listen { waker.wake() }
         application.showMenuBar(bar)
@@ -565,8 +561,8 @@ public final class App {
         markActive(application)
         frame(application)
         inset(application)
-        // What was typed is in the model from here, and what the model says in
-        // the views.
+        // The views say what the model does before they are measured below,
+        // sooner than Platform has them say it.
         EffectScheduler.shared.flush()
         menus.update(commands, in: document)
         if kind.isPanel || kind.isInset {
