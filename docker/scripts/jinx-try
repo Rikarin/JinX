@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Runs the tests of one package and goes on where they fail, so that one run says
+# everything that is wrong. What failed is kept until it is asked for.
+#
+#   jinx-try <folder of /work> <command>…   each is tried, whatever the others did;
+#                                           what needs another is behind an && of it
+#   jinx-try --report                       lists what failed, and fails if any did
+set -euo pipefail
+kept=${JINX_TRIED:-/var/log/jinx-try}
+mkdir -p "$kept"
+
+if [ "$1" = --report ]; then
+    # That nothing was tried is no success.
+    [ -s "$kept/tried" ] || { echo 'jinx-try: nothing was tried' >&2; exit 1; }
+    [ -s "$kept/failed" ] || { echo "all of $(wc -l < "$kept/tried") passed"; exit 0; }
+    while IFS=$'\t' read -r number name command; do
+        printf '\n==== %s: %s\n' "$name" "$command"
+        tail -n 60 "$kept/$number.log"
+    done < "$kept/failed"
+    printf '\n%s of %s failed:\n' "$(wc -l < "$kept/failed")" "$(wc -l < "$kept/tried")"
+    while IFS=$'\t' read -r _ name command; do printf '  %s: %s\n' "$name" "$command"; done < "$kept/failed"
+    exit 1
+fi
+
+name=$1
+shift
+for command in "$@"; do
+    echo "$name: $command" >> "$kept/tried"
+    number=$(wc -l < "$kept/tried")
+    result=0
+    (cd "${JINX_TRY_IN:-/work}/$name" && bash -euo pipefail -c "$command") 2>&1 | tee "$kept/$number.log" || result=$?
+    if [ "$result" = 0 ]; then
+        rm "$kept/$number.log"
+    else
+        echo "FAILED: $name: $command"
+        printf '%s\t%s\t%s\n' "$number" "$name" "$command" >> "$kept/failed"
+    fi
+done

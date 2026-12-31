@@ -2,7 +2,8 @@
 #
 # Builds src/Compositor, src/Settings and src/Shell against Debian's libraries and tests
 # them, without
-# the toolchain or the image. That it builds is that the test passed.
+# the toolchain or the image. That it builds does not say that a test passed: each is
+# tried, whatever the others did, and `jinx-try --report` in it lists what failed.
 #
 # Build it with:  ./scripts/test-compositor.sh
 
@@ -52,7 +53,8 @@ RUN archive=$(jinx-fetch inter) && dir=/usr/share/fonts/truetype/inter && mkdir 
 COPY base/recipes/jinx-protocols/protocol /protocol
 COPY base/recipes/jinx-wl-demo/src/demo.c /demo.c
 COPY src /work
-RUN /work/Compositor/tests/run.sh /protocol /demo.c
+COPY docker/scripts/jinx-try /usr/local/bin/
+RUN jinx-try Compositor 'tests/run.sh /protocol /demo.c'
 
 # Platform, Anbu and Clients where Sable keeps what it fetched from git, as
 # jinx_sable_packages in base/scripts/build-base.sh puts them.
@@ -62,50 +64,50 @@ RUN for name in Platform Anbu Clients; do \
       archive=$(jinx-fetch $pin); \
       mkdir -p "$dir"; tar xf "$archive" -C "$dir" --strip-components=1; rm "$archive"; \
     done
-RUN cd /work/Splash && sable fmt --check && sable test --offline
-RUN cd /work/Wallpaper && sable fmt --check && sable test --doc
-RUN cd /work/Wire && sable fmt --check && cd ../Theme && sable fmt --check && cd ../TopBar && sable fmt --check && sable test --locked --offline
-RUN cd /work/Dock && sable fmt --check && sable test --locked --offline
-RUN cd /work/Desktop && sable fmt --check && sable test --locked --offline
-RUN cd /work/JinX && sable fmt --check && sable test --locked --offline && ./api.sh
-RUN cd /work/Hello && sable fmt --check && sable test --locked --offline
-RUN cd /work/CalculatorEngine && sable fmt --check && sable test --locked --offline
-RUN cd /work/Calculator && sable fmt --check && sable test --locked --offline
-RUN cd /work/ChessEngine && sable fmt --check && sable test --locked --offline
-RUN cd /work/Chess && sable fmt --check && sable test --locked --offline
-RUN cd /work/Readings && sable fmt --check && sable test --locked --offline
-RUN cd /work/ActivityMonitor && sable fmt --check && sable test --locked --offline
-RUN cd /work/Console && sable fmt --check && sable test --locked --offline
-RUN cd /work/Terminal && sable fmt --check && sable test --locked --offline
-RUN cd /work/SystemSettings && sable fmt --check && sable test --locked --offline
-RUN cd /work/Meters && sable fmt --check && sable test --locked --offline
-RUN cd /work/BundleTool && sable fmt --check && sable test --locked --offline && sable build --release --locked --offline && tests/tool.sh target/release
-RUN cd /work/Bundle && sable fmt --check && sable test --locked --offline && sable build --release --locked --offline && tests/open.sh target/release /work/BundleTool/target/release
-RUN cd /work/Folders && sable fmt --check && sable test --locked --offline
-RUN cd /work/FileWork && sable fmt --check && sable test --locked --offline
-RUN cd /work/WorkProgress && sable fmt --check && sable test --locked --offline
-RUN cd /work/Files && sable fmt --check && sable test --locked --offline
-RUN cd /work/TextEdit && sable fmt --check && sable test --locked --offline
-RUN cd /work/Picker && sable fmt --check && sable test --locked --offline
-RUN cd /work/DBus && sable fmt --check && sable test --locked --offline
-RUN cd /work/DBusTesting && sable fmt --check && sable test --locked --offline
+RUN jinx-try Splash 'sable fmt --check' 'sable test --offline'
+RUN jinx-try Wallpaper 'sable fmt --check' 'sable test --doc'
+RUN jinx-try Wire 'sable fmt --check' && jinx-try Theme 'sable fmt --check' && jinx-try TopBar 'sable fmt --check' 'sable test --locked --offline'
+RUN jinx-try Dock 'sable fmt --check' 'sable test --locked --offline'
+RUN jinx-try Desktop 'sable fmt --check' 'sable test --locked --offline'
+RUN jinx-try JinX 'sable fmt --check' 'sable test --locked --offline' './api.sh'
+RUN jinx-try Hello 'sable fmt --check' 'sable test --locked --offline'
+RUN jinx-try CalculatorEngine 'sable fmt --check' 'sable test --locked --offline'
+RUN jinx-try Calculator 'sable fmt --check' 'sable test --locked --offline'
+RUN jinx-try ChessEngine 'sable fmt --check' 'sable test --locked --offline'
+RUN jinx-try Chess 'sable fmt --check' 'sable test --locked --offline'
+RUN jinx-try Readings 'sable fmt --check' 'sable test --locked --offline'
+RUN jinx-try ActivityMonitor 'sable fmt --check' 'sable test --locked --offline'
+RUN jinx-try Console 'sable fmt --check' 'sable test --locked --offline'
+RUN jinx-try Terminal 'sable fmt --check' 'sable test --locked --offline'
+RUN jinx-try SystemSettings 'sable fmt --check' 'sable test --locked --offline'
+RUN jinx-try Meters 'sable fmt --check' 'sable test --locked --offline'
+RUN jinx-try BundleTool 'sable fmt --check' 'sable test --locked --offline' 'sable build --release --locked --offline && tests/tool.sh target/release'
+RUN jinx-try Bundle 'sable fmt --check' 'sable test --locked --offline' 'sable build --release --locked --offline && tests/open.sh target/release /work/BundleTool/target/release'
+RUN jinx-try Folders 'sable fmt --check' 'sable test --locked --offline'
+RUN jinx-try FileWork 'sable fmt --check' 'sable test --locked --offline'
+RUN jinx-try WorkProgress 'sable fmt --check' 'sable test --locked --offline'
+RUN jinx-try Files 'sable fmt --check' 'sable test --locked --offline'
+RUN jinx-try TextEdit 'sable fmt --check' 'sable test --locked --offline'
+RUN jinx-try Picker 'sable fmt --check' 'sable test --locked --offline'
+RUN jinx-try DBus 'sable fmt --check' 'sable test --locked --offline'
+RUN jinx-try DBusTesting 'sable fmt --check' 'sable test --locked --offline'
 # Their other tests need more of the kernel: scripts/test-compositor.sh.
-RUN cd /work/Sandbox && sable fmt --check && sable test --locked --offline && sable build --release --locked --offline
-RUN cd /work/Gate && sable fmt --check && sable test --locked --offline && sable build --release --locked --offline
-RUN cd /work/ServiceHost && sable fmt --check && sable test --locked --offline
-RUN cd /work/Services && sable fmt --check && cd ../SystemInfo && sable fmt --check && sable test --locked --offline
-RUN cd /work/Accounts && sable fmt --check && sable test --locked --offline
-RUN cd /work/Approval && sable fmt --check && cd ../Approvals && sable fmt --check && sable test --locked --offline && sable build --locked --offline
-RUN cd /work/ApprovalDialog && sable fmt --check && sable test --locked --offline
-RUN cd /work/SettingsStore && sable fmt --check && sable test --locked --offline
-RUN cd /work/Settings && sable fmt --check && sable build --release --locked --offline && tests/settings.sh target/release/jinx-settings && tests/pick.sh target/release/jinx-settings
-RUN cd /work/Shell && ./generate.sh /protocol && sable fmt --check package.sb src/*.sb && sable build --release --locked --offline \
- && for _ in 1 2 3; do for test in shell menus desktop dock application switch system status approval; do \
-      tests/$test.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Compositor/target/release/compositor-test-client || exit 1; done; done \
- && tests/dark.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Settings/target/release/jinx-settings
+RUN jinx-try Sandbox 'sable fmt --check' 'sable test --locked --offline' 'sable build --release --locked --offline'
+RUN jinx-try Gate 'sable fmt --check' 'sable test --locked --offline' 'sable build --release --locked --offline'
+RUN jinx-try ServiceHost 'sable fmt --check' 'sable test --locked --offline'
+RUN jinx-try Services 'sable fmt --check' && jinx-try SystemInfo 'sable fmt --check' 'sable test --locked --offline'
+RUN jinx-try Accounts 'sable fmt --check' 'sable test --locked --offline'
+RUN jinx-try Approval 'sable fmt --check' && jinx-try Approvals 'sable fmt --check' 'sable test --locked --offline' 'sable build --locked --offline'
+RUN jinx-try ApprovalDialog 'sable fmt --check' 'sable test --locked --offline'
+RUN jinx-try SettingsStore 'sable fmt --check' 'sable test --locked --offline'
+RUN jinx-try Settings 'sable fmt --check' 'sable build --release --locked --offline && tests/settings.sh target/release/jinx-settings && tests/pick.sh target/release/jinx-settings'
+RUN jinx-try Shell './generate.sh /protocol && sable build --release --locked --offline' 'sable fmt --check package.sb src/*.sb' \
+ && for test in shell menus desktop dock application switch system status approval; do \
+      jinx-try Shell "for _ in 1 2 3; do tests/$test.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Compositor/target/release/compositor-test-client; done"; done \
+ && jinx-try Shell 'tests/dark.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Settings/target/release/jinx-settings'
 # With the checks of all recipes, which are written there. Last, since any change
 # to a recipe has it run again.
 COPY base/recipes /recipes
-RUN cd /work/Conformance && sable fmt --check && sable test --locked --offline && sable build --release --locked --offline \
- && mkdir /promises && for file in /recipes/*/promises.json; do name=${file%/*}; cp "$file" "/promises/${name##*/}.json"; done \
- && target/release/jinx-conformance --list /promises
+RUN mkdir /promises && for file in /recipes/*/promises.json; do name=${file%/*}; cp "$file" "/promises/${name##*/}.json"; done \
+ && jinx-try Conformance 'sable fmt --check' 'sable test --locked --offline' \
+      'sable build --release --locked --offline && target/release/jinx-conformance --list /promises'

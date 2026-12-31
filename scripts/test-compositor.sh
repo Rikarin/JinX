@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Builds src/Compositor and what goes with it and tests them, on the host's
-# architecture. What follows is passed to docker's build.
+# architecture. What follows is passed to docker's build. All is tried, and what
+# failed is listed at the end.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 docker buildx build --load --file docker/compositor-test.Dockerfile --tag jinx/compositor-test "$@" .
@@ -14,7 +15,7 @@ docker run --rm --init --security-opt seccomp=unconfined --security-opt systempa
         mkdir -p /var/log/journal
         [ -s /etc/machine-id ] || echo 0123456789abcdef0123456789abcdef > /etc/machine-id
         cd /work
-        confine=Sandbox/target/release/jinx-confine
-        runuser -u tester -- Sandbox/tests/escape.sh "$confine"
-        runuser -u tester -- Sandbox/tests/all-files.sh "$confine"
-        runuser -u tester -- Gate/tests/gate.sh Gate/target/release/jinx-gate "$confine" Settings/target/release/jinx-settings'
+        confine=/work/Sandbox/target/release/jinx-confine
+        jinx-try Sandbox "runuser -u tester -- tests/escape.sh $confine" "runuser -u tester -- tests/all-files.sh $confine"
+        jinx-try Gate "runuser -u tester -- tests/gate.sh target/release/jinx-gate $confine /work/Settings/target/release/jinx-settings"
+        jinx-try --report'
