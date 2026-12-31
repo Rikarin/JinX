@@ -190,6 +190,7 @@ for essential in usr/lib/libwlroots-0.19.so \
                  usr/lib/jinx/applications/Files.app/Contents/Bin/files \
                  "usr/lib/jinx/applications/Activity Monitor.app/Contents/Bin/activity-monitor" \
                  usr/lib/jinx/applications/Console.app/Contents/Bin/console \
+                 usr/lib/jinx/applications/Terminal.app/Contents/Bin/terminal \
                  "usr/lib/jinx/applications/System Settings.app/Contents/Bin/system-settings" \
                  "usr/lib/jinx/applications/Text Edit.app/Contents/Bin/text-edit" \
                  usr/bin/jinx-splash \

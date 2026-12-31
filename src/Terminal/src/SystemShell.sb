@@ -1,0 +1,129 @@
+module TerminalApp
+
+import Platform.Terminal
+import Platform.Terminal.System
+import Sable.Concurrency
+import Sable.IO
+import Sable.Process
+import Sable.Time
+
+/// The user's shell in a terminal of the system's. Tasks read and write it, and
+/// wake the frame loop, which only takes what they left. Past what may wait, the
+/// program waits.
+final class SystemShell: ShellLink {
+    static let waiting: Int = 64
+
+    let terminal: Pseudoterminal
+    let child: Child
+    let output: Channel<U8[]> = Channel(capacity: SystemShell.waiting)
+    let ended: Mutex<ShellNews?> = Mutex(none)
+    let input: Channel<U8[]> = Channel()
+
+    init(in folder: FilePath?, columns: Int, rows: Int, wake: @escaping @Sendable () -> ()) throws {
+        terminal = try .open(size: TerminalSize(columns: columns, rows: rows))
+        let program = Environment.variable("SHELL") ?? ""
+        // As a login does it, so that what the user set there is there.
+        var command = Command(program.isEmpty ? "/usr/bin/zsh" : program).arguments(["-l"])
+        for (name, value) in ["TERM": "xterm-256color", "COLORTERM": "truecolor", "TERM_PROGRAM": "JinX_Terminal"] {
+            command = command.environment(name, value)
+        }
+
+        let home = Environment.variable("HOME") ?? "/"
+        let start = folder != none && File.exists(folder!) ? "\(folder!)" : home
+        child = try terminal.spawn(command.workingDirectory(start))
+        follow(wake)
+    }
+
+    fn follow(_ wake: @escaping @Sendable () -> ()) {
+        let terminal = terminal
+        let child = child
+        let output = output
+        let input = input
+        let ended = ended
+        let reads = Atomic(0)
+        _ = Task.detached {
+            while let bytes = try? await terminal.read(), !bytes.isEmpty {
+                await output.send(bytes)
+                reads.add(1)
+                wake()
+            }
+
+            output.close()
+        }
+
+        _ = Task.detached {
+            while let bytes = await input.receive() {
+                try? await terminal.write(bytes[0...])
+            }
+        }
+
+        _ = Task.detached {
+            let status = try? await child.wait()
+            // What it wrote last is read first: it is over once nothing more
+            // came for a moment.
+            var before = -1
+            while before != reads.load() || !output.isEmpty {
+                before = reads.load()
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+
+            input.close()
+            terminal.close()
+            ended.withLock { $0 = .Ended(status?.code) }
+            wake()
+        }
+    }
+
+    fn next() -> ShellNews? {
+        if let bytes = output.tryReceive() { return .Wrote(bytes) }
+        return ended.withLock { ended in
+            let taken = ended
+            ended = none
+            return taken
+        }
+    }
+
+    fn write(_ bytes: U8[]) {
+        input.trySend(bytes)
+    }
+
+    fn resize(columns: Int, rows: Int) {
+        try? terminal.resize(to: TerminalSize(columns: columns, rows: rows))
+    }
+
+    // The kernel says which group of processes has the terminal.
+    var inFront: String? {
+        get {
+            let shell = child.id
+            guard let line = try? File.read("/proc/\(shell)/stat"), let front = SystemShell.front(line), front != shell else { return none }
+            let name = (try? File.read("/proc/\(front)/comm"))?.trimmed() ?? ""
+            return name.isEmpty ? none : name
+        }
+    }
+
+    /// The process in front of the terminal, by a line of `/proc/<id>/stat`. The
+    /// name in it may have spaces and brackets of its own.
+    static fn front(_ line: String) -> Int? {
+        guard let end = line.lastIndex(of: ')') else { return none }
+        let parts = line[end...].split(" ")
+        return parts.count > 6 ? try? Int.parse(String(parts[6])) : none
+    }
+
+    // The shell hears that its terminal is gone, and tells what it started. What
+    // has not ended soon after is ended.
+    fn stop() {
+        let child = child
+        let output = output
+        input.close()
+        terminal.close()
+        _ = Task.detached {
+            // Nobody takes these any more.
+            while await output.receive() != none { }
+        }
+
+        _ = Task.detached {
+            try? await Task.sleep(for: .milliseconds(400))
+            child.kill(tree: true)
+        }
+    }
+}

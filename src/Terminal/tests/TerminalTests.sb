@@ -1,0 +1,248 @@
+module TerminalTests
+
+import Anbu.Controls.Advanced
+import Anbu.Text
+import JinX
+import Sable.Drawing
+import Sable.Testing
+import TerminalApp
+
+/// A shell that says what a test has it say.
+final class SaidShell: ShellLink {
+    var says: ShellNews[] = []
+    var typed: String = ""
+    var size: (Int, Int)
+    let folder: FilePath?
+    var runs: String? = none
+    var isStopped: Bool = false
+
+    init(_ folder: FilePath?, _ columns: Int, _ rows: Int) {
+        self.folder = folder
+        size = (columns, rows)
+    }
+
+    fn say(_ text: String) {
+        says.append(.Wrote(text.utf8.toArray()))
+    }
+
+    fn next() -> ShellNews? => says.isEmpty ? none : says.remove(at: 0)
+
+    fn write(_ bytes: U8[]) {
+        typed += bytes.toString()
+    }
+
+    fn resize(columns: Int, rows: Int) {
+        size = (columns, rows)
+    }
+
+    var inFront: String? => runs
+
+    fn stop() {
+        isStopped = true
+    }
+}
+
+/// The shells in the order that they were started.
+final class Shells {
+    var all: SaidShell[] = []
+}
+
+fn trial(_ body: (AppTrial, Desk, Shells) -> ()) {
+    let shells = Shells()
+    var made: Desk? = none
+    let trial = AppTrial(.InsetWindow(Int2(820, 520)), views: views()) { app in
+        made = build(app, home: "/home/jinx", in: FilePath("/home/jinx")) { folder, columns, rows in
+            let shell = SaidShell(folder, columns, rows)
+            shells.all.append(shell)
+            return shell
+        }
+    }
+
+    // A terminal is as many columns as its font has room for, and a trial has no
+    // font of its own.
+    trial.running.document.fonts = FontChain(try! Font.load("tests/fonts/TestMono.ttf"))
+    trial.turn()
+    body(trial, made!, shells)
+    expect(trial.app.viewProblems.isEmpty, "\(trial.app.viewProblems)")
+    trial.end()
+}
+
+fn text(of element: Element) -> String => element.text + element.children.map { text(of: $0) }.joined()
+
+fn all(_ tag: String, in element: Element) -> Element[] {
+    var found = element.children.flatMap { all(tag, in: $0) }
+    if element.tag == tag { found.insert(element, at: 0) }
+    return found
+}
+
+@test
+fn aShellStartsAndIsTypedIn() {
+    trial { trial, desk, shells in
+        expect(shells.all.count == 1 && shells.all[0].folder == FilePath("/home/jinx"))
+        expect(shells.all[0].size.0 > 20 && shells.all[0].size.1 > 10, "\(shells.all[0].size)")
+        shells.all[0].say("hello\r\n$ ")
+        trial.turn()
+        expect(desk.current.view!.screen.line(0).text == "hello")
+        trial.press(.C, .Control)
+        trial.press(.Enter, .None)
+        expect(shells.all[0].typed == "\u{3}\r", "\(shells.all[0].typed.debugDescription)")
+    }
+}
+
+@test
+fn theTitleIsTheProgramsOrTheFolder() {
+    trial { trial, desk, shells in
+        expect(text(of: trial.first("strip-title")) == "~")
+        shells.all[0].say("\u{1B}]7;file://jinx/srv/my%20files\u{7}")
+        trial.turn()
+        expect(text(of: trial.first("strip-title")) == "my files")
+        shells.all[0].say("\u{1B}]2;vim\u{7}")
+        trial.turn()
+        expect(text(of: trial.first("strip-title")) == "vim")
+    }
+}
+
+@test
+fn tabsOpenInTheSameFolderAndCloseWithTheirShell() {
+    trial { trial, desk, shells in
+        shells.all[0].say("\u{1B}]7;file:///srv\u{7}")
+        trial.turn()
+        trial.press(.T, .Meta)
+        trial.turn()
+        expect(shells.all.count == 2 && shells.all[1].folder == FilePath("/srv"))
+        expect(all("terminal-tab", in: trial.app.root).count == 2 && desk.at == 1)
+        // What comes where nobody looks is marked.
+        shells.all[0].say("done\r\n")
+        trial.turn()
+        expect(all("tab-dot", in: trial.app.root).count == 1)
+        trial.press(.LeftBracket, [.Meta, .Shift])
+        trial.turn()
+        expect(desk.at == 0 && all("tab-dot", in: trial.app.root).isEmpty)
+        shells.all[0].says.append(.Ended(0))
+        trial.turn()
+        expect(desk.tabs.count == 1 && all("terminal-tab", in: trial.app.root).isEmpty)
+        trial.press(.Enter, .None)
+        expect(shells.all[1].typed == "\r", "the other one has the keys")
+    }
+}
+
+@test
+fn panesShareTheTab() {
+    trial { trial, desk, shells in
+        let columns = shells.all[0].size.0
+        trial.press(.D, .Meta)
+        trial.turn()
+        trial.press(.D, [.Meta, .Shift])
+        trial.turn()
+        expect(shells.all.count == 3 && all("terminal-pane", in: trial.app.root).count == 3)
+        expect(shells.all[0].size.0 < columns / 2 + 2, "\(shells.all[0].size) of \(columns)")
+        expect(all("pane-line", in: trial.app.root).count == 2)
+        let faces = all("terminal-pane", in: trial.app.root).map { $0.bounds }.toArray()
+        expect(faces[0].height > faces[1].height * 1.9 && faces[2].y > faces[1].y && faces[1].x > faces[0].x)
+        trial.press(.Left, [.Meta, .Alt])
+        trial.press(.Enter, .None)
+        expect(shells.all[0].typed == "\r" && shells.all[2].typed == "")
+        // One has all the room, and then not.
+        trial.press(.Enter, [.Meta, .Shift])
+        trial.turn()
+        expect(shells.all[0].size.0 == columns && all("pane-line", in: trial.app.root).isEmpty)
+        trial.press(.Enter, [.Meta, .Shift])
+        trial.turn()
+        expect(shells.all[0].size.0 < columns)
+        trial.press(.W, .Meta)
+        trial.turn()
+        expect(shells.all[0].isStopped && desk.now.arrangement.panes.count == 2 && desk.tabs.count == 1)
+    }
+}
+
+@test
+fn everyPaneIsTypedInAtOnce() {
+    trial { trial, desk, shells in
+        trial.press(.D, .Meta)
+        trial.turn()
+        trial.choose("Shell", "Type in All Panes")
+        trial.press(.Enter, .None)
+        expect(shells.all.allSatisfy { $0.typed == "\r" })
+    }
+}
+
+@test
+fn aProgramIsNotEndedUnasked() {
+    trial { trial, desk, shells in
+        trial.press(.D, .Meta)
+        trial.turn()
+        shells.all[1].runs = "vim"
+        trial.press(.W, .Meta)
+        trial.turn()
+        expect(desk.now.arrangement.panes.count == 2 && !shells.all[1].isStopped)
+        trial.click("Cancel")
+        trial.turn()
+        expect(!shells.all[1].isStopped)
+        trial.press(.W, .Meta)
+        trial.turn()
+        trial.click("Close")
+        trial.turn()
+        expect(shells.all[1].isStopped && desk.now.arrangement.panes.count == 1)
+    }
+}
+
+@test
+fn aShellThatFailedStaysToBeRead() {
+    trial { trial, desk, shells in
+        trial.press(.T, .Meta)
+        trial.turn()
+        shells.all[1].say("no such thing")
+        shells.all[1].says.append(.Ended(127))
+        trial.turn()
+        expect(desk.tabs.count == 2 && desk.current.view!.screen.text.contains("ended with 127"), desk.current.view!.screen.text)
+        trial.press(.Enter, .None)
+        trial.turn()
+        expect(desk.tabs.count == 1)
+    }
+}
+
+@test
+fn oneGoesFromPromptToPrompt() {
+    trial { trial, desk, shells in
+        for each in 0..<40 {
+            shells.all[0].say("\u{1B}]133;A\u{7}$ run \(each)\r\n" + "out\r\n".repeated(9))
+        }
+
+        trial.turn()
+        let view = desk.current.view!
+        let end = view.panel.scroller.scrollTop
+        trial.press(.Up, [.Meta, .Shift])
+        trial.turn()
+        let line = Int(view.panel.scroller.scrollTop / view.rowHeight + 0.5)
+        expect(view.panel.scroller.scrollTop < end && view.screen.line(at: line).text.hasPrefix("$ run"), view.screen.line(at: line).text)
+    }
+}
+
+@test
+fn aMillionLinesLeaveRoomForAFrame() {
+    trial { trial, desk, shells in
+        for _ in 0..<40 {
+            shells.all[0].say("0123456789012345678901234567890\r\n".repeated(1000))
+        }
+
+        expect(desk.turn(), "more is left for the next frame")
+        expect(!shells.all[0].says.isEmpty)
+        while desk.turn() { }
+        expect(shells.all[0].says.isEmpty && desk.current.view!.screen.scrollbackCount <= 10000)
+    }
+}
+
+@test
+fn theTextAndTheColorsAreSet() {
+    trial { trial, desk, shells in
+        let rows = shells.all[0].size.1
+        trial.press(.Equals, .Meta)
+        trial.press(.Equals, .Meta)
+        trial.press(.Equals, .Meta)
+        trial.turn()
+        expect(desk.size.peek() == 16 && shells.all[0].size.1 < rows, "\(shells.all[0].size)")
+        desk.setColors(.Paper)
+        trial.turn()
+        expect(trial.first("pane-area").classes.contains("colors-paper"))
+    }
+}

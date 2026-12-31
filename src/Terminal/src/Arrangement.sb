@@ -1,0 +1,145 @@
+module TerminalApp
+
+import Sable.Concurrency
+import Sable.Drawing
+
+/// How the panes of a tab share its room: one, or two parts with a line
+/// between them, each arranged in turn. Places are parts of the whole, from 0
+/// to 1.
+public final class Arrangement {
+    package var pane: Pane?
+    package var parts: Arrangement[] = []
+
+    /// Whether the two are beside each other, and not one above the other.
+    package var isBeside: Bool = true
+
+    /// How much the first has.
+    package var ratio: F32 = 0.5
+
+    /// Its own among all there are.
+    let number: Int
+
+    package init(_ pane: Pane) {
+        self.pane = pane
+        number = Arrangement.made.add(1)
+    }
+
+    static let made: Atomic<Int> = Atomic(0)
+
+    static let whole: RectF = RectF(x: 0, y: 0, width: 1, height: 1)
+
+    /// The least and the most that a line can be moved to.
+    static let limits: (F32, F32) = (0.1, 0.9)
+
+    /// Every pane, from the first corner on.
+    package var panes: Pane[] {
+        get {
+            if let pane { return [pane] }
+            return parts.flatMap { $0.panes }.toArray()
+        }
+    }
+
+    // The rooms of the two parts.
+    fn rooms(_ room: RectF) -> (RectF, RectF) {
+        if isBeside {
+            let first = room.width * ratio
+            return (RectF(x: room.x, y: room.y, width: first, height: room.height), RectF(x: room.x + first, y: room.y, width: room.width - first, height: room.height))
+        }
+
+        let first = room.height * ratio
+        return (RectF(x: room.x, y: room.y, width: room.width, height: first), RectF(x: room.x, y: room.y + first, width: room.width, height: room.height - first))
+    }
+
+    /// Where each pane is.
+    package fn places(in room: RectF = Arrangement.whole) -> (pane: Pane, room: RectF)[] {
+        if let pane { return [(pane: pane, room: room)] }
+        let (first, second) = rooms(room)
+        var all = parts[0].places(in: first)
+        for each in parts[1].places(in: second) {
+            all.append(each)
+        }
+
+        return all
+    }
+
+    /// Each part that has a line, with the room it is in.
+    package fn lines(in room: RectF = Arrangement.whole) -> (part: Arrangement, room: RectF)[] {
+        if pane != none { return [] }
+        let (first, second) = rooms(room)
+        var all = [(part: self, room: room)]
+        for each in parts[0].lines(in: first) {
+            all.append(each)
+        }
+
+        for each in parts[1].lines(in: second) {
+            all.append(each)
+        }
+
+        return all
+    }
+
+    /// Halves a pane's room, the new one after it.
+    package fn split(_ old: Pane, beside: Bool, _ new: Pane) {
+        if pane === old {
+            pane = none
+            isBeside = beside
+            ratio = 0.5
+            parts = [Arrangement(old), Arrangement(new)]
+            return
+        }
+
+        for part in parts {
+            part.split(old, beside: beside, new)
+        }
+    }
+
+    /// Gives a pane's room to what it shared it with. The last one stays.
+    package fn remove(_ old: Pane) {
+        for (at, part) in parts.enumerated() {
+            if part.pane === old {
+                let other = parts[1 - at]
+                pane = other.pane
+                isBeside = other.isBeside
+                ratio = other.ratio
+                parts = other.parts
+                return
+            }
+        }
+
+        for part in parts {
+            part.remove(old)
+        }
+    }
+
+    /// Moves the line to a place in the whole.
+    package fn move(to place: F32, in room: RectF) {
+        let part = isBeside ? (place - room.x) / room.width : (place - room.y) / room.height
+        ratio = part < Arrangement.limits.0 ? Arrangement.limits.0 : part > Arrangement.limits.1 ? Arrangement.limits.1 : part
+    }
+
+    /// The pane at a side of another, nearest to its middle; none at the edge.
+    package fn neighbor(of from: Pane, _ side: Side) -> Pane? {
+        let all = places()
+        guard let its = all.first(where: { $0.pane === from })?.room else { return none }
+        let slack: F32 = 0.001
+        var best: (Pane, F32)? = none
+        for each in all where each.pane !== from {
+            let room = each.room
+            let touches = match side {
+                case .Left  => abs(room.x + room.width - its.x) < slack
+                case .Right => abs(its.x + its.width - room.x) < slack
+                case .Above => abs(room.y + room.height - its.y) < slack
+                case .Below => abs(its.y + its.height - room.y) < slack
+            }
+
+            let isLevel = side == .Left || side == .Right
+            let overlaps = isLevel ? room.y < its.y + its.height - slack && its.y < room.y + room.height - slack : room.x < its.x + its.width - slack && its.x < room.x + room.width - slack
+            let away = isLevel ? abs(room.y + room.height / 2 - its.y - its.height / 2) : abs(room.x + room.width / 2 - its.x - its.width / 2)
+            if touches && overlaps && (best == none || away < best!.1) { best = (each.pane, away) }
+        }
+
+        return best?.0
+    }
+}
+
+fn abs(_ value: F32) -> F32 => value < 0 ? -value : value

@@ -1,0 +1,19 @@
+module TerminalApp
+
+/// A tab: its panes, and which of them is typed in.
+public final class Tab {
+    package let number: Int
+    package let arrangement: Arrangement
+    package var current: Pane
+
+    /// Whether the one that is typed in has all the room for now.
+    package var isZoomed: Bool = false
+
+    init(_ number: Int, _ pane: Pane) {
+        self.number = number
+        current = pane
+        arrangement = Arrangement(pane)
+    }
+
+    package var hasNews: Bool => arrangement.panes.contains { $0.hasNews }
+}

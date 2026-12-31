@@ -1,0 +1,19 @@
+import Sable.Build
+
+// The user's shell in a window: tabs, panes beside each other, and colors.
+
+let manifest = Package {
+    name: "terminal",
+    version: "0.1.0",
+    publish: false,
+    targets: [
+        // Apart from the program, so that the tests can build it.
+        .library(path: "src/TerminalApp.sb"),
+        .executable("jinx-terminal", path: "src/bin/jinx-terminal.sb"),
+    ],
+    generatorInputs: ["ui/"],
+    dependencies: [
+        .path("jinx", "../JinX"),
+        .git("platform-terminal", "https://github.com/SableLang/Platform", rev: "eefe6d34ad585dca5c8eef463b15de9e2077a006"),
+    ],
+}

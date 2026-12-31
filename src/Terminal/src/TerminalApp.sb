@@ -1,0 +1,116 @@
+module TerminalApp
+
+import Anbu.Controls.Advanced
+import Anbu.Symbols
+import JinX
+
+/// The documents in `ui`, compiled with the program.
+@markupCode
+enum Views { }
+
+/// Its views, whose icons are Material Design Icons by "mdi-" and their name.
+public fn views() -> AppViews {
+    let icons = IconSet.standard()
+    icons.include(SymbolLibrary.material, prefix: "mdi-")
+    return AppViews(Views.markupFiles(), code: Views.markupCode(), components: Views.markupComponents(), types: AdvancedTypes.registry(icons: icons))
+}
+
+/// The window on the user's own shell.
+public fn start(_ app: App) {
+    let waker = app.platform.waker
+    let given = Environment.arguments().dropFirst(1).first { !$0.hasPrefix("-") }
+    let folder = given.map { FilePath($0) } ?? Environment.homeDirectory
+    build(app, home: Environment.homeDirectory.map { "\($0)" } ?? "/", in: folder) { folder, columns, rows in
+        try SystemShell(in: folder, columns: columns, rows: rows) { waker.wake() }
+    }
+}
+
+/// The window alone; a test says what its shells are.
+@discardable
+public fn build(_ app: App, home: String, in folder: FilePath?, opens: @escaping (FilePath?, Int, Int) throws -> any ShellLink) -> Desk {
+    let desk = Desk(app.preferences, home: home, in: folder, opens: opens)
+    app.show("ui/terminal.axml", "desk", desk)
+    app.addSettings("Terminal", icon: "mdi-console", "ui/settings.axml", "desk", desk)
+    desk.openLink = [weak app] { address in
+        if let app, !app.platform.openUrl(address) {
+            app.dialogs.choose("The link can’t be opened.", message: address, choices: ["OK"]) { _ in }
+        }
+    }
+
+    desk.ask = [weak app, weak desk] { title, message, does, then in
+        app?.dialogs.confirm(title, message: message, confirm: does, danger: does == "Close") { agreed in
+            if agreed {
+                then()
+            } else {
+                desk?.current.focus()
+            }
+        }
+    }
+
+    desk.ends = [weak app] { app?.application?.stop() }
+    addCommands(app, desk)
+    let waker = app.platform.waker
+    var title = ""
+    app.frame = { running in
+        // More comes than is shown at once: the rest is for the next frame.
+        if desk.turn() { waker.wake() }
+        if title != desk.current.name {
+            title = desk.current.name
+            running.window.title = title
+        }
+    }
+
+    app.started = { _ in desk.start() }
+    app.ended = { desk.stop() }
+    app.closesFirst = {
+        if desk.tabs.count == 1 && desk.now.arrangement.panes.count == 1 { return false }
+        desk.closePane()
+        return true
+    }
+
+    EventRouter.addHandler(CloseRequestEvent.self, on: app.root, [weak app] { _, event in
+        let running = desk.panes.contains { $0.link?.inFront != none }
+        if !running { return }
+        event.args.cancel()
+        desk.asking(desk.panes, "Close the window?") { app?.application?.stop() }
+    })
+
+    return desk
+}
+
+fn addCommands(_ app: App, _ desk: Desk) {
+    let (command, shift, alt) = (KeyModifiers.Control, KeyModifiers.Shift, KeyModifiers.Alt)
+    let add = { (id: String, title: String, chord: KeyChord, menu: String, run: @escaping () -> ()) in
+        app.add(EditorCommand(id, title: title, run: { run() }), chord, to: menu)
+    }
+
+    add("tab.new", "New Tab", KeyChord(.T, command), "Shell") { desk.addTab() }
+    app.separate(in: "Shell")
+    add("pane.beside", "Split Beside", KeyChord(.D, command), "Shell") { desk.split(beside: true) }
+    add("pane.below", "Split Below", KeyChord(.D, command | shift), "Shell") { desk.split(beside: false) }
+    app.separate(in: "Shell")
+    let all = EditorCommand("pane.all", title: "Type in All Panes", run: { desk.typesInAll.value = !desk.typesInAll.peek() })
+    all.checked = { desk.typesInAll.peek() }
+    app.add(all, KeyChord(.I, command | alt), to: "Shell")
+
+    add("view.find", "Find", KeyChord(.F, command), "View") { desk.current.view?.showFind() }
+    add("view.clear", "Clear", KeyChord(.K, command), "View") { desk.current.clear() }
+    app.separate(in: "View")
+    add("view.larger", "Larger Text", KeyChord(.Equals, command), "View") { desk.stepSize(1) }
+    add("view.smaller", "Smaller Text", KeyChord(.Minus, command), "View") { desk.stepSize(-1) }
+    app.separate(in: "View")
+    add("prompt.before", "Previous Prompt", KeyChord(.Up, command | shift), "View") { desk.current.jump(back: true) }
+    add("prompt.after", "Next Prompt", KeyChord(.Down, command | shift), "View") { desk.current.jump(back: false) }
+
+    add("tab.before", "Previous Tab", KeyChord(.LeftBracket, command | shift), "Window") { desk.step(-1) }
+    add("tab.after", "Next Tab", KeyChord(.RightBracket, command | shift), "Window") { desk.step(1) }
+    app.separate(in: "Window")
+    for (title, key, side) in [("Left", KeyCode.Left, Side.Left), ("Right", .Right, .Right), ("Above", .Up, .Above), ("Below", .Down, .Below)] {
+        add("pane.go.\(title.lowercased())", "Pane \(title)", KeyChord(key, command | alt), "Window") { desk.go(side) }
+    }
+
+    let zoom = EditorCommand("pane.zoom", title: "Zoom Pane", run: { desk.zoom() })
+    zoom.checked = { desk.now.isZoomed }
+    zoom.enablement = { desk.now.arrangement.panes.count > 1 }
+    app.add(zoom, KeyChord(.Enter, command | shift), to: "Window")
+}

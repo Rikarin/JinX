@@ -1,0 +1,24 @@
+module TerminalApp
+
+/// What a shell's terminal says.
+@derive(Equatable)
+public union ShellNews: Sendable {
+    Wrote(U8[])
+    Ended(Int?)
+}
+
+/// A program in a terminal of its own, or what a test has for one. Nothing here
+/// waits.
+public protocol ShellLink: AnyObject {
+    /// The next that it said, or none for now.
+    fn next() -> ShellNews?
+
+    fn write(_ bytes: U8[])
+    fn resize(columns: Int, rows: Int)
+
+    /// The name of the program in front, none for the shell itself.
+    var inFront: String? { get }
+
+    /// As a terminal's window is closed.
+    fn stop()
+}

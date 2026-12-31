@@ -1,0 +1,32 @@
+@param desk: Desk
+<!-- The whole window. `desk` is src/Desk.sb. -->
+<page class="flex flex-col grow min-h-0 text-[13px] bg-surface">
+    <TabStrip desk="@desk"/>
+    <pane-area ref="@area" class="relative grow min-h-0 @colors">
+        @for (var pane in panes) {
+            <TerminalPane key="@pane.number" desk="@desk" pane="@pane"/>
+        }
+        @for (var line in lines) {
+            <PaneLine key="@line.number" desk="@desk" line="@line"/>
+        }
+    </pane-area>
+</page>
+
+@code {
+    var area: Element? = none
+    var colors: String => desk.colors.value.look
+    var panes: Pane[] {
+        get {
+            _ = desk.version.value
+            return desk.panes
+        }
+    }
+
+    // Those of the tab that is shown.
+    var lines: ShownLine[] {
+        get {
+            _ = desk.version.value
+            return desk.lines
+        }
+    }
+}

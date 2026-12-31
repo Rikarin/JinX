@@ -1,0 +1,36 @@
+@param desk: Desk
+<settings-card>
+    <LabeledContent label="Colors">
+        <Select class="w-32" items="@(Colors.all.map { $0.name })" value="@desk.colors.value.name" change:value="@color"/>
+    </LabeledContent>
+    <LabeledContent label="Text size">
+        <Select class="w-24" items="@(Desk.sizes.map { "\($0)" })" value="@("\(desk.size.value)")" change:value="@size"/>
+    </LabeledContent>
+    <LabeledContent label="Lines kept">
+        <Select class="w-32" items="@(Desk.lengths.map { "\($0)" })" value="@("\(desk.scrollback.value)")" change:value="@keep"/>
+    </LabeledContent>
+</settings-card>
+<settings-card>
+    <Switch label="New tabs open in the same folder" isChecked="@desk.sameFolder.value" change:isChecked="@follow"/>
+    <Switch label="Alt sends Escape" isChecked="@desk.altIsMeta.value" change:isChecked="@alt"/>
+</settings-card>
+
+@code {
+    fn color(_ name: String) {
+        if let one = Colors.all.first(where: { $0.name == name }) { desk.setColors(one) }
+    }
+
+    fn size(_ text: String) {
+        if let one = try? Int.parse(text) { desk.setSize(one) }
+    }
+
+    fn keep(_ text: String) {
+        if let one = try? Int.parse(text) { desk.setScrollback(one) }
+    }
+
+    fn follow(_ isOn: Bool) {
+        desk.sameFolder.value = isOn
+    }
+
+    fn alt(_ isOn: Bool) => desk.setAlt(isOn)
+}

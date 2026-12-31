@@ -1,0 +1,37 @@
+@component TabStrip
+@tag tab-strip
+@param desk: Desk
+<!-- The top of the window: its buttons, and a tab each or the one's title. -->
+<style>
+    :host { @apply flex shrink-0 h-9 items-stretch border-b border-line bg-raised; }
+    strip-title { @apply flex grow items-center justify-center min-w-0 px-2 font-semibold overflow-hidden whitespace-nowrap; }
+    strip-tabs { @apply flex grow min-w-0; }
+    strip-end { @apply flex items-center shrink-0 px-2; }
+</style>
+<window-strip class="window-bar shrink-0 w-[76px]"/>
+@if (tabs.count > 1) {
+    <strip-tabs>
+        @for (var tab in tabs) {
+            <TerminalTab key="@tab.number" desk="@desk" tab="@tab"/>
+        }
+    </strip-tabs>
+} else {
+    <strip-title class="window-drag">@title</strip-title>
+}
+<strip-end class="window-drag"><IconButton class="no-drag" variant="subtle" icon="mdi-plus" label="New Tab" on:click="@desk.addTab" use:help="New Tab"/></strip-end>
+
+@code {
+    var tabs: Tab[] {
+        get {
+            _ = desk.version.value
+            return desk.tabs
+        }
+    }
+
+    var title: String {
+        get {
+            _ = desk.version.value
+            return desk.current.name
+        }
+    }
+}

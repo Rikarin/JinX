@@ -1,0 +1,52 @@
+@component TerminalTab
+@tag terminal-tab
+@param desk: Desk
+@param tab: Tab
+<!-- One tab. A dot says that something came in it that was not seen. -->
+<style>
+    :host { @apply flex grow basis-0 min-w-0; }
+    tab-face { @apply flex grow items-center min-w-0 px-2 text-muted border-l border-line; }
+    tab-face.current { @apply text-fg bg-mark; }
+    tab-title { @apply block grow min-w-0 text-center overflow-hidden whitespace-nowrap text-[12px]; text-overflow: ellipsis; }
+    tab-dot { @apply shrink-0 bg-accent; width: 6px; height: 6px; border-radius: 3px; }
+    icon-button { @apply w-4 h-4 shrink-0 self-center; padding: 0px; border-width: 0px; border-radius: 4px; }
+    icon-button icon { width: 12px; height: 12px; }
+</style>
+<tab-face class="@look" on:click="@choose">
+    <IconButton variant="subtle" icon="close" label="Close Tab" on:click="@close"/>
+    <tab-title>@name</tab-title>
+    @if (hasNews) {
+        <tab-dot/>
+    }
+</tab-face>
+
+@code {
+    var place: Int => desk.tabs.firstIndex { $0 === tab } ?? 0
+    var look: String {
+        get {
+            _ = desk.version.value
+            return desk.now === tab ? "current" : ""
+        }
+    }
+
+    var name: String {
+        get {
+            _ = desk.version.value
+            return tab.current.name
+        }
+    }
+
+    var hasNews: Bool {
+        get {
+            _ = desk.version.value
+            return tab.hasNews && desk.now !== tab
+        }
+    }
+
+    fn choose() => desk.choose(place)
+
+    fn close(_ event: RoutedEvent<ClickEvent>) {
+        event.handled = true
+        desk.closeTab(place)
+    }
+}

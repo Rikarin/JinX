@@ -494,6 +494,14 @@ could read it as well. `src/Console` runs `journalctl`, which knows the journal'
 format, and lists the messages since the machine started and the crashes. It
 changes nothing in the journal: Clear empties the window.
 
+**Terminal works as iTerm2 does:** tabs, a tab split into panes as often as wanted,
+one of them zoomed, and what is typed going to all of them if so wished. The keys
+are its too. The terminal itself is Anbu's `TerminalView`. The shell says where it
+is, what it runs and where each prompt starts, by the marks other terminals know
+(OSC 7, 2 and 133); `/etc/zshrc` sets them, so nothing has to be installed. A
+program that still runs is not ended without a question, and the kernel says which
+one is in front.
+
 **What the system asks is in the middle of the screen,** wherever that window was
 left before. It is the window of `io.jinx.Open`, which the compositor knows by name.
 

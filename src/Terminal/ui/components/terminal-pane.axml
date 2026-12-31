@@ -1,0 +1,60 @@
+@component TerminalPane
+@tag terminal-pane
+@param desk: Desk
+@param pane: Pane
+<!-- A shell's terminal. Those of tabs that are not shown keep their size, so that
+     no program in one is told of another. -->
+<style>
+    :host { @apply absolute flex flex-col min-w-0 min-h-0; }
+    pane-face { @apply flex grow self-stretch w-full min-w-0 min-h-0; padding: 6px 2px 4px 8px; background-color: var(--terminal-background); }
+    pane-face.away { visibility: hidden; pointer-events: none; }
+    pane-face.dim terminal-view { opacity: 0.6; }
+</style>
+<pane-face ref="@face" class="@look" use:context-menu="@menu"><TerminalView ref="@view" columns="0"/></pane-face>
+<ContextMenu ref="@menu">
+    <MenuItem label="Copy" on:click="@copy"/>
+    <MenuItem label="Paste" on:click="@pane.paste"/>
+    <Separator/>
+    <MenuItem label="Split Beside" on:click="@beside"/>
+    <MenuItem label="Split Below" on:click="@below"/>
+    <Separator/>
+    <MenuItem label="Clear" on:click="@pane.clear"/>
+    <MenuItem label="Close Pane" on:click="@close"/>
+</ContextMenu>
+
+@code {
+    var face: Element? = none
+    var view: TerminalView? = none
+    var menu: ContextMenu? = none
+
+    var look: String {
+        get {
+            _ = desk.version.value
+            if !desk.isSeen(pane) { return "away size-\(desk.size.value)" }
+            return (desk.current === pane || desk.now.isZoomed ? "" : "dim ") + "size-\(desk.size.value)"
+        }
+    }
+
+    fn copy() {
+        _ = view?.copy()
+    }
+
+    fn beside() {
+        desk.took(pane)
+        desk.split(beside: true)
+    }
+
+    fn below() {
+        desk.took(pane)
+        desk.split(beside: false)
+    }
+
+    fn close() {
+        desk.took(pane)
+        desk.closePane()
+    }
+
+    fn appeared(_ link: MarkupCodeLink) {
+        if let view, let face { pane.attach(view, face) }
+    }
+}

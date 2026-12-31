@@ -1,0 +1,329 @@
+module TerminalApp
+
+import JinX
+import Sable.Drawing
+
+/// Everything a window of the terminal has: its tabs and their panes.
+public final class Desk {
+    package var tabs: Tab[] = []
+    package var at: Int = 0
+
+    /// Told with each change, which the views follow.
+    let version: Signal<Int> = Signal(0)
+
+    /// Whether what is typed goes to every pane of the tab.
+    package let typesInAll: Signal<Bool> = Signal(false)
+
+    package let colors: Setting<Colors>
+    package let size: Setting<Int>
+    package let scrollback: Setting<Int>
+    package let altIsMeta: Setting<Bool>
+    package let sameFolder: Setting<Bool>
+    static let sizes: Int[] = [10, 11, 12, 13, 14, 15, 16, 18, 20, 24, 28, 32]
+
+    static let lengths: Int[] = [1000, 10000, 100_000, 1_000_000]
+
+    /// The user's own folder.
+    let home: String
+
+    /// What the application does for it.
+    package var opens: (FilePath?, Int, Int) throws -> any ShellLink
+    package var openLink: (String) -> () = { _ in }
+    package var ask: (String, String, String, @escaping () -> ()) -> () = { _, _, _, then in then() }
+    package var ends: () -> () = { }
+    var numbers = 0
+
+    package init(_ preferences: Preferences, home: String, in folder: FilePath?, opens: @escaping (FilePath?, Int, Int) throws -> any ShellLink) {
+        self.opens = opens
+        self.home = home
+        colors = preferences.setting("colors", .Night, of: Colors.all, named: { $0.name }, "The colors of the terminal")
+        size = preferences.setting("size", 13, in: 10...32, "The size of the text")
+        scrollback = preferences.setting("scrollback", 10000, in: 0...1_000_000, "How many lines are kept of what scrolled away")
+        altIsMeta = preferences.setting("altIsMeta", true, "Whether Alt with a key is Escape and the key, and types nothing else")
+        sameFolder = preferences.setting("sameFolder", true, "Whether a new tab opens in the folder of the one before")
+        open(in: folder)
+        colors.changed = [weak self] { _ in self?.change() }
+        size.changed = [weak self] { _ in self?.change() }
+        scrollback.changed = [weak self] { _ in self?.applySettings() }
+        altIsMeta.changed = [weak self] { _ in self?.applySettings() }
+    }
+
+    package var now: Tab => tabs[at]
+    package var current: Pane => now.current
+
+    /// Every pane there is, those of the tabs that are not shown too.
+    var panes: Pane[] => tabs.flatMap { $0.arrangement.panes }.toArray()
+
+    /// The first is typed in as the window comes.
+    package fn start() {
+        change()
+        current.focus()
+    }
+
+    fn change() {
+        version.value = version.peek() + 1
+        EffectScheduler.shared.flush()
+        place()
+    }
+
+    fn made(in folder: FilePath?) -> Pane {
+        numbers += 1
+        return Pane(numbers, self, in: folder)
+    }
+
+    /// Whether it is on the screen: not behind one that has all the room.
+    fn isSeen(_ pane: Pane) -> Bool => isShown(pane) && (!now.isZoomed || current === pane)
+
+    fn isShown(_ pane: Pane) -> Bool => now.arrangement.panes.contains { $0 === pane }
+
+    // MARK: Tabs
+
+    package fn addTab() {
+        open(in: sameFolder.peek() ? current.folder : none)
+        change()
+        current.focus()
+    }
+
+    fn open(in folder: FilePath?) {
+        let pane = made(in: folder)
+        numbers += 1
+        let place = tabs.isEmpty ? 0 : at + 1
+        tabs.insert(Tab(numbers, pane), at: place)
+        at = place
+    }
+
+    package fn choose(_ place: Int) {
+        if place < 0 || place >= tabs.count { return }
+        at = place
+        for each in now.arrangement.panes {
+            each.hasNews = false
+        }
+
+        change()
+        current.focus()
+    }
+
+    package fn step(_ by: Int) {
+        choose((at + by + tabs.count) % tabs.count)
+    }
+
+    package fn moveTab(_ by: Int) {
+        let to = at + by
+        if to < 0 || to >= tabs.count { return }
+        let tab = tabs.remove(at: at)
+        tabs.insert(tab, at: to)
+        at = to
+        change()
+    }
+
+    /// Closes a tab, asking first where programs run in it.
+    package fn closeTab(_ place: Int) {
+        let tab = tabs[place]
+        asking(tab.arrangement.panes, "Close this tab?", then: [weak self] {
+            for each in tab.arrangement.panes {
+                self?.close(each)
+            }
+        })
+    }
+
+    // MARK: Panes
+
+    package fn split(beside: Bool) {
+        let tab = now
+        let old = tab.current
+        let new = made(in: old.folder)
+        tab.isZoomed = false
+        tab.arrangement.split(old, beside: beside, new)
+        tab.current = new
+        change()
+        new.focus()
+    }
+
+    package fn go(_ side: Side) {
+        if let other = now.arrangement.neighbor(of: current, side) { go(other) }
+    }
+
+    package fn stepPane(_ by: Int) {
+        let all = now.arrangement.panes
+        let place = all.firstIndex { $0 === current } ?? 0
+        go(all[(place + by + all.count) % all.count])
+    }
+
+    fn go(_ pane: Pane) {
+        now.current = pane
+        change()
+        pane.focus()
+    }
+
+    // By a click.
+    fn took(_ pane: Pane) {
+        if current === pane || !isShown(pane) { return }
+        now.current = pane
+        change()
+    }
+
+    package fn zoom() {
+        now.isZoomed = !now.isZoomed && now.arrangement.panes.count > 1
+        change()
+    }
+
+    /// Closes the pane that is typed in, asking first where a program runs in it.
+    package fn closePane() {
+        let pane = current
+        asking([pane], "Close this pane?", then: [weak self] { self?.close(pane) })
+    }
+
+    /// Closes one, its tab with the last of that, and the window with the last
+    /// tab.
+    fn close(_ pane: Pane) {
+        guard let place = tabs.firstIndex(where: { tab in
+            tab.arrangement.panes.contains { $0 === pane }
+        }) else { return }
+
+        pane.link?.stop()
+        pane.link = none
+        pane.isOver = true
+        let tab = tabs[place]
+        let all = tab.arrangement.panes
+        let isTyped = place == at
+        if all.count > 1 {
+            let its = all.firstIndex { $0 === pane } ?? 0
+            tab.arrangement.remove(pane)
+            tab.isZoomed = false
+            if tab.current === pane { tab.current = all[its == 0 ? 1 : its - 1] }
+        } else if tabs.count > 1 {
+            tabs.remove(at: place)
+            if place < at || at == tabs.count { at -= 1 }
+        } else {
+            ends()
+            return
+        }
+
+        change()
+        if isTyped { current.focus() }
+    }
+
+    /// Goes on once it is clear that no program is lost that should not be.
+    package fn asking(_ panes: Pane[], _ question: String, then: @escaping () -> ()) {
+        let running = panes.compactMap { $0.link?.inFront }.toArray()
+        guard let first = running.first else {
+            then()
+            return
+        }
+
+        let what = running.count == 1 ? "“\(first)” is running in it and ends with it." : "\(running.count) programs are running and end with it."
+        ask(question, what, "Close", then)
+    }
+
+    /// All shells are told, as the window goes.
+    package fn stop() {
+        for each in panes {
+            each.link?.stop()
+            each.link = none
+        }
+    }
+
+    // MARK: What is shown
+
+    /// Shows what the shells said. Whether there is more.
+    package fn turn() -> Bool {
+        var hasMore = false
+        for each in panes {
+            if each.turn() { hasMore = true }
+        }
+
+        return hasMore
+    }
+
+    fn applySettings() {
+        for each in panes {
+            each.view?.altSendsEscape = altIsMeta.peek()
+            each.view?.screen.scrollbackLimit = scrollback.peek()
+        }
+    }
+
+    package fn setColors(_ next: Colors) {
+        colors.value = next
+        change()
+    }
+
+    fn setScrollback(_ next: Int) {
+        scrollback.value = next
+        applySettings()
+    }
+
+    fn setAlt(_ isOn: Bool) {
+        altIsMeta.value = isOn
+        applySettings()
+    }
+
+    package fn setSize(_ next: Int) {
+        size.value = next
+        change()
+    }
+
+    /// The next size up or down.
+    package fn stepSize(_ by: Int) {
+        let place = (Desk.sizes.firstIndex { $0 >= size.peek() } ?? 0) + by
+        if place >= 0 && place < Desk.sizes.count { setSize(Desk.sizes[place]) }
+    }
+
+    /// Puts each pane in its room. Those of other tabs keep theirs, so that a
+    /// program in one is not told of another size.
+    fn place() {
+        for line in lines {
+            if let face = insides[line.number]?.parent { Desk.put(face, line) }
+        }
+
+        for tab in tabs {
+            for (pane, room) in tab.arrangement.places() {
+                guard let face = pane.face else { continue }
+                let isAll = tab.isZoomed && pane === tab.current
+                Desk.put(face, isAll ? Arrangement.whole : room)
+            }
+        }
+    }
+
+    /// The lines of the tab that is shown.
+    var lines: ShownLine[] => now.isZoomed ? [] : now.arrangement.lines().map { ShownLine(part: $0.part, room: $0.room) }.toArray()
+
+    // What is in the view of each line, by its number. That has no parent yet as
+    // it appears.
+    var insides: [Int: Element] = [:]
+    var draggedFrom: F32 = 0
+
+    fn attach(_ line: ShownLine, _ inside: Element) {
+        insides[line.number] = inside
+    }
+
+    fn drag(_ line: ShownLine, _ event: DragEvent) {
+        guard let area = insides[line.number]?.parent?.parent?.bounds, area.width > 0 && area.height > 0 else { return }
+        let part = line.part
+        // Its room may be another by now, with a line around it moved.
+        let room = lines.first { $0.part === part }?.room ?? line.room
+        if event.phase == .Started { draggedFrom = part.isBeside ? room.x + room.width * part.ratio : room.y + room.height * part.ratio }
+        part.move(to: draggedFrom + (part.isBeside ? event.totalX / area.width : event.totalY / area.height), in: room)
+        place()
+    }
+
+    static fn put(_ element: Element, _ line: ShownLine) {
+        let (part, room) = (line.part, line.room)
+        // As wide as a pointer finds it, its ink in the middle.
+        if part.isBeside {
+            put(element, RectF(x: room.x + room.width * part.ratio, y: room.y, width: 0, height: room.height))
+            element.setStyle("width", "7px")
+            element.setStyle("margin-left", "-4px")
+        } else {
+            put(element, RectF(x: room.x, y: room.y + room.height * part.ratio, width: room.width, height: 0))
+            element.setStyle("height", "7px")
+            element.setStyle("margin-top", "-4px")
+        }
+    }
+
+    static fn put(_ element: Element, _ room: RectF) {
+        element.setStyle("left", "\(room.x * 100)%")
+        element.setStyle("top", "\(room.y * 100)%")
+        element.setStyle("width", "\(room.width * 100)%")
+        element.setStyle("height", "\(room.height * 100)%")
+    }
+}

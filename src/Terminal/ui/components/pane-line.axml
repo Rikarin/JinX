@@ -1,0 +1,26 @@
+@component PaneLine
+@tag pane-line
+@param desk: Desk
+@param line: ShownLine
+<!-- The line between two parts of a tab. It is dragged to share the room. -->
+<style>
+    :host { @apply absolute flex; }
+    line-grip { @apply flex grow; cursor: col-resize; justify-content: center; }
+    line-grip.level { flex-direction: column; cursor: row-resize; }
+    line-ink { width: 1px; align-self: stretch; background-color: var(--terminal-line); }
+    line-grip.level line-ink { width: auto; height: 1px; }
+</style>
+<line-grip ref="@grip" class="@(line.part.isBeside ? "" : "level")" on:dragstart="@drag" on:drag="@drag" on:dragend="@drag"><line-ink/></line-grip>
+
+@code {
+    var grip: Element? = none
+
+    fn drag(_ event: RoutedEvent<DragEvent>) {
+        event.handled = true
+        desk.drag(line, event.args)
+    }
+
+    fn appeared(_ link: MarkupCodeLink) {
+        if let grip { desk.attach(line, grip) }
+    }
+}

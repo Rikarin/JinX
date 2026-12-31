@@ -1,0 +1,26 @@
+module TerminalApp
+
+/// The colors a terminal can have. Each has a class of its name in
+/// `ui/terminal.acss`.
+@derive(Equatable)
+public enum Colors {
+    Night
+    Ink
+    Forest
+    Dusk
+    Paper
+    Sand
+
+    package static let all: Colors[] = [.Night, .Ink, .Forest, .Dusk, .Paper, .Sand]
+
+    package var name: String => match self {
+        case .Night  => "Night"
+        case .Ink    => "Ink"
+        case .Forest => "Forest"
+        case .Dusk   => "Dusk"
+        case .Paper  => "Paper"
+        case .Sand   => "Sand"
+    }
+
+    var look: String => "colors-\(name.lowercased())"
+}

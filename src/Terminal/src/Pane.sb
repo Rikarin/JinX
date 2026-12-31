@@ -1,0 +1,220 @@
+module TerminalApp
+
+import Anbu.Controls.Advanced
+import Anbu.Terminal
+import JinX
+
+/// One shell and the terminal that shows it.
+public final class Pane {
+    package let number: Int
+    unowned let desk: Desk
+
+    /// The terminal, once the view is there.
+    package var view: TerminalView? = none
+
+    // What the view of it is made of. That has no parent yet as it appears.
+    var inside: Element? = none
+
+    /// What has the pane's room.
+    var face: Element? => inside?.parent
+    package var link: (any ShellLink)? = none
+
+    /// What the program calls the window, and the folder the shell is in.
+    package var title: String = ""
+    package var folder: FilePath?
+
+    /// Whether something happened in it that was not seen.
+    package var hasNews: Bool = false
+
+    /// Whether its shell is over. It stays to be read where that went wrong.
+    package var isOver: Bool = false
+
+    init(_ number: Int, _ desk: Desk, in folder: FilePath?) {
+        self.number = number
+        self.desk = desk
+        self.folder = folder
+    }
+
+    /// How much of what a shell says is shown at once: the frame loop goes on
+    /// while more comes than a person could read.
+    static let atOnce: Int = 256 * 1024
+
+    /// Takes the view the markup made. The shell starts as that has a size.
+    fn attach(_ made: TerminalView, _ inside: Element) {
+        view = made
+        self.inside = inside
+        // Alt is what types brackets and such in many layouts.
+        made.altSendsEscape = desk.altIsMeta.peek()
+        made.linkSchemes = ["http", "https", "file", "mailto"]
+        made.screen.scrollbackLimit = desk.scrollback.peek()
+        EventRouter.addHandler(TerminalInputEvent.self, on: made, [weak self] { _, event in self?.typed(event.args.bytes) })
+        EventRouter.addHandler(TerminalResizedEvent.self, on: made, [weak self] { _, event in self?.sized(event.args.columns, event.args.rows) })
+        EventRouter.addHandler(TerminalLinkEvent.self, on: made, [weak self] { _, event in self?.desk.openLink?(event.args.target) })
+        EventRouter.addHandler(TerminalNoticeEvent.self, on: made, [weak self] { _, event in self?.noticed(event.args.notice) })
+        EventRouter.addHandler(FocusEvent.self, on: made, [weak self] { _, event in
+            if let self, event.args.gained { self.desk.took(self) }
+        })
+
+        // Before the view pastes: several lines may each be run as they come.
+        EventRouter.addHandler(KeyEvent.self, on: made, strategy: .Tunnel, [weak self] { _, event in
+            let args = event.args
+            if args.phase == .Down && ((args.key == .V && args.modifiers == .Meta) || (args.key == .Insert && args.modifiers == .Shift)), let self {
+                event.handled = true
+                self.paste()
+            }
+        })
+    }
+
+    fn typed(_ bytes: U8[]) {
+        if isOver {
+            // A key closes what is over.
+            desk.close(self)
+        } else if desk.typesInAll.peek() {
+            for each in desk.now.arrangement.panes {
+                each.link?.write(bytes)
+            }
+        } else {
+            link?.write(bytes)
+        }
+    }
+
+    fn sized(_ columns: Int, _ rows: Int) {
+        if let link {
+            link.resize(columns: columns, rows: rows)
+            return
+        }
+
+        if isOver { return }
+        do {
+            link = try desk.opens(folder, columns, rows)
+        } catch {
+            isOver = true
+            view?.feed("The shell could not be started: \(error)\r\n")
+        }
+    }
+
+    fn noticed(_ notice: TerminalNotice) {
+        match notice {
+            case .Title(let text)             => title = text
+            case .WorkingDirectory(let place) => folder = Pane.path(place) ?? folder
+            case .Bell                        => hasNews = desk.current !== self
+            case _                            => return
+        }
+
+        desk.change()
+    }
+
+    /// The folder of a `file:` address, whatever machine it says.
+    package static fn path(_ address: String) -> FilePath? {
+        guard address.hasPrefix("file://") else { return none }
+        let rest = String(address.dropFirst(7))
+        guard let slash = rest.firstIndex(of: '/') else { return none }
+        return FilePath(Pane.decoded(String(rest[slash...])))
+    }
+
+    static fn decoded(_ text: String) -> String {
+        var bytes: U8[] = []
+        let given = text.utf8.toArray()
+        var at = 0
+        while at < given.count {
+            if given[at] == 37 && at + 2 < given.count, let one = Pane.digit(given[at + 1]), let two = Pane.digit(given[at + 2]) {
+                bytes.append(one * 16 + two)
+                at += 3
+            } else {
+                bytes.append(given[at])
+                at += 1
+            }
+        }
+
+        return bytes.toString()
+    }
+
+    static fn digit(_ byte: U8) -> U8? {
+        if byte >= 48 && byte <= 57 { return byte - 48 }
+        let small = byte | 32
+        return small >= 97 && small <= 102 ? small - 87 : none
+    }
+
+    /// What its tab says: the program's title, else the folder.
+    package var name: String {
+        get {
+            if !title.isEmpty { return title }
+            guard let folder else { return "Terminal" }
+            return "\(folder)" == desk.home ? "~" : folder.fileName ?? "/"
+        }
+    }
+
+    /// Shows what came. Whether there is more.
+    fn turn() -> Bool {
+        var shown = 0
+        while shown < Pane.atOnce {
+            guard let news = link?.next() else { return false }
+            match news {
+                case .Wrote(let bytes) => {
+                    shown += bytes.count
+                    view?.feed(bytes[0...])
+                    if !desk.isShown(self) && !hasNews {
+                        hasNews = true
+                        desk.change()
+                    }
+                }
+                case .Ended(let code) => {
+                    link = none
+                    isOver = true
+                    if code == 0 {
+                        desk.close(self)
+                    } else {
+                        let how = code.map { "with \($0)" } ?? "by a signal"
+                        // Off the screen a program had, and out of its modes.
+                        view?.feed("\u{1B}[?1049l\u{1B}[!p\u{1B}[0m\r\n\u{1B}[2m[The shell ended \(how). Any key closes this.]\u{1B}[0m")
+                    }
+
+                    return false
+                }
+            }
+        }
+
+        return true
+    }
+
+    fn focus() {
+        if let view { view.document?.focus(view) }
+    }
+
+    /// Pastes, asking first where a program would run each line as it comes.
+    fn paste() {
+        guard let view, let text = view.document?.clipboard?.read(), !text.isEmpty else { return }
+        let count = text.trimmed().split("\n").count
+        if count > 1 && !view.screen.modes.contains(.BracketedPaste) {
+            desk.ask("Paste \(count) lines?", "The program does not take them as one, so each line is run as it comes.", "Paste", [weak self] {
+                view.paste(text)
+                self?.focus()
+            })
+        } else {
+            view.paste(text)
+        }
+    }
+
+    /// Empties the screen but for the line of the prompt, and what scrolled away.
+    fn clear() {
+        guard let view, !view.screen.isAlternate else { return }
+        view.feed("\u{1B}[H\u{1B}[2J\u{1B}[3J")
+        link?.write([12])
+    }
+
+    /// Goes to the prompt before or after the first line that is shown, by the
+    /// marks the shell sets.
+    fn jump(back: Bool) {
+        guard let view else { return }
+        let scroller = view.panel.scroller
+        let top = Int(scroller.scrollTop / view.rowHeight + 0.5)
+        var line = top
+        while true {
+            line += back ? -1 : 1
+            if line < 0 || line >= view.screen.lineCount { return }
+            if view.screen.line(at: line).marks.contains(where: { $0.kind.hasPrefix("A") }) { break }
+        }
+
+        scroller.scrollTop = F32(line) * view.rowHeight
+    }
+}
