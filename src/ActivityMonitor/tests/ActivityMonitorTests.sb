@@ -22,7 +22,6 @@ fn process(_ id: Int, _ command: String, group: String, user: Int = 1000, time: 
 fn machine(_ clock: Int, _ processes: [String: String][]) -> SystemFiles {
     var all = [
         "/proc/stat": "cpu  \(clock) 0 0 \(clock) 0 0 0 0\ncpu0 \(clock) 0 0 \(clock) 0 0 0 0\n",
-        "/etc/passwd": "root:x:0:0::/root:/bin/bash\njinx:x:1000:1000::/home/jinx:/bin/zsh\n",
     ]
     for each in processes {
         for (path, text) in each {
@@ -51,9 +50,9 @@ fn later() -> SystemFiles => machine(1100, [
 
 /// The machine twice, two seconds apart.
 fn state() -> State {
-    var first = Machine(then())
+    var first = Machine(then(), userName: { ["root", "jinx"][$0 / 1000] })
     _ = first.read(after: 0)
-    var second = Machine(later())
+    var second = Machine(later(), userName: { ["root", "jinx"][$0 / 1000] })
     second.follow(first)
     return second.read(after: 2)
 }

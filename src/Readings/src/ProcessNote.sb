@@ -38,20 +38,6 @@ public struct ProcessNote: Sendable {
         // The kernel kept 15 letters of it.
         return ProcessNote(name: program.hasPrefix(process.name) ? program : process.name, arguments: arguments, user: user, group: group)
     }
-
-    /// The names of the users there are, by their numbers.
-    //
-    // Those whose account is a record of systemd's are missing, until the
-    // library can ask the system: https://github.com/Rikarin/Sable/issues/6642
-    public static fn users(_ files: SystemFiles) -> [Int: String] {
-        var all: [Int: String] = [:]
-        for line in (files.read("/etc/passwd") ?? "").split(separator: '\n') {
-            let parts = line.split(separator: ':')
-            if parts.count > 2, let id = try? Int.parse(parts[2]) { all[id] = "\(parts[0])" }
-        }
-
-        return all
-    }
 }
 
 /// What a process has read from disks and written to them since it started, in

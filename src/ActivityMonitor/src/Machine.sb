@@ -20,12 +20,14 @@ package struct Machine: Sendable {
     var sampler: Sampler
     var notes: [Int: (started: Int, note: ProcessNote)] = [:]
     var disks: [Int: ProcessDisk] = [:]
+    let userName: @Sendable (Int) -> String?
     var users: [Int: String] = [:]
 
-    package init(_ files: SystemFiles = .machine) {
+    /// A user's name is asked for once; a test says it itself.
+    package init(_ files: SystemFiles = .machine, userName: @escaping @Sendable (Int) -> String? = { try? Sable.Core.Platform.userName(of: $0) }) {
         self.files = files
+        self.userName = userName
         sampler = Sampler(files)
-        users = ProcessNote.users(files)
     }
 
     /// Goes on from where another one is, which read other files: a test's
@@ -51,7 +53,9 @@ package struct Machine: Sendable {
             // One that just began may not have become its program yet.
             let note = old.flatMap { $0.arguments.isEmpty ? none : $0 } ?? ProcessNote.read(files, load)
             notes[load.id] = (load.started, note)
-            var program = Program(load: load, note: note, user: users[note.user] ?? "\(note.user)")
+            let user = users[note.user] ?? userName(note.user) ?? "\(note.user)"
+            users[note.user] = user
+            var program = Program(load: load, note: note, user: user)
             if let now = ProcessDisk.read(files, load.id) {
                 disks[load.id] = now
                 program.total = now

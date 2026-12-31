@@ -34,8 +34,8 @@ public struct Right {
     static fn all(of its: FileMetadata) -> Right[] {
         let mode = its.permissions.mode
         let isMine = me?.uid != none && me?.uid == its.uid
-        let owner = its.uid.map { name($0, in: "/etc/passwd") } ?? "owner"
-        let group = its.gid.map { name($0, in: "/etc/group") } ?? "group"
+        let owner = its.uid.map { (try? Sable.Core.Platform.userName(of: $0)) ?? "\($0)" } ?? "owner"
+        let group = its.gid.map { (try? Sable.Core.Platform.groupName(of: $0)) ?? "\($0)" } ?? "group"
         return [
             Right(name: isMine ? "\(owner) (Me)" : owner, icon: "mdi-account-circle-outline", privilege: privilege(mode, 6), shift: 6, canChange: isMine),
             Right(name: group, icon: "mdi-account-multiple", privilege: privilege(mode, 3), shift: 3, canChange: isMine),
@@ -63,16 +63,4 @@ public struct Right {
 
     // The user is whose the home is.
     static var me: FileMetadata? => Environment.homeDirectory.flatMap { try? File.metadata($0) }
-
-    // The number itself where it has no name. It is that for people whose account
-    // is a record of systemd's as well, until the library can ask the system:
-    // https://github.com/Rikarin/Sable/issues/6642
-    static fn name(_ number: Int, in list: String) -> String {
-        for line in ((try? File.read(list)) ?? "").split(separator: '\n') {
-            let parts = line.split(separator: ':').toArray()
-            if parts.count > 2, (try? Int.parse(parts[2])) == number { return String(parts[0]) }
-        }
-
-        return "\(number)"
-    }
 }

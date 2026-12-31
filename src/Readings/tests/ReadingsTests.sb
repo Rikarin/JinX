@@ -220,14 +220,12 @@ fn whatAProcessIsIsReadOnce() {
     let files = SystemFiles.recorded([
         "/proc/12/cmdline": "/usr/bin/jinx-activity-monitor\0--page\0energy\0", "/proc/12/status": "Name:\tjinx-activity-m\nUid:\t1000\t1000\t1000\t1000\n",
         "/proc/12/cgroup": "0::/user.slice/jinx-open@3.service\n", "/proc/13/cmdline": "/usr/bin/python3\0",
-        "/etc/passwd": "root:x:0:0::/root:/bin/bash\nada:x:1000:1000:Ada:/home/ada:/bin/zsh\n",
     ])
     fn load(_ id: Int, _ name: String) -> ProcessLoad => ProcessLoad(id: id, name: name, share: 0, memory: 1)
     let its = ProcessNote.read(files, load(12, "jinx-activity-m"))
     expect(its == ProcessNote(name: "jinx-activity-monitor", arguments: ["/usr/bin/jinx-activity-monitor", "--page", "energy"], user: 1000, group: "/user.slice/jinx-open@3.service"))
     // It gave itself a name.
     expect(ProcessNote.read(files, load(13, "gallery")).name == "gallery")
-    expect(ProcessNote.users(files) == [0: "root", 1000: "ada"])
 }
 
 @test
