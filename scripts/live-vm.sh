@@ -210,7 +210,7 @@ push() {
         run '[ -d /data/live/identity ] || { jinx-bundle identity /data/live/identity --name Live && install -D -m 644 /data/live/identity/root.pem /var/lib/jinx-pki/roots/live.pem; }' > /dev/null \
             || die 'the guest cannot sign applications; is its image older than jinx-bundle?'
         reset "$1"
-        run "$(find_program "$1") && of=\${its%/Contents/*} && new=/data/live/applications/\${of##*/} && rm -rf \"\$new\" && mkdir -p /data/live/applications && cp -r \"\$of\" \"\$new\" && cp /data/live/$1 \"\$new\${its#\"\$of\"}\" && jinx-bundle sign --identity /data/live/identity \"\$new\" && mount --bind \"\$new\" \"\$of\""
+        run "$(find_program "$1") && of=\${its%/Contents/*} && new=/data/live/applications/\${of##*/} && rm -rf \"\$new\" && mkdir -p /data/live/applications && cp -r \"\$of\" \"\$new\" && cp /data/live/$1 \"\$new\${its#\"\$of\"}\" && { jinx-bundle sign --system --identity /data/live/identity \"\$new\" 2> /dev/null || jinx-bundle sign --identity /data/live/identity \"\$new\"; } && mount --bind \"\$new\" \"\$of\""
         return
     fi
     start_with "$1" "/data/live/$1" "$more"

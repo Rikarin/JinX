@@ -129,7 +129,8 @@ know is refused with the words that the application is for a newer JinX, and onl
 once the signature has shown that it is the developer who asks.
 
 Five more are for what comes with the system alone. A bundle from elsewhere that asks
-for one is refused:
+for one is refused, and `jinx-bundle sign` makes none, but with `--system`, as the image's
+build does:
 
 | Name | What it gives |
 | --- | --- |

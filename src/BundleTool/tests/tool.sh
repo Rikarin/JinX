@@ -72,6 +72,20 @@ refuses 'nobody' /nowhere "$app" 'no roots'
 cp -R "$app" Changed.app
 echo x >> Changed.app/Contents/Bin/notes
 refuses 'one that was changed' ours Changed.app 'were signed'
+# What only the system's own may have is refused, but for who makes the system.
+cp -R "$app" Own.app
+python3 - <<'PYTHON'
+import json
+path = "Own.app/Contents/Info.json"
+info = json.load(open(path))
+info["permissions"] = ["display", "system.processes"]
+json.dump(info, open(path, "w"))
+PYTHON
+! "$tool" sign --identity "$identity" Own.app > /dev/null 2> said || fail 'it signed for more than anybody may have'
+grep -q 'asks for system.processes' said || fail "system.processes: $(cat said)"
+"$tool" sign --system --identity "$identity" Own.app > /dev/null
+refuses "one that takes what is the system's" ours Own.app 'asks for system.processes'
+"$tool" verify --system --pki ours Own.app > /dev/null
 "$tool" revoke "$app" --output ours/revoked/ours.pem > /dev/null
 refuses 'one that was revoked' ours "$app" 'was revoked'
 if command -v openssl > /dev/null; then

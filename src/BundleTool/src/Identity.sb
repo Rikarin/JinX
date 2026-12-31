@@ -49,12 +49,12 @@ public struct Identity {
 
     /// What it signed, as a system that trusts it sees it. Without a root here
     /// that cannot be told, and only that the signature is good is.
-    fn check(_ path: FilePath) throws(BundleError) -> VerifiedBundle {
+    fn check(_ path: FilePath, isSystem: Bool = false) throws(BundleError) -> VerifiedBundle {
         guard let text = try? File.read("\(folder)/root.pem"), let root = try? Certificate.parse(pem: text) else {
             throw .Refused("\(folder)/root.pem", .NoRoots, "the certificate of who vouches for the developer has to be beside theirs")
         }
 
-        return try Bundle.verify(path, by: TrustedRoots([root], from: folder))
+        return try Bundle.verify(path, by: TrustedRoots([root], from: folder), isSealed: isSystem)
     }
 
     /// `given` is a certificate, or an application or an image it signed.

@@ -651,7 +651,7 @@ sign_applications() {
     fi
     rm -rf "$pki"
     install -D -m 644 "$identity/root.pem" "$pki/roots/jinx.pem"
-    "${tool[@]}" sign --identity "$identity" --architecture "$JINX_ARCH" "$ROOTFS"/usr/lib/jinx/applications/*.app
+    "${tool[@]}" sign --system --identity "$identity" --architecture "$JINX_ARCH" "$ROOTFS"/usr/lib/jinx/applications/*.app
     [ -z "$made" ] || rm -rf "$made"
 }
 sign_applications

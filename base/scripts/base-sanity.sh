@@ -207,7 +207,7 @@ done
 # `open` starts nothing else: an application that is not signed by whom the image
 # trusts is an icon that does nothing.
 for application in "$ROOTFS"/usr/lib/jinx/applications/*.app; do
-    if said="$("$QEMU" -L "$ROOTFS" "$ROOTFS/usr/bin/jinx-bundle" verify --pki "$ROOTFS/usr/share/jinx/pki" "$application" 2>&1)"; then
+    if said="$("$QEMU" -L "$ROOTFS" "$ROOTFS/usr/bin/jinx-bundle" verify --system --pki "$ROOTFS/usr/share/jinx/pki" "$application" 2>&1)"; then
         pass "signed: ${said##*/}"
     else
         fail "$said"

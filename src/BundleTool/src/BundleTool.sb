@@ -66,13 +66,14 @@ public enum BundleTool {
             .subcommand(
                 signing(ArgumentParser("sign", about: "Signs an application, in place of the signature it has."))
                 .option("architecture", help: "The processor it is for", choices: ["arm64", "x86_64", "any"], defaultValue: Bundle.architecture)
+                .flag("system", help: "It is the system's own, and may have what no other application gets")
                 .argument("application", repeats: true)
                 .action { given in
                     await told(given) { voice in
                         let identity = try Identity.open(given.value("identity"), voice)
                         for each in given.values("application") {
                             _ = try Bundle.sign(FilePath(each), as: identity.developer, architecture: given.value("architecture") ?? Bundle.architecture, at: signingTime())
-                            try voice.made(FilePath(each), by: identity)
+                            try voice.made(FilePath(each), by: identity, isSystem: given.flag("system"))
                         }
                     }
                 }
@@ -80,6 +81,7 @@ public enum BundleTool {
             .subcommand(
                 ArgumentParser("verify", about: "Says who signed an application or an image, if it is as they did and they are trusted.")
                 .option("pki", help: "Go by the authorities in this folder's roots, and the lists in its revoked, and not by the system's", valueName: "folder")
+                .flag("system", help: "It is the system's own, and may have what no other application gets")
                 .argument("file", repeats: true)
                 .action { given in
                     await told(given) { voice in
@@ -91,7 +93,7 @@ public enum BundleTool {
                             if each.hasSuffix(BundleImage.fileExtension) {
                                 voice.verified(each, try BundleImage.verify(FilePath(each), by: roots))
                             } else {
-                                voice.verified(try Bundle.verify(FilePath(each), by: roots), at: each)
+                                voice.verified(try Bundle.verify(FilePath(each), by: roots, isSealed: given.flag("system")), at: each)
                             }
                         }
                     }

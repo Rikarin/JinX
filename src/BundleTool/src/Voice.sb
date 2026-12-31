@@ -43,12 +43,12 @@ struct Voice {
         }
     }
 
-    fn made(_ path: FilePath, by identity: Identity?) throws {
+    fn made(_ path: FilePath, by identity: Identity?, isSystem: Bool = false) throws {
         let info = try Bundle(at: path).info
         var members = ["type": "bundle", "path": "\(path)", "identifier": info.identifier, "name": info.name, "version": info.version]
         if let identity {
             // Nothing is handed out that would be refused.
-            let signed = try identity.check(path)
+            let signed = try identity.check(path, isSystem: isSystem)
             members["root"] = signed.manifest.root
             members["architecture"] = signed.manifest.architecture
             members["signer"] = "\(signed.signer.certificate.subject)"
