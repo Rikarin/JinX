@@ -14,6 +14,9 @@ public struct FolderItem: Sendable {
     public let size: Int
     public let modified: UtcDateTime
 
+    /// None where the disk does not know.
+    public let created: UtcDateTime?
+
     /// Whether it is a link to what it is shown as.
     public let isLink: Bool
 
@@ -21,12 +24,13 @@ public struct FolderItem: Sendable {
     /// user may look.
     public let hasContent: Bool
 
-    public init(_ path: FilePath, name: String, isFolder: Bool, size: Int = 0, modified: UtcDateTime, isLink: Bool = false, hasContent: Bool = false) {
+    public init(_ path: FilePath, name: String, isFolder: Bool, size: Int = 0, modified: UtcDateTime, created: UtcDateTime? = none, isLink: Bool = false, hasContent: Bool = false) {
         self.path = path
         self.name = name
         self.isFolder = isFolder
         self.size = size
         self.modified = modified
+        self.created = created
         self.isLink = isLink
         self.hasContent = hasContent
     }

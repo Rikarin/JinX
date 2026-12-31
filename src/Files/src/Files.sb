@@ -849,6 +849,14 @@ public final class Files {
         start(.Copy(files, folder))
     }
 
+    fn compress() {
+        if !now.targets.isEmpty { start(.Compress(now.targets)) }
+    }
+
+    fn makeAlias() {
+        if !now.targets.isEmpty { start(.MakeAlias(now.targets)) }
+    }
+
     fn toTrash() {
         let files = now.targets
         if files.isEmpty { return }

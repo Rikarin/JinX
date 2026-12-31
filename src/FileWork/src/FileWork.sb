@@ -42,6 +42,12 @@ public struct FileWork {
         }
     }
 
+    /// What a link to something is called beside it: "a alias.txt".
+    static fn aliasName(for name: String, in folder: FilePath, isFolder: Bool) -> String {
+        let (stem, ending) = isFolder ? (name, "") : parts(of: name)
+        return freeName(for: "\(stem) alias\(ending)", in: folder, isFolder: isFolder)
+    }
+
     // "a copy" and "a copy (1)" are copies of "a".
     static fn original(of stem: String) -> String {
         var name = stem

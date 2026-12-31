@@ -102,6 +102,21 @@ wtype -p x New
 wtype "${before[@]}" -k Return
 wait_for '[ -d "$HOME/Desktop/New" ] && [ ! -e "$HOME/Desktop/Unnamed" ]'
 
+# The menu of the file: an alias of it, and an archive, which are below the folder.
+"$client" pointer 1216,74 down2 up2
+wait_for 'differs 1160 278'
+"$client" pointer 1160,254 down up
+wait_for '[ "$(readlink "$HOME/Desktop/a alias.txt")" = "$HOME/Desktop/a.txt" ]'
+# While that menu closes, a click is no more than what closes it.
+wait_for 'same 1160 278'
+"$client" pointer 1216,74 down2 up2
+wait_for 'differs 1160 278'
+"$client" pointer 1160,206 down up
+wait_for '[ -s "$HOME/Desktop/a.txt.zip" ]'
+python3 -c 'import sys, zipfile; assert zipfile.ZipFile(sys.argv[1]).read("a.txt") == b"text\n"' "$HOME/Desktop/a.txt.zip" || fail 'the archive does not have the file'
+rm "$HOME/Desktop/a alias.txt" "$HOME/Desktop/a.txt.zip"
+wait_for 'same 1216 298 && same 1216 410'
+
 # Dragged onto it the file is in it, and the folder goes to the Trash with it.
 "$client" pointer 1216,74 down 1200,90 1216,186 up
 wait_for '[ -f "$HOME/Desktop/New/a.txt" ] && [ ! -e "$HOME/Desktop/a.txt" ]'

@@ -142,18 +142,28 @@ public final class Desktop {
             now[name] = cell
         }
 
-        if now != kept {
+        let spots = places.spots.filter { name, _ in now[name] != none }
+        if now != kept || spots != places.spots {
             places.cells = now
+            places.spots = spots
             self.kept(places)
         }
     }
 
     fn corner(of cell: Cell) -> PointF => PointF(x: size.0 - Desktop.margin - F32(cell.column + 1) * Desktop.cell, y: top + Desktop.margin + F32(cell.row) * Desktop.cell)
 
+    // The corner of an icon: that of its cell, or where it was let go, as far as
+    // this screen reaches.
+    fn corner(named name: String) -> PointF? {
+        if places.order == none && places.isFree, let spot = places.spots[name] { return within(PointF(x: size.0 - F32(spot.right), y: F32(spot.top))) }
+        return cells[name].map { corner(of: $0) }
+    }
+
+    fn within(_ point: PointF) -> PointF => PointF(x: max(0, min(point.x, size.0 - Desktop.cell)), y: max(top, min(point.y, size.1 - bottom - Desktop.cell)))
+
     fn draw() {
         for icon in icons {
-            if let cell = cells[icon.item.name] {
-                let at = corner(of: cell)
+            if let at = corner(named: icon.item.name) {
                 icon.setStyle("left", "\(at.x)px")
                 icon.setStyle("top", "\(at.y)px")
             }
@@ -192,6 +202,9 @@ public final class Desktop {
     /// The files that are selected, in the order of their names.
     public var selection: FilePath[] => items.filter { chosen.contains($0.name) }.map { $0.path }.toArray()
     public var isEmpty: Bool => items.isEmpty
+
+    /// The folder that is selected, where nothing else is.
+    public var chosenFolder: FilePath? => chosen.count == 1 ? items.first { $0.name == chosen[0] && $0.opens }?.path : none
 
     public fn selectAll() => select(items.map { $0.name }.toArray())
 
@@ -376,7 +389,7 @@ public final class Desktop {
         let shown = Element("desk-held")
         for icon in icons where chosen.contains(icon.item.name) {
             let copy = DeskIcon(icon.item, icon.source)
-            let at = corner(of: cells[icon.item.name]!)
+            let at = corner(named: icon.item.name)!
             copy.setStyle("left", "\(at.x)px")
             copy.setStyle("top", "\(at.y)px")
             shown.append(copy)
@@ -399,6 +412,7 @@ public final class Desktop {
             return
         }
 
+        let names = held.names
         let files = items.filter { held.names.contains($0.name) }.map { $0.path }.toArray()
         let into = target
         let isTaken = isOverTrash
@@ -408,11 +422,35 @@ public final class Desktop {
             trashes(files)
         } else if let into {
             puts(files, into.item.path, event.modifiers.contains(.Alt))
+        } else if places.order == none && places.isFree {
+            put(names, by: event.totalX, event.totalY)
         } else if places.order == none {
             // To the place that is nearest to where the first of them is seen.
             let step = Cell(-Desktop.whole(event.totalX / Desktop.cell), Desktop.whole(event.totalY / Desktop.cell))
             if step != Cell(0, 0) { keep(grid.move(held.names, by: step, cells)) }
         }
+    }
+
+    // Exactly there. The cell that is nearest is where it goes once they are in
+    // cells again, and what the arrow keys go by.
+    fn put(_ names: String[], by across: F32, _ down: F32) {
+        var now = cells
+        for name in names {
+            now[name] = none
+        }
+
+        for name in names {
+            guard let from = corner(named: name) else { continue }
+            let at = within(PointF(x: from.x + across, y: from.y + down))
+            places.spots[name] = Spot(Desktop.whole(size.0 - at.x), Desktop.whole(at.y))
+            let wanted = Cell(
+                min(max(0, Desktop.whole((size.0 - Desktop.margin - at.x) / Desktop.cell) - 1), grid.columns - 1),
+                min(max(0, Desktop.whole((at.y - top - Desktop.margin) / Desktop.cell)), grid.rows - 1)
+            )
+            now[name] = grid.free(near: wanted, now.values.toArray()) ?? wanted
+        }
+
+        keep(now)
     }
 
     static fn whole(_ value: F32) -> Int => Int((value + 0.5).floor())
@@ -439,9 +477,18 @@ public final class Desktop {
     /// Has them always sorted, or each where it is put.
     public fn sort(by order: Order?) {
         places.order = order
+        places.spots = [:]
         if order == none { places.cells = cells }
         kept(places)
         place()
+        draw()
+    }
+
+    /// Has each go to the cell that is nearest, or stay exactly where it is let go.
+    public fn snap(_ snaps: Bool) {
+        places.isFree = !snaps
+        places.spots = [:]
+        kept(places)
         draw()
     }
 
@@ -453,6 +500,7 @@ public final class Desktop {
         }.toArray()
 
         places.order = none
+        places.spots = [:]
         keep(grid.arrange(sorted.map { $0.name }.toArray(), [:]))
     }
 
@@ -510,6 +558,7 @@ public final class Desktop {
             // It stays where it is.
             if let cell = cells[its.icon.item.name], places.order == none {
                 places.cells[name] = cell
+                places.spots[name] = places.spots[its.icon.item.name]
                 kept(places)
             }
 

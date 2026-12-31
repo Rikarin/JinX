@@ -19,7 +19,7 @@ public struct Folders {
     public static fn item(at path: FilePath) -> FolderItem? {
         guard let its = (try? File.metadata(path)) ?? (try? File.metadata(path, followLinks: false)) else { return none }
         let isLink = (try? File.metadata(path, followLinks: false))?.isSymlink ?? false
-        return FolderItem(path, name: path.fileName ?? "Computer", isFolder: its.isDirectory, size: its.size, modified: its.modified, isLink: isLink, hasContent: its.isDirectory && hasContent(path))
+        return FolderItem(path, name: path.fileName ?? "Computer", isFolder: its.isDirectory, size: its.size, modified: its.modified, created: its.created, isLink: isLink, hasContent: its.isDirectory && hasContent(path))
     }
 
     // Looks no further than the first that is not hidden.
@@ -45,7 +45,7 @@ public struct Folders {
             let name = entry.name
             if !showsHidden && name.hasPrefix(".") { continue }
             guard let its = (try? entry.metadata(followLinks: true)) ?? (try? entry.metadata()) else { continue }
-            items.append(FolderItem(entry.path, name: name, isFolder: its.isDirectory, size: its.size, modified: its.modified, isLink: entry.isSymlink, hasContent: its.isDirectory && hasContent(entry.path)))
+            items.append(FolderItem(entry.path, name: name, isFolder: its.isDirectory, size: its.size, modified: its.modified, created: its.created, isLink: entry.isSymlink, hasContent: its.isDirectory && hasContent(entry.path)))
         }
 
         return items.sorted { isBefore($0, $1) }

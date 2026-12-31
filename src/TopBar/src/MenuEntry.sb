@@ -41,7 +41,10 @@ public struct MenuEntry: Sendable {
     public var chord: KeyChord
     public var place: Place
 
-    public init(id: U32, in parent: U32 = 0, _ kind: Kind = .Item, _ label: String = "", isEnabled: Bool = true, isChecked: Bool = false, isHidden: Bool = false, chord: KeyChord = .unbound, place: Place = .Menu) {
+    /// One of the Material Design Icons before the label; none where empty.
+    public var icon: String
+
+    public init(id: U32, in parent: U32 = 0, _ kind: Kind = .Item, _ label: String = "", isEnabled: Bool = true, isChecked: Bool = false, isHidden: Bool = false, chord: KeyChord = .unbound, place: Place = .Menu, icon: String = "") {
         self.id = id
         self.parent = parent
         self.kind = kind
@@ -51,6 +54,7 @@ public struct MenuEntry: Sendable {
         self.isHidden = isHidden
         self.chord = chord
         self.place = place
+        self.icon = icon
     }
 
     /// One from the protocol's numbers; a kind it does not know is an item.

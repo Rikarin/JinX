@@ -22,31 +22,42 @@ public union Work: Sendable {
     MakeFolder(FilePath)
     Rename(FilePath, String)
 
+    /// A ZIP archive of them, beside the first: "a.txt.zip", or "Archive.zip" of
+    /// several.
+    Compress(FilePath[])
+
+    /// Links to them, beside each: "a alias.txt".
+    MakeAlias(FilePath[])
+
     /// Does the opposite of what was done, the last first.
     Undo(Deed)
 
     /// What it is called while it is done.
     public var title: String => match self {
-        case .Copy(let files, _)  => "Copying \(Work.named(files))"
-        case .Move(let files, _)  => "Moving \(Work.named(files))"
-        case .Trash(let files)    => "Moving \(Work.named(files)) to the Trash"
-        case .Delete(let files)   => "Deleting \(Work.named(files))"
-        case .PutBack(let files)  => "Putting \(Work.named(files)) back"
-        case .MakeFolder(_)       => "Making a Folder"
-        case .Rename(let file, _) => "Renaming \(Work.named([file]))"
-        case .Undo(let deed)      => "Undoing \(deed.title)"
+        case .Copy(let files, _)   => "Copying \(Work.named(files))"
+        case .Move(let files, _)   => "Moving \(Work.named(files))"
+        case .Trash(let files)     => "Moving \(Work.named(files)) to the Trash"
+        case .Delete(let files)    => "Deleting \(Work.named(files))"
+        case .PutBack(let files)   => "Putting \(Work.named(files)) back"
+        case .MakeFolder(_)        => "Making a Folder"
+        case .Rename(let file, _)  => "Renaming \(Work.named([file]))"
+        case .Compress(let files)  => "Compressing \(Work.named(files))"
+        case .MakeAlias(let files) => "Making an Alias of \(Work.named(files))"
+        case .Undo(let deed)       => "Undoing \(deed.title)"
     }
 
     /// What it is called in the menu that undoes it.
     var deed: String => match self {
-        case .Copy(let files, _)  => "Copy of \(Work.named(files))"
-        case .Move(let files, _)  => "Move of \(Work.named(files))"
-        case .Trash(let files)    => "Move of \(Work.named(files)) to the Trash"
-        case .Delete(let files)   => "Delete of \(Work.named(files))"
-        case .PutBack(let files)  => "Put Back of \(Work.named(files))"
-        case .MakeFolder(_)       => "New Folder"
-        case .Rename(let file, _) => "Rename of \(Work.named([file]))"
-        case .Undo(let deed)      => deed.title
+        case .Copy(let files, _)   => "Copy of \(Work.named(files))"
+        case .Move(let files, _)   => "Move of \(Work.named(files))"
+        case .Trash(let files)     => "Move of \(Work.named(files)) to the Trash"
+        case .Delete(let files)    => "Delete of \(Work.named(files))"
+        case .PutBack(let files)   => "Put Back of \(Work.named(files))"
+        case .MakeFolder(_)        => "New Folder"
+        case .Rename(let file, _)  => "Rename of \(Work.named([file]))"
+        case .Compress(let files)  => "Compress of \(Work.named(files))"
+        case .MakeAlias(let files) => "Alias of \(Work.named(files))"
+        case .Undo(let deed)       => deed.title
     }
 
     static fn named(_ files: FilePath[]) -> String => files.count == 1 ? "“\(files[0].fileName ?? "Computer")”" : "\(files.count) Items"

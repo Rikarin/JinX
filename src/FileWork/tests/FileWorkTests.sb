@@ -3,6 +3,7 @@ module FileWorkTests
 import FileWork
 import Sable.Concurrency
 import Sable.IO
+import Sable.IO.Archives
 import Sable.Testing
 import Sable.Time
 
@@ -313,4 +314,51 @@ fn aCopyOfACopyCountsOn() {
     // Only what a copy is called: these are names of their own.
     expect(copy("Report (1).txt") == "Report (1) copy.txt" && copy("copy") == "copy copy" && copy("a copy (b).txt") == "a copy (b) copy.txt")
     expect(copy("v1.2 copy", isFolder: true) == "v1.2 copy" && copy("v1.2 copy", isFolder: true) == "v1.2 copy (1)")
+}
+
+@test
+fn whatIsCompressedIsAllInOneArchive() {
+    let bench = Bench()
+    bench.write("here/Things/deep/b.txt", "b")
+    bench.write("here/a.txt", "a")
+    try! File.createSymlink(at: bench.at("here/Things/link"), to: FilePath("deep/b.txt"))
+    let one = bench.run(.Compress([bench.at("here/Things")]))
+    expect(one.made == [bench.at("here/Things.zip")] && one.problems.isEmpty, "\(one.problems)")
+    try! Zip.extract(one.made[0], to: bench.at("there"))
+    expect(bench.read("there/Things/deep/b.txt") == "b")
+    expect("\(try! File.readLink(bench.at("there/Things/link")))" == "deep/b.txt")
+
+    let both = bench.run(.Compress([bench.at("here/Things"), bench.at("here/a.txt")]))
+    expect(both.made == [bench.at("here/Archive.zip")])
+    expect(bench.run(.Compress([bench.at("here/a.txt"), bench.at("here/Things")])).made == [bench.at("here/Archive 2.zip")])
+    // Undone it is in the Trash.
+    _ = bench.undo(both)
+    expect(bench.names("here") == "Archive 2.zip Things Things.zip a.txt", bench.names("here"))
+}
+
+@test
+fn anArchiveThatIsNotWholeIsNotThere() {
+    let bench = Bench()
+    bench.write("here/a.txt", "a")
+    let gone = bench.run(.Compress([bench.at("here/a.txt"), bench.at("here/gone")]))
+    expect(gone.problems.count == 1 && gone.deed == none && gone.made.isEmpty)
+    let worker = Worker(.Compress([bench.at("here/a.txt")]), trash: bench.trash)
+    worker.cancel()
+    let result = worker.run()
+    expect(result.wasCanceled && result.problems.isEmpty && result.deed == none)
+    expect(bench.names("here") == "a.txt", bench.names("here"))
+}
+
+@test
+fn anAliasLeadsToWhatItIsOf() {
+    let bench = Bench()
+    bench.write("here/a.txt", "a")
+    bench.write("here/v1.2/b.txt", "b")
+    let made = bench.run(.MakeAlias([bench.at("here/a.txt"), bench.at("here/v1.2")]))
+    expect(bench.names("here") == "a alias.txt a.txt v1.2 v1.2 alias", bench.names("here"))
+    expect(bench.read("here/a alias.txt") == "a" && bench.read("here/v1.2 alias/b.txt") == "b")
+    expect(bench.run(.MakeAlias([bench.at("here/a.txt")])).made == [bench.at("here/a alias 2.txt")])
+    // It goes alone, and not what it leads to.
+    _ = bench.undo(made)
+    expect(bench.read("here/a.txt") == "a" && bench.read("here/v1.2/b.txt") == "b" && !FileWork.isThere(bench.at("here/v1.2 alias")))
 }

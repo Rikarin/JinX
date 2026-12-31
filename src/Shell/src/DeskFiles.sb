@@ -124,6 +124,14 @@ final class DeskFiles {
 
     fn duplicate(_ files: FilePath[]) => put(files, in: folder, copies: true)
 
+    fn compress(_ files: FilePath[]) {
+        if !files.isEmpty { start(.Compress(files)) }
+    }
+
+    fn makeAlias(_ files: FilePath[]) {
+        if !files.isEmpty { start(.MakeAlias(files)) }
+    }
+
     fn toTrash(_ files: FilePath[]) {
         if !files.isEmpty { start(.Trash(files)) }
     }

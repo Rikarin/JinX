@@ -1,28 +1,34 @@
 module Folders
 
+import Sable.Time
+
 /// What the files of a folder are sorted by.
 @derive(Equatable)
 public enum Order: Sendable {
     Name
     Kind
     Modified
+    Created
     Size
 
-    public static let all: Order[] = [.Name, .Kind, .Modified, .Size]
+    public static let all: Order[] = [.Name, .Kind, .Modified, .Created, .Size]
 
     public var title: String => match self {
         case .Name     => "Name"
         case .Kind     => "Kind"
         case .Modified => "Date Modified"
+        case .Created  => "Date Created"
         case .Size     => "Size"
     }
 
     /// Sorts what is in the order of the names. As a Mac does, the newest and
-    /// the largest are first.
+    /// the largest are first, and those of which a disk does not know when they were
+    /// made are last.
     public fn sort(_ items: FolderItem[]) -> FolderItem[] => match self {
         case .Name     => items
         case .Kind     => Order.sorted(items) { a, b in a.kindText < b.kindText }
         case .Modified => Order.sorted(items) { a, b in a.modified > b.modified }
+        case .Created  => Order.sorted(items) { a, b in Order.created(a) > Order.created(b) }
         case .Size     => Order.sorted(items) { a, b in Order.size(a) > Order.size(b) }
     }
 
@@ -34,4 +40,6 @@ public enum Order: Sendable {
         }.map { $0.element }
 
     static fn size(_ item: FolderItem) -> Int => item.opens ? -1 : item.size
+
+    static fn created(_ item: FolderItem) -> UtcDateTime => item.created ?? .unixEpoch
 }

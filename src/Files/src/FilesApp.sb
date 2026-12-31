@@ -171,6 +171,8 @@ fn addCommands(_ app: App, _ files: Files) {
     add("file.info", "Get Info", KeyChord(.I, .Control), to: "File") { files.inform() }
     add("file.rename", "Rename", to: "File", if: { files.now.targets.count == 1 && !files.isInTrash }) { files.rename() }
     add("file.duplicate", "Duplicate", KeyChord(.D, .Control), to: "File", if: { files.hasTargets && files.canPut }) { files.duplicate() }
+    add("file.compress", "Compress", to: "File", if: { files.hasTargets && files.canPut }) { files.compress() }
+    add("file.alias", "Make Alias", KeyChord(.A, KeyModifiers.Control | .Meta), to: "File", if: { files.hasTargets && files.canPut }) { files.makeAlias() }
     app.separate(in: "File")
     add("file.trash", "Move to Trash", KeyChord(.Backspace, .Control), to: "File", if: { files.hasTargets }) {
         // There it goes back, as on a Mac.
@@ -202,8 +204,10 @@ fn addCommands(_ app: App, _ files: Files) {
     }
 
     app.separate(in: "View")
-    for (order, key) in Order.all.enumerated().map({ ($0.element, [KeyCode.Number1, .Number2, .Number5, .Number6][$0.offset]) }) {
-        add("view.by-\(order.title)", "Sort by \(order.title)", KeyChord(key, KeyModifiers.Control | .Alt), to: "View", on: { files.now.order == order }) { files.sort(by: order) }
+    let orders: [String: KeyCode] = [Order.Name.title: .Number1, Order.Kind.title: .Number2, Order.Modified.title: .Number5, Order.Size.title: .Number6]
+    for order in Order.all {
+        let chord = orders[order.title].map { KeyChord($0, KeyModifiers.Control | .Alt) } ?? .unbound
+        add("view.by-\(order.title)", "Sort by \(order.title)", chord, to: "View", on: { files.now.order == order }) { files.sort(by: order) }
     }
 
     app.separate(in: "View")
@@ -378,11 +382,13 @@ fn fill(_ menu: ContextMenu, _ app: App, _ files: Files) {
     menu.addSeparator()
     add("Get Info", "file.info")
     if targets.count == 1 { add("Rename", "file.rename") }
+    add("Compress \(name)", "file.compress")
     add("Duplicate", "file.duplicate")
+    add("Make Alias", "file.alias")
+    add("Copy", UndoCommands.copy)
+    if !files.toKeep().isEmpty || !files.chosenFolders.isEmpty { menu.addSeparator() }
     if !files.toKeep().isEmpty { add("Add to Sidebar", "file.keep") }
     if files.chosenFolders.contains(where: { !files.isDocked($0) }) { add("Add to Dock", "file.dock") }
-    menu.addSeparator()
-    add("Copy \(name)", UndoCommands.copy)
 }
 
 /// The menu of a place at the side.

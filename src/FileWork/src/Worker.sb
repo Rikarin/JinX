@@ -2,6 +2,7 @@ module FileWork
 
 import Sable.Concurrency
 import Sable.IO
+import Sable.IO.Archives
 
 /// Does one piece of work, on the thread that runs it. How far it is can be
 /// read, and it can be canceled, from any other.
@@ -80,6 +81,30 @@ public final class Worker: Sendable {
                 } catch {
                     result.problems.append("“\(file.fileName ?? "")” could not be renamed “\(name)”: \(FileWork.why(error)).")
                 }
+            }
+            case .Compress(let files) => {
+                do {
+                    if let made = try compress(files) {
+                        changes.append(.Made(made))
+                        result.made.append(made)
+                    }
+                } catch {
+                    // That it was canceled is no problem.
+                    if !isStopped.load() { result.problems.append("\(Work.named(files)) could not be compressed: \(FileWork.why(error)).") }
+                }
+            }
+            case .MakeAlias(let files) => {
+                var links: FilePath[] = []
+                each(files, &result, "could not get an alias") { file throws(IoError) in
+                    let folder = file.parent ?? FilePath("/")
+                    let isFolder = (try File.metadata(file, followLinks: false)).isDirectory
+                    let link = folder.appending(FileWork.aliasName(for: file.fileName ?? "Unnamed", in: folder, isFolder: isFolder))
+                    try File.createSymlink(at: link, to: file)
+                    links.append(link)
+                }
+
+                changes.append(contentsOf: links.map { Change.Made($0) })
+                result.made.append(contentsOf: links)
             }
             case .Undo(let deed) => {
                 for change in deed.changes.reversed() {
@@ -281,17 +306,87 @@ public final class Worker: Sendable {
         return (bytes: sum, items: items)
     }
 
-    // A copy that is whole, beside where it goes, under a name of its own that
-    // is hidden.
-    fn copyBeside(_ file: FilePath, _ target: FilePath, isSafe: Bool = false) throws(IoError) -> FilePath {
-        let folder = target.parent ?? FilePath("/")
-        var number = 0
-        var part = folder.appending(".jinx-part-\(number)")
-        while FileWork.isThere(part) {
-            number += 1
-            part = folder.appending(".jinx-part-\(number)")
+    // Compressing.
+
+    // An archive has its name once it is whole, as a copy has. All of it is in
+    // there or there is none: nobody would look for what is missing.
+    fn compress(_ files: FilePath[]) throws(IoError) -> FilePath? {
+        guard let first = files.first else { return none }
+        let folder = first.parent ?? FilePath("/")
+        for file in files {
+            state.withLock { $0.totalBytes += Worker.size(file, until: { self.isStopped.load() }) }
         }
 
+        state.withLock { $0.isCounted = true }
+        let part = Worker.freePart(in: folder)
+        do {
+            var options = OpenOptions()
+            options.write = true
+            options.createNew = true
+            let writer = ZipWriter(BufferedWriter(try File.open(part, options: options)))
+            for file in files {
+                show(file)
+                try add(file, as: file.fileName ?? "Unnamed", to: writer)
+            }
+
+            try writer.finish()
+            let name = files.count == 1 ? "\(first.fileName ?? "Unnamed").zip" : "Archive.zip"
+            let target = folder.appending(FileWork.freeName(for: name, in: folder, isFolder: false))
+            try File.rename(from: part, to: target, overwrite: false)
+            return target
+        } catch {
+            try? Worker.remove(part)
+            throw error
+        }
+    }
+
+    // One, and what is in it by the order of its names. A link stays one.
+    fn add(_ path: FilePath, as name: String, to writer: ZipWriter<BufferedWriter<FileHandle>>) throws(IoError) {
+        if isStopped.load() { throw .Canceled }
+        let its = try File.metadata(path, followLinks: false)
+        var options = ZipOptions()
+        options.modified = its.modified
+        options.mode = its.permissions.mode
+        options.isLarge = its.size >= 4_000_000_000
+        match its.kind {
+            case .SymbolicLink => try writer.addSymlink(name, to: "\(try File.readLink(path))", options: options)
+            case .Directory => {
+                try writer.addDirectory(name, options: options)
+                for each in (try Directory.entries(path).toPaths()).sorted(by: { "\($0)" < "\($1)" }) {
+                    try add(each, as: "\(name)/\(each.fileName ?? "")", to: writer)
+                }
+            }
+            case .File => {
+                let source = try File.open(path)
+                try writer.begin(name, options: options)
+                while true {
+                    if isStopped.load() { throw .Canceled }
+                    let bytes = try source.read(upTo: Worker.piece)
+                    if bytes.isEmpty { break }
+                    try writer.write(bytes)
+                    state.withLock { $0.doneBytes += bytes.count }
+                    moved()
+                }
+
+                try writer.end()
+            }
+            case _ => throw .Unsupported(what: "“\(path.fileName ?? "")” is no file")
+        }
+    }
+
+    // A name for what is not whole yet, which is hidden.
+    static fn freePart(in folder: FilePath) -> FilePath {
+        var number = 0
+        while FileWork.isThere(folder.appending(".jinx-part-\(number)")) {
+            number += 1
+        }
+
+        return folder.appending(".jinx-part-\(number)")
+    }
+
+    // A copy that is whole, beside where it goes, under a name of its own.
+    fn copyBeside(_ file: FilePath, _ target: FilePath, isSafe: Bool = false) throws(IoError) -> FilePath {
+        let part = Worker.freePart(in: target.parent ?? FilePath("/"))
         do {
             try copy(file, part, isSafe: isSafe)
         } catch {

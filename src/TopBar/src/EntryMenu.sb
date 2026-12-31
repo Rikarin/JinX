@@ -71,6 +71,7 @@ final class EntryMenu {
                     let made = parent.addItem(entry.label)
                     made.toggle = entry.toggle
                     entry.show(in: made)
+                    if !entry.icon.isEmpty { SystemMenu.mark(made, entry.icon) }
                     items[entry.id] = made
                     let id = entry.id
                     EventRouter.addHandler(ClickEvent.self, on: made, [weak self] { _, _ in self?.choose(id) })

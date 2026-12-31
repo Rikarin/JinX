@@ -248,3 +248,34 @@ fn moreThanThereIsRoomForAreAllThere() {
     desktop.selectAll()
     expect(desktop.selection.count == 40)
 }
+
+@test
+fn withoutTheGridOneStaysWhereItIsLetGo() {
+    let (ui, desktop, said) = shown()
+    fn drag(_ by: (F32, F32)) {
+        let from = at(ui, "a.txt")
+        ui.movePointer(x: from.0, y: from.1)
+        ui.press()
+        ui.movePointer(x: from.0 + by.0 / 2, y: from.1 + by.1 / 2)
+        ui.movePointer(x: from.0 + by.0, y: from.1 + by.1)
+        ui.release()
+        turn(ui, desktop)
+    }
+
+    let before = at(ui, "a.txt")
+    desktop.snap(false)
+    drag((-150, 41))
+    expect(at(ui, "a.txt") == (before.0 - 150, before.1 + 41), "\(before) \(at(ui, "a.txt"))")
+    let kept = Places(said.places.text)
+    expect(kept == said.places && kept.isFree && kept.spots["a.txt"] != none, said.places.text)
+    // No further than the screen reaches.
+    drag((-5000, 0))
+    expect(at(ui, "a.txt").0 >= 0)
+    drag((200, 0))
+    // Back in the grid it is in the cell that is nearest.
+    let free = at(ui, "a.txt")
+    desktop.snap(true)
+    turn(ui, desktop)
+    let snapped = at(ui, "a.txt")
+    expect((snapped.0 - free.0).abs() <= 57 && (snapped.1 - free.1).abs() <= 57 && !said.places.isFree && said.places.spots.isEmpty, "\(free) \(snapped)")
+}

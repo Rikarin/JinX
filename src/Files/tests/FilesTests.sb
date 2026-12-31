@@ -317,12 +317,12 @@ fn theMenuAtThePointerIsForWhatIsThere() {
         fn labels() -> String => all("menu-item", in: all("context-menu", in: trial.running.document.root).last!).map { ($0 as! MenuItem).label }.joined(separator: ", ")
         click(trial, "b.txt", button: .Secondary)
         expect(names(trial) == "a.png [b.txt] c.txt d")
-        expect(labels() == "Open, Move to Trash, Get Info, Rename, Duplicate, Copy “b.txt”", labels())
+        expect(labels() == "Open, Move to Trash, Get Info, Rename, Compress “b.txt”, Duplicate, Make Alias, Copy", labels())
         trial.press(.Escape, .None)
         // Of several it is for them all.
         click(trial, "a.png", .Meta)
         click(trial, "a.png", button: .Secondary)
-        expect(labels().hasSuffix("Copy 2 Items"), labels())
+        expect(labels().hasSuffix("Compress 2 Items, Duplicate, Make Alias, Copy"), labels())
     }
 }
 

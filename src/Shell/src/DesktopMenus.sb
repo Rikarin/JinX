@@ -19,10 +19,13 @@ struct DeskState {
 
     /// How many are selected.
     var chosen = 0
-    var canPaste = false
+
+    /// How many files there are to paste.
+    var pasting = 0
     var canUndo = false
     var canRedo = false
     var order: Order? = none
+    var snaps = true
 }
 
 /// The menus of the desktop itself: those in the bar while no window is active,
@@ -54,6 +57,8 @@ struct DesktopMenus {
             MenuEntry(id: 5, in: 1, .Item, "Get Info", isEnabled: hasFiles && state.hasFolder, chord: KeyChord(.I, .Control)),
             MenuEntry(id: 7, in: 1, .Item, "Rename", isEnabled: state.chosen == 1),
             MenuEntry(id: 8, in: 1, .Item, "Duplicate", isEnabled: hasChosen, chord: KeyChord(.D, .Control)),
+            MenuEntry(id: 18, in: 1, .Item, "Compress", isEnabled: hasChosen),
+            MenuEntry(id: 19, in: 1, .Item, "Make Alias", isEnabled: hasChosen, chord: KeyChord(.A, KeyModifiers.Control | .Meta)),
             MenuEntry(id: 17, in: 1, .Separator),
             MenuEntry(id: 9, in: 1, .Item, "Move to Trash", isEnabled: hasChosen, chord: KeyChord(.Backspace, .Control)),
             MenuEntry(id: 10, .Submenu, "Edit"),
@@ -61,7 +66,7 @@ struct DesktopMenus {
             MenuEntry(id: 16, in: 10, .Item, "Redo", isEnabled: state.canRedo, chord: KeyChord(.Z, KeyModifiers.Control | .Shift)),
             MenuEntry(id: 12, in: 10, .Separator),
             MenuEntry(id: 13, in: 10, .Item, "Copy", isEnabled: hasChosen, chord: KeyChord(.C, .Control)),
-            MenuEntry(id: 14, in: 10, .Item, "Paste", isEnabled: state.canPaste, chord: KeyChord(.V, .Control)),
+            MenuEntry(id: 14, in: 10, .Item, pasteTitle(state), isEnabled: state.pasting > 0, chord: KeyChord(.V, .Control)),
             MenuEntry(id: 15, in: 10, .Item, "Select All", isEnabled: state.hasIcons, chord: KeyChord(.A, .Control)),
             MenuEntry(id: 20, .Submenu, "View"),
             MenuEntry(id: 21, in: 20, .Item, "Clean Up", isEnabled: state.hasIcons),
@@ -76,11 +81,15 @@ struct DesktopMenus {
         return all
     }
 
-    // None, and what there is to sort by.
+    static fn pasteTitle(_ state: DeskState) -> String => state.pasting > 1 ? "Paste \(state.pasting) Items" : "Paste Item"
+
+    // None, and what there is to sort by. What is sorted is in the grid anyway.
     static fn sorting(in menu: U32, _ state: DeskState) -> MenuEntry[] {
         var all = [
             MenuEntry(id: 62, in: menu, .CheckBox, "None", isEnabled: state.hasFolder, isChecked: state.order == none),
             MenuEntry(id: 63, in: menu, .Separator),
+            MenuEntry(id: 64, in: menu, .CheckBox, "Snap to Grid", isEnabled: state.hasFolder && state.order == none, isChecked: state.snaps || state.order != none),
+            MenuEntry(id: 65, in: menu, .Separator),
         ]
 
         for (at, order) in Order.all.enumerated() {
@@ -119,6 +128,7 @@ struct DesktopMenus {
             }
         }
 
+        if held.exactly([.Meta, .Control]) { return key == .A ? 19 : none }
         guard held.exactly([.Meta, .Shift]) else { return none }
         return match key {
             case .N => 3
@@ -130,8 +140,9 @@ struct DesktopMenus {
         }
     }
 
-    /// The one of what is selected.
-    static fn context(_ state: DeskState, copying name: String, openers: Bundle[]) -> MenuEntry[] {
+    /// The one of what is selected: one of that `name`, or several. One that is a
+    /// folder can be pasted into.
+    static fn context(_ state: DeskState, _ name: String, isFolder: Bool, openers: Bundle[]) -> MenuEntry[] {
         var all = [MenuEntry(id: 6, .Item, "Open")]
         if !openers.isEmpty {
             all.append(MenuEntry(id: 40, .Submenu, "Open With"))
@@ -140,14 +151,16 @@ struct DesktopMenus {
             }
         }
 
+        if isFolder { all.append(MenuEntry(id: 44, .Item, pasteTitle(state), isEnabled: state.pasting > 0)) }
         all.append(MenuEntry(id: 41, .Separator))
-        all.append(MenuEntry(id: 9, .Item, "Move to Trash"))
+        all.append(MenuEntry(id: 9, .Item, "Move to Trash", icon: "trash-can-outline"))
         all.append(MenuEntry(id: 42, .Separator))
         all.append(MenuEntry(id: 5, .Item, "Get Info", isEnabled: state.hasFiles))
         if state.chosen == 1 { all.append(MenuEntry(id: 7, .Item, "Rename")) }
+        all.append(MenuEntry(id: 18, .Item, "Compress \(name)"))
         all.append(MenuEntry(id: 8, .Item, "Duplicate"))
-        all.append(MenuEntry(id: 43, .Separator))
-        all.append(MenuEntry(id: 13, .Item, "Copy \(name)"))
+        all.append(MenuEntry(id: 19, .Item, "Make Alias"))
+        all.append(MenuEntry(id: 13, .Item, "Copy"))
         return all
     }
 
@@ -156,7 +169,7 @@ struct DesktopMenus {
     static fn context(_ state: DeskState, _ wallpapers: String[], chosen: String?) -> MenuEntry[] {
         var all = [
             MenuEntry(id: 3, .Item, "New Folder", isEnabled: state.hasFolder),
-            MenuEntry(id: 14, .Item, "Paste", isEnabled: state.canPaste),
+            MenuEntry(id: 14, .Item, pasteTitle(state), isEnabled: state.pasting > 0),
             MenuEntry(id: 52, .Separator),
             MenuEntry(id: 5, .Item, "Get Info", isEnabled: state.hasFiles && state.hasFolder),
             MenuEntry(id: 54, .Submenu, "Change Wallpaper"),

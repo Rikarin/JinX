@@ -339,7 +339,7 @@ final class Bars {
             self.refresh()
             let entries = files.isEmpty
                 ? DesktopMenus.context(self.deskState, self.backdrops.pictures.names, chosen: self.backdrops.chosen)
-                : DesktopMenus.context(self.deskState, copying: files.count == 1 ? "“\(files[0].fileName ?? "")”" : "\(files.count) Items", openers: self.applications.openers(of: files))
+                : DesktopMenus.context(self.deskState, files.count == 1 ? "“\(files[0].fileName ?? "")”" : "\(files.count) Items", isFolder: desktop.chosenFolder != none, openers: self.applications.openers(of: files))
             bar.top.open(entries, at: point)
         }
 
@@ -379,10 +379,11 @@ final class Bars {
             hasFolder: deskFiles.folder != none,
             hasIcons: !desktop.isEmpty,
             chosen: desktop.selection.count,
-            canPaste: deskFiles.folder != none && active.isDesktop && !platform.clipboard.files().isEmpty,
+            pasting: deskFiles.folder != none && active.isDesktop ? platform.clipboard.files().count : 0,
             canUndo: deskFiles.canUndo,
             canRedo: deskFiles.canRedo,
-            order: desktop.places.order
+            order: desktop.places.order,
+            snaps: !desktop.places.isFree
         )
 
         if now == deskState { return }
@@ -409,6 +410,9 @@ final class Bars {
             case 7  => desktop.rename()
             case 8  => deskFiles.duplicate(files)
             case 9  => deskFiles.toTrash(files)
+            case 18 => deskFiles.compress(files)
+            case 19 => deskFiles.makeAlias(files)
+            case 44 => deskFiles.put(platform.clipboard.files(), in: desktop.chosenFolder, copies: true)
             case 11 => deskFiles.undo()
             case 16 => deskFiles.redo()
             case 13 => {
@@ -420,6 +424,7 @@ final class Bars {
             case 15 => desktop.selectAll()
             case 21 => desktop.cleanUp()
             case 62 => desktop.sort(by: none)
+            case 64 => desktop.snap(desktop.places.isFree)
             case _ => {
                 fn from(_ first: U32, of count: Int) -> Int? => id >= first && Int(id - first) < count ? Int(id - first) : none
                 if let at = from(DesktopMenus.firstOrder, of: Order.all.count) {
