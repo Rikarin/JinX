@@ -1,0 +1,39 @@
+module FileWork
+
+import Sable.Math
+
+/// How fast work goes, and so how long the rest of it takes. It goes by the last
+/// seconds: a disk is quick until its memory is full, and small files are slow.
+@derive(Equatable)
+public struct Pace: Sendable {
+    /// So much of the past counts, and before so much nothing is said.
+    static let span: F64 = 10
+    static let least: F64 = 2
+
+    // The seconds that it worked, and how much was done by then.
+    var steps: (at: F64, done: Int)[] = []
+
+    public init() { }
+
+    /// That so much is done, some seconds after the last time.
+    public mutating fn add(_ done: Int, after seconds: F64) {
+        let at = (steps.last?.at ?? 0) + max(0, seconds)
+        // Several in a moment are one: it is asked in each frame.
+        if steps.count > 1 && at - steps[steps.count - 2].at < 0.25 { steps.popLast() }
+        steps.append((at: at, done: done))
+        while steps.count > 2 && at - steps[1].at >= Pace.span {
+            steps.remove(at: 0)
+        }
+    }
+
+    /// Begins anew, as after it had to wait for the user.
+    public mutating fn restart() {
+        steps = []
+    }
+
+    /// The seconds until so much more is done; none while that cannot be said.
+    public fn left(for more: Int) -> F64? {
+        guard let first = steps.first, let last = steps.last, last.at - first.at >= Pace.least && last.done > first.done else { return none }
+        return F64(more) * (last.at - first.at) / F64(last.done - first.done)
+    }
+}

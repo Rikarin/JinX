@@ -552,14 +552,15 @@ public final class App {
             if !kind.isInBar { application.window.focus() }
         }
 
+        filing?.turn()
+        markActive(application)
+        frame(application)
+        // Those that the user closed, and those that the application just did.
         for opened in beside where opened.window.isClosed {
             opened.closed()
         }
 
         beside = beside.filter { !$0.window.isClosed }
-        filing?.turn()
-        markActive(application)
-        frame(application)
         inset(application)
         // The views say what the model does before they are measured below,
         // sooner than Platform has them say it.

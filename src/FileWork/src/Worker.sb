@@ -48,8 +48,15 @@ public final class Worker: Sendable {
                 each(files, &result, "could not be moved to the Trash") { file throws(IoError) in changes.append(.Trashed(try trash.put(file))) }
             }
             case .Delete(let files) => {
+                for file in files {
+                    let its = Worker.measure(file, until: { self.isStopped.load() }).items
+                    // The folder itself is one more than what is in it.
+                    state.withLock { $0.totalItems += its + ((try? File.metadata(file, followLinks: false))?.isDirectory == true ? 1 : 0) }
+                }
+
+                state.withLock { $0.isCounted = true }
                 each(files, &result, "could not be deleted") { file throws(IoError) in
-                    try Worker.remove(file)
+                    try erase(file)
                     trash.forget(file)
                 }
             }
@@ -126,6 +133,8 @@ public final class Worker: Sendable {
             do {
                 try body(file)
             } catch {
+                // That it was canceled is no problem.
+                if case .Canceled = error { return }
                 result.problems.append("“\(file.fileName ?? "")” \(failed): \(FileWork.why(error)).")
             }
         }
@@ -218,7 +227,7 @@ public final class Worker: Sendable {
 
                     match answer! {
                         case .Skip => {
-                            state.withLock { $0.doneBytes = before + size(of: file) }
+                            pass(file, from: before)
                             continue
                         }
                         case .Stop => {
@@ -251,10 +260,19 @@ public final class Worker: Sendable {
                 changes.append(moves ? .Moved(file, target) : .Made(target))
                 result.made.append(target)
             } catch let error as IoError {
-                state.withLock { $0.doneBytes = before + size(of: file) }
+                pass(file, from: before)
                 if case .Canceled = error { return }
                 result.problems.append("“\(file.fileName ?? "")” could not be \(moves ? "moved" : "copied"): \(FileWork.why(error)).")
             } catch { }
+        }
+    }
+
+    // What there was to do for one is over, however much of it was done.
+    fn pass(_ file: FilePath, from before: Int) {
+        let its = size(of: file)
+        state.withLock { state in
+            state.skippedBytes += before + its - state.doneBytes
+            state.doneBytes = before + its
         }
     }
 
@@ -465,9 +483,21 @@ public final class Worker: Sendable {
         if isSafe { try target.sync() }
     }
 
+    // Removes what the user wants gone, and says how far it is. Where it is stopped
+    // the rest stays.
+    fn erase(_ path: FilePath) throws(IoError) {
+        try Worker.remove(path) { () throws(IoError) in
+            if self.isStopped.load() { throw .Canceled }
+            self.state.withLock { $0.doneItems += 1 }
+            self.moved()
+        }
+    }
+
     /// Removes something with all that is in it; a link and not what it leads
     /// to. A folder nobody may write in is no obstacle where it is the user's.
-    static fn remove(_ path: FilePath) throws(IoError) {
+    /// `each` is run before each, and has it end by an error.
+    static fn remove(_ path: FilePath, each: () throws(IoError) -> () = { }) throws(IoError) {
+        try each()
         let its = try File.metadata(path, followLinks: false)
         if !its.isDirectory {
             try File.remove(path)
@@ -476,7 +506,7 @@ public final class Worker: Sendable {
 
         if its.permissions.isReadOnly { try? File.setPermissions(path, FilePermissions(mode: 0o700)) }
         for name in try Directory.entries(path).toPaths() {
-            try remove(name)
+            try remove(name, each: each)
         }
 
         try Directory.remove(path)

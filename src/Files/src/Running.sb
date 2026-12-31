@@ -2,6 +2,7 @@ module FilesApp
 
 import FileWork
 import Sable.Concurrency
+import Sable.Time
 
 /// Work that is under way.
 final class Running {
@@ -11,20 +12,46 @@ final class Running {
     /// What it is for in the menu that undoes it.
     let purpose: Purpose
 
-    init(_ number: Int, _ worker: Worker, _ purpose: Purpose) {
+    /// The picture of the first of its files, as it was before.
+    let art: String
+
+    /// Whether it has taken so long that its window is worth to be seen.
+    var isLong: Bool = false
+
+    /// Whether it waits for the user to say what goes where something is.
+    var isAsking: Bool = false
+
+    /// Has the window seen in time, where nothing else would.
+    var alarm: Task<Void>? = none
+    var began: Instant
+    var measured: Instant
+    var pace: Pace = Pace()
+
+    init(_ number: Int, _ worker: Worker, _ purpose: Purpose, art: String) {
         self.number = number
         self.worker = worker
         self.purpose = purpose
+        self.art = art
+        began = .now()
+        measured = began
     }
 
-    var title: String => worker.work.title
+    fn measure(_ now: Instant) {
+        let its = worker.progress
+        if its.isCounted && !isAsking { pace.add(its.worked, after: (now - measured).inSeconds) }
+        measured = now
+    }
 
-    /// "120 MB of 1.2 GB", while that is known.
+    /// `Copying “film.mkv” to “Documents”`.
+    var title: String => worker.work.title + (worker.work.target.map { " to “\($0.fileName ?? "Computer")”" } ?? "")
+
+    /// "120 MB of 1.2 GB – About a minute left", as much as is known of that.
     var text: String {
         get {
             let its = worker.progress
-            guard its.fraction != none else { return its.name }
-            return "\(Words.size(its.doneBytes)) of \(Words.size(its.totalBytes))"
+            guard its.fraction != none else { return its.isCounted ? its.name : "Preparing…" }
+            let far = its.countsItems ? "\(its.doneItems) of \(Words.count(its.totalItems, "item"))" : "\(Words.size(its.doneBytes)) of \(Words.size(its.totalBytes))"
+            return pace.left(for: its.left).map { "\(far) – \(Words.left($0))" } ?? far
         }
     }
 }
@@ -40,6 +67,8 @@ enum Purpose {
 
 /// Something is in the way of a copy, and its thread waits for what to do.
 struct Question: Sendable {
+    /// Of which work.
+    let number: Int
     let conflict: Conflict
     let answer: Channel<(ConflictAnswer, Bool)>
 }

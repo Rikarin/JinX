@@ -1,0 +1,16 @@
+@param files: Files
+<!-- The window of the work that takes long. `files` is src/Files.sb. -->
+<work-strip class="window-bar flex items-center justify-center shrink-0 h-9 text-[13px] font-semibold">@title</work-strip>
+@for (var each in works) {
+    <WorkRow key="@each.number" files="@files" work="@each"/>
+}
+
+@code {
+    var works: Running[] {
+        get {
+            _ = files.version.value
+            return files.long
+        }
+    }
+    var title: String => works.count == 1 ? works[0].worker.work.name : "\(works.count) Operations"
+}

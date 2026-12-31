@@ -362,3 +362,82 @@ fn anAliasLeadsToWhatItIsOf() {
     _ = bench.undo(made)
     expect(bench.read("here/a.txt") == "a" && bench.read("here/v1.2/b.txt") == "b" && !FileWork.isThere(bench.at("here/v1.2 alias")))
 }
+
+@test
+fn theRestGoesByTheLastSeconds() {
+    var pace = Pace()
+    expect(pace.left(for: 100) == none)
+    pace.add(0, after: 5)
+    pace.add(50, after: 1)
+    // Too short to say.
+    expect(pace.left(for: 100) == none)
+    pace.add(100, after: 1)
+    expect(pace.left(for: 500) == 10)
+    // Many in a moment are as one.
+    for _ in 0..<100 {
+        pace.add(100, after: 0.001)
+    }
+
+    expect((pace.left(for: 500)! - 10).abs() < 1)
+    // From now on ten times as fast, which it soon goes by alone.
+    for second in 1...12 {
+        pace.add(100 + second * 500, after: 1)
+    }
+
+    expect((pace.left(for: 5000)! - 10).abs() < 0.5, "\(pace.left(for: 5000)!)")
+    pace.restart()
+    expect(pace.left(for: 100) == none)
+    // Where nothing moves nothing is known.
+    pace.add(5, after: 0)
+    pace.add(5, after: 9)
+    expect(pace.left(for: 100) == none)
+}
+
+@test
+fn deletingGoesByHowManyThereAre() {
+    let bench = Bench()
+    for name in ["a/1", "a/2", "a/b/3", "c"] {
+        bench.write("here/\(name)", "x")
+    }
+
+    try! File.createSymlink(at: bench.at("here/link"), to: bench.at("there"))
+    bench.write("there/kept", "x")
+    // a, 1, 2, b, 3 and c, and the link by itself.
+    let whole = Worker(.Delete([bench.at("here/a"), bench.at("here/c"), bench.at("here/link")]), trash: bench.trash)
+    let result = whole.run()
+    let its = whole.progress
+    expect(its.totalItems == 7 && its.doneItems == 7 && its.fraction == 1 && its.left == 0, "\(its.doneItems) of \(its.totalItems)")
+    expect(result.problems.isEmpty && bench.names("here") == "" && bench.names("there") == "kept")
+}
+
+@test
+fn deletingStopsWhereItIs() {
+    let bench = Bench()
+    for number in 0..<9 {
+        bench.write("here/a/\(number)", "x")
+    }
+
+    let half: Mutex<Worker?> = Mutex(none)
+    let worker = Worker(.Delete([bench.at("here/a")]), trash: bench.trash) {
+        if let worker = half.withLock({ $0 }), worker.progress.doneItems == 4 { worker.cancel() }
+    }
+
+    half.withLock { $0 = worker }
+    let result = worker.run()
+    half.withLock { $0 = none }
+    expect(result.wasCanceled && result.problems.isEmpty, "\(result.problems)")
+    // The folder counts as the first, and three of what is in it are gone.
+    expect((try! Directory.list(bench.at("here/a"))).count == 6)
+}
+
+@test
+fn whatIsSkippedIsNoWork() {
+    let bench = Bench()
+    bench.write("here/a", "12345")
+    bench.write("here/b", "123")
+    bench.write("there/a", "old")
+    let worker = Worker(.Copy([bench.at("here/a"), bench.at("here/b")], bench.at("there")), trash: bench.trash)
+    _ = worker.run { _ in (.Skip, true) }
+    let its = worker.progress
+    expect(its.doneBytes == 8 && its.skippedBytes == 5 && its.worked == 3 && its.fraction == 1)
+}

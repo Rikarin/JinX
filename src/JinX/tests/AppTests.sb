@@ -421,6 +421,17 @@ fn whatItSaysIsNoTextToSelect() {
     trial.end()
 }
 
+@test
+fn aWindowMayBeClosedInAFrame() {
+    let beside = MarkupCompiledFile(path: "ui/beside.axml", text: "<strip class=\"window-bar h-9\"/>")
+    let trial = AppTrial(views: AppViews(MarkupCompiledFiles(documents: [beside], styleSheets: []), code: [], components: [])) { _ in }
+    let window = trial.app.openWindow("Facts", width: 300, "ui/beside.axml", "trial", 1)!
+    trial.app.frame = { _ in window.close() }
+    trial.turn()
+    expect(window.isClosed && trial.running.host.windows.isEmpty)
+    trial.end()
+}
+
 /// What clears a field comes with what there is to clear; it stays as tall.
 @test
 fn aFieldIsAsTallWithWhatClearsItAsWithout() {

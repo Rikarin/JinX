@@ -32,6 +32,33 @@ public union Work: Sendable {
     /// Does the opposite of what was done, the last first.
     Undo(Deed)
 
+    /// What it is called in short, as a window is.
+    public var name: String => match self {
+        case .Copy(_, _)    => "Copy"
+        case .Move(_, _)    => "Move"
+        case .Trash(_)      => "Move to Trash"
+        case .Delete(_)     => "Delete"
+        case .PutBack(_)    => "Put Back"
+        case .MakeFolder(_) => "New Folder"
+        case .Rename(_, _)  => "Rename"
+        case .Compress(_)   => "Compress"
+        case .MakeAlias(_)  => "Make Alias"
+        case .Undo(_)       => "Undo"
+    }
+
+    /// What it is done to, and the folder that it goes to.
+    public var files: FilePath[] => match self {
+        case .Copy(let files, _), .Move(let files, _)                                                                => files
+        case .Trash(let files), .Delete(let files), .PutBack(let files), .Compress(let files), .MakeAlias(let files) => files
+        case .Rename(let file, _)                                                                                    => [file]
+        case .MakeFolder(_), .Undo(_)                                                                                => []
+    }
+
+    public var target: FilePath? => match self {
+        case .Copy(_, let folder), .Move(_, let folder) => folder
+        case _                                          => none
+    }
+
     /// What it is called while it is done.
     public var title: String => match self {
         case .Copy(let files, _)   => "Copying \(Work.named(files))"
@@ -83,11 +110,31 @@ public struct Progress: Sendable {
     public var totalBytes: Int = 0
     public var doneBytes: Int = 0
 
+    /// Of the bytes done, those that nothing was done for, as of a file that was
+    /// skipped.
+    public var skippedBytes: Int = 0
+
+    /// Files and folders, which deleting goes by: how large they are is no matter.
+    public var totalItems: Int = 0
+    public var doneItems: Int = 0
+
     /// What is at hand.
     public var name: String = ""
 
+    /// Whether it goes by items, and not by bytes.
+    public var countsItems: Bool => totalItems > 0
+
+    /// How much was worked for, and how much is left, in either.
+    public var worked: Int => countsItems ? doneItems : doneBytes - skippedBytes
+    public var left: Int => max(0, countsItems ? totalItems - doneItems : totalBytes - doneBytes)
+
     /// From 0 to 1; none while it is not known.
-    public var fraction: F64? => isCounted && totalBytes > 0 ? min(1, F64(doneBytes) / F64(totalBytes)) : none
+    public var fraction: F64? {
+        get {
+            let (done, total) = countsItems ? (doneItems, totalItems) : (doneBytes, totalBytes)
+            return isCounted && total > 0 ? min(1, F64(done) / F64(total)) : none
+        }
+    }
 }
 
 /// What came of it.

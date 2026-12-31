@@ -7,8 +7,10 @@ import FileWork
 import FileWork.{ Trash }
 import Folders
 import JinX
+import Sable.Concurrency
 import Sable.Drawing
 import Sable.Testing
+import Sable.Time
 
 /// What an application was opened with.
 final class Opened {
@@ -17,7 +19,7 @@ final class Opened {
 
 /// A folder with "a.png", "b.txt", "c.txt" and "d" with "e.txt" in it, a Trash,
 /// and the window on it.
-fn trial(_ look: Look, bringing: (FilePath) -> Bundle[] = { _ in [] }, _ body: (AppTrial, Files, FilePath, Opened) -> ()) {
+fn trial(_ look: Look, bringing: (FilePath) -> Bundle[] = { _ in [] }, patience: Duration? = none, holds: @escaping @Sendable () -> () = { }, _ body: (AppTrial, Files, FilePath, Opened) -> ()) {
     let made = try! Temp.directory()
     let whole = try! made.path.canonical()
     let folder = whole.appending("home")
@@ -33,13 +35,16 @@ fn trial(_ look: Look, bringing: (FilePath) -> Bundle[] = { _ in [] }, _ body: (
         let waker = app.platform.waker
         let its = Files(
             folder, places: [Place("home", folder, isFavorite: true), Place("Computer", FilePath("/"))],
-            trash: Trash(data: whole.appending("data"), disks: { [] }), look: look, favorites: FolderList(in: whole.appending("favorites")), docked: FolderList(in: whole.appending("docked")),
+            trash: Trash(data: whole.appending("data"), disks: { [] }), look: look, favorites: FolderList(in: whole.appending("favorites")), docked: FolderList(in: whole.appending("docked")), patience: patience,
             bundles: { brought },
             launch: { application, files in
                 opened.lines.append("\(application.fileName!) \(files.count)")
                 return none
             },
-            wake: { waker.wake() }
+            wake: {
+                waker.wake()
+                holds()
+            }
         )
 
         files = its
@@ -829,4 +834,92 @@ fn applicationsBringTheIconsOfTheirFiles() {
     trial(.Columns, bringing: { [painter(in: $0)] }) { trial, files, folder, _ in
         expect(sources("cell", trial).contains("format-io.jinx.Painter-0"))
     }
+}
+
+/// Keeps work where it is, on the thread that does it, until it is let go.
+@immutable
+final class Hold: Sendable {
+    let isHeld: Atomic<Bool> = Atomic(false)
+
+    fn wait() {
+        while isHeld.load() {
+            Thread.sleep(.milliseconds(1))
+        }
+    }
+}
+
+@test
+fn whatTakesLongHasAWindow() {
+    // Each takes long here, from its start on.
+    let hold = Hold()
+    trial(.Icons, patience: .zero, holds: { hold.wait() }) { trial, files, folder, _ in
+        fn strips() -> Element[] => all("work-strip", in: trial.running.document.root)
+        click(trial, "b.txt")
+        trial.choose("Edit", "Copy")
+        files.open(folder.appending("d"))
+        trial.turn(until: { names(trial) == "e.txt" })
+        hold.isHeld.store(true)
+        trial.press(.V, .Meta)
+        trial.turn(until: { !strips().isEmpty })
+        expect(text(of: strips()[0]) == "Copy")
+        let row = trial.first("work-row")
+        expect(text(of: row).contains("Copying “b.txt” to “d”"), text(of: row))
+        // It is as high as what is in it.
+        let page = trial.first("window-page")
+        expect(page.bounds.height == page.children.map { $0.bounds.height }.reduce(0) { $0 + $1 } && page.bounds.height > 60, "\(page.bounds)")
+
+        // Closed it stays away until it is asked for, and the work goes on.
+        trial.running.host.windows.last!.close()
+        trial.turn(until: { files.hidesWork })
+        expect(strips().isEmpty && files.hasWork)
+        trial.choose("View", "Show Progress")
+        trial.turn(until: { !strips().isEmpty })
+        // It goes with the last of the work.
+        hold.isHeld.store(false)
+        trial.turn(until: { !files.hasWork && strips().isEmpty })
+        expect(names(in: folder.appending("d")) == "b.txt e.txt", names(in: folder.appending("d")))
+
+        // Deleting goes by how many there are.
+        trial.turn(until: { names(trial).contains("e.txt") })
+        files.selectAll()
+        trial.turn()
+        trial.choose("File", "Delete Immediately…")
+        trial.turn(until: { trial.app.dialogs.isOpen })
+        hold.isHeld.store(true)
+        trial.click("Delete")
+        trial.turn(until: { !strips().isEmpty })
+        expect(text(of: trial.first("work-row")).contains("0 of 2 items"), text(of: trial.first("work-row")))
+        hold.isHeld.store(false)
+        trial.turn(until: { !files.hasWork && strips().isEmpty })
+        expect(names(in: folder.appending("d")) == "")
+    }
+}
+
+@test
+fn noProgressIsOverAQuestion() {
+    trial(.Icons, patience: .zero) { trial, files, folder, _ in
+        click(trial, "b.txt")
+        trial.choose("Edit", "Copy")
+        try! File.write(folder.appending("d/b.txt"), "other")
+        files.open(folder.appending("d"))
+        trial.turn(until: { names(trial) == "b.txt e.txt" })
+        trial.press(.V, .Meta)
+        trial.turn(until: { trial.app.dialogs.isOpen })
+        trial.turn()
+        expect(files.hasWork && all("work-strip", in: trial.running.document.root).isEmpty)
+        // Each answer has room for what it says.
+        for button in all("button", in: all("dialog-footer", in: trial.running.document.root).last!) {
+            let label = button.children.first ?? button
+            expect(label.bounds.x >= button.bounds.x && label.bounds.x + label.bounds.width <= button.bounds.x + button.bounds.width, "\(text(of: button)): \(label.bounds) in \(button.bounds)")
+        }
+
+        trial.click("Skip")
+        trial.turn(until: { !files.hasWork })
+    }
+}
+
+@test
+fn howLongItTakesIsSaidRoughly() {
+    let said = [0.2, 12, 55, 58, 100, 1500, 3590, 7300, 200_000].map { Words.left($0) }
+    expect(said.joined(separator: ", ") == "About 5 seconds left, About 15 seconds left, About 55 seconds left, About a minute left, About 2 minutes left, About 25 minutes left, About an hour left, About 2 hours left, About 2 days left", said.joined(separator: ", "))
 }

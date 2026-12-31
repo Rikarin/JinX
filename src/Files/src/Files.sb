@@ -34,6 +34,13 @@ public final class Files {
     let version: Signal<Int> = Signal(0)
     let search: Signal<String> = Signal("")
 
+    /// How long work goes on before its window is shown; never, where there is
+    /// none.
+    let patience: Duration?
+
+    /// Whether the user closed that window, until something new takes long.
+    package var hidesWork: Bool = false
+
     /// Changes with the bytes that are copied, for the bars alone.
     let progress: Signal<Int> = Signal(0)
 
@@ -86,11 +93,12 @@ public final class Files {
     var shownFree: (FilePath, Int?)? = none
 
     public init(
-        _ folder: FilePath, places: Place[], trash: Trash, look: Look = .Icons, showsHidden: Bool = false, favorites: FolderList? = none, docked: FolderList? = none,
+        _ folder: FilePath, places: Place[], trash: Trash, look: Look = .Icons, showsHidden: Bool = false, favorites: FolderList? = none, docked: FolderList? = none, patience: Duration? = .seconds(1),
         bundles: @escaping () -> Bundle[], launch: @escaping (FilePath, FilePath[]) -> String?, wake: @escaping @Sendable () -> ()
     ) {
         self.places = [places, [Place("Trash", trash.folder, icon: "trash-can-outline")]].flatMap { $0 }.toArray()
         self.docked = docked
+        self.patience = patience
         self.favorites = favorites
         kept = favorites?.all()
         self.trash = trash
@@ -166,10 +174,21 @@ public final class Files {
         }
 
         if isOther { change(isOther: true) }
-        if isMoving.exchange(false) { progress.value = progress.peek() + 1 }
+        if isMoving.exchange(false) {
+            let now = Instant.now()
+            for each in running {
+                each.measure(now)
+            }
+
+            progress.value = progress.peek() + 1
+        }
+
         while let question = questions.tryReceive() {
+            pause(question.number, true)
             asks(question)
         }
+
+        notice()
 
         if let made = toName, now.selection == Set([made]) {
             toName = none
@@ -208,6 +227,7 @@ public final class Files {
     public fn end() {
         for each in running {
             each.worker.cancel()
+            each.alarm?.cancel()
         }
 
         reader.end()
@@ -543,7 +563,7 @@ public final class Files {
         }
     }
 
-    fn selectAll() {
+    package fn selectAll() {
         now.select(Set(now.items.map { $0.path }))
         change(isOther: true)
     }
@@ -762,7 +782,37 @@ public final class Files {
 
     // Work.
 
-    var hasWork: Bool => !running.isEmpty
+    package var hasWork: Bool => !running.isEmpty
+
+    /// What is in the window of what takes long. There is none while the user is
+    /// asked something: it would be over the question.
+    var long: Running[] => running.contains(where: { $0.isAsking }) ? [] : running.filter { $0.isLong }.toArray()
+
+    // What takes long by now.
+    fn notice() {
+        guard let patience else { return }
+        let now = Instant.now()
+        for each in running where !each.isLong && !each.isAsking && now - each.began >= patience {
+            each.isLong = true
+            hidesWork = false
+            change()
+        }
+    }
+
+    fn pause(_ number: Int, _ isAsking: Bool) {
+        guard let its = running.first(where: { $0.number == number }) else { return }
+        its.isAsking = isAsking
+        // The time that the user took is not the work's.
+        its.began = .now()
+        its.pace.restart()
+        change()
+    }
+
+    /// What the user said to a question.
+    fn answer(_ question: Question, _ said: (ConflictAnswer, Bool)) {
+        pause(question.number, false)
+        question.answer.trySend(said)
+    }
 
     fn start(_ work: Work, _ purpose: Purpose = .Do) {
         numbers += 1
@@ -773,12 +823,23 @@ public final class Files {
             if !isMoving.exchange(true) { wake() }
         }
 
-        running.append(Running(number, worker, purpose))
+        let first = work.files.first
+        let its = Running(number, worker, purpose, art: first.flatMap { FileWork.isThere($0) ? art(of: Folders.item(at: $0)) : none } ?? "art-document")
+        if let patience {
+            its.alarm = Task.detached {
+                do {
+                    try await Task.sleep(for: patience)
+                    wake()
+                } catch { }
+            }
+        }
+
+        running.append(its)
         change()
         _ = Thread.spawn {
             let result = worker.run { conflict in
                 let answer: Channel<(ConflictAnswer, Bool)> = Channel()
-                questions.trySend(Question(conflict: conflict, answer: answer))
+                questions.trySend(Question(number: number, conflict: conflict, answer: answer))
                 wake()
                 return Thread.blockOn { await answer.receive() } ?? (.Stop, true)
             }
@@ -791,6 +852,7 @@ public final class Files {
     fn finish(_ number: Int, _ result: WorkResult) {
         guard let at = running.firstIndex(where: { $0.number == number }) else { return }
         let its = running.remove(at: at)
+        its.alarm?.cancel()
         match its.purpose {
             case .Undo => history.finish(result.deed, wasUndo: true)
             case .Redo => history.finish(result.deed, wasUndo: false)
