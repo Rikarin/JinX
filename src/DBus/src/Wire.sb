@@ -1,0 +1,98 @@
+module DBus
+
+import Sable.Net
+import Sable.Text
+
+/// Whole messages as they come over a socket, for who passes them on. All else
+/// uses a `Connection`.
+public struct Wire {
+    let stream: UnixStream
+
+    /// The longest message that is taken.
+    let most: Int
+    var held: U8[] = []
+    var at: Int = 0
+
+    public init(_ stream: UnixStream, most: Int = 1 << 27) {
+        self.stream = stream
+        self.most = most
+    }
+
+    /// The next message; none at the end.
+    public mutating async fn next() throws -> U8[]? {
+        while true {
+            if held.count - at >= 16 {
+                let length = try Message.length(held[at..<at + 16].toArray())
+                if length > most { throw BusError.Malformed("a message too long") }
+                if held.count - at >= length {
+                    defer {
+                        at += length
+                    }
+
+                    return held[at..<at + length].toArray()
+                }
+            }
+
+            held = held[at...].toArray()
+            at = 0
+            let more = try await stream.read(upTo: 65536)
+            if more.isEmpty { return none }
+            held.append(contentsOf: more)
+        }
+    }
+
+    /// To a bus, at the first of an address's sockets that takes it, up to where
+    /// messages begin.
+    public static async fn connect(_ address: String) throws -> UnixStream {
+        var why = "'\(address)' names no socket"
+        for path in Address.paths(address) {
+            do {
+                let stream = try await UnixStream.connect(path, timeout: Connection.patience)
+                try await greet(stream)
+                return stream
+            } catch {
+                why = "\(path): \(error)"
+            }
+        }
+
+        throw BusError.Unreachable(why)
+    }
+
+    /// EXTERNAL: the user's number, which the bus holds against what the kernel
+    /// says of the socket.
+    static async fn greet(_ stream: UnixStream) throws {
+        let user = "\(PeerCredentials.currentUserId ?? 0)".utf8Bytes().flatMap { digit in [U8(0x33), digit] }
+        var hello = "\u{0}AUTH EXTERNAL ".utf8Bytes()
+        hello.append(contentsOf: user)
+        hello.append(contentsOf: "\r\n".utf8Bytes())
+        try await stream.write(hello)
+        if !(try await line(stream)).hasPrefix("OK ") { throw BusError.Unreachable("it would not have this user") }
+        try await stream.write("BEGIN\r\n".utf8Bytes())
+    }
+
+    /// The bus's side of the same, for who stands in its place. Whoever reaches the
+    /// socket is let in: it is for the socket to be out of others' reach.
+    public static async fn welcome(_ stream: UnixStream) throws {
+        if try await stream.read(upTo: 1) != [0] { throw BusError.Malformed("this is no client of a bus") }
+        for _ in 0..<16 {
+            let said = try await line(stream)
+            if said == "BEGIN" { return }
+            let answer = said.hasPrefix("AUTH EXTERNAL") ? "OK 6a696e78676174656a696e7867617465" : (said.hasPrefix("AUTH") ? "REJECTED EXTERNAL" : "ERROR")
+            try await stream.write("\(answer)\r\n".utf8Bytes())
+        }
+
+        throw BusError.Malformed("it does not begin")
+    }
+
+    /// Byte by byte: what comes after the last line is a message.
+    static async fn line(_ stream: UnixStream) throws -> String {
+        var line: U8[] = []
+        while line.last != 0x0A {
+            let next = try await stream.read(upTo: 1)
+            if next.isEmpty || line.count > 1024 { throw BusError.Unreachable("it is no bus") }
+            line.append(next[0])
+        }
+
+        return String.fromUtf8Lossy(line).trimmed()
+    }
+}

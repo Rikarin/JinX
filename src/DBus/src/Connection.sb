@@ -95,24 +95,8 @@ public final class Connection {
     /// The bus's name for it.
     public var name: String => state.withLock { $0.name }
 
-    /// EXTERNAL: the user's number, which the bus holds against what the kernel
-    /// says of the socket.
     async fn greet() throws {
-        let user = "\(PeerCredentials.currentUserId ?? 0)".utf8Bytes().flatMap { digit in [U8(0x33), digit] }
-        var hello = "\u{0}AUTH EXTERNAL ".utf8Bytes()
-        hello.append(contentsOf: user)
-        hello.append(contentsOf: "\r\n".utf8Bytes())
-        try await stream.write(hello)
-        var line: U8[] = []
-        while line.last != 0x0A {
-            // Byte by byte: what comes after the line is a message.
-            let next = try await stream.read(upTo: 1)
-            if next.isEmpty || line.count > 1024 { throw BusError.Unreachable("it is no bus") }
-            line.append(next[0])
-        }
-
-        if !line.starts(with: "OK ".utf8Bytes()) { throw BusError.Unreachable("it would not have this user") }
-        try await stream.write("BEGIN\r\n".utf8Bytes())
+        try await Wire.greet(stream)
         let me = self
         _ = Task.detached { await me.writeAll() }
         _ = Task.detached { await me.readAll() }
@@ -132,29 +116,13 @@ public final class Connection {
     }
 
     async fn readAll() {
-        var held: U8[] = []
-        var at = 0
-        while true {
-            do {
-                if held.count - at >= 16 {
-                    let length = try Message.length(held[at..<at + 16].toArray())
-                    if held.count - at >= length {
-                        if let message = try Message.decoded(held[at..<at + length].toArray()) { take(message) }
-                        at += length
-                        continue
-                    }
-                }
-
-                held = held[at...].toArray()
-                at = 0
-                let more = try await stream.read(upTo: 65536)
-                if more.isEmpty { break }
-                held.append(contentsOf: more)
-            } catch {
-                // What follows what is no message can not be found.
-                break
+        var wire = Wire(stream)
+        // What follows what is no message can not be found.
+        do {
+            while let bytes = try await wire.next() {
+                if let message = try Message.decoded(bytes) { take(message) }
             }
-        }
+        } catch { }
 
         close()
     }

@@ -1,0 +1,32 @@
+module Gate
+
+import Sable.Concurrency
+import Sable.IO
+
+/// The log of what an application was refused.
+@immutable
+public final class Refusals {
+    /// More different ones say no more of it.
+    static let most: Int = 200
+
+    let application: String
+    let write: @Sendable (String) -> ()
+    let told: Mutex<String[]> = Mutex([])
+
+    public init(of application: String, to write: @escaping @Sendable (String) -> () = { Console.writeErrorLine($0) }) {
+        self.application = application
+        self.write = write
+    }
+
+    /// Each once: it may ask as often as it likes.
+    public fn tell(_ what: String) {
+        let isNew = told.withLock { told in
+            if told.count >= Refusals.most || told.contains(what) { return false }
+            told.append(what)
+            return true
+        }
+
+        // One line, whatever it sent.
+        if isNew { write("\(application): refused: \(String(what.replacing("\n", with: " ").prefix(500)))") }
+    }
+}

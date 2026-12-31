@@ -1,0 +1,174 @@
+module Sandbox
+
+/// A call that an application may not make, and its number on arm64 and x86_64.
+public struct Refused: Sendable {
+    public let name: String
+    public let arm64: U32?
+    public let x86: U32
+
+    init(_ name: String, _ arm64: U32?, _ x86: U32) {
+        self.name = name
+        self.arm64 = arm64
+        self.x86 = x86
+    }
+}
+
+/// What an application may not ask of the kernel: what makes other views of the
+/// machine, looks into other programs, or is a way into the kernel that no
+/// application has a use for. It fails as what is not permitted, once whoever keeps
+/// the application has been told of it.
+public struct SystemCalls {
+    /// The numbers are the kernel's, `asm/unistd.h` of each; a test compares them.
+    public static let refused: Refused[] = [
+        // Other views of the machine.
+        Refused("mount", 40, 165),
+        Refused("umount2", 39, 166),
+        Refused("pivot_root", 41, 155),
+        Refused("chroot", 51, 161),
+        Refused("open_tree", 428, 428),
+        Refused("move_mount", 429, 429),
+        Refused("fsopen", 430, 430),
+        Refused("fsconfig", 431, 431),
+        Refused("fsmount", 432, 432),
+        Refused("fspick", 433, 433),
+        Refused("mount_setattr", 442, 442),
+        Refused("unshare", 97, 272),
+        Refused("setns", 268, 308),
+        // Into other programs.
+        Refused("ptrace", 117, 101),
+        Refused("process_vm_readv", 270, 310),
+        Refused("process_vm_writev", 271, 311),
+        Refused("kcmp", 272, 312),
+        Refused("pidfd_getfd", 438, 438),
+        // The kernel's keys, which are the user's and not one program's.
+        Refused("add_key", 217, 248),
+        Refused("request_key", 218, 249),
+        Refused("keyctl", 219, 250),
+        // Large parts of the kernel that no application has needed yet, and in which
+        // faults are found.
+        Refused("bpf", 280, 321),
+        Refused("perf_event_open", 241, 298),
+        Refused("userfaultfd", 282, 323),
+        Refused("io_uring_setup", 425, 425),
+        Refused("io_uring_enter", 426, 426),
+        Refused("io_uring_register", 427, 427),
+        // Around the paths that it sees.
+        Refused("name_to_handle_at", 264, 303),
+        Refused("open_by_handle_at", 265, 304),
+        // The system's own business.
+        Refused("init_module", 105, 175),
+        Refused("finit_module", 273, 313),
+        Refused("delete_module", 106, 176),
+        Refused("kexec_load", 104, 246),
+        Refused("kexec_file_load", 294, 320),
+        Refused("reboot", 142, 169),
+        Refused("swapon", 224, 167),
+        Refused("swapoff", 225, 168),
+        Refused("acct", 89, 163),
+        Refused("quotactl", 60, 179),
+        Refused("syslog", 116, 103),
+        Refused("settimeofday", 170, 164),
+        Refused("clock_settime", 112, 227),
+        Refused("clock_adjtime", 266, 305),
+        Refused("adjtimex", 171, 159),
+        Refused("move_pages", 239, 279),
+        Refused("mbind", 235, 237),
+        Refused("set_mempolicy", 237, 238),
+        Refused("migrate_pages", 238, 256),
+        Refused("personality", 92, 135),
+        // What x86_64 alone has.
+        Refused("iopl", none, 172),
+        Refused("ioperm", none, 173),
+        Refused("modify_ldt", none, 154),
+        Refused("uselib", none, 134),
+        Refused("create_module", none, 174),
+        Refused("query_module", none, 178),
+        Refused("get_kernel_syms", none, 177),
+        Refused("nfsservctl", 42, 180),
+        Refused("_sysctl", none, 156),
+        Refused("ustat", none, 136),
+        Refused("sysfs", none, 139),
+    ]
+
+    /// Its flags are in memory, where a filter cannot look. Said not to exist, so
+    /// that libc goes by `clone`.
+    public static let clone3 = Refused("clone3", 435, 435)
+
+    let isX86: Bool
+
+    /// Of the kernel this was built for.
+    #if arch(x86_64)
+    public static let here = SystemCalls(isX86: true)
+    #else
+    public static let here = SystemCalls(isX86: false)
+    #endif
+
+    public init(isX86: Bool) {
+        self.isX86 = isX86
+    }
+
+    /// AUDIT_ARCH_X86_64 and AUDIT_ARCH_AARCH64.
+    var processor: U32 => isX86 ? 0xC000_003E : 0xC000_00B7
+    var clone: U32 => isX86 ? 56 : 220
+    var ioctl: U32 => isX86 ? 16 : 29
+    var socket: U32 => isX86 ? 41 : 198
+
+    /// What a refused call is, for the log.
+    fn name(of number: U32) -> String {
+        if number == clone { return "clone, into a view of its own" }
+        if number == ioctl { return "ioctl, on a terminal" }
+        if number == socket { return "socket, of a kind it may not have" }
+        return SystemCalls.refused.first { self.number($0) == number }?.name ?? "\(number)"
+    }
+
+    fn number(_ call: Refused) -> U32? => isX86 ? call.x86 : call.arm64
+
+    /// The filter, as the kernel runs it on each call: what it loads is of
+    /// `seccomp_data`, the number at 0, the processor at 4, the arguments from 16.
+    public fn program(network: Bool = false) -> FilterStep[] {
+        let (load, equals, atLeast, any, answer) = (0x20 as U16, 0x15 as U16, 0x35 as U16, 0x45 as U16, 0x06 as U16)
+        let (allowed, denied, missing, killed) = (0x7FFF_0000 as U32, 0x7FC0_0000 as U32, 0x0005_0026 as U32, 0x8000_0000 as U32)
+        var made = [
+            FilterStep(load, 4), FilterStep(equals, processor, 1, 0), FilterStep(answer, killed),
+            FilterStep(load, 0),
+        ]
+
+        if isX86 {
+            // Another way to call, x32, has numbers of its own.
+            made.append(contentsOf: [FilterStep(atLeast, 0x4000_0000, 0, 1), FilterStep(answer, killed)])
+        }
+
+        for one in SystemCalls.refused {
+            if let number = number(one) { made.append(contentsOf: [FilterStep(equals, number, 0, 1), FilterStep(answer, denied)]) }
+        }
+
+        made.append(contentsOf: [FilterStep(equals, number(SystemCalls.clone3)!, 0, 1), FilterStep(answer, missing)])
+        // clone with any of CLONE_NEWNS, NEWCGROUP, NEWUTS, NEWIPC, NEWUSER, NEWPID,
+        // NEWNET, NEWTIME.
+        made.append(contentsOf: [FilterStep(equals, clone, 0, 4), FilterStep(load, 16), FilterStep(any, 0x7E02_0080, 0, 1), FilterStep(answer, denied), FilterStep(answer, allowed)])
+        // TIOCSTI and TIOCLINUX, by which one types into the terminal it came from.
+        made.append(contentsOf: [FilterStep(equals, ioctl, 0, 5), FilterStep(load, 24), FilterStep(equals, 0x5412, 1, 0), FilterStep(equals, 0x541C, 0, 1), FilterStep(answer, denied), FilterStep(answer, allowed)])
+        // Sockets of this machine, and of the internet for who may: AF_UNIX, AF_INET,
+        // AF_INET6. None that talk with the kernel. Without the internet there is no
+        // way to it either; refused here, it is in the log.
+        let internet = network ? allowed : denied
+        made.append(contentsOf: [FilterStep(equals, socket, 0, 7), FilterStep(load, 16), FilterStep(equals, 1, 3, 0), FilterStep(equals, 2, 3, 0), FilterStep(equals, 10, 2, 0), FilterStep(answer, denied), FilterStep(answer, allowed), FilterStep(answer, internet)])
+        made.append(FilterStep(answer, allowed))
+        return made
+    }
+}
+
+/// One step of a filter, `sock_filter`.
+public struct FilterStep {
+    public let code: U16
+    public let yes: U8
+    public let no: U8
+    public let value: U32
+
+    init(_ code: U16, _ value: U32, _ yes: U8 = 0, _ no: U8 = 0) {
+        self.code = code
+        self.yes = yes
+        self.no = no
+        self.value = value
+    }
+}

@@ -1,0 +1,244 @@
+module GateTests
+
+import DBus
+import DBusTesting
+import Gate
+import Sable.Concurrency
+import Sable.IO
+import Sable.Net
+import Sable.Testing
+import Sandbox
+import Services
+
+const Desktop: String = "/org/freedesktop/portal/desktop"
+
+fn isLet(_ message: Message) -> Bool => GateRules("io.jinx.Chess").outgoing(message) == .Passes
+fn bus(_ member: String) -> Message => .call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", member)
+fn settings(_ member: String) -> Message => .call("io.jinx.Settings", "/io/jinx/Settings", "io.jinx.Settings", member)
+fn portal(_ interface: String, _ member: String, at path: String = Desktop) -> Message => .call("org.freedesktop.portal.Desktop", path, interface, member)
+
+@test
+fn itsOwnSettingsAreIts() {
+    let values: [String: Variant] = ["sound": .Flag(true)]
+    expect(isLet(settings("Write").with("io.jinx.Chess").with(values)))
+    expect(isLet(settings("Reset").with("io.jinx.Chess").with(["sound"])))
+    expect(isLet(settings("List").with("io.jinx.Chess")))
+    // How the desktop looks it may know and not change.
+    expect(isLet(settings("List").with(DesktopSettings.domain)))
+    expect(!isLet(settings("Write").with(DesktopSettings.domain).with(values)))
+    for other in ["io.jinx.Files", "io.jinx.Chess2", "io.jinx", ""] {
+        expect(!isLet(settings("Write").with(other).with(values)), other)
+        expect(!isLet(settings("Declare").with(other)), other)
+        expect(!isLet(settings("Reset").with(other).with(["a"])), other)
+        expect(!isLet(settings("List").with(other)), other)
+    }
+
+    // Who has settings is what the user has installed.
+    expect(!isLet(settings("Domains")))
+    expect(!isLet(settings("Write")))
+    expect(!isLet(settings("Write").with(U32(1))))
+}
+
+@test
+fn nobodyElseIsThere() {
+    let start = Message.call("org.freedesktop.systemd1", "/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager", "StartTransientUnit")
+    expect(!isLet(start))
+    var one = settings("List").with("io.jinx.Chess")
+    one.destination = ":1.7"
+    expect(!isLet(one))
+    one.destination = ""
+    expect(!isLet(one))
+    var elsewhere = settings("List").with("io.jinx.Chess")
+    elsewhere.path = "/other"
+    expect(!isLet(elsewhere))
+    // Of which interface it is has to be said, or another could answer.
+    elsewhere = settings("Write").with("io.jinx.Files")
+    elsewhere.interface = ""
+    expect(!isLet(elsewhere))
+}
+
+@test
+fn onTheBusItOnlyAsks() {
+    expect(isLet(bus("Hello")))
+    expect(isLet(bus("AddMatch").with("type='signal',sender='io.jinx.Settings'")))
+    expect(isLet(bus("GetNameOwner").with("org.freedesktop.portal.Desktop")))
+    expect(!isLet(bus("AddMatch").with("type='method_call',eavesdrop='true'")))
+    expect(!isLet(bus("AddMatch")))
+    expect(!isLet(bus("GetNameOwner").with("org.freedesktop.systemd1")))
+    expect(!isLet(bus("StartServiceByName").with("org.freedesktop.systemd1").with(U32(0))))
+    for member in ["RequestName", "ListNames", "ListActivatableNames", "GetConnectionCredentials", "UpdateActivationEnvironment", "BecomeMonitor", "ReloadConfig"] {
+        expect(!isLet(bus(member).with("io.jinx.Settings")), member)
+    }
+
+    var monitor = bus("BecomeMonitor")
+    monitor.interface = "org.freedesktop.DBus.Monitoring"
+    expect(!isLet(monitor))
+}
+
+@test
+fn itTellsNobodyAnything() {
+    expect(!isLet(Message.signal(Desktop, "org.freedesktop.portal.Request", "Response")))
+    var call = bus("Hello")
+    call.serial = 5
+    expect(!isLet(call.answer()))
+}
+
+@test
+fn aFileIsAskedForAtThePortal() {
+    expect(isLet(portal("org.freedesktop.portal.FileChooser", "OpenFile")))
+    expect(isLet(portal("org.freedesktop.portal.Settings", "ReadAll")))
+    expect(isLet(portal("org.freedesktop.portal.Request", "Close", at: "\(Desktop)/request/1_2/a")))
+    expect(isLet(portal("org.freedesktop.DBus.Properties", "Get").with("org.freedesktop.portal.FileChooser").with("version")))
+    expect(!isLet(portal("org.freedesktop.DBus.Properties", "Set").with("org.freedesktop.portal.FileChooser").with("version")))
+    expect(!isLet(portal("org.freedesktop.DBus.Properties", "Get").with("org.freedesktop.portal.OpenURI").with("version")))
+    expect(!isLet(portal("org.freedesktop.portal.OpenURI", "OpenURI")))
+    expect(!isLet(portal("org.freedesktop.portal.FileChooser", "OpenFile", at: "\(Desktop)/request/1_2/a")))
+}
+
+@test
+fn itHearsWhatIsForIt() {
+    let rules = GateRules("io.jinx.Chess")
+    fn hears(_ message: Message) -> Bool => rules.incoming(message, for: ":1.5") == .Passes
+    fn changed(_ domain: String) -> Message => Message.signal("/io/jinx/Settings", "io.jinx.Settings", "Changed").with(SettingsChange { domain: domain, values: [:] })
+    fn came(_ name: String) -> Message => Message.signal("/org/freedesktop/DBus", "org.freedesktop.DBus", "NameOwnerChanged").with(name).with("").with(":1.9")
+    expect(hears(changed("io.jinx.Chess")))
+    expect(hears(changed(DesktopSettings.domain)))
+    expect(!hears(changed("io.jinx.Files")))
+    expect(hears(came("io.jinx.Settings")))
+    expect(!hears(came("org.example.Other")))
+    expect(!hears(came(":1.9")))
+    var response = Message.signal("\(Desktop)/request/1_5/a", "org.freedesktop.portal.Request", "Response")
+    expect(!hears(response))
+    response.destination = ":1.6"
+    expect(!hears(response))
+    response.destination = ":1.5"
+    expect(hears(response))
+    expect(!hears(Message.signal("/a", "org.example.Other", "Told")))
+    // Nobody calls it.
+    var call = settings("List").with("io.jinx.Chess")
+    call.destination = ":1.5"
+    expect(!hears(call))
+}
+
+@test
+fn onlyWhatNamesAnApplicationIsStarted() {
+    expect(Gatekeeper.parse(["--app", "io.jinx.Chess", "--network", "--see", "/a", "--", "/usr/bin/true", "--app"])!.command == ["/usr/bin/true", "--app"])
+    for wrong in ["", "Chess", "..", "../io.jinx.Files", "io.jinx/Files", ".io.jinx"] {
+        expect(Gatekeeper.parse(["--app", wrong, "--", "/usr/bin/true"]) == none, wrong)
+    }
+
+    expect(Gatekeeper.parse(["--app", "io.jinx.Chess", "--"]) == none)
+    expect(Gatekeeper.parse(["--", "/usr/bin/true"]) == none)
+}
+
+/// A gate with a bus behind it.
+struct Trial {
+    let bus: TestBus
+    let folder: String
+    let address: String
+    let listener: UnixListener
+    let files: Files
+    let told: Mutex<String[]>
+    let shown: Mutex<Shown[]>
+
+    async fn end() throws {
+        listener.close()
+        await files.close()
+        await bus.stop()
+        try Directory.remove(folder, recursive: true)
+    }
+}
+
+async fn trial() throws -> Trial {
+    let folder = "\(try FilePath("\(Environment.temporaryDirectory)").canonical())/jinx-gate-\(U64.random(in: 0...U64.max))"
+    try Directory.create("\(folder)/data", recursive: true)
+    let bus = try TestBus.start()
+    let (told, shown) = (Mutex<String[]>([]), Mutex<Shown[]>([]))
+    let refusals = Refusals(of: "io.jinx.Chess", to: { line in
+        told.withLock { $0.append(line) }
+    })
+
+    let files = Files("\(folder)/data", refusals, ask: { one in
+        shown.withLock { $0.append(one) }
+        return none
+    })
+
+    let listener = try UnixListener.bind("\(folder)/gate")
+    _ = Task.detached { await Gatekeeper.serve(listener, GateRules("io.jinx.Chess"), files, refusals, bus.address) }
+    return Trial { bus: bus, folder: folder, address: "unix:path=\(folder)/gate", listener: listener, files: files, told: told, shown: shown }
+}
+
+/// A service that is not for applications.
+@immutable
+final class Other: ServedInterface {
+    var name: String => "org.example.Other"
+    var properties: String[] => []
+    var description: String => ""
+    async fn property(_ name: String) throws -> Variant? => none
+    async fn answer(_ call: Message) throws -> Message => call.answer().with("reached")
+}
+
+@test
+async fn theGateIsBetween() throws {
+    let trial = try await trial()
+    let service = try await Connection.open(trial.bus.address)
+    service.serve(Other(), at: ObjectPath.from("/a")!)
+    try await service.take(name: "org.example.Other")
+    let call = Message.call("org.example.Other", "/a", "org.example.Other", "Do")
+    let free = try await Connection.open(trial.bus.address)
+    expect(try (try await free.ask(call)).value(String.self) == "reached")
+
+    let closed = try await Connection.open(trial.address)
+    // It has its own name, as on the bus itself.
+    expect(closed.name.hasPrefix(":1."))
+    for _ in 0..<3 {
+        do {
+            _ = try await closed.ask(call)
+            expect(false, "it was answered")
+        } catch let error as ServiceError {
+            expect(error.name == ServiceError.accessDenied)
+        }
+    }
+
+    // Once, however often, and with whose it is.
+    expect(trial.told.withLock { $0 } == ["io.jinx.Chess: refused: org.example.Other org.example.Other.Do"])
+    closed.close()
+    free.close()
+    service.close()
+    try await trial.end()
+}
+
+@test
+async fn chosenFilesAreShown() throws {
+    let trial = try await trial()
+    let folder = trial.folder
+    try File.write("\(folder)/a b.txt", "a")
+    try File.write("\(folder)/secret", "s")
+    try File.createSymlink(at: "\(folder)/data/link", to: "\(folder)/secret")
+    try File.createSymlink(at: "\(folder)/mine", to: "\(folder)/a b.txt")
+    let portal = try await Connection.open(trial.bus.address)
+    let closed = try await Connection.open(trial.address)
+    async fn answers(_ links: String[]) throws -> (U32, String[]) {
+        let path = "\(Desktop)/request/a/b"
+        let heard = try await closed.signals(from: portal.name, path, "org.freedesktop.portal.Request", "Response")
+        var response = Message.signal(path, "org.freedesktop.portal.Request", "Response").with(U32(0)).with(["uris": Variant.List("s", links.map { Variant.Text($0) })])
+        response.destination = closed.name
+        portal.post(response)
+        let said = try (await heard.receive())!.values()
+        heard.close()
+        return (U32(said[0].number ?? 9), (said[1]["uris"]?.held ?? []).compactMap { $0.text })
+    }
+
+    expect(try await answers(["file://\(folder)/a%20b.txt"]) == (0, ["file://\(folder)/a%20b.txt"]))
+    expect(trial.shown.withLock { $0 } == [Shown("\(folder)/a b.txt", at: "\(folder)/a b.txt")])
+    // A link of the user's is followed; one where the application can write is not.
+    expect(try await answers(["file://\(folder)/mine", "file://\(folder)/data/link"]) == (0, ["file://\(folder)/mine"]))
+    expect(trial.shown.withLock { $0.last } == Shown("\(folder)/a b.txt", at: "\(folder)/mine"))
+    expect(try await answers(["file://\(folder)/data/link"]) == (2, []))
+    // One to be saved is made.
+    expect(try await answers(["file://\(folder)/new.txt"]) == (0, ["file://\(folder)/new.txt"]))
+    expect(try File.read("\(folder)/new.txt") == "")
+    closed.close()
+    portal.close()
+    try await trial.end()
+}

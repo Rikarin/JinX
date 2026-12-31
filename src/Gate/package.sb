@@ -1,0 +1,18 @@
+import Sable.Build
+
+// Between an application that is closed in (src/Sandbox) and the user's session:
+// it asks for its settings and for files here, and for nothing else. Each has a
+// gate of its own, which so knows whose it is. `open` starts jinx-gate for what it
+// verified, and jinx-gate starts the application.
+
+let manifest = Package {
+    name: "gate",
+    version: "0.1.0",
+    publish: false,
+    targets: [
+        .library(path: "src/Gate.sb"),
+        .executable("jinx-gate", path: "src/bin/jinx-gate.sb"),
+    ],
+    dependencies: [.path("bundle", "../Bundle"), .path("dbus", "../DBus"), .path("sandbox", "../Sandbox"), .path("services", "../Services")],
+    devDependencies: [.path("dbus-testing", "../DBusTesting")],
+}

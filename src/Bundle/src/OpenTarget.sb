@@ -38,7 +38,7 @@ public union OpenTarget: Sendable {
     }
 
     /// The path of `file:///a%20b`, which has to be of this machine.
-    static fn path(of link: String) throws(BundleError) -> String {
+    public static fn path(of link: String) throws(BundleError) -> String {
         var rest = String(link.dropFirst(5))
         if rest.hasPrefix("//") {
             rest = String(rest.dropFirst(2))

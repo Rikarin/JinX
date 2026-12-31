@@ -73,10 +73,27 @@ public open class FileDocument: EditableDocument {
 
     static fn stamp(of path: FilePath) -> (UtcDateTime, Int)? => (try? File.metadata(path)).map { ($0.modified, $0.size) }
 
+    /// Writes over what is there. What would be lost if it ended midway is in the
+    /// application's own folder until then.
+    package static fn overwrite(_ path: FilePath, _ bytes: U8[]) throws {
+        let copy = Environment.variables()["HOME"].map { FilePath("\($0)/.saving-\(path.fileName ?? "file")") }
+        if let copy { try File.replaceBytes(copy, bytes) }
+        try File.writeBytes(path, bytes)
+        if let copy { _ = try? File.remove(copy) }
+    }
+
     // Whole or not at all: what was there stays where it cannot be written.
     fn store(in path: FilePath) throws {
         let bytes = try written()
-        try File.replaceBytes(path, bytes)
+        do {
+            try File.replaceBytes(path, bytes)
+        } catch {
+            // An application that is closed in sees the file alone, and can make no
+            // other beside it.
+            guard File.exists(path) else { throw error }
+            try FileDocument.overwrite(path, bytes)
+        }
+
         self.path = path
         isTouched = false
         stamp = FileDocument.stamp(of: path)

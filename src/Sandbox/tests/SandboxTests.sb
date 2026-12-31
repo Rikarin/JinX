@@ -1,0 +1,151 @@
+module SandboxTests
+
+import Sable.IO
+import Sable.Testing
+import Sandbox
+
+fn plain() -> Sandbox {
+    var made = Sandbox()
+    made.data = "/data/home/jinx/box"
+    made.command = ["/usr/bin/true", "--data", "a b"]
+    return made
+}
+
+@test
+fn whatItIsGivenComesOutAgain() {
+    var made = plain()
+    made.bus = "/run/user/1000/gate"
+    made.hasNetwork = true
+    made.seen = ["/Applications/Other.app"]
+    let again = Sandbox.parse(made.arguments)!
+    expect(again.arguments == made.arguments)
+    // After the program's name all is the program's.
+    expect(again.command == ["/usr/bin/true", "--data", "a b"])
+}
+
+@test
+fn whatIsNotUnderstoodStartsNothing() {
+    let wrongs: String[][] = [
+        [], ["--data", "/a"], ["--data", "/a", "--"], ["--", "/usr/bin/true"], ["--data", "--", "/usr/bin/true"],
+        ["--data", "a", "--", "/usr/bin/true"], ["--data", "/a", "--files", "/b", "--", "/usr/bin/true"], ["--data", "/a", "--see", "--", "/usr/bin/true"],
+    ]
+    for wrong in wrongs {
+        expect(Sandbox.parse(wrong) == none, "\(wrong)")
+    }
+}
+
+@test
+fn itSeesNothingOfTheUsersByDefault() {
+    let steps = plain().steps { _ in true }
+    for step in steps {
+        if case .Show(let source, let path, let canWrite) = step {
+            expect(source == "/data/home/jinx/box" || source == "/usr" || source.hasPrefix("/etc/"), source)
+            expect(canWrite == (path == "/data/home/jinx/box"), path)
+        }
+    }
+
+    for step in steps {
+        if case .Socket(_, let path) = step { expect(path == "/run/user/1000/wayland-0", path) }
+    }
+
+    expect(!steps.contains(.Show("/etc/resolv.conf", at: "/etc/resolv.conf", canWrite: false)))
+}
+
+@test
+fn whatWasDeclaredIsThere() {
+    var made = plain()
+    made.bus = "/run/user/1000/gate"
+    made.hasNetwork = true
+    made.seen = ["/Applications/Other.app", "/usr/lib/jinx/applications/Chess.app"]
+    let steps = made.steps { _ in true }
+    // Where every program looks for the session's bus.
+    expect(steps.contains(.Socket("/run/user/1000/gate", at: "/run/user/1000/bus")))
+    expect(steps.contains(.Show("/etc/resolv.conf", at: "/etc/resolv.conf", canWrite: false)))
+    expect(steps.contains(.Show("/Applications/Other.app", at: "/Applications/Other.app", canWrite: false)))
+    // It is in /usr, which all of them see.
+    expect(!steps.contains(.Show("/usr/lib/jinx/applications/Chess.app", at: "/usr/lib/jinx/applications/Chess.app", canWrite: false)))
+}
+
+/// Runs the filter as the kernel would.
+fn answer(_ calls: SystemCalls, _ processor: U32, _ number: U32, _ first: U32 = 0, _ second: U32 = 0, network: Bool = false) -> U32 {
+    let steps = calls.program(network: network)
+    var (at, loaded) = (0, 0 as U32)
+    while true {
+        let step = steps[at]
+        at += 1
+        match step.code {
+            case 0x20 => loaded = step.value == 0 ? number : step.value == 4 ? processor : step.value == 16 ? first : second
+            case 0x15 => at += Int(loaded == step.value ? step.yes : step.no)
+            case 0x35 => at += Int(loaded >= step.value ? step.yes : step.no)
+            case 0x45 => at += Int((loaded & step.value) != 0 ? step.yes : step.no)
+            case _    => return step.value
+        }
+    }
+}
+
+const Allowed: U32 = 0x7FFF_0000
+const Denied: U32 = 0x7FC0_0000
+const Killed: U32 = 0x8000_0000
+
+@test
+fn theFilterRefusesWhatIsAWayOut() {
+    for (isX86, processor, clone, ioctl, socket, read) in [(false, 0xC000_00B7 as U32, 220 as U32, 29 as U32, 198 as U32, 63 as U32), (true, 0xC000_003E, 56, 16, 41, 0)] {
+        let calls = SystemCalls(isX86: isX86)
+        for one in SystemCalls.refused {
+            if let number = isX86 ? one.x86 : one.arm64 { expect(answer(calls, processor, number) == Denied, one.name) }
+        }
+
+        expect(answer(calls, processor, read) == Allowed)
+        // The other processor's calls have other numbers.
+        expect(answer(calls, 0x4000_0028, read) == Killed)
+        if isX86 { expect(answer(calls, processor, 0x4000_0000 | 165) == Killed) }
+        // ENOSYS
+        expect(answer(calls, processor, 435) == 0x0005_0026)
+        // A thread, as libc makes one, and a process; not with a user namespace.
+        expect(answer(calls, processor, clone, 0x003D_0F00) == Allowed)
+        expect(answer(calls, processor, clone, 17) == Allowed)
+        for space in [0x80 as U32, 0x0002_0000, 0x0200_0000, 0x0400_0000, 0x0800_0000, 0x1000_0000, 0x2000_0000, 0x4000_0000] {
+            expect(answer(calls, processor, clone, space | 17) == Denied, "\(space)")
+        }
+
+        expect(answer(calls, processor, ioctl, 0, 0x5401) == Allowed)
+        expect(answer(calls, processor, ioctl, 0, 0x5412) == Denied)
+        expect(answer(calls, processor, ioctl, 0, 0x541C) == Denied)
+        for (family, said) in [(1 as U32, Allowed), (2, Denied), (10, Denied), (16, Denied), (17, Denied), (38, Denied), (40, Denied)] {
+            expect(answer(calls, processor, socket, family) == said, "\(family)")
+        }
+
+        for (family, said) in [(1 as U32, Allowed), (2, Allowed), (10, Allowed), (16, Denied), (17, Denied)] {
+            expect(answer(calls, processor, socket, family, network: true) == said, "\(family)")
+        }
+    }
+}
+
+/// As Debian has the kernel's headers, for all processors at once.
+@test
+fn theNumbersAreTheKernels() {
+    for (folder, isX86) in [("aarch64-linux-gnu", false), ("x86_64-linux-gnu", true)] {
+        guard let text = try? File.read("/usr/include/\(folder)/asm/unistd_64.h") else { continue }
+        var numbers: [String: U32] = [:]
+        for line in text.split(separator: '\n') where line.hasPrefix("#define __NR_") {
+            let parts = String(line.dropFirst(13)).split(" ")
+            if parts.count == 2 { numbers[String(parts[0])] = try? U32.parse(String(parts[1])) }
+        }
+
+        var calls = SystemCalls.refused
+        calls.append(SystemCalls.clone3)
+        for one in calls {
+            expect(numbers[one.name] == (isX86 ? one.x86 : one.arm64), "\(folder) \(one.name)")
+        }
+    }
+}
+
+@test
+fn aFileIsShownByWhereItIs() {
+    let one = Shown("/data/home/jinx/a \"b\"\n.txt", at: "/home/jinx/ä.txt")
+    expect(!one.text().contains("\n"))
+    expect(Shown.parse(one.text()) == one)
+    for wrong in ["", "[]", "[\"/a\"]", "[\"a\",\"/a\"]", "[\"/a\",\"/b/../../etc/passwd\"]", "/a"] {
+        expect(Shown.parse(wrong) == none, wrong)
+    }
+}

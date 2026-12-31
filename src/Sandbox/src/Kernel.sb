@@ -1,0 +1,518 @@
+module Sandbox
+
+import Sable.Interop
+import Sable.Text
+
+/// Something the kernel would not do. The application is not started then.
+public struct ConfineError: Error, Formattable, Sendable {
+    public let step: String
+    public let code: Int
+
+    public fn format(_ spec: FormatSpec) -> String => "\(step): error \(code)".format(spec)
+}
+
+/// The calls that close a program in. All of them are for a process that has one
+/// thread, and in a user namespace of its own none needs more than the user has.
+enum Kernel {
+    static fn check(_ step: String, _ answer: CInt) throws(ConfineError) {
+        if answer < 0 {
+            throw ConfineError { step: step, code: unsafe { __errno_location().load() } as Int }
+        }
+    }
+
+    /// New views of files, processes and what programs share, and of the network
+    /// unless it may use the machine's.
+    static fn separate(network: Bool) throws(ConfineError) {
+        // CLONE_NEWUSER, NEWNS, NEWPID, NEWIPC, NEWUTS, NEWCGROUP; NEWNET.
+        let flags = 0x1000_0000 | 0x0002_0000 | 0x2000_0000 | 0x0800_0000 | 0x0400_0000 | 0x0200_0000 | (network ? 0 : 0x4000_0000)
+        try check("a view of its own", unsafe { unshare(flags as CInt) })
+    }
+
+    static fn write(_ text: String, to path: String) throws(ConfineError) {
+        let bytes = text.utf8Bytes()
+        try check("writing \(path)", path.withCString { path in
+            unsafe {
+                // O_WRONLY | O_CLOEXEC
+                let file = open(path, 0x80001, 0)
+                if file < 0 { return file }
+                let place = RawPtr<U8>.allocate(count: bytes.count)
+                for at in 0..<bytes.count {
+                    place.advanced(by: at).store(bytes[at])
+                }
+
+                let written = Sandbox.write(file, place.cast(to: Opaque.self), bytes.count as U64)
+                place.deallocate()
+                _ = close(file)
+                return written < 0 ? -1 : 0
+            }
+        })
+    }
+
+    static fn mount(_ source: String, at target: String, _ kind: String, _ flags: U64, _ options: String = "") throws(ConfineError) {
+        try check("\(kind.isEmpty ? "showing" : kind) \(target)", source.withCString { source in
+            target.withCString { target in
+                kind.withCString { kind in
+                    options.withCString { options in
+                        unsafe {
+                            Sandbox.mount(source, target, kind, flags, options)
+                        }
+                    }
+                }
+            }
+        })
+    }
+
+    /// For it and all below it at once, since a mount within would else keep what
+    /// it had: no device and no program with another's rights, and read only.
+    static fn restrict(_ path: String, canWrite: Bool, isDeep: Bool = true, in folder: Int = -100) throws(ConfineError) {
+        try check("restricting \(path)", path.withCString { path in
+            unsafe {
+                let asked = RawPtr<U64>.allocate(count: 4)
+                // MOUNT_ATTR_RDONLY, NOSUID, NODEV: what is set, and what is not.
+                asked.store(canWrite ? 6 as U64 : 7 as U64)
+                asked.advanced(by: 1).store(canWrite && !isDeep ? 1 : 0)
+                for at in 2..<4 {
+                    asked.advanced(by: at).store(0)
+                }
+
+                // mount_setattr has one number everywhere. AT_FDCWD; AT_RECURSIVE, AT_EMPTY_PATH.
+                let answer = mount_setattr(442, folder, path, (isDeep ? 0x8000 : 0) | (folder == -100 ? 0 : 0x1000), asked, 32)
+                asked.deallocate()
+                return answer < 0 ? -1 as CInt : 0 as CInt
+            }
+        })
+    }
+
+    static fn makeFolder(_ path: String) throws(ConfineError) {
+        var at = ""
+        for part in path.split("/") where !part.isEmpty {
+            at = "\(at)/\(part)"
+            let made = at.withCString { path in
+                unsafe {
+                    mkdir(path, 0o755)
+                }
+            }
+
+            // EEXIST
+            if made < 0 && unsafe { __errno_location().load() } != 17 { try check("making \(at)", made) }
+        }
+    }
+
+    static fn makeFile(_ path: String) throws(ConfineError) {
+        // O_CREAT | O_WRONLY | O_CLOEXEC
+        let file = path.withCString { path in
+            unsafe {
+                open(path, 0x80041, 0o600)
+            }
+        }
+
+        try check("making \(path)", file)
+        _ = unsafe { close(file) }
+    }
+
+    /// The folder is what the process sees as everything from here on, and what
+    /// was there before is `old` below it.
+    static fn enter(_ root: String, old: String) throws(ConfineError) {
+        #if arch(x86_64)
+        let number = 155
+        #else
+        let number = 41
+        #endif
+        try check("entering \(root)", root.withCString { root in
+            old.withCString { old in
+                unsafe {
+                    pivot_root(number, root, old) < 0 ? -1 as CInt : 0 as CInt
+                }
+            }
+        })
+
+        try go("/")
+    }
+
+    static fn go(_ path: String) throws(ConfineError) {
+        try check("going to \(path)", path.withCString { path in
+            unsafe {
+                chdir(path)
+            }
+        })
+    }
+
+    /// Lets go of what is mounted there, and of all below it.
+    static fn leave(_ path: String) throws(ConfineError) {
+        // MNT_DETACH
+        try check("leaving \(path)", path.withCString { path in
+            unsafe {
+                umount2(path, 2)
+            }
+        })
+    }
+
+    /// Nothing that it starts gets more than it has, and it has nothing.
+    static fn giveUpRights() throws(ConfineError) {
+        // PR_SET_NO_NEW_PRIVS
+        try check("no new rights", unsafe { prctl(38, 1, 0, 0, 0) })
+        try check("giving up rights", unsafe {
+            // _LINUX_CAPABILITY_VERSION_3, for this process, and three sets of none.
+            let header = RawPtr<U32>.allocate(count: 2)
+            header.store(0x2008_0522)
+            header.advanced(by: 1).store(0)
+            let nothing = RawPtr<U32>.allocate(count: 6)
+            for at in 0..<6 {
+                nothing.advanced(by: at).store(0)
+            }
+
+            let answer = capset(header, nothing)
+            header.deallocate()
+            nothing.deallocate()
+            answer
+        })
+    }
+
+    /// Refuses calls from here on. The number of the file by which its keeper is
+    /// asked about each.
+    static fn refuse(_ steps: FilterStep[]) throws(ConfineError) -> CInt {
+        let file = unsafe {
+            let program = RawPtr<U64>.allocate(count: steps.count)
+            for (at, one) in steps.enumerated() {
+                // As `sock_filter` lies in memory, lowest first.
+                program.advanced(by: at).store((one.code as U64) | (one.yes as U64) << 16 | (one.no as U64) << 24 | (one.value as U64) << 32)
+            }
+
+            let asked = RawPtr<U64>.allocate(count: 2)
+            asked.store(steps.count as U64)
+            asked.advanced(by: 1).store(program.address as U64)
+            // SECCOMP_SET_MODE_FILTER, SECCOMP_FILTER_FLAG_NEW_LISTENER
+            let answer = seccomp(isX86 ? 317 : 277, 1, 8, asked) as CInt
+            asked.deallocate()
+            program.deallocate()
+            answer
+        }
+
+        try check("refusing calls", file)
+        return file
+    }
+
+    #if arch(x86_64)
+    static let isX86 = true
+    #else
+    static let isX86 = false
+    #endif
+
+    /// Neither the sockets without a file nor the signals of what is outside:
+    /// those that a network of its own does not keep away.
+    static fn keepToItself() throws(ConfineError) {
+        try check("keeping to itself", unsafe {
+            // Landlock: no rule for files or ports; LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET
+            // and LANDLOCK_SCOPE_SIGNAL.
+            let asked = RawPtr<U64>.allocate(count: 3)
+            asked.store(0)
+            asked.advanced(by: 1).store(0)
+            asked.advanced(by: 2).store(3)
+            let rules = landlock_create_ruleset(444, asked, 24, 0)
+            asked.deallocate()
+            let answer = rules < 0 ? rules : landlock_restrict_self(446, rules, 0)
+            if rules >= 0 { _ = close(rules as CInt) }
+            answer as CInt
+        })
+    }
+
+    /// Takes the next call that was refused, and has it fail. None where there is
+    /// none any more.
+    static fn refused(_ file: CInt) -> U32? {
+        unsafe {
+            // `seccomp_notif`, 80 bytes that have to be zero, and its answer.
+            let asked = RawPtr<U64>.allocate(count: 10)
+            let answer = RawPtr<U64>.allocate(count: 3)
+            defer {
+                asked.deallocate()
+                answer.deallocate()
+            }
+
+            for at in 0..<10 {
+                asked.advanced(by: at).store(0)
+            }
+
+            // SECCOMP_IOCTL_NOTIF_RECV
+            if ioctl(file, 0xC050_2100, asked) != 0 { return none }
+            answer.store(asked.load())
+            answer.advanced(by: 1).store(0)
+            // -EPERM, and no flags.
+            answer.advanced(by: 2).store(0xFFFF_FFFF)
+            // SECCOMP_IOCTL_NOTIF_SEND
+            _ = ioctl(file, 0xC018_2101, answer)
+            return .truncating(asked.advanced(by: 2).load() & 0xFFFF_FFFF)
+        }
+    }
+
+    static fn openFile(_ path: String, _ flags: CInt) throws(ConfineError) -> CInt {
+        let file = path.withCString { path in
+            unsafe {
+                open(path, flags, 0)
+            }
+        }
+
+        try check("opening \(path)", file)
+        return file
+    }
+
+    /// What is there without a link on the way, to be shown elsewhere, with all
+    /// that is mounted below it.
+    static fn take(_ path: String) throws(ConfineError) -> CInt {
+        let file = path.withCString { path in
+            unsafe {
+                let asked = RawPtr<U64>.allocate(count: 3)
+                // O_PATH | O_CLOEXEC; RESOLVE_NO_SYMLINKS, which has the magic ones too.
+                asked.store(0x28_0000)
+                asked.advanced(by: 1).store(0)
+                asked.advanced(by: 2).store(4)
+                let answer = openat2(437, -100, path, asked, 24) as CInt
+                asked.deallocate()
+                return answer
+            }
+        }
+
+        try check("opening \(path)", file)
+        defer {
+            _ = unsafe { close(file) }
+        }
+
+        // OPEN_TREE_CLONE | OPEN_TREE_CLOEXEC | AT_EMPTY_PATH | AT_RECURSIVE
+        let tree = "".withCString { empty in
+            unsafe {
+                open_tree(428, file as Int, empty, 0x8_9001) as CInt
+            }
+        }
+
+        try check("taking \(path)", tree)
+        return tree
+    }
+
+    /// Below what is mounted there already, if it is to take its place.
+    static fn put(_ tree: CInt, at path: String, isBeneath: Bool = false) throws(ConfineError) {
+        try check("showing \(path)", "".withCString { empty in
+            path.withCString { path in
+                // AT_FDCWD, MOVE_MOUNT_F_EMPTY_PATH, MOVE_MOUNT_BENEATH
+                unsafe {
+                    move_mount(429, tree as Int, empty, -100, path, isBeneath ? 0x204 : 4) as CInt
+                }
+            }
+        })
+    }
+
+    /// Goes over into another view of the files, CLONE_NEWNS.
+    static fn turn(to view: CInt) throws(ConfineError) {
+        try check("turning to another view", unsafe { setns(view, 0x2_0000) })
+    }
+
+    /// Waits until one of the files has something, and says which do.
+    static fn wait(for files: CInt[]) -> Bool[] {
+        unsafe {
+            // `pollfd`: the file, what is asked for (POLLIN), what there is.
+            let asked = RawPtr<U64>.allocate(count: files.count)
+            defer {
+                asked.deallocate()
+            }
+
+            for (at, file) in files.enumerated() {
+                asked.advanced(by: at).store(file as U64 | 1 << 32)
+            }
+
+            _ = poll(asked, files.count as U64, -1)
+            return (0..<files.count).map { asked.advanced(by: $0).load() >> 48 != 0 }
+        }
+    }
+
+    /// The next byte of a file, none at its end.
+    static fn byte(of file: CInt) -> U8? {
+        unsafe {
+            let place = RawPtr<U8>.allocate(count: 1)
+            defer {
+                place.deallocate()
+            }
+
+            return read(file, place, 1) == 1 ? place.load() : none
+        }
+    }
+
+    static fn say(_ text: String, to file: CInt) {
+        unsafe {
+            let bytes = text.utf8Bytes()
+            let place = RawPtr<U8>.allocate(count: bytes.count + 1)
+            for at in 0..<bytes.count {
+                place.advanced(by: at).store(bytes[at])
+            }
+
+            _ = Sandbox.write(file, place.cast(to: Opaque.self), bytes.count as U64)
+            place.deallocate()
+        }
+    }
+
+    /// Two ends: what goes into the second comes out of the first.
+    static fn pipe() throws(ConfineError) -> (CInt, CInt) {
+        unsafe {
+            let ends = RawPtr<CInt>.allocate(count: 2)
+            defer {
+                ends.deallocate()
+            }
+
+            // O_CLOEXEC
+            try check("a pipe", pipe2(ends, 0x8_0000))
+            return (ends.load(), ends.advanced(by: 1).load())
+        }
+    }
+
+    /// Runs it in place of this process; comes back only if it cannot.
+    static fn run(_ command: String[], _ environment: String[]) throws(ConfineError) {
+        let (arguments, variables) = (list(command), list(environment))
+        try check("starting \(command[0])", command[0].withCString { path in
+            unsafe {
+                execve(path, arguments, variables)
+            }
+        })
+    }
+
+    /// Texts as C passes them, kept for as long as the process.
+    static fn list(_ texts: String[]) -> RawPtr<RawPtr<U8>> {
+        unsafe {
+            let made = RawPtr<RawPtr<U8>>.allocate(count: texts.count + 1)
+            for (at, text) in texts.enumerated() {
+                let bytes = text.utf8Bytes()
+                let place = RawPtr<U8>.allocate(count: bytes.count + 1)
+                for index in 0..<bytes.count {
+                    place.advanced(by: index).store(bytes[index])
+                }
+
+                place.advanced(by: bytes.count).store(0)
+                made.advanced(by: at).store(place)
+            }
+
+            made.advanced(by: texts.count).store(.null)
+            return made
+        }
+    }
+
+    /// Waits for the next process that ends; none when there is none left. What
+    /// it ended with is as a shell has it.
+    static fn next() -> (id: CInt, status: Int)? {
+        unsafe {
+            let status = RawPtr<CInt>.allocate(count: 1)
+            defer {
+                status.deallocate()
+            }
+
+            while true {
+                let id = waitpid(-1, status, 0)
+                if id > 0 {
+                    let said = status.load() as Int
+                    return (id: id, status: (said & 0x7F) == 0 ? (said >> 8) & 0xFF : 128 + (said & 0x7F))
+                }
+
+                // EINTR
+                if __errno_location().load() != 4 { return none }
+            }
+        }
+    }
+}
+
+@extern("c")
+unsafe fn __errno_location() -> RawPtr<CInt>
+
+@extern("c")
+unsafe fn unshare(_ flags: CInt) -> CInt
+
+@extern("c")
+unsafe fn mount(_ source: CStr, _ target: CStr, _ kind: CStr, _ flags: U64, _ options: CStr) -> CInt
+
+// These have no function of their own in every libc.
+@extern("c", "syscall")
+unsafe fn seccomp(_ number: Int, _ what: Int, _ flags: Int, _ asked: RawPtr<U64>) -> Int
+
+@extern("c", "syscall")
+unsafe fn landlock_create_ruleset(_ number: Int, _ asked: RawPtr<U64>, _ size: Int, _ flags: Int) -> Int
+
+@extern("c", "syscall")
+unsafe fn landlock_restrict_self(_ number: Int, _ rules: Int, _ flags: Int) -> Int
+
+@extern("c", "syscall")
+unsafe fn openat2(_ number: Int, _ folder: Int, _ path: CStr, _ asked: RawPtr<U64>, _ size: Int) -> Int
+
+@extern("c", "syscall")
+unsafe fn open_tree(_ number: Int, _ folder: Int, _ path: CStr, _ flags: Int) -> Int
+
+@extern("c", "syscall")
+unsafe fn move_mount(_ number: Int, _ from: Int, _ path: CStr, _ to: Int, _ target: CStr, _ flags: Int) -> Int
+
+@extern("c", "syscall")
+unsafe fn pidfd_open(_ number: Int, _ process: Int, _ flags: Int) -> Int
+
+@extern("c", "syscall")
+unsafe fn pidfd_getfd(_ number: Int, _ process: Int, _ file: Int, _ flags: Int) -> Int
+
+@extern("c", "syscall")
+unsafe fn mount_setattr(_ number: Int, _ folder: Int, _ path: CStr, _ flags: Int, _ asked: RawPtr<U64>, _ size: Int) -> Int
+
+@extern("c", "syscall")
+unsafe fn pivot_root(_ number: Int, _ root: CStr, _ old: CStr) -> Int
+
+@extern("c")
+unsafe fn setns(_ file: CInt, _ kind: CInt) -> CInt
+
+@extern("c")
+unsafe fn poll(_ files: RawPtr<U64>, _ count: U64, _ time: CInt) -> CInt
+
+@extern("c")
+unsafe fn pipe2(_ ends: RawPtr<CInt>, _ flags: CInt) -> CInt
+
+@extern("c")
+unsafe fn dup2(_ file: CInt, _ number: CInt) -> CInt
+
+@extern("c")
+unsafe fn read(_ file: CInt, _ bytes: RawPtr<U8>, _ count: U64) -> Int
+
+@extern("c")
+unsafe fn ioctl(_ file: CInt, _ what: U64, _ value: RawPtr<U64>) -> CInt
+
+@extern("c")
+unsafe fn umount2(_ target: CStr, _ flags: CInt) -> CInt
+
+@extern("c")
+unsafe fn mkdir(_ path: CStr, _ mode: U32) -> CInt
+
+@extern("c")
+unsafe fn open(_ path: CStr, _ flags: CInt, _ mode: U32) -> CInt
+
+@extern("c")
+unsafe fn write(_ file: CInt, _ bytes: RawPtr<Opaque>, _ count: U64) -> Int
+
+@extern("c")
+unsafe fn close(_ file: CInt) -> CInt
+
+@extern("c")
+unsafe fn chdir(_ path: CStr) -> CInt
+
+@extern("c")
+unsafe fn symlink(_ target: CStr, _ path: CStr) -> CInt
+
+@extern("c")
+unsafe fn prctl(_ what: CInt, _ a: U64, _ b: U64, _ c: U64, _ d: U64) -> CInt
+
+@extern("c")
+unsafe fn capset(_ header: RawPtr<U32>, _ rights: RawPtr<U32>) -> CInt
+
+@extern("c")
+unsafe fn close_range(_ first: U32, _ last: U32, _ flags: CInt) -> CInt
+
+@extern("c")
+unsafe fn fork() -> CInt
+
+@extern("c")
+unsafe fn waitpid(_ id: CInt, _ status: RawPtr<CInt>, _ options: CInt) -> CInt
+
+@extern("c")
+unsafe fn execve(_ path: CStr, _ arguments: RawPtr<RawPtr<U8>>, _ environment: RawPtr<RawPtr<U8>>) -> CInt
+
+@extern("c")
+unsafe fn getuid() -> U32
+
+@extern("c")
+unsafe fn getgid() -> U32

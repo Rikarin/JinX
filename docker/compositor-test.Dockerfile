@@ -88,6 +88,9 @@ RUN cd /work/TextEdit && sable fmt --check && sable test --locked --offline
 RUN cd /work/Picker && sable fmt --check && sable test --locked --offline
 RUN cd /work/DBus && sable fmt --check && sable test --locked --offline
 RUN cd /work/DBusTesting && sable fmt --check && sable test --locked --offline
+# Their other tests need more of the kernel: scripts/test-compositor.sh.
+RUN cd /work/Sandbox && sable fmt --check && sable test --locked --offline && sable build --release --locked --offline
+RUN cd /work/Gate && sable fmt --check && sable test --locked --offline && sable build --release --locked --offline
 RUN cd /work/ServiceHost && sable fmt --check && sable test --locked --offline
 RUN cd /work/Services && sable fmt --check && cd ../SystemInfo && sable fmt --check && sable test --locked --offline
 RUN cd /work/Accounts && sable fmt --check && sable test --locked --offline

@@ -364,8 +364,8 @@ it. A change is told to every program that watches, with the same value for all.
 Applications have it through the SDK (`app.preferences.setting`), and people through
 `jinx-settings list`, `read`, `write` and `reset`, as `defaults` is on macOS. Any
 program of the user's can read and write them all, as with a user's files: secrets
-do not belong here. A sandbox will have to narrow that
-([#57](https://github.com/Rikarin/JinX/issues/57)).
+do not belong here. An application that is closed in reads and writes its own, and
+reads the desktop's.
 
 **A screen has a number of pixels to a unit,** a whole one. Places and sizes are
 in units, and what is drawn has all the pixels: text, corners, blur, shadows and
@@ -481,6 +481,45 @@ starts the application if it is in one of those folders. So each has a control
 group of its own, none can pass for the shell, and the shell needs no right to
 start anything. `open` in a terminal and the dock do the same. What the user keeps in the dock
 is in the shell's state directory until there are settings.
+
+**An application is closed in, and nothing of that is root**
+([#57](https://github.com/Rikarin/JinX/issues/57)). `open` starts it by two small
+programs of ours, which have the user's rights and no others:
+
+- `jinx-confine` (`src/Sandbox`) gives it namespaces of its own, in which it is the
+  same user. It sees `/usr` and a few files of `/etc`, read only; its own folder,
+  `~/Library/Containers/<identifier>`, which is its `HOME`; five harmless devices; the
+  compositor's socket and its gate's. It sees no other process, has no network, no
+  capability, and cannot get any. A filter refuses the calls into the kernel that
+  lead to other views or other programs, or that no application needs. A process
+  outside keeps all this, and ends it by ending.
+- `jinx-gate` (`src/Gate`) is what it finds where the session's D-Bus is. Every
+  message is read, judged and written anew. It may ask for its own settings, for how
+  the desktop looks and for a file; systemd, which would start anything, is not
+  there. Each application has a gate of its own, since on one bus for all of them
+  nothing would tell one from another: all are the same user.
+
+A file that the user opens with it or chooses in the dialog is shown to it at the
+path that it has, by a mount from outside, for as long as it runs. It sees that
+file and not the folder, so saving writes over it instead of putting a new one in its
+place; the SDK does. When another program puts a new one there, it is shown that.
+A link is followed only where the application could not have made it.
+
+What it needs besides, it declares (`permissions` in [app-bundles.md](app-bundles.md)),
+under its signature. Now that is `network.client` and `network.server`, which are one,
+and `files.home`; the others are not given to anyone yet. What it is refused at the
+gate or by the filter is in its unit's journal, once each, by name. What it does not
+see is not there for it, and nothing notices that it looked.
+
+It is `open` that closes an application in, for the dock, Files and all else that
+starts one. Its program run by hand in a terminal has the user's rights, like any
+other there. On a Mac the kernel goes by the signature, and does it there too.
+
+`src/Sandbox/tests/escape.sh` is an application that tries every way out we know. The
+system's own that see all that the user does start free as before, by a list in
+`src/Bundle/src/Confinement.sb`: Files, Terminal, Activity Monitor, Console, System
+Settings, Meters and Hello. An application's name is not on it unless it is part of
+the read-only system.
 
 **Every program that crashes leaves a report,** which systemd-coredump puts in the
 journal, with what was in its memory in `/var/lib/systemd/coredump`, for root

@@ -121,8 +121,10 @@ Other names are passed over, for the format to grow. A path has no empty part, n
 `files.removable`, `devices.camera`, `devices.microphone`, `devices.location`,
 `devices.usb`, `system.notifications.critical`, `system.automation`,
 `system.background`, `system.capture` and `system.input`. They are under the
-signature, so to rename one is to change the format. None is enforced yet
-([#57](https://github.com/Rikarin/JinX/issues/57)). One that a system does not
+signature, so to rename one is to change the format. An application is closed in
+([design.md](design.md)), and has a window without asking. `network.client` and
+`network.server` let it onto the network, the one as the other, and `files.home` to
+the user's files; the others are not given to anyone yet. One that a system does not
 know is refused with the words that the application is for a newer JinX, and only
 once the signature has shown that it is the developer who asks.
 

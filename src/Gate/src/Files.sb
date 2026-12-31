@@ -1,0 +1,118 @@
+module Gate
+
+import Bundle
+import Sable.Concurrency
+import Sable.IO
+import Sable.Text
+import Sandbox
+
+/// The files of the user's that the application sees: those that they chose in
+/// the dialog or opened with it, for as long as it runs.
+public actor Files {
+    /// Its own folder, without a link on the way.
+    let data: String
+
+    /// Has its keeper show one; what it says if it does not.
+    let ask: @Sendable async (Shown) -> String?
+    let refusals: Refusals
+
+    /// By the path that it knows, where each is, and which file that was.
+    var shown: [String: String] = [:]
+    var numbers: [String: Int] = [:]
+    var watching: [String: Task<()>] = [:]
+
+    public init(_ data: String, _ refusals: Refusals, ask: @escaping @Sendable async (Shown) -> String?) {
+        self.data = data
+        self.ask = ask
+        self.refusals = refusals
+    }
+
+    /// One that the dialog answered with, "file:///a%20b".
+    async fn show(link: String) -> Bool {
+        guard let path = try? OpenTarget.path(of: link) else { return false }
+        return await show(path)
+    }
+
+    /// Whether it sees it now. A file that is to be saved is not there yet, and is
+    /// made, empty.
+    public async fn show(_ path: String) -> Bool {
+        if !File.exists(path) && !Directory.exists(path) { _ = try? File.write(path, "") }
+        guard let from = canonical(path) else {
+            refusals.tell("\(path) is not there")
+            return false
+        }
+
+        // Where it can write it could have put a link meanwhile, to what the user
+        // never chose.
+        if isMisled(path, to: from) {
+            refusals.tell("\(path), a link that leads elsewhere")
+            return false
+        }
+
+        if !(await place(Shown(from, at: path))) { return false }
+        numbers[path] = number(from)
+        if shown.updateValue(from, forKey: path) == none { watch(path) }
+        return true
+    }
+
+    async fn place(_ one: Shown) -> Bool {
+        if let why = await ask(one) {
+            refusals.tell(why)
+            return false
+        }
+
+        return true
+    }
+
+    /// Whether a path goes through a folder that the application can write to, and
+    /// does not stay in it.
+    fn isMisled(_ path: String, to end: String) -> Bool {
+        var writable = shown.values.toArray()
+        writable.append(data)
+        var at = ""
+        for part in path.split("/") where !part.isEmpty {
+            at = "\(at)/\(part)"
+            guard let here = canonical(at) else { continue }
+            for folder in writable where Files.isWithin(here, folder) && !Files.isWithin(end, folder) {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    fn number(_ path: String) -> Int? => (try? File.metadata(path))?.inode
+
+    static fn isWithin(_ path: String, _ folder: String) -> Bool => path == folder || path.hasPrefix("\(folder)/")
+
+    fn canonical(_ path: String) -> String? => (try? FilePath(path).canonical()).map { "\($0)" }
+
+    /// Most programs save a file by putting a new one in its place. The application
+    /// would go on with the old one, so it is shown the new.
+    fn watch(_ path: String) {
+        let file = FilePath(path)
+        guard let folder = file.parent, let watcher = try? FileWatcher.watch(folder, recursive: false, kinds: [.Created, .Modified, .Renamed]) else { return }
+        let me = self
+        watching[path] = Task.detached {
+            for await event in watcher where event.kind == .Rescan || event.path.fileName == file.fileName {
+                await me.showAgain(path)
+            }
+        }
+    }
+
+    /// Looks after none of them any more, without which the program would not end.
+    public fn close() {
+        for (_, one) in watching {
+            one.cancel()
+        }
+
+        watching = [:]
+    }
+
+    async fn showAgain(_ path: String) {
+        // Written to, it is the same file.
+        guard let from = canonical(path), number(from) != numbers[path], !isMisled(path, to: from) else { return }
+        numbers[path] = number(from)
+        _ = await place(Shown(from, at: path))
+    }
+}

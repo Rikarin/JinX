@@ -17,6 +17,6 @@ struct Listing {
     var isRead: Bool = false
 
     mutating fn arrange(by order: Order, showsHidden: Bool) {
-        shown = order.sort(showsHidden ? all : all.filter { !$0.name.hasPrefix(".") })
+        shown = order.sort(showsHidden ? all : all.filter { !Folders.isHidden($0.path) })
     }
 }

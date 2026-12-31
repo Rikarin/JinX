@@ -1,0 +1,125 @@
+module Gate
+
+public import DBus
+import Services
+
+/// What becomes of a message at the gate.
+@derive(Equatable, Debug)
+public union Verdict: Sendable {
+    Passes
+
+    /// Goes no further, and is said in the log: what it was after.
+    Refused(String)
+
+    /// Is not for the application, and nobody has to know.
+    Dropped
+}
+
+/// What one application may say on the bus and hear of it. All that is not here
+/// is refused.
+public struct GateRules: Sendable {
+    static let bus = "org.freedesktop.DBus"
+    static let settings = "io.jinx.Settings"
+    static let portal = "org.freedesktop.portal.Desktop"
+    static let properties = "org.freedesktop.DBus.Properties"
+    static let portalPath = "/org/freedesktop/portal/desktop"
+    static let services: String[] = [bus, settings, portal]
+
+    /// Its identifier, which is the domain of its settings.
+    public let application: String
+
+    public init(_ application: String) {
+        self.application = application
+    }
+
+    /// Of what the application sends.
+    public fn outgoing(_ message: Message) -> Verdict {
+        // Who only asks has nothing to tell and nobody to answer.
+        if message.kind != .Call { return .Refused("telling others \(message.interface).\(message.member)") }
+        let what = Verdict.Refused("\(message.destination) \(message.interface).\(message.member)")
+        match message.destination {
+            case "org.freedesktop.DBus"           => return message.interface == GateRules.bus ? toBus(message) : what
+            case "io.jinx.Settings"               => return message.path == "/io/jinx/Settings" ? toSettings(message) : what
+            case "org.freedesktop.portal.Desktop" => return toPortal(message)
+            case _                                => return what
+        }
+    }
+
+    fn toBus(_ message: Message) -> Verdict {
+        match message.member {
+            case "Hello" => return .Passes
+            // Whoever asks for more than is meant for them would hear all others.
+            case "AddMatch", "RemoveMatch" => {
+                guard let rule = first(message) else { return .Refused("a rule that is none") }
+                return rule.contains("eavesdrop") ? .Refused("listening to others") : .Passes
+            }
+            case "GetNameOwner", "NameHasOwner", "StartServiceByName" => {
+                let name = first(message) ?? ""
+                return GateRules.services.contains(name) ? .Passes : .Refused("\(message.member) of \(name)")
+            }
+            case _ => return .Refused("\(GateRules.bus).\(message.member)")
+        }
+    }
+
+    fn toSettings(_ message: Message) -> Verdict {
+        if message.interface == GateRules.properties { return toProperties(message, [GateRules.settings]) }
+        guard message.interface == GateRules.settings else { return .Refused("\(GateRules.settings) \(message.interface).\(message.member)") }
+        let domain = first(message) ?? ""
+        match message.member {
+            // How the desktop looks is for all to know.
+            case "List" where isHeard(domain)                            => return .Passes
+            case "Declare", "Write", "Reset" where domain == application => return .Passes
+            case _                                                       => return .Refused("\(message.member) of the settings\(domain.isEmpty ? "" : " of \(domain)")")
+        }
+    }
+
+    fn toPortal(_ message: Message) -> Verdict {
+        let refused = Verdict.Refused("\(GateRules.portal) \(message.interface).\(message.member)")
+        // Whether a question is theirs the portal itself looks at.
+        if message.path.hasPrefix("\(GateRules.portalPath)/request/") {
+            return message.interface == "org.freedesktop.portal.Request" && message.member == "Close" ? .Passes : refused
+        }
+
+        if message.path != GateRules.portalPath { return refused }
+        match message.interface {
+            case "org.freedesktop.portal.Settings", "org.freedesktop.portal.FileChooser" => return .Passes
+            case "org.freedesktop.DBus.Properties"                                       => return toProperties(message, ["org.freedesktop.portal.Settings", "org.freedesktop.portal.FileChooser"])
+            case _                                                                       => return refused
+        }
+    }
+
+    fn toProperties(_ message: Message, _ interfaces: String[]) -> Verdict {
+        let interface = first(message) ?? ""
+        let isRead = message.member == "Get" || message.member == "GetAll"
+        return isRead && interfaces.contains(interface) ? .Passes : .Refused("\(message.member) of \(interface)")
+    }
+
+    /// Of what comes for it; `name` is its own on the bus.
+    public fn incoming(_ message: Message, for name: String) -> Verdict {
+        if !message.destination.isEmpty && message.destination != name { return .Dropped }
+        match message.kind {
+            case .Call             => return .Dropped
+            case .Answer, .Refusal => return .Passes
+            case .Signal           => ()
+        }
+
+        match message.interface {
+            case "org.freedesktop.DBus" => {
+                // Who comes and goes is none of its business, but for whom it asks.
+                let about = first(message) ?? ""
+                return message.member != "NameOwnerChanged" || GateRules.services.contains(about) || about == name ? .Passes : .Dropped
+            }
+            case "io.jinx.Settings" => {
+                let domain = (try? message.values())?.first?.held.first?.text ?? ""
+                return isHeard(domain) ? .Passes : .Dropped
+            }
+            case "org.freedesktop.portal.Settings" => return .Passes
+            case "org.freedesktop.portal.Request"  => return message.destination == name ? .Passes : .Dropped
+            case _                                 => return .Dropped
+        }
+    }
+
+    fn isHeard(_ domain: String) -> Bool => domain == application || domain == DesktopSettings.domain
+
+    fn first(_ message: Message) -> String? => (try? message.values())?.first?.text
+}

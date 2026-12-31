@@ -1,0 +1,32 @@
+module Bundle
+
+/// How an application is started: closed in, by jinx-gate (src/Gate), with what it
+/// declared under its signature and nothing more.
+public enum Confinement {
+    /// The system's own that see all that the user does. What each of them is to
+    /// be let do instead is not decided yet (#57); nothing else is started so.
+    static let free: String[] = [
+        "io.jinx.ActivityMonitor", "io.jinx.Console", "io.jinx.Files", "io.jinx.Hello", "io.jinx.Meters", "io.jinx.SystemSettings", "io.jinx.Terminal",
+    ]
+
+    /// The program that starts it, and what that is given. `path` is the bundle's
+    /// folder, without a link on the way; `isSystem` is that it came with the
+    /// system and nobody can write there, so that no other passes for one of it.
+    public static fn command(for application: VerifiedBundle, at path: String, isSystem: Bool, home: String, _ arguments: String[], gate: String = "/usr/lib/jinx/jinx-gate") -> String[] =>
+        command(application.info, at: path, isSystem: isSystem, home: home, arguments, gate: gate)
+
+    package static fn command(_ info: BundleInfo, at path: String, isSystem: Bool, home: String, _ arguments: String[], gate: String) -> String[] {
+        var made: String[] = []
+        if !(isSystem && free.contains(info.identifier)) {
+            made.append(contentsOf: [gate, "--app", info.identifier])
+            if info.permissions.contains(Permission.NetworkClient.name) || info.permissions.contains(Permission.NetworkServer.name) { made.append("--network") }
+            if info.permissions.contains(Permission.FilesHome.name) { made.append(contentsOf: ["--files", home]) }
+            if !isSystem { made.append(contentsOf: ["--see", path]) }
+            made.append("--")
+        }
+
+        made.append("\(path)/\(info.entryPoint)")
+        made.append(contentsOf: arguments)
+        return made
+    }
+}

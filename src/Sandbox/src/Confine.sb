@@ -1,0 +1,179 @@
+module Sandbox
+
+import Sable.Interop
+import Sable.IO
+
+extension Sandbox {
+    /// Closes this process in and runs the program there, and waits until it and
+    /// all that it started are gone. What it ended with is as a shell has it.
+    ///
+    /// For a process with one thread, at its start.
+    public fn run(_ variables: [String: String]) throws(ConfineError) -> Int {
+        let (user, group) = unsafe { (getuid(), getgid()) }
+        // Nothing that was open goes along but standard input and output.
+        try Kernel.check("closing files", unsafe { close_range(3, 0xFFFF_FFFF, 0) })
+        try Kernel.separate(network: hasNetwork)
+        // The same user inside as outside, so that files are whose they are.
+        try Kernel.write("deny", to: "/proc/self/setgroups")
+        try Kernel.write("\(user) \(user) 1", to: "/proc/self/uid_map")
+        try Kernel.write("\(group) \(group) 1", to: "/proc/self/gid_map")
+
+        // What is mounted here is not seen outside, and the other way around it is.
+        // MS_REC | MS_SLAVE.
+        try Kernel.mount("none", at: "/", "", 0x4000 | 0x80000)
+        let (heard, told) = try Kernel.pipe()
+        let (go, goes) = try Kernel.pipe()
+
+        // Processes made from here on are the first of their own.
+        let first = unsafe { fork() }
+        try Kernel.check("a first process", first)
+        if first > 0 {
+            unsafe {
+                _ = close(told)
+                _ = close(go)
+            }
+
+            return try Keeper(self, first, heard, goes).keep()
+        }
+
+        do {
+            // PR_SET_PDEATHSIG, SIGKILL: with its keeper all inside ends.
+            try Kernel.check("ending together", unsafe { prctl(1, 9, 0, 0, 0) })
+            // Its view is another than its keeper's, which has all of the machine.
+            try Kernel.check("a view of its own", unsafe { unshare(0x2_0000) })
+            try build()
+            let nothing = try Kernel.openFile("/dev/null", 0)
+            unsafe {
+                _ = dup2(nothing, 0)
+                _ = dup2(2, 1)
+                _ = close(nothing)
+            }
+
+            try Kernel.giveUpRights()
+            try Kernel.keepToItself()
+            let asks = try Kernel.refuse(SystemCalls.here.program(network: hasNetwork))
+            // The keeper takes that file, and says when to begin.
+            Kernel.say("\(asks)\n", to: told)
+            guard Kernel.byte(of: go) != none else { Sandbox.exit(71) }
+            unsafe {
+                _ = close(asks)
+                _ = close(told)
+                _ = close(go)
+            }
+
+            // It has what its keeper was told, which is not for the application to
+            // read. PR_SET_DUMPABLE.
+            try Kernel.check("being read by none", unsafe { prctl(4, 0, 0, 0, 0) })
+            Sandbox.exit(try start(environment(variables)))
+        } catch {
+            Console.writeErrorLine("jinx-confine: \(error)")
+            Sandbox.exit(71)
+        }
+    }
+
+    /// The first process inside. When it ends, the kernel ends all others there, so
+    /// it waits for them: a window may go on without the one that opened it.
+    fn start(_ environment: String[]) throws(ConfineError) -> Int {
+        let program = unsafe { fork() }
+        try Kernel.check("the program's process", program)
+        if program == 0 {
+            try Kernel.go(data)
+            try Kernel.run(command, environment)
+        }
+
+        var status = 0
+        while let ended = Kernel.next() {
+            if ended.id == program { status = ended.status }
+        }
+
+        return status
+    }
+
+    /// A root of its own, in memory, with what `steps` shows of the machine's.
+    fn build() throws(ConfineError) {
+        let (old, new) = ("/old", "/new")
+        try Kernel.mount("tmpfs", at: "/tmp", "tmpfs", 6, "mode=0755,size=1m")
+        try Kernel.makeFolder("/tmp\(old)")
+        try Kernel.makeFolder("/tmp\(new)")
+        try Kernel.enter("/tmp", old: "/tmp\(old)")
+        try Kernel.mount("tmpfs", at: new, "tmpfs", 6, "mode=0755,size=1m")
+
+        for step in steps({ File.exists("\(old)\($0)") || Directory.exists("\(old)\($0)") }) {
+            match step {
+                case .Folder(let path) => try Kernel.makeFolder("\(new)\(path)")
+                case .Empty(let path) => {
+                    try Kernel.makeFolder("\(new)\(path)")
+                    // MS_NOSUID | MS_NODEV
+                    try Kernel.mount("tmpfs", at: "\(new)\(path)", "tmpfs", 6, "mode=0755")
+                }
+                case .Processes => {
+                    try Kernel.makeFolder("\(new)/proc")
+                    // And MS_NOEXEC
+                    try Kernel.mount("proc", at: "\(new)/proc", "proc", 14)
+                }
+                case .Link(let path) => {
+                    if let target = try? File.readLink("\(old)\(path)") {
+                        try Kernel.check("linking \(path)", "\(target)".withCString { target in
+                            "\(new)\(path)".withCString { path in
+                                unsafe {
+                                    symlink(target, path)
+                                }
+                            }
+                        })
+                    }
+                }
+                case .Show(let source, let path, let canWrite) => {
+                    let from = "\(old)\(source)"
+                    if Directory.exists(from) { try Kernel.makeFolder("\(new)\(path)") } else { try Kernel.makeFile("\(new)\(path)") }
+                    try show(from, at: "\(new)\(path)")
+                    try Kernel.restrict("\(new)\(path)", canWrite: canWrite)
+                }
+                case .Device(let path) => {
+                    try Kernel.makeFile("\(new)\(path)")
+                    try show("\(old)\(path)", at: "\(new)\(path)")
+                }
+                case .Socket(let source, let path) => {
+                    try Kernel.makeFile("\(new)\(path)")
+                    try show("\(old)\(source)", at: "\(new)\(path)")
+                }
+            }
+        }
+
+        try Kernel.restrict(new, canWrite: false, isDeep: false)
+        try Kernel.leave(old)
+        // The new root over the one that held both, which is let go of too.
+        try Kernel.go(new)
+        try Kernel.enter(".", old: ".")
+        try Kernel.leave(".")
+        try Kernel.go("/")
+    }
+
+    // MS_BIND | MS_REC
+    fn show(_ source: String, at path: String) throws(ConfineError) {
+        try Kernel.mount(source, at: path, "", 0x1000 | 0x4000)
+    }
+
+    /// What it is told: of what the user has set only how to speak and what the
+    /// time is.
+    fn environment(_ variables: [String: String]) -> String[] {
+        var made = ["HOME=\(data)", "XDG_RUNTIME_DIR=\(runtime)", "WAYLAND_DISPLAY=wayland-0", "PATH=/usr/bin", "TMPDIR=/tmp"]
+        for name in ["LANG", "LC_ALL", "TZ", "JINX_BUNDLE"] {
+            if let value = variables[name] { made.append("\(name)=\(value)") }
+        }
+
+        return made
+    }
+
+    /// At once: what the other process would do at its end is not for this one.
+    static fn exit(_ status: Int) -> Never {
+        unsafe {
+            _exit(status as CInt)
+        }
+
+        // Not reached.
+        while true { }
+    }
+}
+
+@extern("c")
+unsafe fn _exit(_ status: CInt)

@@ -1,0 +1,16 @@
+import Sable.Build
+
+// What an application can reach: its own files, a window, and what it declared.
+// `open` starts it by jinx-confine, which closes it in and needs no more rights
+// than the user has.
+
+let manifest = Package {
+    name: "sandbox",
+    version: "0.1.0",
+    publish: false,
+    targets: [
+        // Apart from the program, so that the tests can build it.
+        .library(path: "src/Sandbox.sb"),
+        .executable("jinx-confine", path: "src/bin/jinx-confine.sb"),
+    ],
+}

@@ -484,3 +484,16 @@ fn whatOpensAnotherMenuHasAChevron(_ isRightClick: Bool) {
     expect(document.styleText(of: trial.first("chevron"), "--chevron-shape") == "line")
     trial.end()
 }
+
+@test
+fn aFileIsWrittenOverWhereNoOtherCanBeBesideIt() {
+    let folder = try! Temp.directory()
+    let path = folder.path.appending("a.txt")
+    try! File.write(path, "what was there, and longer")
+    let before = try! File.metadata(path)
+    try! FileDocument.overwrite(path, "new".utf8Bytes())
+    expect(try! File.read(path) == "new")
+    // The same file, which is all that a closed in application was given.
+    expect(before.isSameFile(as: try! File.metadata(path)))
+    expect(!File.exists("\(Environment.variables()["HOME"] ?? "")/.saving-a.txt"))
+}

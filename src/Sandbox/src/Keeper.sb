@@ -1,0 +1,134 @@
+module Sandbox
+
+import Sable.Interop
+import Sable.IO
+import Sable.Text
+
+/// The process outside, which sees all that the user does and has the rights to
+/// change what the application sees. It lets files through, and tells what was
+/// refused.
+struct Keeper {
+    let sandbox: Sandbox
+    let first: CInt
+
+    /// Where the first process inside says that it is ready, and hears to begin.
+    let heard: CInt
+    let goes: CInt
+
+    init(_ sandbox: Sandbox, _ first: CInt, _ heard: CInt, _ goes: CInt) {
+        self.sandbox = sandbox
+        self.first = first
+        self.heard = heard
+        self.goes = goes
+    }
+
+    /// Until the application and all that it started are gone.
+    fn keep() throws(ConfineError) -> Int {
+        guard let said = line(heard), let number = try? Int.parse(said) else { return Kernel.next()?.status ?? 1 }
+        let process = unsafe { pidfd_open(434, first as Int, 0) as CInt }
+        try Kernel.check("its process", process)
+        let asks = unsafe { pidfd_getfd(438, process as Int, number, 0) as CInt }
+        try Kernel.check("what it is refused", asks)
+        // O_RDONLY | O_CLOEXEC
+        let mine = try Kernel.openFile("/proc/self/ns/mnt", 0x8_0000)
+        let its = try Kernel.openFile("/proc/\(first)/ns/mnt", 0x8_0000)
+
+        // Those that it is opened with are there when it begins.
+        while let asked = line(0), !asked.isEmpty {
+            answer(asked, mine, its)
+        }
+
+        Kernel.say("go", to: goes)
+
+        var told: U32[] = []
+        while true {
+            let ready = Kernel.wait(for: [process, asks, 0])
+            if ready[0] { return Kernel.next()?.status ?? 1 }
+            if ready[1], let call = Kernel.refused(asks), !told.contains(call) {
+                // Each once: it may ask as often as it likes.
+                told.append(call)
+                Console.writeErrorLine("refused: \(SystemCalls.here.name(of: call))")
+            }
+
+            if ready[2] {
+                // Without who opened it, it ends, and all inside with it.
+                guard let asked = line(0) else { return 1 }
+                answer(asked, mine, its)
+            }
+        }
+    }
+
+    fn answer(_ asked: String, _ mine: CInt, _ its: CInt) {
+        guard let one = Shown.parse(asked) else {
+            Kernel.say("that is no file to show\n", to: 1)
+            return
+        }
+
+        do {
+            try show(one, mine, its)
+            Kernel.say("shown\n", to: 1)
+        } catch {
+            Kernel.say("\("\(error)".replacing("\n", with: " "))\n", to: 1)
+        }
+    }
+
+    fn show(_ one: Shown, _ mine: CInt, _ its: CInt) throws(ConfineError) {
+        // Its own folder it sees already.
+        if one.at == sandbox.data || one.at.hasPrefix("\(sandbox.data)/") { return }
+        let tree = try Kernel.take(one.from)
+        defer {
+            _ = unsafe { close(tree) }
+        }
+
+        // No socket and no device, by which more than a file would be let through.
+        guard let kind = (try? File.metadata(FilePath("/proc/self/fd/\(tree)")))?.kind, kind == .File || kind == .Directory else {
+            throw ConfineError { step: "\(one.from) is neither a file nor a folder", code: 0 }
+        }
+
+        try Kernel.restrict("", canWrite: true, in: tree as Int)
+        try Kernel.turn(to: its)
+        do {
+            try place(tree, isFolder: kind == .Directory, at: one.at)
+        } catch {
+            try Kernel.turn(to: mine)
+            throw error
+        }
+
+        try Kernel.turn(to: mine)
+    }
+
+    /// In the application's view, whose root it cannot write to but for this.
+    fn place(_ tree: CInt, isFolder: Bool, at path: String) throws(ConfineError) {
+        // Another program may have put a new file in the place of one that is shown.
+        // At no time is there none: the new goes below the old, which is let go of.
+        if (try? Kernel.put(tree, at: path, isBeneath: true)) != none {
+            try Kernel.leave(path)
+            return
+        }
+
+        try Kernel.restrict("/", canWrite: true, isDeep: false)
+        defer {
+            try? Kernel.restrict("/", canWrite: false, isDeep: false)
+        }
+
+        if isFolder {
+            try Kernel.makeFolder(path)
+        } else {
+            if let folder = FilePath(path).parent { try Kernel.makeFolder("\(folder)") }
+            try Kernel.makeFile(path)
+        }
+
+        try Kernel.put(tree, at: path)
+    }
+
+    /// One line of a file, none at its end.
+    fn line(_ file: CInt) -> String? {
+        var made: U8[] = []
+        while let byte = Kernel.byte(of: file) {
+            if byte == 0x0A { return .fromUtf8Lossy(made) }
+            made.append(byte)
+        }
+
+        return none
+    }
+}

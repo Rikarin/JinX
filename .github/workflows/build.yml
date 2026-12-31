@@ -59,4 +59,6 @@ jobs:
       - uses: docker/setup-buildx-action@v3
         with:
           driver: docker
+      # Ubuntu keeps users from making namespaces, by which JinX closes applications in.
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: ./scripts/test-compositor.sh --progress plain

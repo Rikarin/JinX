@@ -342,3 +342,20 @@ fn applicationsBringThePicturesOfTheirFiles() {
         expect(shown.pictures.count == 2 && art(shown, "a.pgn") == "art-document" && art(shown, "a.fen") == "format-io.jinx.Chess-1")
     }
 }
+
+@test
+fn theLibraryOfAUserIsHidden() {
+    trial(["home/", "home/Library/", "home/Library/a", "home/Documents/", "home/Documents/Library/"]) { folder in
+        let home = folder.appending("home")
+        expect(Folders.isHidden(home.appending("Library"), home: home))
+        expect(!Folders.isHidden(home.appending("Documents"), home: home))
+        // Any other of that name is a folder of theirs.
+        expect(!Folders.isHidden(home.appending("Documents").appending("Library"), home: home))
+        expect(!Folders.isHidden(folder.appending("Library"), home: home))
+        expect(Folders.isHidden(folder.appending(".a"), home: none))
+        // The home by a link to it, as /home is one.
+        try! File.createSymlink(at: folder.appending("link"), to: home)
+        expect(Folders.isHidden(folder.appending("link").appending("Library"), home: home))
+        expect(Folders.isHidden(home.appending("Library"), home: folder.appending("link")))
+    }
+}

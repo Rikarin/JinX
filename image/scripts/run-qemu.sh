@@ -775,6 +775,11 @@ if [ "$check" -eq 1 ]; then
                     # shellcheck disable=SC2016
                     type_line 'm=CRASH; systemctl kill -s SEGV "jinx-open@*"; until [[ $(journalctl -u jinx-compositor -o cat --no-pager) == *"window io.jinx.Open "* ]]; do sleep 1; done; echo "$m-TOLD"; systemctl stop "jinx-crashed@*"'
                     await 'CRASH-TOLD' 120 || { verdict="$verdict crash-report"; printf '\003' >&3; type_line 'coredumpctl --no-pager; journalctl -u "jinx-crash*" -u "systemd-coredump*" -o cat --no-pager'; sleep 5; }
+                    # Calculator is closed in: it draws, and has neither the
+                    # network of the machine, nor its users' files, nor systemd.
+                    # shellcheck disable=SC2016
+                    type_line 'm=CLOSED; open -a Calculator && until [[ $(journalctl -u jinx-compositor -o cat --no-pager) == *"window io.jinx.Calculator "* ]]; do sleep 1; done; for p in /proc/[0-9]*; do [[ $(readlink $p/exe) != */Calculator.app/* ]] || { r=$p/root; [ "$(readlink $p/ns/net)" != "$(readlink /proc/self/ns/net)" ] && [ -d $r/usr ] && [ ! -e $r/run/systemd ] && [ ! -e $r/data/home/jinx/Documents ] && [ ! -e $r/home/jinx/Documents ] && echo "$m-IN"; }; done'
+                    await 'CLOSED-IN' 60 || { verdict="$verdict closed-in"; printf '\003' >&3; type_line 'journalctl -u "jinx-open@*" -o cat --no-pager'; sleep 5; }
                 else
                     verdict="$verdict dock"
                     printf '\003' >&3

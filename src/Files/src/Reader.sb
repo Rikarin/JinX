@@ -154,7 +154,7 @@ final class Reader {
                     do {
                         for try entry in entries {
                             let name = entry.name
-                            if !showsHidden && name.hasPrefix(".") { continue }
+                            if !showsHidden && Folders.isHidden(entry.path) { continue }
                             // Not into links, which may lead back, nor into
                             // applications, which are one thing.
                             if entry.kind == .Directory && !name.lowercased().hasSuffix(".app") { next.append(entry.path) }

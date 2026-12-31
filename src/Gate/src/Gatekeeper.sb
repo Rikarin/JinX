@@ -1,0 +1,143 @@
+module Gate
+
+import DBus
+import Sable.Concurrency
+import Sable.IO
+public import Sable.Net
+import Sable.Process
+import Sable.Text
+import Sandbox
+
+/// An application, closed in, with the gate that it asks at.
+public struct Gatekeeper: Sendable {
+    public var application: String = ""
+    public var hasNetwork: Bool = false
+
+    /// Folders of the user's that it sees all of, where it declared so.
+    public var files: String[] = []
+
+    /// Its bundle, where that is not in the system.
+    public var seen: String[] = []
+    public var command: String[] = []
+
+    /// The program that closes it in.
+    public var confine: String = "/usr/lib/jinx/jinx-confine"
+
+    public init() { }
+
+    ///     jinx-gate --app <identifier> [--network] [--files <folder>]... [--see <folder>]... -- <program> <argument>...
+    public static fn parse(_ arguments: String[]) -> Gatekeeper? {
+        var made = Gatekeeper()
+        var at = 0
+        while at < arguments.count && arguments[at] != "--" {
+            if arguments[at] == "--network" {
+                made.hasNetwork = true
+                at += 1
+                continue
+            }
+
+            guard at + 1 < arguments.count else { return none }
+            match arguments[at] {
+                case "--app"   => made.application = arguments[at + 1]
+                case "--files" => made.files.append(arguments[at + 1])
+                case "--see"   => made.seen.append(arguments[at + 1])
+                case _         => return none
+            }
+
+            at += 2
+        }
+
+        made.command = arguments.dropFirst(at + 1).toArray()
+        return made.command.isEmpty || !isIdentifier(made.application) ? none : made
+    }
+
+    /// It is a folder's name here.
+    static fn isIdentifier(_ text: String) -> Bool =>
+        text.contains(".") && !text.hasPrefix(".") && text.utf8.count <= 200 && text.allSatisfy { $0.isAscii && ($0.isLetter || $0.isDigit) || $0 == '.' || $0 == '-' || $0 == '_' }
+
+    /// Where its own files are, in the user's home.
+    public static fn folder(of application: String, home: String) -> String => "\(home)/Library/Containers/\(application)"
+
+    /// Until it ended, and with what it did.
+    public async fn run(_ variables: [String: String]) throws -> Int {
+        guard let home = variables["HOME"], let runtime = variables["XDG_RUNTIME_DIR"] else { throw BusError.Unreachable("there is no HOME or no XDG_RUNTIME_DIR") }
+        let given = Gatekeeper.folder(of: application, home: home)
+        for folder in ["\(home)/Library", "\(home)/Library/Containers", given, "\(runtime)/jinx-gates"] {
+            try Directory.create(folder, recursive: true)
+            try File.setPermissions(folder, FilePermissions(mode: 0o700))
+        }
+
+        let data = "\(try FilePath(given).canonical())"
+        let socket = "\(runtime)/jinx-gates/\(application)-\(Process.id())"
+        let listener = try UnixListener.bind(socket, replacing: true)
+        defer {
+            listener.close()
+            _ = try? File.remove(socket)
+        }
+
+        var sandbox = Sandbox()
+        sandbox.data = data
+        sandbox.runtime = runtime
+        sandbox.bus = socket
+        sandbox.hasNetwork = hasNetwork
+        sandbox.seen = seen
+        sandbox.command = command
+        let child = try Command(confine).arguments(sandbox.arguments).stdin(.Piped).stdout(.Piped).spawn()
+        guard let input = child.stdin, let output = child.stdout else { throw BusError.Closed }
+
+        let refusals = Refusals(of: application)
+        let asking = AsyncMutex()
+        let lines = Channel<String>()
+        _ = Task.detached {
+            do {
+                for try await line in output.lines() {
+                    lines.trySend(line)
+                }
+            } catch { }
+
+            lines.close()
+        }
+
+        let files = Files(data, refusals, ask: { one in
+            let said = try? await asking.withLock { () async throws in
+                try await input.write("\(one.text())\n")
+                return await lines.receive()
+            }
+
+            return said == "shown" ? none : (said ?? "nobody shows \(one.at)")
+        })
+
+        for one in self.files {
+            _ = await files.show(one)
+        }
+
+        // What it is opened with is there when it begins.
+        for one in command.dropFirst(1) where one.hasPrefix("/") && (File.exists(one) || Directory.exists(one)) {
+            _ = await files.show(one)
+        }
+
+        try await input.write("\n")
+        let (rules, bus) = (GateRules(application), try Address.session())
+        let serving = Task.detached { await Gatekeeper.serve(listener, rules, files, refusals, bus) }
+        let status = try await child.wait()
+        serving.cancel()
+        await files.close()
+        return status.code ?? 1
+    }
+
+    /// Lets the application in at the socket, for as long as that is there.
+    public static async fn serve(_ listener: UnixListener, _ rules: GateRules, _ files: Files, _ refusals: Refusals, _ bus: String) {
+        while let inside = try? await listener.accept() {
+            _ = Task.detached {
+                do {
+                    try await Wire.welcome(inside)
+                    let outside = try await Wire.connect(bus)
+                    await Doorway(rules, files, inside, outside, refusals).run()
+                } catch {
+                    inside.close()
+                    refusals.tell("a connection: \(error)")
+                }
+            }
+        }
+    }
+}

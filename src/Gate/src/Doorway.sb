@@ -1,0 +1,117 @@
+module Gate
+
+import DBus
+import Sable.Concurrency
+import Sable.IO
+import Sable.Net
+
+/// One connection of the application, and the one to the bus that it stands for.
+@immutable
+final class Doorway {
+    /// More in one message is no question for a file.
+    static let most: Int = 16 << 20
+
+    let rules: GateRules
+    let files: Files
+    let refusals: Refusals
+    let inside: UnixStream
+    let outside: UnixStream
+    let writing: AsyncMutex = AsyncMutex()
+
+    /// The bus's name for it, as its first answer has it.
+    let name: Mutex<String> = Mutex("")
+
+    init(_ rules: GateRules, _ files: Files, _ inside: UnixStream, _ outside: UnixStream, _ refusals: Refusals) {
+        self.rules = rules
+        self.files = files
+        self.inside = inside
+        self.outside = outside
+        self.refusals = refusals
+    }
+
+    /// Until either side ends it.
+    async fn run() {
+        let me = self
+        let coming = Task.detached {
+            _ = try? await me.takeIn()
+            me.inside.close()
+            me.outside.close()
+        }
+
+        _ = try? await takeOut()
+        inside.close()
+        outside.close()
+        await coming.value
+    }
+
+    /// What the application says. It is written anew of what was understood here,
+    /// so that the bus reads nothing else than was judged.
+    async fn takeOut() throws {
+        var wire = Wire(inside, most: Doorway.most)
+        while let bytes = try await wire.next() {
+            // The other order of bytes, which nothing on this machine has.
+            if bytes[0] != 0x6C { throw BusError.Malformed("not of this machine") }
+            guard var message = try Message.decoded(bytes) else { continue }
+            message.sender = ""
+            if case .Refused(let what) = rules.outgoing(message) {
+                refusals.tell(what)
+                if message.kind == .Call && !message.isOneWay { try await answer(message, "an application may not do that") }
+                continue
+            }
+
+            try await outside.write(message.encoded())
+        }
+    }
+
+    async fn answer(_ call: Message, _ why: String) throws {
+        var refusal = call.refusal(ServiceError(ServiceError.accessDenied, why))
+        refusal.serial = call.serial
+        refusal.sender = "org.freedesktop.DBus"
+        refusal.destination = name.withLock { $0 }
+        try await give(refusal.encoded())
+    }
+
+    async fn give(_ bytes: U8[]) throws {
+        let inside = inside
+        try await writing.withLock { () async throws in try await inside.write(bytes) }
+    }
+
+    /// What comes for it.
+    async fn takeIn() throws {
+        var wire = Wire(outside)
+        while let bytes = try await wire.next() {
+            guard let message = try Message.decoded(bytes) else { continue }
+            let mine = name.withLock { name in
+                if name.isEmpty { name = message.destination }
+                return name
+            }
+
+            if rules.incoming(message, for: mine) != .Passes { continue }
+            if message.interface == "org.freedesktop.portal.Request" && message.member == "Response" {
+                // They are there before it hears of them.
+                try await give((await showing(message)).encoded())
+            } else {
+                try await give(bytes)
+            }
+        }
+    }
+
+    /// The answer of the file dialog, with only those files that the application
+    /// sees by then.
+    async fn showing(_ answer: Message) -> Message {
+        guard let said = try? answer.values(), said.count == 2, let chosen = said[1]["uris"] else { return answer }
+        var seen: Variant[] = []
+        for one in chosen.held {
+            if let link = one.text, await files.show(link: link) { seen.append(one) }
+        }
+
+        if seen.count == chosen.held.count { return answer }
+        var made = Message.signal(answer.path, answer.interface, answer.member)
+        made.serial = answer.serial
+        made.sender = answer.sender
+        made.destination = answer.destination
+        let results: [String: Variant] = seen.isEmpty ? [:] : ["uris": .List("s", seen)]
+        // As if there had been no window.
+        return made.with(U32(seen.isEmpty ? 2 : 0)).with(results)
+    }
+}

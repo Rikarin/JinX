@@ -1,0 +1,166 @@
+module Sandbox
+
+import Sable.Serialize.Json
+
+/// What an application is closed in with: all that it sees of the machine.
+///
+///     jinx-confine --data <folder> [--bus <socket>] [--network] [--see <folder>]... -- <program> <argument>...
+///
+/// Files are let through while it runs: each line of standard input is a `Shown`,
+/// and is answered on standard output, by "shown" or by why not. An empty line is
+/// the end of those that it starts with. What the program says goes to standard
+/// error.
+public struct Sandbox: Sendable {
+    /// The folder that it has as its home, and nothing else of the user's.
+    public var data: String = ""
+
+    /// The user's runtime folder, in which the compositor listens.
+    public var runtime: String = "/run/user/1000"
+
+    /// Where it may ask by D-Bus, none for nowhere.
+    public var bus: String? = none
+
+    /// Whether it is on the machine's network.
+    public var hasNetwork: Bool = false
+
+    /// Folders that it can read besides the system's: its own bundle.
+    public var seen: String[] = []
+
+    /// The program and what it is given.
+    public var command: String[] = []
+
+    public init() { }
+
+    public var arguments: String[] {
+        get {
+            var made = ["--data", data, "--runtime", runtime]
+            if let bus { made.append(contentsOf: ["--bus", bus]) }
+            if hasNetwork { made.append("--network") }
+            for one in seen {
+                made.append(contentsOf: ["--see", one])
+            }
+
+            made.append("--")
+            made.append(contentsOf: command)
+            return made
+        }
+    }
+
+    /// None where something is not understood: then nothing is started, rather
+    /// than something with more than was meant.
+    public static fn parse(_ arguments: String[]) -> Sandbox? {
+        var made = Sandbox()
+        var at = 0
+        while at < arguments.count && arguments[at] != "--" {
+            if arguments[at] == "--network" {
+                made.hasNetwork = true
+                at += 1
+                continue
+            }
+
+            guard at + 1 < arguments.count, arguments[at + 1].hasPrefix("/") else { return none }
+            let value = arguments[at + 1]
+            match arguments[at] {
+                case "--data"    => made.data = value
+                case "--runtime" => made.runtime = value
+                case "--bus"     => made.bus = value
+                case "--see"     => made.seen.append(value)
+                case _           => return none
+            }
+
+            at += 2
+        }
+
+        made.command = arguments.dropFirst(at + 1).toArray()
+        return made.data.isEmpty || made.command.isEmpty ? none : made
+    }
+
+    /// What is put together for it, in this order, below a folder that is empty.
+    public fn steps(_ exists: (String) -> Bool) -> Step[] {
+        var made: Step[] = [.Folder("/usr"), .Show("/usr", at: "/usr", canWrite: false)]
+        // Links into /usr, as the system's own root has them.
+        for name in ["bin", "sbin", "lib", "lib64"] {
+            made.append(.Link("/\(name)"))
+        }
+
+        made.append(.Folder("/etc"))
+        var names = Sandbox.settings
+        if hasNetwork { names.append(contentsOf: Sandbox.networkSettings) }
+        for name in names where exists("/etc/\(name)") {
+            made.append(.Show("/etc/\(name)", at: "/etc/\(name)", canWrite: false))
+        }
+
+        made.append(.Folder("/dev"))
+        for name in ["null", "zero", "full", "random", "urandom"] {
+            made.append(.Device("/dev/\(name)"))
+        }
+
+        for folder in ["/dev/shm", "/tmp", "/var", "/run"] {
+            made.append(.Empty(folder))
+        }
+
+        made.append(.Processes)
+        made.append(.Folder(data))
+        made.append(.Show(data, at: data, canWrite: true))
+        made.append(.Folder(runtime))
+        for name in ["wayland-0"] {
+            made.append(.Socket("\(runtime)/\(name)", at: "\(runtime)/\(name)"))
+        }
+
+        if let bus { made.append(.Socket(bus, at: "\(runtime)/bus")) }
+        for folder in seen where !folder.hasPrefix("/usr/") {
+            made.append(.Folder(folder))
+            made.append(.Show(folder, at: folder, canWrite: false))
+        }
+
+        return made
+    }
+
+    /// Of /etc, what says how text looks, what time it is and what users are
+    /// called. Nothing else is there.
+    static let settings: String[] = ["fonts", "ld.so.cache", "localtime", "os-release", "passwd", "group", "nsswitch.conf"]
+    static let networkSettings: String[] = ["resolv.conf", "hosts", "ssl"]
+}
+
+/// A file or folder of the user's that an application gets to see: `from`, with no
+/// link in it, at the path that the application knows it by.
+@derive(Equatable)
+public struct Shown: Sendable {
+    public let from: String
+    public let at: String
+
+    public init(_ from: String, at: String) {
+        self.from = from
+        self.at = at
+    }
+
+    /// One line.
+    public fn text() -> String => JsonValue.Array(items: [.Text(value: from), .Text(value: at)]).text()
+
+    public static fn parse(_ line: String) -> Shown? {
+        let parts = ((try? JsonValue.parse(line))?.items ?? []).compactMap { $0.string }
+        guard parts.count == 2, parts.allSatisfy({ $0.hasPrefix("/") && !$0.split("/").contains("..") }) else { return none }
+        return Shown(parts[0], at: parts[1])
+    }
+}
+
+/// One thing that is put into the root of an application.
+@derive(Equatable, Debug)
+public union Step: Sendable {
+    Folder(String)
+
+    /// A folder or a file of the machine.
+    Show(String, at: String, canWrite: Bool)
+
+    /// A link as the machine has it.
+    Link(String)
+
+    Device(String)
+    Socket(String, at: String)
+
+    /// A folder in memory, which goes with the application.
+    Empty(String)
+
+    /// /proc, of its own processes alone.
+    Processes
+}

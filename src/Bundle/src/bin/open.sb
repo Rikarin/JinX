@@ -102,9 +102,12 @@ fn serve() async -> Int {
             try starts.insert(verified)
         }
 
-        let child = try Command(FilePath("\(bundle.path)/\(verified.info.entryPoint)"))
-            .arguments(request.arguments)
-            .environment("JINX_BUNDLE", "\(bundle.path)")
+        let path = whole("\(bundle.path)")
+        let gate = Environment.variables()["JINX_GATE"] ?? "/usr/lib/jinx/jinx-gate"
+        let command = Confinement.command(for: verified, at: path, isSystem: isSystem, home: home, request.arguments, gate: gate)
+        let child = try Command(FilePath(command[0]))
+            .arguments(command.dropFirst(1).toArray())
+            .environment("JINX_BUNDLE", path)
             .stdin(.Null)
             .spawn()
         answer("opened", isHeard: request.isHeard)

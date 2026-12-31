@@ -35,6 +35,8 @@ PowerShell. JinX keeps its build system and its base, and does the rest again.
 | [`src/JinX/`](src/JinX/README.md) | The SDK, the one package an application is written with: Anbu, Platform, and what every application shares: its menus and shortcuts, light and dark, a window of settings, a document and its file |
 | `src/Bundle/` | An application as a folder, `<Name>.app`: reading, signing, verifying and opening it (`open`); [the format](docs/app-bundles.md) |
 | `src/BundleTool/` | From a Sable package to a signed application and its image: `jinx-bundle`, and `sable bundle` |
+| `src/Sandbox/` | `jinx-confine`, which closes an application in: its own files, a window, and nothing else of the machine |
+| `src/Gate/` | `jinx-gate`, by which an application that is closed in asks for its settings and for files, and nothing else |
 | `src/OpenDialog/` | The window in which `open` asks about an application's first start, says why one does not start, and that one quit unexpectedly |
 | `src/Hello/` | The smallest application on that, which the graphics check clicks and types into |
 | `src/Calculator/`, `src/CalculatorEngine/` | The calculator, and what it works out |

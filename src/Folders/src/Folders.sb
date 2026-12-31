@@ -22,12 +22,22 @@ public struct Folders {
         return FolderItem(path, name: path.fileName ?? "Computer", isFolder: its.isDirectory, size: its.size, modified: its.modified, created: its.created, isLink: isLink, hasContent: its.isDirectory && hasContent(path))
     }
 
+    /// Whether it is shown only to who wants to see all: what begins with a dot, and
+    /// the user's `Library`, which is their applications' and not theirs.
+    public static fn isHidden(_ path: FilePath, home: FilePath? = Environment.homeDirectory) -> Bool {
+        guard let name = path.fileName else { return false }
+        if name != "Library" { return name.hasPrefix(".") }
+        guard let home, let folder = path.parent else { return false }
+        // The home may be reached by a link, and is on JinX.
+        return folder == home || ((try? folder.canonical()).map { $0 == (try? home.canonical()) } ?? false)
+    }
+
     // Looks no further than the first that is not hidden.
     static fn hasContent(_ folder: FilePath) -> Bool {
         guard let entries = try? Directory.entries(folder) else { return false }
         do {
             for try entry in entries {
-                if !entry.name.hasPrefix(".") { return true }
+                if !isHidden(entry.path) { return true }
             }
         } catch { }
 
@@ -43,7 +53,7 @@ public struct Folders {
         var items: FolderItem[] = []
         for try entry in try Directory.entries(folder) {
             let name = entry.name
-            if !showsHidden && name.hasPrefix(".") { continue }
+            if !showsHidden && isHidden(entry.path) { continue }
             guard let its = (try? entry.metadata(followLinks: true)) ?? (try? entry.metadata()) else { continue }
             items.append(FolderItem(entry.path, name: name, isFolder: its.isDirectory, size: its.size, modified: its.modified, created: its.created, isLink: entry.isSymlink, hasContent: its.isDirectory && hasContent(entry.path)))
         }

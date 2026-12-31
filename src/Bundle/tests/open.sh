@@ -60,7 +60,17 @@ cat >> "$WORK/asked"
 [ ! -e "$WORK/agrees" ] || echo yes
 DIALOG
 chmod +x dialog
-export WORK=$work JINX_OPEN_DIALOG=$work/dialog
+# In the place of the gate (src/Gate has its tests): says what it was given, and runs
+# the application.
+cat > gate <<'GATE'
+#!/bin/sh
+echo "$*" >> "$WORK/gated"
+while [ "$1" != -- ]; do shift; done
+shift
+exec "$@"
+GATE
+chmod +x gate
+export WORK=$work JINX_OPEN_DIALOG=$work/dialog JINX_GATE=$work/gate
 
 refuses 'was not opened' -a notes
 rm -f /run/jinx/open
@@ -110,6 +120,10 @@ all=('Notes.app ' 'Notes.app ' "Notes.app $work/other.bin --option" 'Notes.app '
     "Folders.app $work/elsewhere" 'Folders.app https://example.org/a' 'Notes.app gone')
 ran "${all[@]}"
 [ ! -e asked ] || fail "it asked again: $(cat asked)"
+# Each of them was closed in, and those that are not the system's see their bundle.
+[ "$(wc -l < gated)" = ${#all[@]} ] || fail "one was started free: $(cat gated)"
+grep -qxF -- "--app io.jinx.Notes --see $work/home/Applications/Notes.app -- $work/home/Applications/Notes.app/Contents/Bin/it $work/a b.txt" gated || fail "it was closed in with: $(cat gated)"
+grep -qxF -- "--app io.jinx.Folders -- $system/Folders.app/Contents/Bin/it $work/elsewhere" gated || fail "it was closed in with: $(cat gated)"
 
 refuses 'no application opens files' other.bin
 refuses 'not there' none.txt

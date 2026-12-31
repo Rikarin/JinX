@@ -1,0 +1,21 @@
+module Main
+
+import Gate
+import Sable.IO
+
+/// Runs an application closed in, and stands between it and the session.
+async fn main() -> Int {
+    guard var gatekeeper = Gatekeeper.parse(Environment.arguments()) else {
+        Console.writeErrorLine("usage: jinx-gate --app <identifier> [--network] [--files <folder>]... [--see <folder>]... -- <program> <argument>...")
+        return 2
+    }
+
+    let variables = Environment.variables()
+    if let confine = variables["JINX_CONFINE"] { gatekeeper.confine = confine }
+    do {
+        return try await gatekeeper.run(variables)
+    } catch {
+        Console.writeErrorLine("jinx-gate: \(gatekeeper.application) was not started: \(error)")
+        return 1
+    }
+}
