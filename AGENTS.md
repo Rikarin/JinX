@@ -166,3 +166,7 @@ night. It waits for no test: a program that fails one can be replaced in the VM
 (`scripts/live-vm.sh push`), so an image says nothing about the tests. A failed
 boot leaves its console as the artifact `serial-<arch>`; one that was dispatched
 has the image for arm64 as `image-arm64`, for three days.
+
+The x86_64 image and, but for pull requests, the x86_64 compositor's tests run on a
+VM of ours with the label `jinx`, one at a time, and it keeps Docker's cache. No job
+that a pull request can start may name that label.

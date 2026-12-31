@@ -25,12 +25,15 @@ jobs:
       matrix:
         include:
           - { arch: arm64, runner: ubuntu-24.04-arm }
-          - { arch: x86_64, runner: ubuntu-24.04 }
+          # A VM of ours, which keeps Docker's cache from one run to the next. Nothing
+          # that a pull request starts may name it (build.yml).
+          - { arch: x86_64, runner: jinx }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 360
     steps:
       - uses: actions/checkout@v4
       - name: Reclaim runner disk
+        if: runner.environment == 'github-hosted'
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
           df -h /

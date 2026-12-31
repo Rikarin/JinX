@@ -52,7 +52,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        # On x86_64 a VM of ours, but never for a pull request: those run what
+        # somebody else may have written, and stay on GitHub's machines.
+        runner:
+          - ${{ github.event_name == 'pull_request' && 'ubuntu-24.04' || 'jinx' }}
+          - ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
@@ -60,5 +64,7 @@ jobs:
         with:
           driver: docker
       # Ubuntu keeps users from making namespaces, by which JinX closes applications in.
-      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      # Ours is set so.
+      - if: runner.environment == 'github-hosted'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: ./scripts/test-compositor.sh --progress plain
