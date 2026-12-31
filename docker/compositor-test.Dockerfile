@@ -75,7 +75,8 @@ RUN cd /work/ActivityMonitor && sable fmt --check && sable test --locked --offli
 RUN cd /work/Console && sable fmt --check && sable test --locked --offline
 RUN cd /work/SystemSettings && sable fmt --check && sable test --locked --offline
 RUN cd /work/Meters && sable fmt --check && sable test --locked --offline
-RUN cd /work/Bundle && sable fmt --check && sable test --locked --offline && sable build --release --locked --offline && tests/open.sh target/release
+RUN cd /work/BundleTool && sable fmt --check && sable test --locked --offline && sable build --release --locked --offline && tests/tool.sh target/release
+RUN cd /work/Bundle && sable fmt --check && sable test --locked --offline && sable build --release --locked --offline && tests/open.sh target/release /work/BundleTool/target/release
 RUN cd /work/Folders && sable fmt --check && sable test --locked --offline
 RUN cd /work/FileWork && sable fmt --check && sable test --locked --offline
 RUN cd /work/Files && sable fmt --check && sable test --locked --offline

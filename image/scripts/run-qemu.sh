@@ -749,15 +749,16 @@ if [ "$check" -eq 1 ]; then
                 [ "$page" = '1b1d21' ] || verdict="$verdict app-on-screen($page)"
 
                 # The shell is started again when it dies, and draws again; the
-                # compositor and the window do not notice.
+                # compositor and the window do not notice. Of what it is told to
+                # keep in the dock, below, Hello alone is there.
                 # shellcheck disable=SC2016
-                type_line 'm=SHELL; systemctl kill -s KILL jinx-shell; until [ "$(systemctl show -P NRestarts jinx-shell)" != 0 ] && drew; do sleep 1; done; echo "$m-AGAIN-$(systemctl show -P NRestarts jinx-shell)-$(systemctl show -P NRestarts jinx-compositor)-$(systemctl is-active jinx-hello)"'
+                type_line 'm=SHELL; echo io.jinx.Hello > /var/lib/jinx-shell/dock; systemctl kill -s KILL jinx-shell; until [ "$(systemctl show -P NRestarts jinx-shell)" != 0 ] && drew; do sleep 1; done; echo "$m-AGAIN-$(systemctl show -P NRestarts jinx-shell)-$(systemctl show -P NRestarts jinx-compositor)-$(systemctl is-active jinx-hello)"'
                 await 'SHELL-AGAIN-1-0-active' 180 || verdict="$verdict shell-restarted"
                 click_at $((at + ${button%,*})) $((top + ${button#*,}))
                 await 'JINX-HELLO: clicked 3' 60 || verdict="$verdict app-without-shell"
 
-                # The dock, with Hello alone in it, opens another in a unit of
-                # its own.
+                # The dock, with Hello in the middle between Files and the Trash,
+                # opens another in a unit of its own.
                 # shellcheck disable=SC2016
                 type_line 'systemctl stop jinx-hello; m=HELLO; until [[ $(journalctl -u jinx-compositor -o cat --no-pager) == *"window io.jinx.Hello "*"window closed"* ]]; do sleep 1; done; echo "$m-STOPPED"'
                 await 'HELLO-STOPPED' 60 || true

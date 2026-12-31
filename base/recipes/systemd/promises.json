@@ -21,7 +21,7 @@
     "run": [
       "/usr/bin/bash",
       "-c",
-      "d=/var/lib/systemd/coredump; j() { systemd-run --uid=jinx --wait -P -q \"$@\"; }; bash -c 'kill -SEGV $$'; n=0; until [ -n \"$(ls $d)\" ] || [ $((n += 1)) = 60 ]; do sleep 1; done; f=($d/*); [ -s \"$f\" ] && j ls \"$f\" > /dev/null && { j cat \"$f\" > /dev/null 2>&1 && echo open || echo kept; }"
+      "d=/var/lib/systemd/coredump; j() { systemd-run --uid=jinx --wait --collect -P -q \"$@\"; }; bash -c 'kill -SEGV $$'; n=0; until [ -n \"$(ls $d)\" ] || [ $((n += 1)) = 60 ]; do sleep 1; done; f=($d/*); [ -s \"$f\" ] && j ls \"$f\" > /dev/null && { j cat \"$f\" > /dev/null 2>&1 && echo open || echo kept; }"
     ],
     "says": "kept"
   }
