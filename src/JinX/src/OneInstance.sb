@@ -35,6 +35,10 @@ final class OneInstance {
         socket.close()
     }
 
+    /// Where they look for each other. One that is closed in has the user's runtime
+    /// folder for itself, and is told of one that the others of it have too.
+    package static fn folder(_ variables: [String: String]) -> String? => variables["JINX_SHARED"] ?? variables["XDG_RUNTIME_DIR"]
+
     /// The first of an application, by its identifier; none where one is
     /// running, which was told what this one was given.
     static fn claim(_ id: String, in folder: FilePath, _ arguments: String[] = []) throws -> OneInstance? {

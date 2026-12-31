@@ -22,9 +22,8 @@ public fn start(_ app: App) {
     let wake = app.platform.waker
     let settings = build(app, wake: { wake.wake() }, people: { try await SystemPeople.open() }, setDark: { try await SystemAppearance.setDark($0) })
     settings.machine.value = Settings.facts(of: .read(.machine))
-    // What the user has room in; the system is read-only, but on a desktop
-    // that is not JinX there is no other.
-    let drive = (try? DriveInfo.of("/data")) ?? (try? DriveInfo.of("/"))
+    // What the user has room in: where the home is, the application's too.
+    let drive = Environment.homeDirectory.flatMap { try? DriveInfo.of($0) } ?? (try? DriveInfo.of("/"))
     settings.volume.value = drive.map { Volume(used: $0.usedBytes, total: $0.totalBytes) }
     let release: Mutex<SystemRelease?> = Mutex(none)
     settings.users.errands.run({

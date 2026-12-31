@@ -20,6 +20,13 @@ public enum Permission: Sendable {
     SystemCapture
     SystemInput
 
+    // Of the system's own alone.
+    FilesAll
+    SystemLogs
+    SystemReadings
+    SystemProcesses
+    SystemSettings
+
     /// What `Info.json` calls it.
     public var name: String => match self {
         case .Display                     => "display"
@@ -36,7 +43,16 @@ public enum Permission: Sendable {
         case .SystemBackground            => "system.background"
         case .SystemCapture               => "system.capture"
         case .SystemInput                 => "system.input"
+        case .FilesAll                    => "files.all"
+        case .SystemLogs                  => "system.logs"
+        case .SystemReadings              => "system.readings"
+        case .SystemProcesses             => "system.processes"
+        case .SystemSettings              => "system.settings"
     }
+
+    /// Whether only what is part of the system may have it. No other application is
+    /// opened that asks for it, whoever signed it and whatever the user would say.
+    public var isOfSystem: Bool => [Permission.FilesAll, .SystemLogs, .SystemReadings, .SystemProcesses, .SystemSettings].contains(self)
 
     /// What the user is asked, as what the application would do; none of a
     /// window, which nobody is asked about.
@@ -55,6 +71,11 @@ public enum Permission: Sendable {
         case .SystemBackground            => "Run in the background"
         case .SystemCapture               => "Record the screen"
         case .SystemInput                 => "Control your computer"
+        case .FilesAll                    => "Reach every file, and open applications"
+        case .SystemLogs                  => "Read the system's log"
+        case .SystemReadings              => "See what the machine is doing"
+        case .SystemProcesses             => "See and quit all that runs"
+        case .SystemSettings              => "Change the system's settings"
     }
 
     /// Those of the names, each once and in the order above however they were

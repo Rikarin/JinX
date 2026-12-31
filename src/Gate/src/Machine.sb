@@ -1,0 +1,68 @@
+module Gate
+
+public import Readings
+import Sable.Concurrency
+import Sable.Net
+import Sable.Text
+
+/// What an application may ask of the machine, which it does not see itself. The
+/// gate looks for it, as the user.
+public enum MachineRules: Sendable {
+    /// How busy it is and what with: the names of processes, and what they use.
+    Readings
+
+    /// And whose they are, what they were started with and have open, and to end
+    /// those of the user.
+    Processes
+
+    /// By the parts of a path, each a name of the machine's where "*" is and a
+    /// process's number where "#" is. What is not here is not answered.
+    static let read: String[] = [
+        "/proc/stat", "/proc/meminfo", "/proc/diskstats", "/proc/cpuinfo", "/proc/net/dev", "/proc/sys/kernel/osrelease", "/proc/#/stat",
+        "/sys/class/net/*/device/uevent", "/sys/class/power_supply/*/*", "/sys/class/hwmon/*/*",
+    ]
+
+    static let readOfProcesses: String[] = ["/proc/#/cmdline", "/proc/#/status", "/proc/#/cgroup", "/proc/#/io"]
+    static let listed: String[] = ["/proc", "/sys/block", "/sys/class/power_supply", "/sys/class/hwmon", "/sys/class/hwmon/*"]
+
+    public fn allows(_ question: MachineQuestion) -> Bool => match question {
+        case .Read(let path)                     => MachineRules.fits(path, MachineRules.read) || self == .Processes && MachineRules.fits(path, MachineRules.readOfProcesses)
+        case .List(let path)                     => MachineRules.fits(path, MachineRules.listed)
+        case .Addresses                          => true
+        case .Opened(_), .User(_), .End(_, _, _) => self == .Processes
+    }
+
+    static fn fits(_ path: String, _ all: String[]) -> Bool {
+        let parts = path.split("/")
+        return all.contains { one in
+            let wanted = one.split("/")
+            return wanted.count == parts.count && zip(wanted, parts).allSatisfy { (name, part) in
+                return match name {
+                    case "*" => !part.isEmpty && part != "." && part != ".."
+                    case "#" => !part.isEmpty && part.allSatisfy { $0.isAscii && $0.isDigit }
+                    case _   => name == part
+                }
+            }
+        }
+    }
+
+    /// Answers at the socket, for as long as that is there.
+    async fn serve(_ listener: UnixListener, _ refusals: Refusals) {
+        let rules = self
+        while let stream = try? await listener.accept() {
+            _ = Task.detached {
+                var lines = MachineLines(stream, most: 1 << 16)
+                do {
+                    while let line = try await lines.next() {
+                        let question = MachineQuestion.parse(line)
+                        let isAllowed = question.map { rules.allows($0) } ?? false
+                        if !isAllowed { refusals.tell("asking the machine for \(line)") }
+                        try await stream.write("\(MachineQuestion.text(of: isAllowed ? question!.answer() : none))\n".utf8Bytes())
+                    }
+                } catch { }
+
+                stream.close()
+            }
+        }
+    }
+}

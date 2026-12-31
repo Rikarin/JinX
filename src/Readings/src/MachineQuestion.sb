@@ -1,0 +1,96 @@
+module Readings
+
+import Sable.Core
+import Sable.IO
+import Sable.Net
+import Sable.Process
+import Sable.Serialize.Json
+
+/// One thing that is asked of the machine. An application that is closed in sees
+/// none of it itself, and has its gate look (src/Gate), which knows what that one
+/// may ask: so this is all that there is to ask for, and it goes over a socket.
+@derive(Equatable)
+@frozen
+public union MachineQuestion: Sendable {
+    /// What is in a file, and what is in a folder.
+    Read(String)
+    List(String)
+
+    /// The files that a process has open, "3  /home/ada/a.txt" each.
+    Opened(Int)
+
+    /// What a user is called.
+    User(Int)
+
+    /// "eth0 192.168.1.2" for each address.
+    Addresses
+
+    /// Asks a process to end, or ends it: the one that started then, and not
+    /// another of its number since.
+    End(Int, started: Int, isForced: Bool)
+
+    /// What the machine says; none where there is nothing, or not for this user.
+    public fn answer() -> String[]? {
+        match self {
+            case .Read(let path)   => return (try? File.read(path)).map { [$0] }
+            case .List(let path)   => return try? Directory.list(path)
+            case .User(let number) => return (try? Platform.userName(of: number)).flatMap { $0 }.map { [$0] }
+            case .Opened(let id) => {
+                let folder = FilePath("/proc/\(id)/fd")
+                guard let names = try? Directory.list(folder) else { return none }
+                let ordered = names.sorted { a, b in a.utf8.count != b.utf8.count ? a.utf8.count < b.utf8.count : a < b }
+                return ordered.compactMap { name in
+                    (try? File.readLink(folder.appending(name))).map { "\(name)  \($0)" }
+                }
+            }
+            case .Addresses => {
+                var all: String[] = []
+                for interface in (try? NetworkInterface.all()) ?? [] where interface.isUp {
+                    all.append(contentsOf: interface.addresses.map { "\(interface.name) \($0.address)" })
+                }
+
+                return all
+            }
+            case .End(let id, let started, let isForced) => {
+                guard let process = (try? Process.find(id: id)).flatMap({ $0 }), process.startMark == started else { return [] }
+                return (try? process.signal(isForced ? .Kill : .Terminate)).map { _ in [] }
+            }
+        }
+    }
+
+    /// One line.
+    public fn text() -> String {
+        let words: JsonValue[] = match self {
+            case .Read(let path)                         => [.Text(value: "read"), .Text(value: path)]
+            case .List(let path)                         => [.Text(value: "list"), .Text(value: path)]
+            case .Opened(let id)                         => [.Text(value: "opened"), .Text(value: "\(id)")]
+            case .User(let number)                       => [.Text(value: "user"), .Text(value: "\(number)")]
+            case .Addresses                              => [.Text(value: "addresses")]
+            case .End(let id, let started, let isForced) => [.Text(value: isForced ? "kill" : "end"), .Text(value: "\(id)"), .Text(value: "\(started)")]
+        }
+
+        return JsonValue.Array(items: words).text()
+    }
+
+    public static fn parse(_ line: String) -> MachineQuestion? {
+        guard let words = (try? JsonValue.parse(line))?.items?.compactMap({ $0.string }).toArray(), let what = words.first else { return none }
+        let numbers = words.dropFirst(1).map { try? Int.parse($0) }.toArray()
+        match (what, words.count) {
+            case ("read", 2)      => return .Read(words[1])
+            case ("list", 2)      => return .List(words[1])
+            case ("addresses", 1) => return .Addresses
+            case ("opened", 2)    => return numbers[0].flatMap { $0 > 0 ? .Opened($0) : none }
+            case ("user", 2)      => return numbers[0].flatMap { $0 >= 0 ? .User($0) : none }
+            case ("end", 3), ("kill", 3) => {
+                // A number that is none of one process is one of many to the kernel.
+                guard let id = numbers[0], let started = numbers[1], id > 0 else { return none }
+                return .End(id, started: started, isForced: what == "kill")
+            }
+            case _ => return none
+        }
+    }
+
+    /// The line of an answer, and what it says.
+    public static fn text(of answer: String[]?) -> String => (answer.map { JsonValue.Array(items: $0.map { JsonValue.Text(value: $0) }) } ?? .Null).text()
+    public static fn answer(of line: String) -> String[]? => (try? JsonValue.parse(line))?.items?.compactMap { $0.string }.toArray()
+}

@@ -38,6 +38,7 @@ public union BundleError: Error, Sendable {
             case .UntrustedSigner                  => "Only if you know who that is, an administrator can trust them, by putting their root in \(TrustedRoots.machine)/roots."
             case .Revoked                          => "Do not use it. Delete it, and ask who made it for a new copy."
             case .UnknownPermission | .NewerSystem => "Update JinX, and open it again."
+            case .SystemPermission                 => "Ask who made it for a copy that does not ask for that."
             case .OtherMachine                     => "Ask who made it for a copy for this machine."
             case .NoRoots                          => "The system is damaged, and has to be installed again."
             default                                => "It is damaged, or somebody changed it. Delete it, and get it again from who made it."

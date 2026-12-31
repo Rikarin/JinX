@@ -77,11 +77,18 @@ public struct Wire {
         for _ in 0..<16 {
             let said = try await line(stream)
             if said == "BEGIN" { return }
-            let answer = said.hasPrefix("AUTH EXTERNAL") ? "OK 6a696e78676174656a696e7867617465" : (said.hasPrefix("AUTH") ? "REJECTED EXTERNAL" : "ERROR")
-            try await stream.write("\(answer)\r\n".utf8Bytes())
+            try await stream.write("\(Wire.answer(to: said))\r\n".utf8Bytes())
         }
 
         throw BusError.Malformed("it does not begin")
+    }
+
+    // Who it is comes with the first line or, as systemd's library has it, is asked
+    // for by a line of its own.
+    package static fn answer(to said: String) -> String {
+        if said == "AUTH EXTERNAL" { return "DATA" }
+        if said.hasPrefix("AUTH EXTERNAL ") || said == "DATA" || said.hasPrefix("DATA ") { return "OK 6a696e78676174656a696e7867617465" }
+        return said.hasPrefix("AUTH") ? "REJECTED EXTERNAL" : "ERROR"
     }
 
     /// Byte by byte: what comes after the last line is a message.

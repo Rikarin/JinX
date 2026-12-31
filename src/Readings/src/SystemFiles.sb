@@ -1,7 +1,5 @@
 module Readings
 
-import Sable.IO
-
 /// Where the readings are read from: the machine's files, or others in a test.
 public struct SystemFiles: Sendable {
     let reads: @Sendable (String) -> String?
@@ -13,8 +11,8 @@ public struct SystemFiles: Sendable {
         lists = list
     }
 
-    /// The machine's.
-    public static var machine: SystemFiles => SystemFiles(read: { try? File.read($0) }, list: { (try? Directory.list($0)) ?? [] })
+    /// The machine's, by the gate where the application is closed in.
+    public static var machine: SystemFiles => SystemFiles(read: { MachineLink.ask(.Read($0))?.first }, list: { MachineLink.ask(.List($0)) ?? [] })
 
     /// Files that are given: a folder has what is below its name.
     public static fn recorded(_ files: [String: String]) -> SystemFiles {

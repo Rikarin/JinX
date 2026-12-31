@@ -194,7 +194,7 @@ public final class App {
         wayland.quitsWithLastWindow = !kind.isInBar
         var one: OneInstance? = none
         let given = Environment.arguments()
-        if kind.isInBar || runsOnce, let folder = Environment.variables()["XDG_RUNTIME_DIR"] {
+        if kind.isInBar || runsOnce, let folder = OneInstance.folder(Environment.variables()) {
             do {
                 one = try OneInstance.claim(id, in: FilePath(folder), given)
                 if one == none { return 0 }

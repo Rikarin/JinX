@@ -23,4 +23,7 @@ fn anotherStartTellsTheFirst() {
     // Of another application there is none yet.
     let other = try! OneInstance.claim("io.jinx.Other", in: folder)
     expect(other != none)
+    // One that is closed in has the runtime folder for itself.
+    expect(OneInstance.folder(["XDG_RUNTIME_DIR": "/run/a", "JINX_SHARED": "/run/a/app"]) == "/run/a/app")
+    expect(OneInstance.folder(["XDG_RUNTIME_DIR": "/run/a"]) == "/run/a")
 }

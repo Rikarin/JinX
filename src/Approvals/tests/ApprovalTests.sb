@@ -245,6 +245,10 @@ fn anApplicationIsNamedByWhereItIs() {
     expect(program(at: "/usr/bin/run0") == "run0")
     expect(program(at: "/data/home/eve/Files.app/bin/files") == "/data/home/eve/Files.app/bin/files")
     expect(program(at: "") == "A program")
+    // The gate asks for the one behind it, whatever that one is given.
+    let settings = "/usr/lib/jinx/applications/System Settings.app/Contents/Bin/system-settings"
+    expect(program(at: behindGate("/usr/lib/jinx/jinx-gate\0--app\0io.jinx.SystemSettings\0--settings\0--\0\(settings)\0--\0/usr/bin/run0\0")) == "System Settings")
+    expect(program(at: behindGate("/usr/lib/jinx/jinx-gate\0--app\0a.b\0--")) == "A program")
 }
 
 /// A shell that is given a wrong password first.

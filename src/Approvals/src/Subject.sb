@@ -35,7 +35,21 @@ public fn program(at path: String) -> String {
     return path.isEmpty ? "A program" : path
 }
 
-fn program(of process: Int) -> String => program(at: (try? File.readLink("/proc/\(process)/exe")).map { "\($0)" } ?? "")
+fn program(of process: Int) -> String {
+    let path = (try? File.readLink("/proc/\(process)/exe")).map { "\($0)" } ?? ""
+    return program(at: path == gate ? behindGate((try? File.read("/proc/\(process)/cmdline")) ?? "") : path)
+}
+
+/// It stands on the bus for the application that it closed in (src/Gate).
+const gate: String = "/usr/lib/jinx/jinx-gate"
+
+/// The application's program, of what the gate was started with: what follows the
+/// first "--".
+package fn behindGate(_ line: String) -> String {
+    let words = line.split(separator: '\0').map { String($0) }.toArray()
+    guard let at = words.firstIndex(of: "--"), at + 1 < words.count else { return "" }
+    return words[at + 1]
+}
 
 /// Which process started this one; none where that is not known.
 fn parent(of process: Int) -> Int? {

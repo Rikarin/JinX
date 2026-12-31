@@ -24,7 +24,7 @@ package struct Machine: Sendable {
     var users: [Int: String] = [:]
 
     /// A user's name is asked for once; a test says it itself.
-    package init(_ files: SystemFiles = .machine, userName: @escaping @Sendable (Int) -> String? = { try? Sable.Core.Platform.userName(of: $0) }) {
+    package init(_ files: SystemFiles = .machine, userName: @escaping @Sendable (Int) -> String? = { MachineLink.ask(.User($0))?.first }) {
         self.files = files
         self.userName = userName
         sampler = Sampler(files)

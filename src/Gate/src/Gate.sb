@@ -15,7 +15,7 @@ public union Verdict: Sendable {
     Dropped
 }
 
-/// What one application may say on the bus and hear of it. All that is not here
+/// What one application may say on a bus and hear of it. All that is not here
 /// is refused.
 public struct GateRules: Sendable {
     static let bus = "org.freedesktop.DBus"
@@ -23,13 +23,33 @@ public struct GateRules: Sendable {
     static let portal = "org.freedesktop.portal.Desktop"
     static let properties = "org.freedesktop.DBus.Properties"
     static let portalPath = "/org/freedesktop/portal/desktop"
-    static let services: String[] = [bus, settings, portal]
+
+    /// By what those are called whose objects are at the path of their name.
+    static let about = "io.jinx.System"
+    static let accounts = "io.jinx.Accounts"
+    static let approval = "io.jinx.Approval"
 
     /// Its identifier, which is the domain of its settings.
     public let application: String
 
-    public init(_ application: String) {
+    /// Whether it is the system's bus, not the session's.
+    public let isSystem: Bool
+
+    /// Whether it may change what is everyone's: how the desktop looks and who uses
+    /// the machine. The services still ask for a password where they would.
+    public let changesSystem: Bool
+
+    public init(_ application: String, isSystem: Bool = false, changesSystem: Bool = false) {
         self.application = application
+        self.isSystem = isSystem
+        self.changesSystem = changesSystem
+    }
+
+    var services: String[] {
+        get {
+            if !isSystem { return [GateRules.bus, GateRules.settings, GateRules.portal] }
+            return changesSystem ? [GateRules.bus, GateRules.about, GateRules.accounts, GateRules.approval] : [GateRules.bus, GateRules.about]
+        }
     }
 
     /// Of what the application sends.
@@ -37,6 +57,7 @@ public struct GateRules: Sendable {
         // Who only asks has nothing to tell and nobody to answer.
         if message.kind != .Call { return .Refused("telling others \(message.interface).\(message.member)") }
         let what = Verdict.Refused("\(message.destination) \(message.interface).\(message.member)")
+        if isSystem && message.destination != GateRules.bus { return toService(message) }
         match message.destination {
             case "org.freedesktop.DBus"           => return message.interface == GateRules.bus ? toBus(message) : what
             case "io.jinx.Settings"               => return message.path == "/io/jinx/Settings" ? toSettings(message) : what
@@ -55,10 +76,20 @@ public struct GateRules: Sendable {
             }
             case "GetNameOwner", "NameHasOwner", "StartServiceByName" => {
                 let name = first(message) ?? ""
-                return GateRules.services.contains(name) ? .Passes : .Refused("\(message.member) of \(name)")
+                return services.contains(name) ? .Passes : .Refused("\(message.member) of \(name)")
             }
             case _ => return .Refused("\(GateRules.bus).\(message.member)")
         }
+    }
+
+    // On the system's bus.
+    fn toService(_ message: Message) -> Verdict {
+        let service = message.destination
+        let what = Verdict.Refused("\(service) \(message.interface).\(message.member)")
+        guard services.contains(service), message.path == "/\(service.replacing(".", with: "/"))" else { return what }
+        if message.interface == GateRules.properties { return toProperties(message, [service]) }
+        // That a question is asked in a terminal is for a terminal to want.
+        return message.interface == service && !(service == GateRules.approval && message.member == "Attend") ? .Passes : what
     }
 
     fn toSettings(_ message: Message) -> Verdict {
@@ -67,9 +98,10 @@ public struct GateRules: Sendable {
         let domain = first(message) ?? ""
         match message.member {
             // How the desktop looks is for all to know.
-            case "List" where isHeard(domain)                            => return .Passes
-            case "Declare", "Write", "Reset" where domain == application => return .Passes
-            case _                                                       => return .Refused("\(message.member) of the settings\(domain.isEmpty ? "" : " of \(domain)")")
+            case "List" where isHeard(domain)                                             => return .Passes
+            case "Declare", "Write", "Reset" where domain == application                  => return .Passes
+            case "Write", "Reset" where changesSystem && domain == DesktopSettings.domain => return .Passes
+            case _                                                                        => return .Refused("\(message.member) of the settings\(domain.isEmpty ? "" : " of \(domain)")")
         }
     }
 
@@ -107,7 +139,7 @@ public struct GateRules: Sendable {
             case "org.freedesktop.DBus" => {
                 // Who comes and goes is none of its business, but for whom it asks.
                 let about = first(message) ?? ""
-                return message.member != "NameOwnerChanged" || GateRules.services.contains(about) || about == name ? .Passes : .Dropped
+                return message.member != "NameOwnerChanged" || services.contains(about) || about == name ? .Passes : .Dropped
             }
             case "io.jinx.Settings" => {
                 let domain = (try? message.values())?.first?.held.first?.text ?? ""

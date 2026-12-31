@@ -52,9 +52,9 @@ fn aListIsReadAsItWasWritten() {
 }
 
 @test
-fn permissionsAreTheFourteen() {
+fn permissionsAreThese() {
     let names = Permission.cases().map { $0.name }.toArray()
-    expect(names == ["display", "network.client", "network.server", "files.home", "files.removable", "devices.camera", "devices.microphone", "devices.location", "devices.usb", "system.notifications.critical", "system.automation", "system.background", "system.capture", "system.input"])
+    expect(names == ["display", "network.client", "network.server", "files.home", "files.removable", "devices.camera", "devices.microphone", "devices.location", "devices.usb", "system.notifications.critical", "system.automation", "system.background", "system.capture", "system.input", "files.all", "system.logs", "system.readings", "system.processes", "system.settings"])
     expect(Permission.cases().filter { $0.title == none }.toArray() == [.Display])
     expect(Permission.known(of: ["system.capture", "display", "system.capture", "camera"]) == [.Display, .SystemCapture])
     expect(Permission.unknown(of: ["display", "Display", " display", "camera", ""]) == ["Display", " display", "camera", ""])

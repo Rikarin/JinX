@@ -2,7 +2,6 @@ module MetersApp
 
 import Readings
 import Sable.IO
-import Sable.Net
 
 /// What is asked for: only what an item or an open panel shows.
 @derive(Equatable)
@@ -29,15 +28,16 @@ public struct Snapshot: Sendable {
         var made = Snapshot()
         made.sample = sampler.sample(question.wanted, after: seconds)
         if question.addresses {
-            for interface in (try? NetworkInterface.all()) ?? [] where interface.isUp {
-                made.addresses[interface.name] = interface.addresses.map { "\($0.address)" }
+            for line in MachineLink.ask(.Addresses) ?? [] {
+                let words = line.split(" ")
+                made.addresses[words[0], default: []].append(words[1])
             }
         }
 
         if question.volumes {
             // The system is read-only and never fuller; what the user has is
-            // on /data.
-            for (name, path) in [("Data", "/data"), ("System", "/")] {
+            // where their home is, and an application's.
+            for (name, path) in [("Data", "\(Environment.homeDirectory ?? FilePath("/data"))"), ("System", "/usr")] {
                 if let volume = try? DriveInfo.of(path) { made.volumes.append((name, volume.usedBytes, volume.totalBytes)) }
             }
         }

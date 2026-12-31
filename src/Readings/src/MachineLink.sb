@@ -1,0 +1,83 @@
+module Readings
+
+import Sable.Concurrency
+import Sable.IO
+import Sable.Net
+import Sable.Text
+
+/// Asks the machine, itself or by the gate of an application that is closed in.
+public enum MachineLink {
+    /// Where that gate listens, which it says as it starts one.
+    static let gate: Asking? = Environment.variables()["JINX_MACHINE"].map { Asking($0) }
+
+    /// What a question is answered with. It waits, so
+    /// it is not for a thread that runs tasks.
+    public static fn ask(_ question: MachineQuestion) -> String[]? {
+        guard let gate else { return question.answer() }
+        return gate.ask(question)
+    }
+}
+
+/// One connection, on which one question follows another.
+@immutable
+package final class Asking {
+    let path: String
+    let stream: AsyncMutex = AsyncMutex()
+    let held: Mutex<UnixStream?> = Mutex(none)
+
+    package init(_ path: String) {
+        self.path = path
+    }
+
+    package fn ask(_ question: MachineQuestion) -> String[]? => try? Thread.blockOn { () async -> String[]? in
+        try await self.stream.withLock { () async in
+            do {
+                let stream = try await self.connection()
+                try await stream.write("\(question.text())\n".utf8Bytes())
+                var lines = MachineLines(stream)
+                return MachineQuestion.answer(of: try await lines.next() ?? "")
+            } catch {
+                // The next one tries anew.
+                self.held.withLock { $0 = none }
+                return none
+            }
+        }
+    }
+
+    async fn connection() throws -> UnixStream {
+        if let stream = held.withLock({ $0 }) { return stream }
+        let stream = try await UnixStream.connect(path)
+        held.withLock { $0 = stream }
+        return stream
+    }
+}
+
+/// The lines that come over a socket.
+public struct MachineLines {
+    let stream: UnixStream
+    let most: Int
+    var held: U8[] = []
+
+    public init(_ stream: UnixStream, most: Int = 1 << 24) {
+        self.stream = stream
+        self.most = most
+    }
+
+    /// The next one; none at the end, and of one that is too long.
+    public mutating async fn next() throws -> String? {
+        var looked = 0
+        while true {
+            if let end = held[looked...].firstIndex(of: 0x0A) {
+                let line = String.fromUtf8Lossy(held[..<end].toArray())
+                held = held[(end + 1)...].toArray()
+                return line
+            }
+
+            looked = held.count
+            if held.count > most { return none }
+            let more = try await stream.read(upTo: 65536)
+            if more.isEmpty { return none }
+            held.append(contentsOf: more)
+        }
+    }
+}

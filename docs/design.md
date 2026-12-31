@@ -515,11 +515,30 @@ It is `open` that closes an application in, for the dock, Files and all else tha
 starts one. Its program run by hand in a terminal has the user's rights, like any
 other there. On a Mac the kernel goes by the signature, and does it there too.
 
-`src/Sandbox/tests/escape.sh` is an application that tries every way out we know. The
-system's own that see all that the user does start free as before, by a list in
-`src/Bundle/src/Confinement.sb`: Files, Terminal, Activity Monitor, Console, System
-Settings, Meters and Hello. An application's name is not on it unless it is part of
-the read-only system.
+**The system's own applications are closed in as well,** each with what it is for and
+no more, by names that no other bundle may use:
+
+- Console sees the log's files, read only.
+- System Settings may change the desktop's settings, and on the system's bus, which
+  has a gate too, ask for the accounts and for the password window. All others learn
+  there only which JinX this is.
+- Meters and Activity Monitor see no other process and none of the machine's networks.
+  They ask their gate, which looks for them: a fixed list of files in `/proc` and
+  `/sys`, and for Activity Monitor whose a process is, what it has open, and to end one
+  of the user's (`src/Gate/src/Machine.sb`). What a process has in memory or in its
+  environment is not on the list.
+- Files sees all files as the user does, and may have others opened by `open`. It has
+  no network, no other process, and neither the session's sockets nor systemd. It
+  could still write what a shell reads as it starts, since that is the user's file.
+  `/run` is not shown to it, so a disk that is mounted there is not either.
+- Terminal is free, in `src/Bundle/src/Confinement.sb`: what the user runs in it has
+  the user's rights.
+
+An application has one folder that all of its starts share, in memory, where the
+second finds the first (`JINX_SHARED`).
+
+`src/Sandbox/tests` and `src/Gate/tests` have applications that try every way out we
+know, for each of these rights.
 
 **Every program that crashes leaves a report,** which systemd-coredump puts in the
 journal, with what was in its memory in `/var/lib/systemd/coredump`, for root

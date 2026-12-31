@@ -105,7 +105,8 @@ run left
 show "$work/home/Documents/given.txt" "$work/home/Documents/given.txt"
 echo >&5
 wait_for 'grep -q "^given" "$work/said-left"'
-lives() { grep -slz "[i]nside.py" /proc/[0-9]*/cmdline > /dev/null; }
+# By what is found: a process that ends meanwhile is an error to grep.
+lives() { [ -n "$(grep -lsz "${work##*/}.*[i]nside.py" /proc/[0-9]*/cmdline || true)" ]; }
 lives || fail 'it is not there to begin with'
 kill -KILL "$served"; wait "$served" 2> /dev/null || true
 wait_for '! lives'

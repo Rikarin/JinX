@@ -16,6 +16,17 @@ public struct Gatekeeper: Sendable {
     /// Folders of the user's that it sees all of, where it declared so.
     public var files: String[] = []
 
+    /// Whether it sees every file, with the user's home as its own.
+    public var hasAllFiles: Bool = false
+
+    /// Whether it reads the system's log, and whether it changes the system's
+    /// settings.
+    public var hasLogs: Bool = false
+    public var changesSystem: Bool = false
+
+    /// What it may ask of the machine, if anything.
+    public var machine: MachineRules? = none
+
     /// Its bundle, where that is not in the system.
     public var seen: String[] = []
     public var command: String[] = []
@@ -25,13 +36,23 @@ public struct Gatekeeper: Sendable {
 
     public init() { }
 
-    ///     jinx-gate --app <identifier> [--network] [--files <folder>]... [--see <folder>]... -- <program> <argument>...
+    ///     jinx-gate --app <identifier> [--network] [--all-files] [--logs] [--settings] [--readings] [--processes] [--files <folder>]... [--see <folder>]... -- <program> <argument>...
     public static fn parse(_ arguments: String[]) -> Gatekeeper? {
         var made = Gatekeeper()
         var at = 0
         while at < arguments.count && arguments[at] != "--" {
-            if arguments[at] == "--network" {
-                made.hasNetwork = true
+            var isFlag = true
+            match arguments[at] {
+                case "--network"   => made.hasNetwork = true
+                case "--all-files" => made.hasAllFiles = true
+                case "--logs"      => made.hasLogs = true
+                case "--readings"  => made.machine = made.machine ?? .Readings
+                case "--processes" => made.machine = .Processes
+                case "--settings"  => made.changesSystem = true
+                case _             => isFlag = false
+            }
+
+            if isFlag {
                 at += 1
                 continue
             }
@@ -62,7 +83,8 @@ public struct Gatekeeper: Sendable {
     public async fn run(_ variables: [String: String]) throws -> Int {
         guard let home = variables["HOME"], let runtime = variables["XDG_RUNTIME_DIR"] else { throw BusError.Unreachable("there is no HOME or no XDG_RUNTIME_DIR") }
         let given = Gatekeeper.folder(of: application, home: home)
-        for folder in ["\(home)/Library", "\(home)/Library/Containers", given, "\(runtime)/jinx-gates"] {
+        let shared = "\(runtime)/jinx-apps/\(application)"
+        for folder in ["\(home)/Library", "\(home)/Library/Containers", given, "\(runtime)/jinx-gates", "\(runtime)/jinx-apps", shared] {
             try Directory.create(folder, recursive: true)
             try File.setPermissions(folder, FilePermissions(mode: 0o700))
         }
@@ -75,12 +97,33 @@ public struct Gatekeeper: Sendable {
             _ = try? File.remove(socket)
         }
 
+        let systems = try UnixListener.bind("\(socket)-system", replacing: true)
+        defer {
+            systems.close()
+            _ = try? File.remove("\(socket)-system")
+        }
+
+        let machines = machine == none ? none : try UnixListener.bind("\(socket)-machine", replacing: true)
+        defer {
+            machines?.close()
+            _ = try? File.remove("\(socket)-machine")
+        }
+
         var sandbox = Sandbox()
-        sandbox.data = data
+        if machines != none { sandbox.machine = "\(socket)-machine" }
+        sandbox.data = hasAllFiles ? home : data
+        sandbox.hasAllFiles = hasAllFiles
         sandbox.runtime = runtime
         sandbox.bus = socket
+        sandbox.systemBus = "\(socket)-system"
+        sandbox.shared = shared
         sandbox.hasNetwork = hasNetwork
         sandbox.seen = seen
+        // What `journalctl` reads, of this start and of those before.
+        if hasLogs {
+            sandbox.seen.append(contentsOf: ["/run/log/journal", "/var/log/journal", "/etc/machine-id"].filter { File.exists($0) || Directory.exists($0) })
+        }
+
         sandbox.command = command
         let child = try Command(confine).arguments(sandbox.arguments).stdin(.Piped).stdout(.Piped).spawn()
         guard let input = child.stdin, let output = child.stdout else { throw BusError.Closed }
@@ -98,7 +141,7 @@ public struct Gatekeeper: Sendable {
             lines.close()
         }
 
-        let files = Files(data, refusals, ask: { one in
+        let files = Files(data, refusals, seesAll: hasAllFiles, ask: { one in
             let said = try? await asking.withLock { () async throws in
                 try await input.write("\(one.text())\n")
                 return await lines.receive()
@@ -117,10 +160,20 @@ public struct Gatekeeper: Sendable {
         }
 
         try await input.write("\n")
-        let (rules, bus) = (GateRules(application), try Address.session())
+        let (rules, bus) = (GateRules(application, changesSystem: changesSystem), try Address.session())
+        let onSystem = GateRules(application, isSystem: true, changesSystem: changesSystem)
         let serving = Task.detached { await Gatekeeper.serve(listener, rules, files, refusals, bus) }
+        let servingSystem = Task.detached { await Gatekeeper.serve(systems, onSystem, files, refusals, Address.system()) }
+        let servingMachine = machine.flatMap { rules in
+            machines.map { machines in
+                Task.detached { await rules.serve(machines, refusals) }
+            }
+        }
+
         let status = try await child.wait()
         serving.cancel()
+        servingSystem.cancel()
+        servingMachine?.cancel()
         await files.close()
         return status.code ?? 1
     }

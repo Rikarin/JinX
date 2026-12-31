@@ -3,7 +3,7 @@
 # src/Gate and src/Sandbox. `open` starts it for what it verified.
 
 RECIPE_SOURCE=""
-RECIPE_SABLE="Gate Sandbox Bundle Services DBus DBusTesting"
+RECIPE_SABLE="Gate Sandbox Bundle Services Readings DBus DBusTesting"
 RECIPE_DEPENDS="glibc-runtime llvm-runtime jinx-libraries"
 
 jinx_build() {

@@ -53,6 +53,20 @@ ask('anothers', *SETTINGS, 'List', 's', text('io.jinx.Files'))
 ask('dark', *PORTAL, 'org.freedesktop.portal.Settings', 'ReadOne', 'ss', pad(text('org.freedesktop.appearance'), 4) + text('color-scheme'))
 ask('systemd', 'org.freedesktop.systemd1', '/org/freedesktop/systemd1', 'org.freedesktop.systemd1.Manager', 'ListUnits')
 ask('names', *BUS, 'ListNames')
+print('shared', *sorted(os.listdir(os.environ['JINX_SHARED'])), flush=True)
+open(os.environ['JINX_SHARED'] + '/was-here', 'w').close()
+for path in ('/etc/machine-id', '/run/log/journal', '/var/log/journal'):
+    if os.path.exists(path): print('sees the log', flush=True)
+# The system's bus, in the place of the session's from here on; and back.
+session, bus = bus, socket.socket(socket.AF_UNIX); bus.connect('/run/dbus/system_bus_socket')
+bus.sendall(b'\0AUTH EXTERNAL ' + str(os.getuid()).encode().hex().encode() + b'\r\nBEGIN\r\n')
+while not bus.recv(1) == b'\n': pass
+ask('hello-system', *BUS, 'Hello')
+ask('accounts', 'io.jinx.Accounts', '/io/jinx/Accounts', 'io.jinx.Accounts', 'List')
+ask('systems-systemd', 'org.freedesktop.systemd1', '/org/freedesktop/systemd1', 'org.freedesktop.systemd1.Manager', 'ListUnits')
+# Nobody is there, and it is the bus that says so.
+ask('about', 'io.jinx.System', '/io/jinx/System', 'io.jinx.System', 'Release')
+bus, held = session, b''
 
 try: open(work + '/home/Documents/chosen file.txt'); print('there before it was chosen', flush=True)
 except OSError: print('not there before', flush=True)

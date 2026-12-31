@@ -260,3 +260,30 @@ fn whatTheMachineIsIsRead() {
     let quiet = MachineReading.read(.recorded(["/proc/cpuinfo": "processor\t: 0\nBogoMIPS\t: 48\n"]))
     expect(quiet.processorText == "1 core" && quiet.gigabytes == 0, "\(quiet)")
 }
+
+@test
+fn aQuestionIsALine() {
+    let all: MachineQuestion[] = [
+        .Read("/proc/a \"b\"\n"), .List("/sys"), .Opened(12), .User(0), .Addresses, .End(12, started: 900, isForced: false), .End(12, started: 900, isForced: true),
+    ]
+    for one in all {
+        expect(!one.text().contains("\n"))
+        expect(MachineQuestion.parse(one.text()) == one, one.text())
+    }
+
+    // To the kernel 0, -1 and below are many processes.
+    for bad in ["", "[]", "{}", "[\"read\"]", "[\"read\",\"a\",\"b\"]", "[\"end\",\"0\",\"1\"]", "[\"end\",\"-1\",\"1\"]", "[\"kill\",\"-12\",\"1\"]", "[\"end\",\"12\"]", "[\"opened\",\"a\"]", "[\"user\",\"-1\"]"] {
+        expect(MachineQuestion.parse(bad) == none, bad)
+    }
+
+    for answer in [none, [], ["a\nb", ""]] as String[]?[] {
+        expect(MachineQuestion.answer(of: MachineQuestion.text(of: answer)) == answer)
+    }
+}
+
+@test
+fn whenAProcessStartedIsItsOwn() {
+    let line = "12 (a (b) c) S 1 1 1 0 -1 0 0 0 0 0 5 6 0 0 20 0 3 0 777 1000 25"
+    expect(ProcessCount.started(.recorded(["/proc/12/stat": line]), 12) == 777)
+    expect(ProcessCount.started(.recorded([:]), 12) == none)
+}

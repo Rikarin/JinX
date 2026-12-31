@@ -24,18 +24,25 @@ public struct ProcessCount: Sendable {
     public var parent: Int = 0
     public var threads: Int = 0
 
+    /// When the process of that number started; none where there is none.
+    public static fn started(_ files: SystemFiles, _ id: Int) -> Int? => files.read("/proc/\(id)/stat").flatMap { fields(of: $0) }?.numbers[19]
+
+    // Of a line of `stat`; a name may have spaces and parentheses of its own. The
+    // third field, its state, is the first of the numbers.
+    static fn fields(of line: String) -> (name: String, numbers: Int[])? {
+        guard let from = line.firstIndex(of: '('), let to = line.lastIndex(of: ')') else { return none }
+        let numbers = words(line[line.index(after: to)...]).map { (try? Int.parse($0)) ?? 0 }.toArray()
+        return numbers.count > 21 ? (name: String(line[line.index(after: from)..<to]), numbers: numbers) : none
+    }
+
     /// Those there are. It opens a file for each, so it is for when somebody
     /// looks. The kernel's own have no memory and are left out.
     public static fn read(_ files: SystemFiles, pageSize: Int = Platform.pageSize) -> ProcessCount[] {
         var found: ProcessCount[] = []
         for folder in files.list("/proc") {
             guard let id = try? Int.parse(folder), let line = files.read("/proc/\(folder)/stat") else { continue }
-            // A name may have spaces and parentheses of its own.
-            guard let from = line.firstIndex(of: '('), let to = line.lastIndex(of: ')') else { continue }
-            let rest = words(line[line.index(after: to)...]).map { (try? Int.parse($0)) ?? 0 }
-            // The third field, its state, is the first here.
-            guard rest.count > 21 && rest[21] > 0 else { continue }
-            var its = ProcessCount(id: id, name: String(line[line.index(after: from)..<to]), time: rest[11] + rest[12], started: rest[19], memory: rest[21] * pageSize)
+            guard let (name, rest) = fields(of: line), rest[21] > 0 else { continue }
+            var its = ProcessCount(id: id, name: name, time: rest[11] + rest[12], started: rest[19], memory: rest[21] * pageSize)
             its.parent = rest[1]
             its.threads = rest[17]
             found.append(its)

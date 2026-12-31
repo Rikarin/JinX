@@ -128,6 +128,17 @@ the user's files; the others are not given to anyone yet. One that a system does
 know is refused with the words that the application is for a newer JinX, and only
 once the signature has shown that it is the developer who asks.
 
+Five more are for what comes with the system alone. A bundle from elsewhere that asks
+for one is refused:
+
+| Name | What it gives |
+| --- | --- |
+| `files.all` | All files that the user can reach, as Files has them |
+| `system.logs` | The system's log, to read |
+| `system.readings` | How busy the machine is, and with what |
+| `system.processes` | That, whose the processes are and what they have open, and to end the user's |
+| `system.settings` | To change the desktop's settings, and to ask for the accounts and the password window |
+
 **The system's version** is enough if it is not smaller, number by number; a part
 that is missing is 0. What follows the numbers is passed over, so 0.4-rc1 counts
 as 0.4: what needs 0.4 can be tried on it. Where a system has no version, nothing

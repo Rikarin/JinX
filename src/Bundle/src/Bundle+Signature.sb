@@ -119,6 +119,12 @@ extension Bundle {
             throw .Refused(what, .UnknownPermission, "it is for a newer JinX: it asks for \(unknown.joined(separator: ", ")), which this one does not know")
         }
 
+        // What is sealed is the system's.
+        let systems = Permission.known(of: info.permissions).filter { $0.isOfSystem }
+        if !isSealed && !systems.isEmpty {
+            throw .Refused(what, .SystemPermission, "it asks for \(systems.map { $0.name }.joined(separator: ", ")), which only the system's own applications may have")
+        }
+
         return VerifiedBundle { info: info, manifest: manifest, signer: signer }
     }
 

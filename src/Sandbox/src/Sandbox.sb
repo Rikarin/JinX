@@ -1,10 +1,11 @@
 module Sandbox
 
+import Sable.IO
 import Sable.Serialize.Json
 
 /// What an application is closed in with: all that it sees of the machine.
 ///
-///     jinx-confine --data <folder> [--bus <socket>] [--network] [--see <folder>]... -- <program> <argument>...
+///     jinx-confine --data <folder> [--shared <folder>] [--bus <socket>] [--system-bus <socket>] [--machine <socket>] [--network] [--all-files] [--see <path>]... -- <program> <argument>...
 ///
 /// Files are let through while it runs: each line of standard input is a `Shown`,
 /// and is answered on standard output, by "shown" or by why not. An empty line is
@@ -20,10 +21,25 @@ public struct Sandbox: Sendable {
     /// Where it may ask by D-Bus, none for nowhere.
     public var bus: String? = none
 
+    /// The same for the system's bus.
+    public var systemBus: String? = none
+
+    /// Where it may ask what the machine does.
+    public var machine: String? = none
+
+    /// A folder in memory that each start of the application has, by which they
+    /// find each other. The rest of the runtime folder each has for itself.
+    public var shared: String? = none
+
     /// Whether it is on the machine's network.
     public var hasNetwork: Bool = false
 
-    /// Folders that it can read besides the system's: its own bundle.
+    /// Whether it sees all files of the machine, where they are, and can do with them
+    /// what the user can. What is no file it sees as little as any other. Its home
+    /// is the user's then, and `data` is that.
+    public var hasAllFiles: Bool = false
+
+    /// What it can read besides the system's: its own bundle.
     public var seen: String[] = []
 
     /// The program and what it is given.
@@ -35,7 +51,11 @@ public struct Sandbox: Sendable {
         get {
             var made = ["--data", data, "--runtime", runtime]
             if let bus { made.append(contentsOf: ["--bus", bus]) }
+            if let systemBus { made.append(contentsOf: ["--system-bus", systemBus]) }
+            if let machine { made.append(contentsOf: ["--machine", machine]) }
+            if let shared { made.append(contentsOf: ["--shared", shared]) }
             if hasNetwork { made.append("--network") }
+            if hasAllFiles { made.append("--all-files") }
             for one in seen {
                 made.append(contentsOf: ["--see", one])
             }
@@ -52,8 +72,8 @@ public struct Sandbox: Sendable {
         var made = Sandbox()
         var at = 0
         while at < arguments.count && arguments[at] != "--" {
-            if arguments[at] == "--network" {
-                made.hasNetwork = true
+            if arguments[at] == "--network" || arguments[at] == "--all-files" {
+                if arguments[at] == "--network" { made.hasNetwork = true } else { made.hasAllFiles = true }
                 at += 1
                 continue
             }
@@ -61,11 +81,14 @@ public struct Sandbox: Sendable {
             guard at + 1 < arguments.count, arguments[at + 1].hasPrefix("/") else { return none }
             let value = arguments[at + 1]
             match arguments[at] {
-                case "--data"    => made.data = value
-                case "--runtime" => made.runtime = value
-                case "--bus"     => made.bus = value
-                case "--see"     => made.seen.append(value)
-                case _           => return none
+                case "--data"       => made.data = value
+                case "--runtime"    => made.runtime = value
+                case "--bus"        => made.bus = value
+                case "--system-bus" => made.systemBus = value
+                case "--machine"    => made.machine = value
+                case "--shared"     => made.shared = value
+                case "--see"        => made.seen.append(value)
+                case _              => return none
             }
 
             at += 2
@@ -77,6 +100,51 @@ public struct Sandbox: Sendable {
 
     /// What is put together for it, in this order, below a folder that is empty.
     public fn steps(_ exists: (String) -> Bool) -> Step[] {
+        var made: Step[] = hasAllFiles ? [.Machine, .Empty("/run"), .Empty("/sys")] : closed(exists)
+        made.append(.Empty("/dev"))
+        for name in ["null", "zero", "full", "random", "urandom"] {
+            made.append(.Device("/dev/\(name)"))
+        }
+
+        made.append(.Empty("/dev/shm"))
+        made.append(.Processes)
+        // Of the machine's files it is one, with all that listens there.
+        made.append(hasAllFiles ? .Empty(runtime) : .Folder(runtime))
+        for name in ["wayland-0"] {
+            made.append(.Socket("\(runtime)/\(name)", at: "\(runtime)/\(name)"))
+        }
+
+        if let bus { made.append(.Socket(bus, at: "\(runtime)/bus")) }
+        if let machine { made.append(.Socket(machine, at: machineInside)) }
+        if let systemBus {
+            made.append(.Folder("/run/dbus"))
+            made.append(.Socket(systemBus, at: "/run/dbus/system_bus_socket"))
+        }
+
+        if let shared { made.append(.Show(shared, at: sharedInside, canWrite: true)) }
+        if hasAllFiles {
+            // Where applications are opened, which is what files are double clicked
+            // for. Only those that are signed are.
+            if exists(Sandbox.opening) {
+                made.append(.Folder("/run/jinx"))
+                made.append(.Socket(Sandbox.opening, at: Sandbox.opening))
+            }
+
+            return made
+        }
+
+        for path in seen where !path.hasPrefix("/usr/") {
+            made.append(.Folder("\(FilePath(path).parent ?? FilePath("/"))"))
+            made.append(.Show(path, at: path, canWrite: false))
+        }
+
+        return made
+    }
+
+    static let opening: String = "/run/jinx/open"
+
+    // For one that sees nothing but what it is shown.
+    fn closed(_ exists: (String) -> Bool) -> Step[] {
         var made: Step[] = [.Folder("/usr"), .Show("/usr", at: "/usr", canWrite: false)]
         // Links into /usr, as the system's own root has them.
         for name in ["bin", "sbin", "lib", "lib64"] {
@@ -90,31 +158,18 @@ public struct Sandbox: Sendable {
             made.append(.Show("/etc/\(name)", at: "/etc/\(name)", canWrite: false))
         }
 
-        made.append(.Folder("/dev"))
-        for name in ["null", "zero", "full", "random", "urandom"] {
-            made.append(.Device("/dev/\(name)"))
-        }
-
-        for folder in ["/dev/shm", "/tmp", "/var", "/run"] {
+        for folder in ["/tmp", "/var", "/run"] {
             made.append(.Empty(folder))
         }
 
-        made.append(.Processes)
         made.append(.Folder(data))
         made.append(.Show(data, at: data, canWrite: true))
-        made.append(.Folder(runtime))
-        for name in ["wayland-0"] {
-            made.append(.Socket("\(runtime)/\(name)", at: "\(runtime)/\(name)"))
-        }
-
-        if let bus { made.append(.Socket(bus, at: "\(runtime)/bus")) }
-        for folder in seen where !folder.hasPrefix("/usr/") {
-            made.append(.Folder(folder))
-            made.append(.Show(folder, at: folder, canWrite: false))
-        }
-
         return made
     }
+
+    /// Where it has `machine` and `shared`.
+    var machineInside: String => "\(runtime)/machine"
+    var sharedInside: String => "\(runtime)/app"
 
     /// Of /etc, what says how text looks, what time it is and what users are
     /// called. Nothing else is there.
@@ -147,6 +202,9 @@ public struct Shown: Sendable {
 /// One thing that is put into the root of an application.
 @derive(Equatable, Debug)
 public union Step: Sendable {
+    /// All of the machine's files, with what is mounted there.
+    Machine
+
     Folder(String)
 
     /// A folder or a file of the machine.

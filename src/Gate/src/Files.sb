@@ -16,15 +16,19 @@ public actor Files {
     let ask: @Sendable async (Shown) -> String?
     let refusals: Refusals
 
+    /// Whether it has all of them, and nothing is to be shown.
+    let seesAll: Bool
+
     /// By the path that it knows, where each is, and which file that was.
     var shown: [String: String] = [:]
     var numbers: [String: Int] = [:]
     var watching: [String: Task<()>] = [:]
 
-    public init(_ data: String, _ refusals: Refusals, ask: @escaping @Sendable async (Shown) -> String?) {
+    public init(_ data: String, _ refusals: Refusals, seesAll: Bool = false, ask: @escaping @Sendable async (Shown) -> String?) {
         self.data = data
         self.ask = ask
         self.refusals = refusals
+        self.seesAll = seesAll
     }
 
     /// One that the dialog answered with, "file:///a%20b".
@@ -36,6 +40,7 @@ public actor Files {
     /// Whether it sees it now. A file that is to be saved is not there yet, and is
     /// made, empty.
     public async fn show(_ path: String) -> Bool {
+        if seesAll { return true }
         if !File.exists(path) && !Directory.exists(path) { _ = try? File.write(path, "") }
         guard let from = canonical(path) else {
             refusals.tell("\(path) is not there")

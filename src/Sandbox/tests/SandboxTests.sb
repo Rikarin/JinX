@@ -16,6 +16,9 @@ fn whatItIsGivenComesOutAgain() {
     var made = plain()
     made.bus = "/run/user/1000/gate"
     made.hasNetwork = true
+    made.systemBus = "/run/user/1000/gate-system"
+    made.machine = "/run/user/1000/gate-machine"
+    made.shared = "/run/user/1000/jinx-apps/a.b"
     made.seen = ["/Applications/Other.app"]
     let again = Sandbox.parse(made.arguments)!
     expect(again.arguments == made.arguments)
@@ -56,14 +59,51 @@ fn whatWasDeclaredIsThere() {
     var made = plain()
     made.bus = "/run/user/1000/gate"
     made.hasNetwork = true
-    made.seen = ["/Applications/Other.app", "/usr/lib/jinx/applications/Chess.app"]
+    made.systemBus = "/run/user/1000/gate-system"
+    made.shared = "/run/user/1000/jinx-apps/a.b"
+    made.seen = ["/Applications/Other.app", "/usr/lib/jinx/applications/Chess.app", "/etc/machine-id"]
     let steps = made.steps { _ in true }
     // Where every program looks for the session's bus.
     expect(steps.contains(.Socket("/run/user/1000/gate", at: "/run/user/1000/bus")))
     expect(steps.contains(.Show("/etc/resolv.conf", at: "/etc/resolv.conf", canWrite: false)))
     expect(steps.contains(.Show("/Applications/Other.app", at: "/Applications/Other.app", canWrite: false)))
+    expect(steps.contains(.Socket("/run/user/1000/gate-system", at: "/run/dbus/system_bus_socket")))
+    expect(steps.contains(.Show("/run/user/1000/jinx-apps/a.b", at: "/run/user/1000/app", canWrite: true)))
+    made.machine = "/run/user/1000/gate-machine"
+    expect(made.steps { _ in true }.contains(.Socket("/run/user/1000/gate-machine", at: "/run/user/1000/machine")))
+    // A file, whose name is not to be a folder's.
+    expect(steps.contains(.Show("/etc/machine-id", at: "/etc/machine-id", canWrite: false)) && !steps.contains(.Folder("/etc/machine-id")))
     // It is in /usr, which all of them see.
     expect(!steps.contains(.Show("/usr/lib/jinx/applications/Chess.app", at: "/usr/lib/jinx/applications/Chess.app", canWrite: false)))
+}
+
+@test
+fn whatSeesAllFilesSeesNothingElseMore() {
+    var made = plain()
+    made.hasAllFiles = true
+    made.bus = "/run/user/1000/gate"
+    made.seen = ["/Applications/Other.app"]
+    expect(Sandbox.parse(made.arguments)!.hasAllFiles)
+    let steps = made.steps { _ in true }
+    // Nothing of what is listening on the machine, or runs there, but where
+    // applications are opened.
+    expect(steps[0] == .Machine)
+    for step in [Step.Empty("/run"), .Empty("/sys"), .Empty("/dev"), .Processes] {
+        expect(steps.contains(step), "\(step)")
+    }
+
+    let sockets = steps.compactMap { step in
+        if case .Socket(_, let path) = step { return path }
+        return none as String?
+    }
+
+    expect(sockets == ["/run/user/1000/wayland-0", "/run/user/1000/bus", "/run/jinx/open"], "\(sockets)")
+    expect(!steps.contains { step in
+        if case .Show(_, _, _) = step { return true }
+        return false
+    })
+
+    expect(!plain().steps { _ in true }.contains(.Socket("/run/jinx/open", at: "/run/jinx/open")))
 }
 
 /// Runs the filter as the kernel would.

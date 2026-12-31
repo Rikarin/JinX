@@ -288,6 +288,19 @@ fn aPermissionOfANewerSystemIsToldAsThat() {
 }
 
 @test
+fn whatOnlyTheSystemMayHaveNoOtherGets() {
+    let trial = Trial()
+    trial.sign()
+    var info = trial.verified().info
+    info.permissions = ["display", "system.logs", "system.settings"]
+    trial.write("Contents/Info.json", info.text())
+    trial.sign()
+    trial.expectRefused(.SystemPermission, "system.logs, system.settings")
+    // Where nothing can write it is one of the system's own.
+    expect((try! Bundle.verify(trial.path, by: testRoots, isSealed: true, at: later)).info.permissions.count == 3)
+}
+
+@test
 fn whatIsNoApplicationIsNoneBeforeAnySignature() {
     let trial = Trial()
     trial.sign()

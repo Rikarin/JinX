@@ -3,7 +3,6 @@ module ActivityMonitorApp
 import Readings
 import Sable.Collections
 import Sable.IO
-import Sable.Process
 
 /// A process as it was read last.
 @derive(Equatable)
@@ -20,7 +19,7 @@ public struct Program: Sendable {
     package var key: String => "\(load.id) \(load.started)"
 
     /// Whether it still runs.
-    var isThere: Bool => (try? Process.find(id: load.id)).flatMap { $0 }?.startMark == load.started
+    var isThere: Bool => ProcessCount.started(.machine, load.id) == load.started
 }
 
 /// A line of the list: a process, or an application with all that belong to it.

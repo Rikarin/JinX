@@ -22,6 +22,8 @@ chmod 700 "$work/run"
 echo 'the chosen' > "$work/home/Documents/chosen file.txt"
 echo 'the given' > "$work/home/Documents/given.txt"
 export HOME=$work/home XDG_RUNTIME_DIR=$work/run DBUS_SESSION_BUS_ADDRESS=unix:path=$work/run/bus
+# One bus is both here.
+export DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS
 dbus-daemon --session --nofork --nopidfile --address="$DBUS_SESSION_BUS_ADDRESS" 2> "$work/said-bus" &
 wait_for '[ -S "$work/run/bus" ]'
 JINX_PICK=$work/run/pick "$settings" > "$work/said-settings" 2>&1 &
@@ -57,6 +59,12 @@ has 'anothers refused'
 has 'dark answered'
 has 'systemd refused'
 has 'names refused'
+has 'shared'
+has 'hello-system answered'
+has 'accounts refused'
+has 'systems-systemd refused'
+has 'about error'
+! grep -q 'sees the log' "$work/said-app" || fail 'it sees the log'
 has 'not there before'
 has 'chosen the chosen'
 has 'opened with the given'
@@ -64,4 +72,29 @@ has "$app: refused: List of the settings of io.jinx.Files"
 has "$app: refused: org.freedesktop.systemd1 org.freedesktop.systemd1.Manager.ListUnits"
 [ "$(stat -c %a "$work/home/Library" "$data" | sort -u)" = 700 ] || fail 'others can look into them'
 [ -z "$(ls "$work/run/jinx-gates")" ] || fail 'its gate is left behind'
+
+# Another start finds what the first one left for it. What may read the log and
+# change the system's settings can do that, and no more of the rest.
+cp "$here/more.py" "$data/"
+status=0
+JINX_CONFINE=$confine timeout 30 "$gate" --app "$app" --logs --settings -- "$(realpath "$(command -v python3)")" "$data/more.py" "in=$work" \
+    > "$work/said-more" 2>&1 < /dev/null || status=$?
+[ "$status" = 3 ] || fail "with more it ended with $status"
+[ "$(grep -v '^refused: ' "$work/said-more")" = "$(printf '%s\n' 'shared was-here' 'the log yes' 'to write it no' "the user's files no" 'network no')" ] || fail 'with more rights it has others'
+
+# What the machine does it asks for, and gets that and no more; what is the user's
+# to end it ends by the number and the start, and nothing else of that number.
+cp "$here/machine.py" "$data/"
+sleep 300 &
+victim=$!
+for right in --readings --processes; do
+    status=0
+    JINX_CONFINE=$confine timeout 30 "$gate" --app "$app" "$right" -- "$(realpath "$(command -v python3)")" "$data/machine.py" "$victim" \
+        > "$work/said-$right" 2>&1 < /dev/null || status=$?
+    [ "$status" = 3 ] || fail "with $right it ended with $status"
+done
+[ "$(grep -v '^io.jinx' "$work/said---readings")" = "$(printf '%s\n' 'sees it itself no' 'stat yes' 'command no' 'environment no' 'folder no' 'files no' 'nonsense no' 'end of another no' 'end no')" ] || fail 'with --readings it has others'
+[ "$(grep -v '^io.jinx' "$work/said---processes")" = "$(printf '%s\n' 'sees it itself no' 'stat yes' 'command yes' 'environment no' 'folder no' 'files yes' 'nonsense no' 'end of another yes' 'still there yes' 'end yes')" ] || fail 'with --processes it has others'
+wait "$victim" && fail 'what it ended runs' || true
+grep -qF "$app: refused: asking the machine for" "$work/said---processes" || fail 'the log does not have what it was refused'
 echo 'gate.sh: passed'

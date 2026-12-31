@@ -28,12 +28,13 @@ final class Reader {
         let wake = wake
         reading = Task.detached {
             while !Task.isCanceled {
-                let snapshot = state.withLock { state in
+                // Not on the tasks' own threads: it waits for its answers.
+                let snapshot = await Thread.spawn { state.withLock { state in
                     let now = Instant.now()
                     let seconds = state.1.map { (now - $0).inSeconds } ?? 0
                     state.1 = now
                     return Snapshot.read(question, &state.0, after: seconds)
-                }
+                } }.value()
 
                 answer.withLock { $0 = snapshot }
                 wake()

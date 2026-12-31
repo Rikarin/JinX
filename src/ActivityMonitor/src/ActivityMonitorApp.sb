@@ -6,7 +6,7 @@ import Anbu.Symbols
 import JinX
 import Readings
 import Sable.Drawing
-import Sable.Process
+import Sable.IO
 
 /// The documents in `ui`, compiled with the program.
 @markupCode
@@ -33,7 +33,7 @@ public fn views() -> AppViews {
 
 /// The window on this machine, for its user.
 public fn start(_ app: App) {
-    let me = (try? Process.find(id: Process.id())).flatMap { $0 }?.user ?? ""
+    let me = (try? File.metadata("/proc/self"))?.uid.flatMap { MachineLink.ask(.User($0))?.first } ?? ""
     build(app, me: me) { entry, isForced in endProcesses(entry, isForced) }
 }
 
@@ -132,11 +132,7 @@ fn ask(_ app: App, _ activity: Activity, _ entries: Entry[]) {
 fn endProcesses(_ entry: Entry, _ isForced: Bool) -> String? {
     var problem: String? = none
     for program in entry.programs {
-        // Not another of that number since.
-        guard let process = (try? Process.find(id: program.load.id)).flatMap({ $0 }), process.startMark == program.load.started else { continue }
-        do {
-            try process.signal(isForced ? .Kill : .Terminate)
-        } catch {
+        if MachineLink.ask(.End(program.load.id, started: program.load.started, isForced: isForced)) == none {
             problem = "“\(entry.name)” belongs to \(program.user)."
         }
     }
@@ -164,12 +160,7 @@ final class Details {
         if program.total != none { lines.append(("Disk", "\(Words.disk(entry.read)) read, \(Words.disk(entry.written)) written")) }
         lines.append(("Command", program.note.arguments.joined(separator: " ")))
         self.lines = lines
-        let folder = FilePath("/proc/\(program.load.id)/fd")
-        files = (try? Directory.list(folder)).map { names in
-            names.sorted { a, b in a.utf8.count != b.utf8.count ? a.utf8.count < b.utf8.count : a < b }.compactMap { name in
-                (try? File.readLink(folder.appending(name))).map { "\(name)  \($0)" }
-            }
-        }
+        files = MachineLink.ask(.Opened(program.load.id))
     }
 }
 

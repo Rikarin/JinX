@@ -28,12 +28,13 @@ final class Reader {
         let wake = wake
         reading = Task.detached {
             while !Task.isCanceled {
-                let state = machine.withLock { machine in
+                // Not on the tasks' own threads: it waits for its answers.
+                let state = await Thread.spawn { machine.withLock { machine in
                     let now = Instant.now()
                     let seconds = machine.1.map { (now - $0).inSeconds } ?? 0
                     machine.1 = now
                     return machine.0.read(after: seconds)
-                }
+                } }.value()
 
                 answer.withLock { $0 = state }
                 wake()
@@ -56,7 +57,8 @@ final class Reader {
         _ = Task.detached {
             var left = programs
             for _ in 0..<100 {
-                let ended = left.filter { !$0.isThere }
+                let watched = left
+                let ended = await Thread.spawn { watched.filter { !$0.isThere }.toArray() }.value()
                 if !ended.isEmpty {
                     gone.withLock { $0.append(contentsOf: ended.map { $0.key }) }
                     wake()

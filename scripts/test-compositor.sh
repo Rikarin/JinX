@@ -10,7 +10,11 @@ docker run --rm --init --security-opt seccomp=unconfined --security-opt systempa
     --security-opt apparmor=unconfined jinx/compositor-test bash -euc '
         useradd --create-home tester
         install -m 4755 /usr/bin/id /usr/bin/id-as-root
+        # What the one that reads the log is shown.
+        mkdir -p /var/log/journal
+        [ -s /etc/machine-id ] || echo 0123456789abcdef0123456789abcdef > /etc/machine-id
         cd /work
         confine=Sandbox/target/release/jinx-confine
         runuser -u tester -- Sandbox/tests/escape.sh "$confine"
+        runuser -u tester -- Sandbox/tests/all-files.sh "$confine"
         runuser -u tester -- Gate/tests/gate.sh Gate/target/release/jinx-gate "$confine" Settings/target/release/jinx-settings'

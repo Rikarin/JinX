@@ -3,10 +3,12 @@ module GateTests
 import DBus
 import DBusTesting
 import Gate
+import Readings
 import Sable.Concurrency
 import Sable.IO
 import Sable.Net
 import Sable.Testing
+import Sable.Text
 import Sandbox
 import Services
 
@@ -55,6 +57,44 @@ fn nobodyElseIsThere() {
     elsewhere = settings("Write").with("io.jinx.Files")
     elsewhere.interface = ""
     expect(!isLet(elsewhere))
+}
+
+@test
+fn onTheSystemsBusItLearnsWhatSystemItIs() {
+    let (any, settings) = (GateRules("io.jinx.Chess", isSystem: true), GateRules("io.jinx.SystemSettings", isSystem: true, changesSystem: true))
+    fn call(_ service: String, _ member: String) -> Message => .call(service, "/\(service.replacing(".", with: "/"))", service, member)
+    expect(any.outgoing(bus("Hello")) == .Passes)
+    expect(any.outgoing(call("io.jinx.System", "Release")) == .Passes)
+    for (service, member) in [("io.jinx.Accounts", "List"), ("io.jinx.Accounts", "Create"), ("io.jinx.Approval", "Unlock")] {
+        expect(any.outgoing(call(service, member)) != .Passes, member)
+        expect(settings.outgoing(call(service, member)) == .Passes, member)
+    }
+
+    for rules in [any, settings] {
+        expect(rules.outgoing(call("io.jinx.Approval", "Attend")) != .Passes)
+        expect(rules.outgoing(call("org.freedesktop.PolicyKit1", "CheckAuthorization")) != .Passes)
+        expect(rules.outgoing(call("org.freedesktop.systemd1", "StartUnit")) != .Passes)
+        expect(rules.outgoing(bus("GetNameOwner").with("org.freedesktop.systemd1")) != .Passes)
+        // Another interface of the same service, or at another place.
+        var other = call("io.jinx.System", "Release")
+        other.interface = "org.freedesktop.DBus.Peer"
+        expect(rules.outgoing(other) != .Passes)
+        other = call("io.jinx.System", "Release")
+        other.path = "/other"
+        expect(rules.outgoing(other) != .Passes)
+        // What is on the other bus is not on this one.
+        expect(rules.outgoing(call("io.jinx.Settings", "List").with(DesktopSettings.domain)) != .Passes)
+    }
+}
+
+@test
+fn systemSettingsChangesTheDesktopAndNoOther() {
+    let rules = GateRules("io.jinx.SystemSettings", changesSystem: true)
+    let values: [String: Variant] = ["appearance": .Text("dark")]
+    expect(rules.outgoing(settings("Write").with(DesktopSettings.domain).with(values)) == .Passes)
+    expect(rules.outgoing(settings("Declare").with(DesktopSettings.domain)) != .Passes)
+    expect(rules.outgoing(settings("Write").with("io.jinx.Chess").with(values)) != .Passes)
+    expect(rules.outgoing(settings("List").with("io.jinx.Chess")) != .Passes)
 }
 
 @test
@@ -127,6 +167,10 @@ fn onlyWhatNamesAnApplicationIsStarted() {
         expect(Gatekeeper.parse(["--app", wrong, "--", "/usr/bin/true"]) == none, wrong)
     }
 
+    let more = Gatekeeper.parse(["--app", "io.jinx.Chess", "--logs", "--settings", "--", "/usr/bin/true"])!
+    expect(more.hasLogs && more.changesSystem && !more.hasNetwork)
+    let after = Gatekeeper.parse(["--app", "io.jinx.Chess", "--", "/usr/bin/true", "--logs", "--settings"])!
+    expect(!after.hasLogs && !after.changesSystem)
     expect(Gatekeeper.parse(["--app", "io.jinx.Chess", "--"]) == none)
     expect(Gatekeeper.parse(["--", "/usr/bin/true"]) == none)
 }
@@ -209,6 +253,30 @@ async fn theGateIsBetween() throws {
 }
 
 @test
+async fn whoeverSpeaksToABusGetsIn() throws {
+    let trial = try await trial()
+    // The two ways of the libraries: their number at once, and all in one go,
+    // where it is asked for.
+    for (says, answers) in [
+        ("AUTH EXTERNAL 31303030\r\nBEGIN\r\n", ["OK"]),
+        ("AUTH EXTERNAL\r\nDATA\r\nNEGOTIATE_UNIX_FD\r\nBEGIN\r\n", ["DATA", "OK", "ERROR"]),
+        ("AUTH ANONYMOUS\r\nAUTH EXTERNAL 31\r\nBEGIN\r\n", ["REJECTED", "OK"]),
+    ] {
+        let stream = try await UnixStream.connect("\(trial.folder)/gate")
+        try await stream.write("\u{0}\(says)".utf8Bytes())
+        var heard = ""
+        while heard.split("\r\n").count <= answers.count {
+            heard = "\(heard)\(String.fromUtf8Lossy(try await stream.read(upTo: 1)))"
+        }
+
+        expect(heard.split("\r\n").dropLast(1).map { String($0.split(" ")[0]) }.toArray() == answers, heard)
+        stream.close()
+    }
+
+    try await trial.end()
+}
+
+@test
 async fn chosenFilesAreShown() throws {
     let trial = try await trial()
     let folder = trial.folder
@@ -241,4 +309,32 @@ async fn chosenFilesAreShown() throws {
     closed.close()
     portal.close()
     try await trial.end()
+}
+
+@test
+fn ofTheMachineItAsksWhatIsItsToAsk() {
+    let (few, all) = (MachineRules.Readings, MachineRules.Processes)
+    let readings: MachineQuestion[] = [
+        .Read("/proc/stat"), .Read("/proc/12/stat"), .Read("/proc/net/dev"), .Read("/sys/class/net/eth0/device/uevent"), .Read("/sys/class/hwmon/hwmon0/temp1_input"),
+        .Read("/sys/class/power_supply/BAT0/status"), .List("/proc"), .List("/sys/block"), .List("/sys/class/hwmon/hwmon0"), .Addresses,
+    ]
+    for one in readings {
+        expect(few.allows(one) && all.allows(one), one.text())
+    }
+
+    let processes: MachineQuestion[] = [
+        .Read("/proc/12/cmdline"), .Read("/proc/12/status"), .Read("/proc/12/cgroup"), .Read("/proc/12/io"), .Opened(12), .User(1000), .End(12, started: 1, isForced: false),
+    ]
+    for one in processes {
+        expect(!few.allows(one) && all.allows(one), one.text())
+    }
+
+    // What others have in memory, and the user's files, by any name.
+    for path in [
+        "/proc/12/environ", "/proc/12/mem", "/proc/12/root/home/ada/a", "/proc/12/cwd", "/proc/self/stat", "/proc/12/../12/environ", "/proc/12/fd/3", "/proc/12/task/12/stat", "/proc//stat",
+        "/proc/kcore", "/etc/passwd", "/home/ada/a", "", "proc/stat", "/proc/stat/", "//proc/stat", "/sys/class/net/../device/uevent", "/sys/class/power_supply/BAT0/..", "/sys/class/hwmon/hwmon0/device/uevent",
+    ] {
+        expect(!all.allows(.Read(path)), path)
+        expect(!all.allows(.List(path)), path)
+    }
 }
