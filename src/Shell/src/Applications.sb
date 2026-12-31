@@ -1,11 +1,12 @@
 module Main
 
 import Bundle
+import Sable.Concurrency
 import Sable.IO
 import TopBar
 
-/// The applications there are, as they were when the shell started: a registry
-/// that notices another is to come.
+/// The applications there are, and what is known of them; those that come and go
+/// while the shell runs, too.
 ///
 /// The shell starts none itself: what it starts would be in its control group,
 /// and pass for the shell. It asks systemd, by a socket.
@@ -13,7 +14,14 @@ final class Applications {
     var bundles: [String: FilePath] = [:]
 
     /// The same, with what each opens.
-    let all: Bundle[]
+    var all: Bundle[] = []
+    let registry: Registry
+
+    /// Which of them the user has files opened in.
+    let defaults: DefaultApplications
+
+    // Since the last look, by the thread that follows the folders.
+    let isOther: Atomic<Bool> = Atomic(false)
     var icons: [String: U8[]] = [:]
     var names: [String: String] = [:]
 
@@ -51,7 +59,37 @@ final class Applications {
             order = StatusOrder(text.split(separator: '\n').map { String($0) })
         }
 
-        all = Bundle.all(in: folders, damaged: { say($0.message) })
+        registry = Registry(in: folders, damaged: { say($0.message) })
+        defaults = .ofUser(home: Environment.variables()["HOME"] ?? "/")
+        read()
+        if list.map({ !File.exists($0) }) ?? true { kept = icons.keys.toArray().sorted() }
+    }
+
+    /// Notices from now on what is installed and removed.
+    fn follow(_ wake: @escaping @Sendable () -> ()) {
+        let isOther = isOther
+        registry.follow {
+            isOther.store(true)
+            wake()
+        }
+    }
+
+    /// Whether others are there than at the last look, which are known then.
+    fn look() -> Bool {
+        if !isOther.exchange(false) { return false }
+        read()
+        say("applications: \(all.count)")
+        return true
+    }
+
+    // What the user kept of one that is gone is left in the lists, and is there
+    // again with it.
+    fn read() {
+        all = registry.all
+        bundles = [:]
+        places = [:]
+        names = [:]
+        icons = [:]
         for bundle in all {
             bundles[bundle.info.identifier] = bundle.path
             places[bundle.info.identifier] = "\((try? bundle.path.canonical()) ?? bundle.path)/"
@@ -59,18 +97,14 @@ final class Applications {
             icons[bundle.info.identifier] = bundle.icon.flatMap { try? File.readBytes($0) } ?? Applications.plain
         }
 
-        kept = icons.keys.toArray().sorted()
-        if let list, let text = try? File.read(list) {
-            kept = text.split(separator: '\n').map { String($0) }.filter { icons[$0] != none }
-        }
+        kept = lines(list, else: kept)
+        recentInDock = lines(dockList, else: recentInDock)
+        recent = lines(recentList, else: recent)
+    }
 
-        if let dockList, let text = try? File.read(dockList) {
-            recentInDock = text.split(separator: '\n').map { String($0) }.filter { icons[$0] != none }
-        }
-
-        if let recentList, let text = try? File.read(recentList) {
-            recent = text.split(separator: '\n').map { String($0) }.filter { icons[$0] != none }
-        }
+    fn lines(_ list: String?, else now: String[]) -> String[] {
+        let its = list.flatMap { try? File.read($0) }.map { $0.split(separator: '\n').map { String($0) }.toArray() } ?? now
+        return its.filter { icons[$0] != none }
     }
 
     /// The one that a program belongs to, by the path of that.
@@ -153,7 +187,7 @@ final class Applications {
                 continue
             }
 
-            let to = chosen?.info.identifier ?? (isFolder ? DesktopMenus.application : all.first { $0.opens(file) }?.info.identifier)
+            let to = chosen?.info.identifier ?? (isFolder ? DesktopMenus.application : defaults.openers(of: file, among: all).first?.info.identifier)
             guard let its = to, bundles[its] != none else {
                 left.append(file)
                 continue
@@ -174,12 +208,10 @@ final class Applications {
         return left
     }
 
-    /// Those that open all of these.
+    /// Those that open all of these, what they are opened in first.
     fn openers(of files: FilePath[]) -> Bundle[] {
         if files.isEmpty || files.contains(where: { Directory.exists($0) }) { return [] }
-        return all.filter { bundle in
-            files.allSatisfy { bundle.opens($0) }
-        }.toArray()
+        return defaults.openers(of: files, among: all)
     }
 
     /// For one that has no icon.

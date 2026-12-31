@@ -51,6 +51,7 @@ public final class Switcher {
 
     /// The icons that applications have, as SVG.
     public fn install(_ applications: [String: U8[]]) {
+        icons = [:]
         for (application, icon) in applications {
             if (try? document.images.add(encoded: icon, named: "switcher:\(application)")) != none {
                 icons[application] = "switcher:\(application)"

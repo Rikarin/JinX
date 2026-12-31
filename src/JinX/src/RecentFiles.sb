@@ -1,0 +1,31 @@
+module JinX
+
+import Services
+
+/// What an application wants of the documents that were opened in it.
+package union RecentFiles: Sendable {
+    All
+
+    /// One of them, which is to be there for the application.
+    Open(String)
+    Clear
+
+    /// Asks the application's gate: the paths, those of `Open` where it is there.
+    /// Without a gate there are none.
+    async fn asked() -> String[] {
+        guard let connection = try? await Connection.session() else { return [] }
+        defer {
+            connection.close()
+        }
+
+        let documents = DocumentsClient(connection, patience: .seconds(5))
+        match self {
+            case .All            => return (try? await documents.list()) ?? []
+            case .Open(let path) => return (try? await documents.open(path)) == true ? [path] : []
+            case .Clear => {
+                try? await documents.clear()
+                return []
+            }
+        }
+    }
+}

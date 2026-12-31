@@ -17,6 +17,10 @@ public union AppKind {
     /// through, blurred, as a sidebar; its other parts have a background then.
     InsetWindow(Int2)
 
+    /// The same in a size that nobody can change but the application, which fits
+    /// it to what is in it: it does not get that of another window of its.
+    FixedWindow(Int2)
+
     /// A panel: a window that is answered and goes, with no title bar and no
     /// buttons of the desktop's, as that which asks for a file. In its markup
     /// the class `window-drag` is on what moves it, but for the controls in
@@ -36,6 +40,7 @@ public union AppKind {
     var size: Int2 => match self {
         case .Window(let size)      => size
         case .InsetWindow(let size) => size
+        case .FixedWindow(let size) => size
         case .Panel(let size)       => size
         case .Question(let size)    => size
         // Of the window that is there for the platform and never shown.
@@ -44,6 +49,7 @@ public union AppKind {
 
     var isInset: Bool => match self {
         case .InsetWindow(_) => true
+        case .FixedWindow(_) => true
         case _               => false
     }
 
@@ -54,8 +60,9 @@ public union AppKind {
     }
 
     var isResizable: Bool => match self {
-        case .Question(_) => false
-        case _            => true
+        case .Question(_)    => false
+        case .FixedWindow(_) => false
+        case _               => true
     }
 
     var isInBar: Bool => match self {

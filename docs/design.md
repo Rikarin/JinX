@@ -476,9 +476,27 @@ files and its signature. `src/Bundle` reads, signs and verifies one, and
 `/data`, has what was installed for everybody, and `~/Applications` the user's.
 They are looked at in that order, and the first with an identifier is the one, so
 that none can replace the system's. How one is signed, and the image it is handed on in,
-`<Name>.jdi`, are in [app-bundles.md](app-bundles.md). A registry that notices a
-new one while the shell runs is to come
-([#38](https://github.com/Rikarin/JinX/issues/38)).
+`<Name>.jdi`, are in [app-bundles.md](app-bundles.md).
+
+**Which there are is no list that could be wrong**
+([#38](https://github.com/Rikarin/JinX/issues/38)). `Registry` (`src/Bundle`) reads
+the folders once and is then told by the kernel what changes in them, so that an
+application copied in, replaced or deleted is in the dock, the menus and the icons of
+files, or gone from them, at once; no other is read again. What the user kept in the dock
+of one that is gone is there again with it.
+
+**A file opens in what the user chose for its kind,** the end of its name, and else
+in the first that knows it: the system's before others. Get Info has the choice, "Open
+With" the chosen one on top and with "Other…" any that is installed, whether it says
+that it opens such files or not, and `open`, Files, the desktop and the dock all go by
+`~/.config/jinx/default-applications`. It holds for all files of a kind; for a single one, as
+a Mac can, it cannot be said.
+
+**Recent documents are written down by the gate, not by the application,** in
+`~/.local/state/jinx/recent-documents`: what the user opened with it or chose in the
+dialog. "Open Recent" of the SDK's File menu asks the gate (`io.jinx.Documents`), which
+answers about this application alone and shows it one of them again. It is refused
+where the path leads elsewhere by now, since the application could have put a link there.
 
 **Nothing starts that is not signed by somebody trusted.** `open` verifies an
 application each time, asks the user once about what did not come with the system,

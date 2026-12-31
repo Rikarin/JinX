@@ -35,8 +35,7 @@ final class SwitcherPart {
         options.styles.append(Switcher.sheet)
         application = UiApplication(options, platform: platform, window: window)
         switcher = Switcher(in: application.document)
-        switcher.names = applications.names
-        switcher.install(applications.icons)
+        install(applications)
         application.begin()
         switcher.pointed = { at in
             link?.desktop.pointApplication(index: U32(at))
@@ -47,6 +46,12 @@ final class SwitcherPart {
             link?.desktop.switchTo(index: U32(at))
             link?.flush()
         }
+    }
+
+    /// Takes the applications that are there now.
+    fn install(_ applications: Applications) {
+        switcher.names = applications.names
+        switcher.install(applications.icons)
     }
 
     fn show(_ applications: String[], chosen: Int) {

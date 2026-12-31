@@ -1,0 +1,67 @@
+module Bundle
+
+import Sable.IO
+
+/// The documents that the user opened, the last first, and in which application.
+/// The gate of an application writes them down as it shows them to it, so that
+/// they are what the user chose and not what the application says.
+///
+/// ```sable
+/// let recent = RecentDocuments(in: FilePath("/nowhere"))
+/// assert(recent.all(of: "io.jinx.TextEdit").isEmpty)
+/// ```
+public struct RecentDocuments: Sendable {
+    /// How many are kept of each application.
+    public static let limit: Int = 10
+
+    let list: FilePath
+
+    /// Those in a file, `<identifier> <path>` to a line.
+    public init(in list: FilePath) {
+        self.list = list
+    }
+
+    /// Those of a user, by their home.
+    public static fn ofUser(home: String) -> RecentDocuments => RecentDocuments(in: FilePath("\(home)/.local/state/jinx/recent-documents"))
+
+    /// Those of an application that are still there.
+    public fn all(of application: String) -> String[] => read().filter { $0.0 == application && File.exists($0.1) }.map { $0.1 }.toArray()
+
+    /// Puts one first. It has to be the path of the file itself: of a link nobody
+    /// knows where it leads tomorrow.
+    public fn add(_ path: String, of application: String) throws(IoError) {
+        if path.contains("\n") || application.contains(" ") { return }
+        var its = read()
+        if let first = its.first, first.0 == application && first.1 == path { return }
+        its.removeAll { $0.0 == application && $0.1 == path }
+        its.insert((application, path), at: 0)
+        var count = 0
+        its = its.filter { one in
+            if one.0 == application { count += 1 }
+            return one.0 != application || count <= RecentDocuments.limit
+        }.toArray()
+
+        try write(its)
+    }
+
+    /// Forgets those of an application.
+    public fn clear(_ application: String) throws(IoError) {
+        try write(read().filter { $0.0 != application }.toArray())
+    }
+
+    fn read() -> (String, String)[] {
+        guard let text = try? File.read(list) else { return [] }
+        var its: (String, String)[] = []
+        for line in text.split(separator: '\n') {
+            if let space = line.firstIndex(of: ' ') { its.append((String(line[..<space]), String(line[space...].dropFirst(1)))) }
+        }
+
+        return its
+    }
+
+    // Two at once: the last one's holds.
+    fn write(_ its: (String, String)[]) throws(IoError) {
+        if let parent = list.parent { try Directory.create(parent, recursive: true) }
+        try File.replaceContents(list, its.map { "\($0.0) \($0.1)\n" }.joined())
+    }
+}

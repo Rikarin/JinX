@@ -238,9 +238,11 @@ public final class Dock {
         return last.prefix(1).uppercased() + last.dropFirst(1)
     }
 
-    /// The applications that can be started, with their icons as SVG.
+    /// The applications that can be started, with their icons as SVG: all of
+    /// them, and no others from now on. What is kept is told after it.
     public fn install(_ applications: [String: U8[]]) {
         installed = applications.keys.toArray().sorted()
+        icons = [:]
         for (application, icon) in applications {
             // One that is no picture has its letter, as one without.
             if (try? document.images.add(encoded: icon, named: "dock:\(application)")) != none {

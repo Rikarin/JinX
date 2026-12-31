@@ -20,7 +20,7 @@ final class DeskPart {
     let window: WaylandWindow
     let application: UiApplication
     let desktop: Desktop
-    let formats: FormatArt
+    var formats: FormatArt = FormatArt()
     var shown: FolderItem[]? = none
 
     init(on whole: WaylandPlatform, _ display: Int, _ applications: Applications, places: Places) throws {
@@ -42,10 +42,17 @@ final class DeskPart {
             _ = try images.add(encoded: bytes, named: FilePath(path).stem ?? path)
         }
 
-        formats = FormatArt(applications.all).shown { name, bytes in (try? images.add(encoded: bytes, named: name)) != none }
         desktop = Desktop(in: application.document, places: places, top: TopBar.height, bottom: Dock.reserved)
         application.begin()
         window.show()
+        install(applications)
+    }
+
+    /// Takes the applications that are there now, for the icons of their files.
+    fn install(_ applications: Applications) {
+        let images = application.document.images
+        formats = FormatArt(applications.all, by: applications.defaults).shown { name, bytes in (try? images.add(encoded: bytes, named: name)) != none }
+        shown = none
     }
 
     /// The icons of these; none on a display that has none.

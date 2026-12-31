@@ -10,6 +10,7 @@ import JinX
 import Platform
 import Platform.Headless
 import Platform.Ui
+import Sable.Concurrency
 import Sable.IO
 import Sable.Math.Geometry
 import Sable.Testing
@@ -193,7 +194,7 @@ fn aDocumentIsKeptInItsFile() {
     let note = Note()
     let trial = AppTrial { app in app.hold(note) }
     let path = trial.files.dataDirectory.appending("one.txt")
-    expect(trial.menu("File") == ["New", "Open…", "", "Save", "Save As…", "", "Close Window"], "\(trial.menu("File"))")
+    expect(trial.menu("File") == ["New", "Open…", "(Open Recent)", "", "Save", "Save As…", "", "Close Window"], "\(trial.menu("File"))")
     expect(trial.running.window.title == "Untitled")
     note.write("first")
     trial.turn()
@@ -203,7 +204,7 @@ fn aDocumentIsKeptInItsFile() {
     trial.press(.S, command)
     trial.turn(until: { !note.hasUnsavedChanges })
     expect(try! File.read(path) == "first")
-    expect(trial.running.window.title == "one.txt" && trial.menu("File")[3] == "(Save)")
+    expect(trial.running.window.title == "one.txt" && trial.menu("File")[4] == "(Save)")
 
     // With a file nothing is asked.
     note.write("second")
@@ -261,7 +262,7 @@ fn nothingIsLostByClosing() {
     trial.press(.W, command)
     trial.platform.simulatedDialogs.answerNext(files: [])
     trial.click("Save")
-    trial.turn(until: { trial.menu("File")[4] == "Save As…" })
+    trial.turn(until: { trial.menu("File")[5] == "Save As…" })
     expect(trial.running.isRunning)
     trial.press(.W, command)
     trial.platform.simulatedDialogs.answerNext(files: [path])
@@ -282,7 +283,7 @@ fn nothingIsLostByClosing() {
 @test
 fn withoutADesktopsDialogsNoFileIsAskedFor() {
     let trial = AppTrial(hasPickers: false) { app in app.hold(Note()) }
-    expect(trial.menu("File") == ["New", "(Open…)", "", "(Save)", "(Save As…)", "", "Close Window"])
+    expect(trial.menu("File") == ["New", "(Open…)", "(Open Recent)", "", "(Save)", "(Save As…)", "", "Close Window"])
     trial.end()
 }
 
@@ -507,4 +508,40 @@ fn aFileIsWrittenOverWhereNoOtherCanBeBesideIt() {
     // The same file, which is all that a closed in application was given.
     expect(before.isSameFile(as: try! File.metadata(path)))
     expect(!File.exists("\(Environment.variables()["HOME"] ?? "")/.saving-a.txt"))
+}
+
+@test
+fn whatWasOpenedBeforeIsInTheMenu() {
+    let files = try! HeadlessFileSystemHost()
+    let (one, two) = (files.dataDirectory.appending("one.txt"), files.dataDirectory.appending("two.txt"))
+    try! File.write(one, "words")
+    let known = Mutex(["\(one)", "\(two)"])
+    let diary = Diary()
+    let trial = AppTrial(files: files) { app in
+        // As the gate: one that is gone is not opened.
+        app.recent = { what in
+            match what {
+                case .Open(let path) => return File.exists(path) ? [path] : []
+                case .Clear          => known.withLock { $0 = [] }
+                case .All            => ()
+            }
+
+            return known.withLock { $0 }
+        }
+
+        app.hold(diary)
+    }
+
+    fn labels() -> String[] => trial.submenu("File", "Open Recent")
+    trial.turn(until: { labels().count == 4 })
+    expect(labels() == ["one.txt", "two.txt", "", "Clear Menu"], "\(labels())")
+    trial.choose("File", "Open Recent", "one.txt")
+    trial.turn(until: { diary.path != none })
+    expect(diary.path == one && diary.text == "words")
+    trial.choose("File", "Open Recent", "two.txt")
+    trial.turn(until: { trial.app.dialogs.isOpen })
+    trial.click("OK")
+    trial.choose("File", "Open Recent", "Clear Menu")
+    trial.turn(until: { labels().isEmpty })
+    trial.end()
 }

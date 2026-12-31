@@ -1,0 +1,28 @@
+@param ask: OpenWith
+<!-- Which application is to open some files. `ask` is src/OpenWith.sb. -->
+<ask-strip class="window-bar flex items-center justify-center shrink-0 h-9 text-[13px] font-semibold">Open With</ask-strip>
+<ask-question class="px-4 pb-3 text-[13px]">@ask.question</ask-question>
+<ScrollView class="shrink-0 h-64 mx-4 rounded-md border border-line">
+    @for (var row in rows) {
+        <AppRow key="@row.1.info.identifier" ask="@ask" bundle="@row.1" at="@row.0"/>
+    }
+</ScrollView>
+@if (!ask.kinds.isEmpty) {
+    <CheckBox class="mx-4 mt-3 text-[13px]" label="@ask.always" bind:isChecked="@ask.isForAll"/>
+}
+<ask-buttons class="flex justify-end gap-2 p-4">
+    <Button class="w-24 h-7 text-[13px]" label="Cancel" on:click="@cancel"/>
+    <Button class="w-24 h-7 text-[13px]" variant="primary" label="Open" isDisabled="@(ask.chosen.value == none)" on:click="@open"/>
+</ask-buttons>
+
+@code {
+    var rows: (Int, Bundle)[] => ask.bundles.enumerated().map { ($0.0, $0.1) }.toArray()
+
+    fn cancel() {
+        ask.closes()
+    }
+
+    fn open() {
+        ask.open()
+    }
+}

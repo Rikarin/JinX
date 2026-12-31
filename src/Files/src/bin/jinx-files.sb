@@ -6,8 +6,9 @@ import Folders
 import JinX
 
 /// A window on the folder it is given, or on the user's home; with `--info` one
-/// about each of the files it is given.
-fn main() -> Int => App.run("io.jinx.Files", .InsetWindow(isAbout ? Int2(320, 640) : Int2(920, 560)), views: views()) { app in
+/// about each of the files it is given, and with `--open-with` the question which
+/// application they are to be opened in.
+fn main() -> Int => App.run("io.jinx.Files", isAbout ? .FixedWindow(Int2(320, 640)) : isQuestion ? .FixedWindow(Int2(380, 430)) : .InsetWindow(Int2(920, 560)), views: views()) { app in
     let home = Environment.homeDirectory ?? FilePath("/")
     let given = app.arguments.first.map { FilePath($0) }
     let wake = app.platform.waker
@@ -17,6 +18,7 @@ fn main() -> Int => App.run("io.jinx.Files", .InsetWindow(isAbout ? Int2(320, 64
         places: Folders.places(), trash: .ofUser(),
         look: chosen.look.peek(), showsHidden: chosen.showsHidden.peek(), favorites: .ofSide(home: home), docked: .ofDock(home: home), history: .ofUser(home: home),
         bundles: { Bundle.all(in: Bundle.folders(home: "\(home)")) },
+        defaults: .ofUser(home: "\(home)"),
         launch: { application, files in
             do {
                 try OpenRequest("\(application)", files.map { "\($0)" }).send(waits: false)
@@ -33,9 +35,15 @@ fn main() -> Int => App.run("io.jinx.Files", .InsetWindow(isAbout ? Int2(320, 64
         return
     }
 
+    if isQuestion && !app.arguments.isEmpty {
+        build(app, files, asksWith: app.arguments.map { FilePath($0) }.toArray())
+        return
+    }
+
     let options = Environment.arguments()
     let command = options.contains("--find") ? "file.find" : options.contains("--go-to") ? "go.to" : options.contains("--empty-trash") ? "file.empty" : none
     build(app, files, recent: .ofUser(home: home), begins: command)
 }
 
 var isAbout: Bool => Environment.arguments().contains("--info")
+var isQuestion: Bool => Environment.arguments().contains("--open-with")

@@ -61,6 +61,7 @@ final class Bars {
         let waker = platform.waker
         trash = TrashWatch(.ofUser()) { waker.wake() }
         folders = DockFolders { waker.wake() }
+        applications.follow { waker.wake() }
         deskFiles = DeskFiles { waker.wake() }
         workWindow = WorkWindow(on: platform, deskFiles.work)
         deskList = Environment.variables()["STATE_DIRECTORY"].map { "\($0)/desktop" }
@@ -161,7 +162,6 @@ final class Bars {
                 bar.top.powered = [weak self] { request in self?.leave(request) }
                 bar.top.insisted = [weak self] { request in self?.ask(request) }
                 bar.top.launched = [weak self] { application in _ = self?.applications.open(application) }
-                bar.top.canOpenSettings = applications.bundles[Bars.settings] != none
                 bar.top.settings = [weak self] { pane in self?.openSettings(pane) }
                 bar.top.cleared = [weak self] {
                     self?.applications.keep(recent: [])
@@ -174,6 +174,28 @@ final class Bars {
                 say("no bar on \(display.name): \(error)")
             }
         }
+    }
+
+    /// Has all of it show the applications that are there now.
+    fn install() {
+        for bar in all.values {
+            bar.install()
+        }
+
+        for dock in docks.values {
+            dock.install()
+            dock.dock.show(windows, inBar: inBar, hidden: hidden)
+        }
+
+        for switcher in switchers.values {
+            switcher.install(applications)
+        }
+
+        for desk in desks.values {
+            desk.install(applications)
+        }
+
+        showRecent()
     }
 
     fn showRecent() {
@@ -354,7 +376,7 @@ final class Bars {
             self.refresh()
             let entries = files.isEmpty
                 ? DesktopMenus.context(self.deskState, self.backdrops.pictures.names, chosen: self.backdrops.chosen)
-                : DesktopMenus.context(self.deskState, files.count == 1 ? "“\(files[0].fileName ?? "")”" : "\(files.count) Items", isFolder: desktop.chosenFolder != none, openers: self.applications.openers(of: files))
+                : DesktopMenus.context(self.deskState, files.count == 1 ? "“\(files[0].fileName ?? "")”" : "\(files.count) Items", isFolder: desktop.chosenFolder != none, hasFilesOnly: !files.contains { Directory.exists($0) }, openers: self.applications.openers(of: files))
             bar.top.open(entries, at: point)
         }
 
@@ -422,6 +444,7 @@ final class Bars {
                 let about = files.isEmpty ? [deskFiles.folder].compactMap { $0 }.toArray() : files
                 _ = applications.open(DesktopMenus.application, [["--info"], about.map { "\($0)" }].flatMap { $0 }.toArray())
             }
+            case 45 => _ = applications.open(DesktopMenus.application, [["--open-with"], files.map { "\($0)" }].flatMap { $0 }.toArray())
             case 6  => desktop.open()
             case 7  => desktop.rename()
             case 8  => deskFiles.duplicate(files)
@@ -460,6 +483,7 @@ final class Bars {
 
     /// Shows what is active now, and draws; whether any wants another frame.
     fn turn(_ now: ZonedDateTime) -> Bool {
+        if applications.look() { install() }
         while let heard = link?.heard.tryReceive() {
             if case .Windows(let now, let hiddenNow) = heard {
                 windows = now
@@ -614,6 +638,13 @@ final class Bar {
     /// What status items were told of the bar's look last.
     var isDark: Bool? = none
 
+    /// Takes the applications that are there now.
+    fn install() {
+        top.install(applications.icons)
+        top.names = applications.names
+        top.canOpenSettings = applications.bundles[Bars.settings] != none
+    }
+
     init(on whole: WaylandPlatform, _ display: Int, _ link: DesktopLink?, _ applications: Applications) throws {
         self.link = link
         self.applications = applications
@@ -655,8 +686,7 @@ final class Bar {
             }
         }
 
-        top.install(applications.icons)
-        top.names = applications.names
+        install()
         top.asked = [weak self] { request, application in
             self?.tell { desktop, _ in
                 match request {

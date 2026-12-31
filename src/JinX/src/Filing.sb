@@ -25,6 +25,12 @@ final class Filing {
     let chosen: Channel<(Choice, FilePath?)> = Channel()
     var isChoosing: Bool = false
 
+    // What is in "Open Recent", and what another thread was told for it: the
+    // list, and one that was chosen, with whether it is there.
+    var recent: String[] = []
+    let listed: Channel<String[]> = Channel()
+    let reopened: Channel<(FilePath, Bool)> = Channel()
+
     // The window was to be closed, and is once it is saved.
     var isClosing: Bool = false
     var title: String = ""
@@ -58,6 +64,7 @@ final class Filing {
 
         add("file.new", "New", KeyChord(.N, .Control), { true }, [weak self] { self?.startAnother() })
         add("file.open", "Open…", KeyChord(.O, .Control), [weak self] { hasPickers && self?.isChoosing == false }, [weak self] { self?.choose(.Open) })
+        app.menus.add(.Submenu("Open Recent"), to: "File")
         app.separate(in: "File")
         add("file.save", "Save", KeyChord(.S, .Control), [weak self] { self?.canSave(hasPickers) ?? false }, [weak self] { _ = self?.save() })
         add("file.save-as", "Save As…", KeyChord(.S, KeyModifiers.Control | .Shift), [weak self] { hasPickers && self?.isChoosing == false }, [weak self] { self?.choose(.Save) })
@@ -80,15 +87,34 @@ final class Filing {
             open(FilePath(first))
         }
 
+        askRecent()
         show()
     }
 
     fn turn() {
+        while let now = listed.tryReceive() {
+            if now != recent {
+                recent = now
+                showRecent()
+            }
+        }
+
+        while let (path, isThere) = reopened.tryReceive() {
+            if isThere {
+                take(path)
+            } else {
+                app.dialogs.choose("“\(path.fileName ?? "")” could not be opened.", message: "It was moved or deleted.", choices: ["OK"]) { _ in }
+            }
+
+            askRecent()
+        }
+
         while let (choice, path) = chosen.tryReceive() {
             isChoosing = false
             let wasClosing = isClosing
             isClosing = false
             guard let path else { continue }
+            askRecent()
             match choice {
                 case .Open => take(path)
                 case .Save => {
@@ -179,6 +205,44 @@ final class Filing {
             try document.open(path)
         } catch {
             app.dialogs.choose("“\(path.fileName ?? "")” could not be opened.", message: "\(error)", choices: ["OK"]) { _ in }
+        }
+    }
+
+    // Asks for the list again, as it may be another now.
+    fn askRecent(_ what: RecentFiles = .All) {
+        let ask = app.recent
+        let (listed, waker) = (listed, app.platform.waker)
+        _ = Task.detached {
+            listed.trySend(await ask(what))
+            waker.wake()
+        }
+    }
+
+    fn reopen(_ path: String) {
+        let ask = app.recent
+        let (reopened, waker) = (reopened, app.platform.waker)
+        _ = Task.detached {
+            let there = await ask(.Open(path))
+            reopened.trySend((FilePath(path), there == [path]))
+            waker.wake()
+        }
+    }
+
+    fn showRecent() {
+        guard let menu = app.menus.submenus["Open Recent"] else { return }
+        menu.clearItems()
+        menu.isDisabled = recent.isEmpty
+        let names = recent.map { FilePath($0).fileName ?? $0 }.toArray()
+        for (path, name) in zip(recent, names) {
+            // Of two with one name, where each is.
+            let folder = FilePath(path).parent?.fileName
+            let title = names.filter { $0 == name }.count > 1 ? "\(name) — \(folder ?? "Computer")" : name
+            EventRouter.addHandler(ClickEvent.self, on: menu.addItem(title), [weak self] { _, _ in self?.reopen(path) })
+        }
+
+        if !recent.isEmpty {
+            menu.addSeparator()
+            EventRouter.addHandler(ClickEvent.self, on: menu.addItem("Clear Menu"), [weak self] { _, _ in self?.askRecent(.Clear) })
         }
     }
 

@@ -129,8 +129,11 @@ public final class AppTrial {
     public fn menu(_ title: String) -> String[] {
         guard let menu = platform.menuBar?.menus.first(where: { $0.title == title }) else { return ["no \(title)"] }
         return menu.entries.map { entry in
-            guard case .Item(let item) = entry else { return "" }
-            return item.isEnabled ? item.title : "(\(item.title))"
+            return match entry {
+                case .Item(let item)   => item.isEnabled ? item.title : "(\(item.title))"
+                case .Submenu(let its) => its.isEnabled ? its.title : "(\(its.title))"
+                case _                 => ""
+            }
         }
     }
 
@@ -145,5 +148,31 @@ public final class AppTrial {
     public fn choose(_ menu: String, _ title: String) {
         platform.choose(menuItem: item(menu, title).id)
         turn()
+    }
+
+    /// The labels in a submenu, a line being empty.
+    public fn submenu(_ menu: String, _ title: String) -> String[] => entries(menu, title).map { entry in
+        guard case .Item(let item) = entry else { return "" }
+        return item.title
+    }
+
+    public fn choose(_ menu: String, _ submenu: String, _ title: String) {
+        for entry in entries(menu, submenu) {
+            if case .Item(let item) = entry, item.title == title {
+                platform.choose(menuItem: item.id)
+                turn()
+                return
+            }
+        }
+
+        fatalError("there is no \(title) in \(submenu)")
+    }
+
+    fn entries(_ menu: String, _ submenu: String) -> SystemMenuEntry[] {
+        for entry in platform.menuBar!.menus.first(where: { $0.title == menu })!.entries {
+            if case .Submenu(let its) = entry, its.title == submenu { return its.entries }
+        }
+
+        fatalError("there is no \(submenu) in \(menu)")
     }
 }

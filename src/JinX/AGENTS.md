@@ -70,7 +70,7 @@ made again:
   elsewhere. `jinx-settings list io.jinx.<Name>` shows them, so the summary is for
   people. A test's `AppTrial` keeps none.
 - **Documents.** Derive from `FileDocument`, call `touch` with each change, and
-  `app.hold(document)`. New, Open, Save, Save As and the question before
+  `app.hold(document)`. New, Open, Open Recent, Save, Save As and the question before
   something is lost are then there. One whose `savesItself` is true is saved
   once nothing was changed for a moment, but not over what another program wrote.
 - **Questions.** `app.dialogs`, never a window of your own.

@@ -53,6 +53,11 @@ final class Doorway {
             if bytes[0] != 0x6C { throw BusError.Malformed("not of this machine") }
             guard var message = try Message.decoded(bytes) else { continue }
             message.sender = ""
+            if !rules.isSystem && message.kind == .Call && message.destination == GateRules.documents {
+                try await answer(message, about: files)
+                continue
+            }
+
             if case .Refused(let what) = rules.outgoing(message) {
                 refusals.tell(what)
                 if message.kind == .Call && !message.isOneWay { try await answer(message, "an application may not do that") }
@@ -64,11 +69,38 @@ final class Doorway {
     }
 
     async fn answer(_ call: Message, _ why: String) throws {
-        var refusal = call.refusal(ServiceError(ServiceError.accessDenied, why))
-        refusal.serial = call.serial
-        refusal.sender = "org.freedesktop.DBus"
-        refusal.destination = name.withLock { $0 }
-        try await give(refusal.encoded())
+        try await say(call.refusal(ServiceError(ServiceError.accessDenied, why)), to: call, as: "org.freedesktop.DBus")
+    }
+
+    // `Documents` of src/Services, which is nobody's on the bus.
+    async fn answer(_ call: Message, about files: Files) throws {
+        guard call.interface == GateRules.documents, call.path == "/io/jinx/Documents" else {
+            refusals.tell("\(call.destination) \(call.interface).\(call.member)")
+            try await answer(call, "an application may not do that")
+            return
+        }
+
+        match call.member {
+            case "List" => try await say(call.answer().with(await files.listed()), to: call, as: GateRules.documents)
+            case "Open" => {
+                let path = (try? call.values())?.first?.text ?? ""
+                try await say(call.answer().with(await files.reopen(path)), to: call, as: GateRules.documents)
+            }
+            case "Clear" => {
+                await files.forget()
+                try await say(call.answer(), to: call, as: GateRules.documents)
+            }
+            case _ => try await answer(call, "there is no \(call.member)")
+        }
+    }
+
+    async fn say(_ answer: Message, to call: Message, as sender: String) throws {
+        if call.isOneWay { return }
+        var its = answer
+        its.serial = call.serial
+        its.sender = sender
+        its.destination = name.withLock { $0 }
+        try await give(its.encoded())
     }
 
     async fn give(_ bytes: U8[]) throws {

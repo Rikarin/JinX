@@ -31,7 +31,7 @@ final class DockPart {
 
     // The pictures of what is in its folders, once one was opened.
     var formats: FormatArt? = none
-    let bundles: Bundle[]
+    let applications: Applications
 
     // What was read of a folder, for the loop.
     let found: Channel<(String, FolderItem[])> = Channel()
@@ -43,7 +43,7 @@ final class DockPart {
         self.whole = whole
         self.display = display
         self.link = link
-        bundles = applications.all
+        self.applications = applications
         platform = ScreenPlatform(whole)
         var place = WindowOptions(title: "dock")
         place.displayIndex = display
@@ -60,11 +60,8 @@ final class DockPart {
         // Its menus are in this window, which grows for them.
         application.host.opensPopups = false
         dock = Dock(in: application.document)
-        dock.names = applications.names
-        dock.install(applications.icons)
         dock.desktop = DesktopMenus.application
-        dock.keep(applications.kept)
-        dock.keep(recent: applications.recentInDock)
+        install()
         let art = FileArt.pictures
         fn picture(_ name: String) -> U8[] => art.first { FilePath($0.path).stem == name }!.bytes
         try dock.addFolderArt(full: picture("art-folder"), empty: picture("art-folder-empty"))
@@ -118,6 +115,15 @@ final class DockPart {
         }
     }
 
+    /// Takes the applications that are there now.
+    fn install() {
+        dock.names = applications.names
+        dock.install(applications.icons)
+        dock.keep(applications.kept)
+        dock.keep(recent: applications.recentInDock)
+        formats = none
+    }
+
     /// What is in a folder, which another thread has read.
     fn show(_ files: FolderItem[], in folder: String) {
         let images = application.document.images
@@ -126,7 +132,7 @@ final class DockPart {
                 _ = try? images.add(encoded: bytes, named: FilePath(path).stem ?? path)
             }
 
-            formats = FormatArt(bundles).shown { name, bytes in (try? images.add(encoded: bytes, named: name)) != none }
+            formats = FormatArt(applications.all, by: applications.defaults).shown { name, bytes in (try? images.add(encoded: bytes, named: name)) != none }
         }
 
         dock.open(folder: folder, files.map { DockFile("\($0.path)", $0.name, art: formats?.art(of: $0) ?? "art-document") })

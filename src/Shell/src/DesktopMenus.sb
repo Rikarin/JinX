@@ -146,12 +146,17 @@ struct DesktopMenus {
 
     /// The one of what is selected: one of that `name`, or several. One that is a
     /// folder can be pasted into.
-    static fn context(_ state: DeskState, _ name: String, isFolder: Bool, openers: Bundle[]) -> MenuEntry[] {
+    static fn context(_ state: DeskState, _ name: String, isFolder: Bool, hasFilesOnly: Bool, openers: Bundle[]) -> MenuEntry[] {
         var all = [MenuEntry(id: 6, .Item, "Open")]
-        if !openers.isEmpty {
+        if hasFilesOnly && (state.hasFiles || !openers.isEmpty) {
             all.append(MenuEntry(id: 40, .Submenu, "Open With"))
             for (at, bundle) in openers.enumerated() {
-                all.append(MenuEntry(id: firstOpener + U32(at), in: 40, .Item, bundle.info.name))
+                all.append(MenuEntry(id: firstOpener + U32(at), in: 40, .Item, at == 0 && openers.count > 1 ? "\(bundle.info.name) (default)" : bundle.info.name))
+            }
+
+            if state.hasFiles {
+                if !openers.isEmpty { all.append(MenuEntry(id: 46, in: 40, .Separator)) }
+                all.append(MenuEntry(id: 45, in: 40, .Item, "Other…"))
             }
         }
 

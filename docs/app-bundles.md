@@ -48,7 +48,9 @@ build, and adds an object to a line: `{"type": "bundle", "path", "identifier",
 ## Opening one
 
 `open` takes an application, files, folders and links, and finds who opens each by
-their `Info.json`; the first application in the order of the folders wins. `open -a
+their `Info.json`: the application that the user chose for that kind of file or link
+(`~/.config/jinx/default-applications`), and else the first in the order of the
+folders. `open -a
 <name>` names it. In a terminal and from the desktop it is the same request at
 `/run/jinx/open`, and what answers there does all of this each time:
 

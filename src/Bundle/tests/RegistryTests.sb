@@ -1,0 +1,121 @@
+module BundleTests
+
+import Bundle
+import Sable.Concurrency
+import Sable.IO
+import Sable.Testing
+
+fn named(_ name: String, _ extensions: String[] = [], schemes: String[] = []) -> BundleInfo {
+    var its = BundleInfo(identifier: "io.jinx.\(name)", name: name, version: "1", entryPoint: "Contents/Bin/it")
+    if !extensions.isEmpty { its.documentTypes = [DocumentType("Kind", extensions: extensions)] }
+    its.urlSchemes = schemes
+    return its
+}
+
+fn names(_ registry: Registry) -> String[] => registry.all.map { $0.info.name }.toArray()
+
+@test
+fn aRegistryReadsOnlyWhatChanged() {
+    trial { folder in
+        let (system, own) = (folder.appending("system"), folder.appending("own"))
+        _ = make(named("Notes"), in: system)
+        let registry = Registry(in: [system, own])
+        expect(names(registry) == ["Notes"])
+        let added = make(named("Added"), in: own)
+        // Others that changed too are not looked at.
+        _ = make(named("Unseen"), in: own)
+        expect(registry.update(added) && names(registry) == ["Notes", "Added"])
+        // What it has besides is nothing to the registry.
+        expect(!registry.update(added.appending("Contents/Resources/a.txt")) && !registry.update(folder) && !registry.update(own.appending("a.txt")))
+        try! File.write(added.appending("Contents/Info.json"), named("Added", ["txt"]).text())
+        expect(registry.update(added.appending("Contents/Info.json")) && registry.all[1].opens(FilePath("/a.txt")))
+        try! Directory.remove(added, recursive: true)
+        expect(registry.update(added) && names(registry) == ["Notes"] && !registry.update(added))
+    }
+}
+
+@test
+fn oneThatIsCopiedIsThereOnceItIsWhole() {
+    trial { folder in
+        let registry = Registry(in: [folder])
+        let path = folder.appending("Slow.app")
+        try! Directory.create(path.appending("Contents/Bin"), recursive: true)
+        expect(!registry.update(path))
+        try! File.write(path.appending("Contents/Info.json"), named("Slow").text())
+        expect(!registry.update(path.appending("Contents/Info.json")) && registry.all.isEmpty)
+        try! File.write(path.appending("Contents/Bin/it"), "x")
+        expect(registry.update(path.appending("Contents/Bin/it")) && names(registry) == ["Slow"])
+    }
+}
+
+@test
+fn theSystemsStaysTheOneInTheRegistry() {
+    trial { folder in
+        let (system, own) = (folder.appending("system"), folder.appending("own"))
+        _ = make(named("Notes"), in: system)
+        let registry = Registry(in: [system, own])
+        let fake = make(named("Notes"), in: own, "Fake")
+        expect(registry.update(fake))
+        expect(registry.all.count == 1 && registry.all[0].path == system.appending("Notes.app"))
+    }
+}
+
+@test
+fn foldersAreFollowedAlsoFromBeforeTheyAreThere() async {
+    let folder = try! Temp.directory()
+    let own = folder.path.appending("own")
+    let registry = Registry(in: [own])
+    let told: Channel<String[]> = Channel()
+    registry.follow { told.trySend(names(registry)) }
+    let path = make(named("Later"), in: own)
+    while (await told.receive()) != ["Later"] { }
+    try! Directory.remove(path, recursive: true)
+    while (await told.receive()) != [] { }
+}
+
+@test
+fn aFileOpensInWhatTheUserChose() {
+    trial { folder in
+        let all = [named("Text", ["txt", "gz"]), named("Pages", ["txt"], schemes: ["http"]), named("Web", schemes: ["http"]), named("Archive", ["gz"])].map { try! Bundle(at: make($0, in: folder)) }.toArray()
+        let defaults = DefaultApplications(in: folder.appending("a/defaults"))
+        fn first(_ file: String) -> String? => defaults.openers(of: FilePath(file), among: all).first?.info.name
+        expect(first("/a.TXT") == "Text" && first("/a.md") == none)
+        try! defaults.choose("io.jinx.Pages", for: [".txt"])
+        try! defaults.choose("io.jinx.Web", for: ["http:"])
+        expect(first("/a.TXT") == "Pages" && first("/a.gz") == "Text")
+        expect(defaults.openers(of: FilePath("/a.txt"), among: all).count == 2)
+        expect(defaults.openers(ofScheme: "http", among: all).map { $0.info.name } == ["Web", "Pages"])
+        // The last end is what kind it is.
+        try! defaults.choose("io.jinx.Archive", for: [".gz"])
+        expect(DefaultApplications.kind(of: FilePath("/a.tar.GZ")) == ".gz" && first("/a.tar.gz") == "Archive")
+        // What does not open all is not among them.
+        expect(defaults.openers(of: [FilePath("/a.txt"), FilePath("/b.gz")], among: all).map { $0.info.name } == ["Text"])
+        // One that is gone, and none again.
+        expect(defaults.openers(of: FilePath("/a.txt"), among: [all[0]]).map { $0.info.name } == ["Text"])
+        try! defaults.choose(none, for: [".txt"])
+        expect(first("/a.txt") == "Text" && defaults.all().count == 2)
+        let request = try! OpenTarget.Link("http", "http://a").request(among: all, by: defaults)
+        expect(request.bundle.hasSuffix("Web.app"))
+    }
+}
+
+@test
+fn whatWasOpenedLastIsKnownByApplication() {
+    trial { folder in
+        let recent = RecentDocuments(in: folder.appending("a/recent"))
+        let files = (0..<12).map { "\(folder)/\($0) b.txt" }.toArray()
+        for file in files {
+            try! File.write(file, "x")
+            try! recent.add(file, of: "io.jinx.One")
+        }
+
+        try! recent.add(files[0], of: "io.jinx.Two")
+        try! recent.add(files[5], of: "io.jinx.One")
+        let its = recent.all(of: "io.jinx.One")
+        expect(its.count == RecentDocuments.limit && its[0] == files[5] && its[1] == files[11], "\(its)")
+        try! File.remove(files[11])
+        expect(recent.all(of: "io.jinx.One")[1] == files[10] && recent.all(of: "io.jinx.Two") == [files[0]])
+        try! recent.clear("io.jinx.One")
+        expect(recent.all(of: "io.jinx.One").isEmpty && recent.all(of: "io.jinx.Two") == [files[0]])
+    }
+}

@@ -1,5 +1,6 @@
 module FilesApp
 
+import Bundle
 import FileWork
 import Folders
 import JinX
@@ -27,6 +28,12 @@ final class Info {
 
     /// Is to give a file another name.
     var renames: (FilePath, String) -> () = { _, _ in }
+
+    /// Who opens it, the one that does first.
+    let openers: Signal<Bundle[]> = Signal([], equals: { _, _ in false })
+
+    /// Is to have all files of a kind opened in one of them.
+    var prefers: (Bundle, String) throws -> () = { _, _ in }
 
     /// What was read of it.
     struct Facts {
@@ -86,6 +93,22 @@ final class Info {
         guard !name.isEmpty, name != path.fileName, let folder = path.parent else { return }
         wanted = folder.appending(name)
         renames(path, name)
+    }
+
+    /// What those are chosen by.
+    var openerNames: String[] => openers.value.map { $0.info.name }.toArray()
+    var kind: String => DefaultApplications.kind(of: item.path) ?? ""
+
+    fn open(in name: String) {
+        var its = openers.peek()
+        guard let at = its.firstIndex(where: { $0.info.name == name }), at != 0 else { return }
+        do {
+            try prefers(its[at], DefaultApplications.kind(of: path) ?? "")
+            its.insert(its.remove(at: at), at: 0)
+            openers.value = its
+        } catch {
+            tells("What opens these files can’t be changed.", "\(error)")
+        }
     }
 
     fn allow(_ right: Right, _ privilege: String) {

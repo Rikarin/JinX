@@ -215,6 +215,7 @@ public final class TopBar {
 
     /// The icons of applications by their ids, as SVG.
     public fn install(_ applications: [String: U8[]]) {
+        icons = [:]
         for (application, icon) in applications {
             if let document, (try? document.images.add(encoded: icon, named: "about:\(application)")) != none {
                 icons[application] = "about:\(application)"

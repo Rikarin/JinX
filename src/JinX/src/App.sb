@@ -83,6 +83,9 @@ public final class App {
     /// What it was started with that is no option: files to open.
     public internal(set) var arguments: String[] = []
 
+    /// Whom it asks for the documents opened in it before; nobody, in a trial.
+    package var recent: @Sendable async (RecentFiles) -> String[] = { _ in [] }
+
     /// How long nothing is changed before a document saves itself.
     package var savePause: Duration = .seconds(2)
 
@@ -213,6 +216,7 @@ public final class App {
 
         let app = App(id, kind, views: views, preferences: Preferences(of: id), on: platform)
         app.one = one
+        app.recent = { await $0.asked() }
         app.options.read(given)
         app.arguments = given.filter { !$0.hasPrefix("-") }
         // It disposes the platform.

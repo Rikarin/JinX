@@ -1,0 +1,18 @@
+module Services
+
+import DBus
+
+/// The documents that the user opened in an application, for its own File menu.
+/// The gate of each application answers itself, and only about that one. A file
+/// of an earlier start is not there for it until it asks for it here.
+@service("io.jinx.Documents", name: "io.jinx.Documents", path: "/io/jinx/Documents", version: 1)
+public protocol Documents: Sendable {
+    /// The paths, the last first.
+    fn list() async throws -> String[]
+
+    /// Has one of them shown to the application; whether it is there now.
+    fn open(_ path: String) async throws -> Bool
+
+    /// Forgets them.
+    fn clear() async throws
+}

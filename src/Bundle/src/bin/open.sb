@@ -19,10 +19,11 @@ fn main() async -> Int {
         return 2
     }
 
-    let folders = Bundle.folders(home: Environment.variables()["HOME"])
+    let home = Environment.variables()["HOME"]
+    let folders = Bundle.folders(home: home)
     let all = Bundle.all(in: folders, damaged: { Console.writeErrorLine("open: \($0.message)") })
     do {
-        for request in try requests(arguments, among: all) {
+        for request in try requests(arguments, among: all, by: .ofUser(home: home ?? "")) {
             try request.send()
         }
 
@@ -40,7 +41,7 @@ fn main() async -> Int {
 }
 
 /// All of them, before the first is sent: where one cannot be, none is.
-fn requests(_ arguments: String[], among all: Bundle[]) throws -> OpenRequest[] {
+fn requests(_ arguments: String[], among all: Bundle[], by defaults: DefaultApplications) throws -> OpenRequest[] {
     if arguments[0] == "-a" {
         guard arguments.count > 1 else { throw BundleError.NotOpened("-a", "it needs an application's name") }
         let name = arguments[1]
@@ -56,7 +57,7 @@ fn requests(_ arguments: String[], among all: Bundle[]) throws -> OpenRequest[] 
         return [OpenRequest("\(path)", files(arguments.dropFirst(1).toArray()))]
     }
 
-    return try arguments.map { try (try OpenTarget.read($0)).request(among: all) }
+    return try arguments.map { try (try OpenTarget.read($0)).request(among: all, by: defaults) }
 }
 
 /// From the root, since the application is started somewhere else. What is not

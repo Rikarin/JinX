@@ -16,14 +16,20 @@ public struct FormatArt: Sendable {
     /// The pictures themselves, by the names that `art(of:)` gives.
     public let pictures: (path: String, bytes: U8[])[]
 
-    /// What applications bring. Of two with one format the first is asked, as
-    /// where a file is opened.
-    public init(_ bundles: Bundle[] = []) {
+    /// What applications bring. Of two with one format the one is asked in which
+    /// a file is opened.
+    public init(_ bundles: Bundle[] = [], by defaults: DefaultApplications? = none) {
         var names: [String: String] = [:]
         var pictures: (path: String, bytes: U8[])[] = []
+        let chosen = defaults?.all() ?? [:]
         for bundle in bundles {
             for (at, type) in bundle.info.documentTypes.enumerated() {
-                let endings = type.extensions.filter { names[$0] == none && (type.icon != none || FolderItem.art(for: $0) == none) }
+                let endings = type.extensions.filter { ending in
+                    // Another was chosen for it, and is there.
+                    if let its = chosen[".\(ending)"], its != bundle.info.identifier, bundles.contains(where: { $0.info.identifier == its && $0.info.documentTypes.contains { $0.extensions.contains(ending) } }) { return false }
+                    return names[ending] == none && (type.icon != none || FolderItem.art(for: ending) == none)
+                }
+
                 if endings.isEmpty { continue }
                 let its = type.icon.flatMap { FormatArt.read(FilePath("\(bundle.path)/\($0)")) }
                 guard let picture = its ?? bundle.icon.flatMap({ FormatArt.read($0) }).flatMap({ FormatArt.page(with: $0) }) else { continue }

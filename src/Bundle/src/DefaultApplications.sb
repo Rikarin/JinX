@@ -1,0 +1,86 @@
+module Bundle
+
+import Sable.IO
+
+/// What the user wants a kind of file or link opened in, where several
+/// applications would do. A kind is the end of files' names (`.txt`) or the
+/// beginning of links (`http:`).
+///
+/// One that was chosen and is gone is passed over, and holds again when it is
+/// back.
+///
+/// ```sable
+/// let defaults = DefaultApplications(in: FilePath("/nowhere"))
+/// assert(defaults.all().isEmpty)
+/// ```
+public struct DefaultApplications: Sendable {
+    let list: FilePath
+
+    /// Those in a file, `<kind> <identifier>` to a line.
+    public init(in list: FilePath) {
+        self.list = list
+    }
+
+    /// Those of a user, by their home. An application that is closed in sees it
+    /// only where it may see all of the home, so no other can put itself there.
+    public static fn ofUser(home: String) -> DefaultApplications => DefaultApplications(in: FilePath("\(home)/.config/jinx/default-applications"))
+
+    /// The identifier of the one for each kind.
+    public fn all() -> [String: String] {
+        var its: [String: String] = [:]
+        for line in ((try? File.read(list)) ?? "").split(separator: '\n') {
+            let parts = line.split(separator: ' ').map { String($0) }.toArray()
+            if parts.count == 2 { its[parts[0]] = parts[1] }
+        }
+
+        return its
+    }
+
+    /// Opens the kinds in an application from now on; without one, as if none was
+    /// ever chosen.
+    public fn choose(_ identifier: String?, for kinds: String[]) throws(IoError) {
+        var its = all()
+        for kind in kinds where !kind.isEmpty && !kind.contains(" ") && !kind.contains("\n") {
+            its[kind] = identifier
+        }
+
+        if let parent = list.parent { try Directory.create(parent, recursive: true) }
+        try File.replaceContents(list, its.keys.sorted().map { "\($0) \(its[$0] ?? "")\n" }.joined())
+    }
+
+    /// The kind of a file: `.gz` for `a.tar.gz`.
+    public static fn kind(of file: FilePath) -> String? => file.pathExtension.map { ".\($0.lowercased())" }
+
+    /// Those that open a file, the one it is opened in first: what was chosen for
+    /// its kind, also where that does not say itself that it opens it.
+    public fn openers(of file: FilePath, among bundles: Bundle[]) -> Bundle[] {
+        let kind = DefaultApplications.kind(of: file)
+        let chosen = kind.flatMap { all()[$0] }
+        return first(bundles.filter { $0.opens(file) || $0.info.identifier == chosen }.toArray(), kind)
+    }
+
+    /// Those that open all of the files. The first is what they are opened in
+    /// where that is one for all of them.
+    public fn openers(of files: FilePath[], among bundles: Bundle[]) -> Bundle[] {
+        guard let one = files.first else { return [] }
+        var its = openers(of: one, among: bundles)
+        for file in files.dropFirst(1) {
+            let also = openers(of: file, among: bundles).map { $0.info.identifier }.toArray()
+            its = its.filter { also.contains($0.info.identifier) }.toArray()
+        }
+
+        return its
+    }
+
+    /// Those that open links that begin so, in the same order.
+    public fn openers(ofScheme scheme: String, among bundles: Bundle[]) -> Bundle[] {
+        return first(bundles.filter { $0.info.urlSchemes.contains(scheme) }.toArray(), "\(scheme):")
+    }
+
+    fn first(_ bundles: Bundle[], _ kind: String?) -> Bundle[] {
+        guard let kind, let chosen = all()[kind], let at = bundles.firstIndex(where: { $0.info.identifier == chosen }) else { return bundles }
+        var its = bundles
+        its.insert(its.remove(at: at), at: 0)
+        return its
+    }
+}

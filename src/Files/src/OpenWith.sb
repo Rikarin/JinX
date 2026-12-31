@@ -1,0 +1,49 @@
+module FilesApp
+
+import Bundle
+import JinX
+
+/// The question which application files are to be opened in: any that is
+/// installed, whether it says that it opens them or not.
+final class OpenWith {
+    let files: FilePath[]
+
+    /// By their names, without the one that asks.
+    let bundles: Bundle[]
+
+    /// The kinds of the files; none has one that says none.
+    let kinds: String[]
+    let chosen: Signal<Int?> = Signal(none)
+
+    /// Whether all files of these kinds are to be opened in it from now on.
+    let isForAll: Signal<Bool> = Signal(false)
+
+    /// Is to open them, for all of the kinds where any are given.
+    var opens: (Bundle, String[]) -> () = { _, _ in }
+
+    /// It was answered.
+    var closes: () -> () = { }
+
+    init(_ files: FilePath[], among all: Bundle[]) {
+        self.files = files
+        bundles = all.filter { $0.info.identifier != "io.jinx.Files" }.sorted { $0.info.name.lowercased() < $1.info.name.lowercased() }.toArray()
+        var kinds: String[] = []
+        for file in files {
+            if let kind = DefaultApplications.kind(of: file), !kinds.contains(kind) { kinds.append(kind) }
+        }
+
+        self.kinds = kinds
+    }
+
+    var question: String => files.count == 1 ? "Choose an application to open “\(files[0].fileName ?? "")”." : "Choose an application to open these \(files.count) files."
+    var always: String => "Always open \(kinds.map { "“\($0)”" }.joined(separator: ", ")) files with it"
+
+    /// The name of its picture in the document.
+    static fn art(_ bundle: Bundle) -> String => "app-\(bundle.info.identifier)"
+
+    fn open() {
+        guard let at = chosen.peek() else { return }
+        opens(bundles[at], isForAll.peek() ? kinds : [])
+        closes()
+    }
+}

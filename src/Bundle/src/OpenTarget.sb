@@ -73,12 +73,12 @@ public union OpenTarget: Sendable {
         return text.allSatisfy { isLetter($0) || ($0 >= '0' && $0 <= '9') || $0 == '+' || $0 == '-' || $0 == '.' }
     }
 
-    /// Who opens it, of those there are.
-    public fn request(among all: Bundle[]) throws(BundleError) -> OpenRequest {
+    /// Who opens it, of those there are and as the user chose.
+    public fn request(among all: Bundle[], by defaults: DefaultApplications) throws(BundleError) -> OpenRequest {
         match self {
             case .Application(let path) => return OpenRequest("\(path)")
             case .Document(let path) => {
-                guard let its = all.first(where: { $0.opens(path) }) else { throw .NotOpened("\(path)", "no application opens files of this kind") }
+                guard let its = defaults.openers(of: path, among: all).first else { throw .NotOpened("\(path)", "no application opens files of this kind") }
                 return OpenRequest("\(its.path)", ["\(path)"])
             }
             case .Folder(let path) => {
@@ -86,7 +86,7 @@ public union OpenTarget: Sendable {
                 return OpenRequest("\(its.path)", ["\(path)"])
             }
             case .Link(let scheme, let text) => {
-                guard let its = all.first(where: { $0.info.urlSchemes.contains(scheme) }) else { throw .NotOpened(text, "no application opens \(scheme) links") }
+                guard let its = defaults.openers(ofScheme: scheme, among: all).first else { throw .NotOpened(text, "no application opens \(scheme) links") }
                 return OpenRequest("\(its.path)", [text])
             }
         }

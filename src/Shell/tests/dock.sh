@@ -201,5 +201,14 @@ opened=$(grep -c '^opened Blue' "$work/said-open")
 wait_for '[ "$(grep -c "^opened Blue" "$work/said-open")" -gt "$opened" ]'
 wait_for 'shot now; [ "$(pixel now 674 606)" = "$(pixel closed 674 606)" ]'
 
+# One that is deleted is gone from the dock, and there again once it is back.
+is 605 682 0000ff
+mv "$work/applications/Blue.app" "$work/"
+says shell '^applications: 1'
+wait_for 'shot now; [ "$(pixel now 605 682)" != 0000ff ]'
+cp -R "$work/Blue.app" "$work/applications/"
+is 549 682 00ff00
+is 605 682 0000ff
+
 stop
 echo 'dock: opened, switched, brought back, moved, kept, with what is in a folder, and out of the way'

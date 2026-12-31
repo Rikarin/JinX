@@ -1,0 +1,145 @@
+module Bundle
+
+import Sable.Collections
+import Sable.Concurrency
+import Sable.IO
+import Sable.Time
+
+/// Which applications are installed, kept up as they come and go: one that is
+/// copied into a folder of them, replaced or deleted is read, and no other.
+///
+/// ```sable
+/// let registry = Registry(in: Bundle.folders(home: none))
+/// assert(registry.all.allSatisfy { $0.info.identifier.contains(".") })
+/// ```
+@immutable
+public final class Registry: Sendable {
+    let folders: FilePath[]
+
+    // Of each folder, by the names there.
+    let found: Mutex<[String: Bundle][]>
+
+    /// Reads all of them once. What is damaged is told, and left out.
+    public init(in folders: FilePath[], damaged: (BundleError) -> () = { _ in }) {
+        self.folders = folders
+        found = Mutex(folders.map { folder in
+            var its: [String: Bundle] = [:]
+            for name in Registry.names(in: folder) {
+                do {
+                    its[name] = try Bundle(at: folder.appending(name))
+                } catch let error as BundleError {
+                    damaged(error)
+                } catch { }
+            }
+
+            return its
+        }.toArray())
+    }
+
+    static fn names(in folder: FilePath) -> String[] => ((try? Directory.list(folder)) ?? []).filter { $0.hasSuffix(".app") }.toArray()
+
+    /// Those there are now, as `Bundle.all` has them: of two with one identifier
+    /// the first folder's.
+    public var all: Bundle[] {
+        get {
+            var all: Bundle[] = []
+            for its in found.withLock({ $0 }) {
+                for name in its.keys.sorted() {
+                    if let bundle = its[name], !all.contains(where: { $0.info.identifier == bundle.info.identifier }) {
+                        all.append(bundle)
+                    }
+                }
+            }
+
+            return all
+        }
+    }
+
+    /// Something happened at a path: reads the application it is of, if that
+    /// may be another now. Whether it is.
+    public fn update(_ path: FilePath) -> Bool {
+        let whole = "\(path)"
+        for (at, folder) in folders.enumerated() where whole.hasPrefix("\(folder)/") {
+            let parts = whole.dropFirst("\(folder)".count + 1).split("/", maxSplits: 1).map { String($0) }.toArray()
+            guard let name = parts.first, name.hasSuffix(".app") else { return false }
+            let before = found.withLock { $0[at][name] }
+            // Of what is in one that is whole, only what is read here matters.
+            if parts.count > 1, let before, parts[1] != "Contents/Info.json" && !before.info.files.contains(parts[1]) { return false }
+            let now = try? Bundle(at: folder.appending(name))
+            if before == none && now == none { return false }
+            found.withLock { $0[at][name] = now }
+            return true
+        }
+
+        return false
+    }
+
+    // A folder whose changes were missed: what came and went by name.
+    fn update(all folder: FilePath) -> Bool {
+        guard let at = folders.firstIndex(of: folder) else { return false }
+        let names = [Registry.names(in: folder), found.withLock { $0[at].keys.toArray() }].flatMap { $0 }.toArray()
+        var isOther = false
+        for name in Set(names) where update(folder.appending(name)) {
+            isOther = true
+        }
+
+        return isOther
+    }
+
+    /// Follows the folders from now on, those too that are not there yet, and
+    /// tells of each change, on a thread of its own.
+    public fn follow(_ changed: @escaping @Sendable () -> ()) {
+        for folder in folders {
+            _ = Task.detached {
+                while !Task.isCanceled {
+                    await self.follow(folder, changed)
+                }
+            }
+        }
+    }
+
+    // Until the folder is another one.
+    fn follow(_ folder: FilePath, _ changed: @escaping @Sendable () -> ()) async {
+        guard let watcher = try? FileWatcher.watch(folder) else {
+            await Registry.appears(folder)
+            return
+        }
+
+        // What came before it was watched.
+        if update(all: folder) { changed() }
+        for await event in watcher {
+            let isOther = match event.kind {
+                case .Rescan => update(all: folder)
+                case _       => updated(event.path, event.oldPath)
+            }
+
+            if isOther { changed() }
+            if event.path == folder && !Directory.exists(folder) { return }
+        }
+    }
+
+    // By both names of what was renamed.
+    fn updated(_ path: FilePath, _ old: FilePath?) -> Bool {
+        let isOther = update(path)
+        return (old.map { update($0) } ?? false) || isOther
+    }
+
+    // Waits in the nearest folder above it that is there.
+    static fn appears(_ folder: FilePath) async {
+        var above = folder.parent ?? FilePath("/")
+        while !Directory.exists(above), let its = above.parent {
+            above = its
+        }
+
+        guard let watcher = try? FileWatcher.watch(above, recursive: false, kinds: [.Created]) else {
+            try? await Task.sleep(for: .seconds(5))
+            return
+        }
+
+        // Made between the two looks.
+        if Directory.exists(folder) { return }
+        for await _ in watcher {
+            return
+        }
+    }
+}

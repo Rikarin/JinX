@@ -9,6 +9,9 @@ union MenuPart {
     /// A command by its id, what the menu calls it, and its shortcut.
     Command(String, String, KeyChord, isToggle: Bool)
     Separator
+
+    /// One for others, which whoever added it puts there: `AppMenus.submenus`.
+    Submenu(String)
 }
 
 /// The menus of an application: described first, and made once all that is in
@@ -17,6 +20,9 @@ final class AppMenus {
     var parts: [String: MenuPart[]] = [:]
     var order: String[] = []
     var items: (String, MenuItem)[] = []
+
+    /// By their titles. One with nothing in it cannot be opened.
+    var submenus: [String: Menu] = [:]
 
     // What the control with the focus does, or the document's undo.
     static let editing: MenuPart[] = [
@@ -68,6 +74,11 @@ final class AppMenus {
         for part in parts {
             match part {
                 case .Separator => menu.addSeparator()
+                case .Submenu(let title) => {
+                    let submenu = menu.addSubmenu(title)
+                    submenu.isDisabled = true
+                    submenus[title] = submenu
+                }
                 case .Command(let id, let title, let chord, let isToggle) => {
                     let item = menu.addItem(title)
                     if chord.isBound {

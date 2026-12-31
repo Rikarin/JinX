@@ -37,6 +37,7 @@ fn trial(_ look: Look, bringing: (FilePath) -> Bundle[] = { _ in [] }, patience:
             folder, places: [Place("home", folder, isFavorite: true), Place("Computer", FilePath("/"))],
             trash: Trash(data: whole.appending("data"), disks: { [] }), look: look, favorites: FolderList(in: whole.appending("favorites")), docked: FolderList(in: whole.appending("docked")), history: History(in: whole.appending("undo")), patience: patience,
             bundles: { brought },
+            defaults: DefaultApplications(in: whole.appending("defaults")),
             launch: { application, files in
                 opened.lines.append("\(application.fileName!) \(files.count)")
                 return none
@@ -322,7 +323,7 @@ fn theMenuAtThePointerIsForWhatIsThere() {
         fn labels() -> String => all("menu-item", in: all("context-menu", in: trial.running.document.root).last!).map { ($0 as! MenuItem).label }.joined(separator: ", ")
         click(trial, "b.txt", button: .Secondary)
         expect(names(trial) == "a.png [b.txt] c.txt d")
-        expect(labels() == "Open, Move to Trash, Get Info, Rename, Compress “b.txt”, Duplicate, Make Alias, Copy", labels())
+        expect(labels() == "Open, Open With, Move to Trash, Get Info, Rename, Compress “b.txt”, Duplicate, Make Alias, Copy", labels())
         trial.press(.Escape, .None)
         // Of several it is for them all.
         click(trial, "a.png", .Meta)
@@ -954,5 +955,94 @@ fn noProgressIsOverAQuestion() {
 
         trial.click("Skip")
         trial.turn(until: { !files.hasWork })
+    }
+}
+
+/// One that opens texts.
+fn reader(_ name: String, in folder: FilePath) -> Bundle {
+    let info = BundleInfo(identifier: "io.jinx.\(name)", name: name, version: "1", entryPoint: "Contents/it", documentTypes: [DocumentType("Text", extensions: ["txt"])])
+    let path = folder.appending("\(name).app")
+    try! Directory.create(path.appending("Contents"), recursive: true)
+    try! File.write(path.appending("Contents/it"), "x")
+    try! File.write(path.appending("Contents/Info.json"), info.text())
+    return try! Bundle(at: path)
+}
+
+@test
+fn whatFilesOpenInIsChosenInTheirInfo() {
+    trial(.Icons, bringing: { folder in
+        ["One", "Two"].map { reader($0, in: folder) }.toArray()
+    }) { trial, files, folder, opened in
+        click(trial, "b.txt", count: 2)
+        trial.turn()
+        expect(opened.lines == ["One.app 1"])
+        files.informs([folder.appending("a.png")])
+        trial.turn()
+        fn abouts() -> Element[] => all("window-page", in: trial.running.document.root).filter { !all("info-note", in: $0).isEmpty }.toArray()
+        expect(abouts().isEmpty, "nothing opens it")
+        files.informs([folder.appending("b.txt")])
+        trial.turn()
+        let page = abouts()[0]
+        let choice = all("select", in: page).map { $0 as! Select }.first { $0.hasClass("info-opener") }!
+        expect(choice.value == "One" && text(of: all("info-note", in: page)[0]).contains("“.txt”"), text(of: page))
+        choice.value = "Two"
+        trial.turn()
+        expect(choice.value == "Two")
+        click(trial, "c.txt", count: 2)
+        trial.turn()
+        expect(opened.lines.last == "Two.app 1", "\(opened.lines)")
+        click(trial, "c.txt", button: .Secondary)
+        let menu = all("context-menu", in: trial.running.document.root).last!
+        let with = all("menu-item", in: menu).map { $0 as! MenuItem }.first { $0.label == "Open With" }!
+        let its = with.submenu!.items.map { $0.label }.toArray()
+        expect(its == ["Two (default)", "One", "Other…"], "\(its)")
+    }
+}
+
+@test
+fn anotherApplicationIsAskedFor() {
+    trial(.Icons, bringing: { folder in
+        ["Two", "One"].map { reader($0, in: folder) }.toArray()
+    }) { trial, files, _, opened in
+        fn other(_ file: String) -> Element {
+            click(trial, file, button: .Secondary)
+            let menu = all("context-menu", in: trial.running.document.root).last!
+            let with = all("menu-item", in: menu).map { $0 as! MenuItem }.first { $0.label == "Open With" }!
+            with.submenu!.items.last!.activate()
+            trial.turn()
+            return all("window-page", in: trial.running.document.root).last!
+        }
+
+        fn press(_ label: String, in page: Element) {
+            AppTrial.button(label, in: page)!.activate()
+            trial.turn()
+        }
+
+        fn choose(_ name: String, in page: Element) {
+            (all("app-name", in: page).first { text(of: $0) == name }!.parent as! Button).activate()
+            trial.turn()
+        }
+
+        // Nothing says that it opens a picture.
+        var page = other("a.png")
+        expect(AppTrial.button("Open", in: page)!.isDisabled && text(of: page).contains("“a.png”"), text(of: page))
+        expect(all("app-name", in: page).map { text(of: $0).trimmed() } == ["One", "Two"])
+        press("Cancel", in: page)
+        expect(all("app-row", in: trial.running.document.root).isEmpty && opened.lines.isEmpty)
+
+        // Once, and then always.
+        page = other("a.png")
+        choose("One", in: page)
+        press("Open", in: page)
+        expect(opened.lines == ["One.app 1"] && all("app-row", in: trial.running.document.root).isEmpty)
+        page = other("a.png")
+        choose("Two", in: page)
+        (all("checkbox", in: page)[0] as! CheckBox).activate()
+        trial.turn()
+        press("Open", in: page)
+        expect(files.openerNames == ["Two"], "\(files.openerNames)")
+        click(trial, "a.png", count: 2)
+        trial.turn()
+        expect(opened.lines == ["One.app 1", "Two.app 1", "Two.app 1"], "\(opened.lines)")
     }
 }

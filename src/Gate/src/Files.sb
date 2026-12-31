@@ -1,6 +1,6 @@
 module Gate
 
-import Bundle
+public import Bundle
 import Sable.Concurrency
 import Sable.IO
 import Sable.Text
@@ -19,22 +19,68 @@ public actor Files {
     /// Whether it has all of them, and nothing is to be shown.
     let seesAll: Bool
 
+    /// Whose they are, and where it is written down what was opened.
+    let application: String
+    let recent: RecentDocuments?
+
     /// By the path that it knows, where each is, and which file that was.
     var shown: [String: String] = [:]
     var numbers: [String: Int] = [:]
     var watching: [String: Task<()>] = [:]
 
-    public init(_ data: String, _ refusals: Refusals, seesAll: Bool = false, ask: @escaping @Sendable async (Shown) -> String?) {
+    public init(_ data: String, _ refusals: Refusals, seesAll: Bool = false, application: String = "", recent: RecentDocuments? = none, ask: @escaping @Sendable async (Shown) -> String?) {
         self.data = data
         self.ask = ask
         self.refusals = refusals
         self.seesAll = seesAll
+        self.application = application
+        self.recent = recent
     }
 
     /// One that the dialog answered with, "file:///a%20b".
     async fn show(link: String) -> Bool {
         guard let path = try? OpenTarget.path(of: link) else { return false }
-        return await show(path)
+        return await open(path)
+    }
+
+    /// Shows one that the user opened with it, and writes that down.
+    public async fn open(_ path: String) -> Bool {
+        if !(await show(path)) { return false }
+        // By where it is. What the application can write to may lead elsewhere the
+        // next time.
+        if let recent, let whole = canonical(path), File.exists(whole) && !Directory.exists(whole) {
+            do {
+                try recent.add(whole, of: application)
+            } catch {
+                refusals.tell("a line in the recent documents: \(error)")
+            }
+        }
+
+        return true
+    }
+
+    /// Those of earlier starts, too.
+    public fn listed() -> String[] => recent?.all(of: application) ?? []
+
+    /// Shows one that the user opened before, on the application's word: only what
+    /// is in the list, and only while the path has no link on the way. It could
+    /// have put one where it was allowed to write, to a file it never got.
+    public async fn reopen(_ path: String) -> Bool {
+        guard listed().contains(path) else {
+            refusals.tell("\(path), which was not opened with it")
+            return false
+        }
+
+        guard canonical(path) == path else {
+            refusals.tell("\(path), which leads elsewhere now")
+            return false
+        }
+
+        return await open(path)
+    }
+
+    public fn forget() {
+        try? recent?.clear(application)
     }
 
     /// Whether it sees it now. A file that is to be saved is not there yet, and is

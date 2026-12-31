@@ -7,6 +7,7 @@ import FileWork
 import Folders
 import JinX
 import Sable.Drawing
+import Sable.IO
 import Sable.Math
 import Sable.Time
 import WorkProgress
@@ -35,7 +36,7 @@ public fn views() -> AppViews {
 /// `begins` is a command that it was opened for.
 public fn build(_ app: App, _ files: Files, recent: RecentFolders? = none, begins command: String? = none) {
     app.addPictures(FileArt.pictures)
-    files.formats = FormatArt(files.bundles()).shown { name, bytes in (try? app.document.images.add(encoded: bytes, named: name)) != none }
+    files.formats = FormatArt(files.bundles(), by: files.defaults).shown { name, bytes in (try? app.document.images.add(encoded: bytes, named: name)) != none }
     app.show("ui/files.axml", "files", files)
     addCommands(app, files)
     listen(app, files)
@@ -67,6 +68,18 @@ public fn build(_ app: App, _ files: Files, recent: RecentFolders? = none, begin
         for path in paths.prefix(10) {
             if let opened = inform(app, path, files) { infos.append(opened) }
         }
+    }
+
+    var asked: (any Anbu.Window)? = none
+    files.asksWith = { paths in
+        asked?.close()
+        let question = asking(app, files, paths)
+        question.closes = {
+            asked?.close()
+            asked = none
+        }
+
+        asked = app.openWindow("Open With", width: 380, "ui/open-with.axml", "ask", question)
     }
 
     var work: (any Anbu.Window, WorkView)? = none
@@ -101,6 +114,7 @@ public fn build(_ app: App, _ files: Files, recent: RecentFolders? = none, begin
         }
 
         infos = infos.filter { !$0.0.isClosed }
+        if asked?.isClosed == true { asked = none }
     }
 
     // What is copied would stay half done.
@@ -397,12 +411,17 @@ fn fill(_ menu: ContextMenu, _ app: App, _ files: Files) {
 
     add("Open", "file.open")
     let openers = files.openers()
-    if !openers.isEmpty {
+    if files.canOpenWith {
         let with = menu.addSubmenu("Open With")
         let paths = files.now.targets
-        for bundle in openers {
-            EventRouter.addHandler(ClickEvent.self, on: with.addItem(bundle.info.name)) { _, _ in files.openFiles(paths, with: bundle) }
+        for (at, bundle) in openers.enumerated() {
+            let isFirst = at == 0 && openers.count > 1
+            EventRouter.addHandler(ClickEvent.self, on: with.addItem(isFirst ? "\(bundle.info.name) (default)" : bundle.info.name)) { _, _ in files.openFiles(paths, with: bundle) }
+            if isFirst { with.addSeparator() }
         }
+
+        if !openers.isEmpty { with.addSeparator() }
+        EventRouter.addHandler(ClickEvent.self, on: with.addItem("Other…")) { _, _ in files.asksWith(paths) }
     }
 
     menu.addSeparator()
@@ -491,7 +510,7 @@ fn ask(_ app: App, _ question: Question, _ files: Files) {
 /// application's own.
 public fn build(_ app: App, _ files: Files, about paths: FilePath[]) {
     app.addPictures(FileArt.pictures)
-    files.formats = FormatArt(files.bundles()).shown { name, bytes in (try? app.document.images.add(encoded: bytes, named: name)) != none }
+    files.formats = FormatArt(files.bundles(), by: files.defaults).shown { name, bytes in (try? app.document.images.add(encoded: bytes, named: name)) != none }
     files.tells = { title, message in
         app.dialogs.choose(title, message: message, choices: ["OK"]) { _ in }
     }
@@ -515,14 +534,7 @@ public fn build(_ app: App, _ files: Files, about paths: FilePath[]) {
         info.turn()
         let title = "\(info.item.name) Info"
         if running.window.title != title { running.window.title = title }
-        // As high as what is in it, which may be folded.
-        app.document.update()
-        let needed = I32((page.children.map { $0.bounds.y + $0.bounds.height }.max() ?? 0).rounded(.Up))
-        if needed > 1 && needed != height {
-            height = needed
-            running.window.size = Int2(320, needed)
-        }
-
+        fit(app, page, 320, &height)
         for (window, its) in others {
             its.turn()
             if window.isClosed { its.isClosed.store(true) }
@@ -532,11 +544,70 @@ public fn build(_ app: App, _ files: Files, about paths: FilePath[]) {
     }
 }
 
+/// The question alone which application files are to be opened in, for the desktop.
+/// Its window is the application's own.
+public fn build(_ app: App, _ files: Files, asksWith paths: FilePath[]) {
+    // What could not be opened is said before it ends.
+    var isDone = false
+    files.tells = { title, message in
+        isDone = false
+        app.dialogs.choose(title, message: message, choices: ["OK"]) { _ in app.application?.quit(.Quit) }
+    }
+
+    let question = asking(app, files, paths)
+    question.closes = {
+        isDone = true
+    }
+
+    let page = Element("window-page")
+    app.root.append(page)
+    app.show("ui/open-with.axml", "ask", question, in: page)
+    var height: I32 = 0
+    app.frame = { running in
+        if isDone && !app.dialogs.isOpen { app.application?.quit(.Quit) }
+        fit(app, page, 380, &height)
+    }
+}
+
+fn asking(_ app: App, _ files: Files, _ paths: FilePath[]) -> OpenWith {
+    let question = OpenWith(paths, among: files.bundles())
+    for bundle in question.bundles {
+        if let icon = bundle.icon, let svg: String = try? File.read(icon) { _ = try? app.document.images.add(encoded: svg.utf8.toArray(), named: OpenWith.art(bundle)) }
+    }
+
+    question.opens = { bundle, kinds in
+        if !kinds.isEmpty {
+            do {
+                try files.defaults.choose(bundle.info.identifier, for: kinds)
+            } catch {
+                files.tells("The choice could not be kept.", "\(error)")
+                return
+            }
+        }
+
+        files.openFiles(paths, with: bundle)
+    }
+
+    return question
+}
+
+/// As high as what is in it, which may be folded.
+fn fit(_ app: App, _ page: Element, _ width: I32, _ height: inout I32) {
+    app.document.update()
+    let needed = I32((page.children.map { $0.bounds.y + $0.bounds.height }.max() ?? 0).rounded(.Up))
+    if needed > 1 && needed != height {
+        height = needed
+        app.application?.window.size = Int2(width, needed)
+    }
+}
+
 fn about(_ path: FilePath, _ app: App, _ files: Files) -> Info {
     let waker = app.platform.waker
     let info = Info(path, zone: files.zone, formats: files.formats, wake: { waker.wake() })
     info.renames = { path, name in files.start(.Rename(path, name)) }
     info.tells = { title, message in files.tells(title, message) }
+    info.openers.value = info.item.isFolder ? [] : files.defaults.openers(of: path, among: files.bundles())
+    info.prefers = { bundle, kind in try files.defaults.choose(bundle.info.identifier, for: [kind]) }
     return info
 }
 

@@ -73,6 +73,26 @@ has "$app: refused: org.freedesktop.systemd1 org.freedesktop.systemd1.Manager.Li
 [ "$(stat -c %a "$work/home/Library" "$data" | sort -u)" = 700 ] || fail 'others can look into them'
 [ -z "$(ls "$work/run/jinx-gates")" ] || fail 'its gate is left behind'
 
+# What it was opened with and what was chosen is known by then, and is there for it
+# again when it asks. A link in the place of one, to what it never got, is not
+# followed, and what was never opened is not shown.
+docs=$work/home/Documents
+printf '%s %s\n' "$app" "$docs/chosen file.txt" "$app" "$docs/given.txt" > "$work/wanted"
+# Its program is a file that it is given, too.
+grep -vF "$data/" "$work/home/.local/state/jinx/recent-documents" | cmp - "$work/wanted" || fail 'what was opened is not known'
+echo 'the secret' > "$docs/secret.txt"
+rm "$docs/given.txt"
+ln -s secret.txt "$docs/given.txt"
+echo "another's" > "$docs/other.txt"
+echo "io.jinx.Other $docs/other.txt" >> "$work/home/.local/state/jinx/recent-documents"
+cp "$here/recent.py" "$data/"
+status=0
+JINX_CONFINE=$confine timeout 30 "$gate" --app "$app" -- "$(realpath "$(command -v python3)")" "$data/recent.py" "in=$docs" > "$work/said-recent" 2>&1 < /dev/null || status=$?
+[ "$status" = 3 ] || fail "with its recent documents it ended with $status"
+[ "$(grep -v '^io.jinx' "$work/said-recent")" = "$(printf '%s\n' 'before no' 'the chosen again yes' 'a link no' 'never opened no' "another's no" 'cleared')" ] || fail 'its recent documents are others'
+grep -qF "$app: refused: $docs/given.txt, which leads elsewhere now" "$work/said-recent" || fail 'the link is not in the log'
+[ "$(cat "$work/home/.local/state/jinx/recent-documents")" = "io.jinx.Other $docs/other.txt" ] || fail 'they are not forgotten'
+
 # Another start finds what the first one left for it. What may read the log and
 # change the system's settings can do that, and no more of the rest.
 cp "$here/more.py" "$data/"

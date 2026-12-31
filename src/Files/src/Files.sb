@@ -55,6 +55,9 @@ public final class Files {
     /// The applications there are, and how one is opened with files; why not,
     /// where it was not.
     let bundles: () -> Bundle[]
+
+    /// Which of them the user has files opened in.
+    let defaults: DefaultApplications
     let launch: (FilePath, FilePath[]) -> String?
 
     /// The pictures those have for their files.
@@ -65,6 +68,9 @@ public final class Files {
     var tells: (String, String) -> () = { _, _ in }
 
     public var informs: (FilePath[]) -> () = { _ in }
+
+    /// Is to ask which application files are to be opened in.
+    public var asksWith: (FilePath[]) -> () = { _ in }
     var menus: (ContextMenu) -> () = { _ in }
     var placeMenus: (ContextMenu, Place) -> () = { _, _ in }
     var drags: (Element, FilePath[]) -> () = { _, _ in }
@@ -79,7 +85,7 @@ public final class Files {
 
     public init(
         _ folder: FilePath, places: Place[], trash: Trash, look: Look = .Icons, showsHidden: Bool = false, favorites: FolderList? = none, docked: FolderList? = none, history: History = History(), patience: Duration? = .seconds(1),
-        bundles: @escaping () -> Bundle[], launch: @escaping (FilePath, FilePath[]) -> String?, wake: @escaping @Sendable () -> ()
+        bundles: @escaping () -> Bundle[], defaults: DefaultApplications, launch: @escaping (FilePath, FilePath[]) -> String?, wake: @escaping @Sendable () -> ()
     ) {
         self.places = [places, [Place("Trash", trash.folder, icon: "trash-can-outline")]].flatMap { $0 }.toArray()
         self.docked = docked
@@ -88,6 +94,7 @@ public final class Files {
         kept = favorites?.all()
         self.trash = trash
         self.bundles = bundles
+        self.defaults = defaults
         self.launch = launch
         reader = Reader(trash: trash, wake)
         panes = [Pane(folder, look: look, showsHidden: showsHidden)]
@@ -716,7 +723,7 @@ public final class Files {
                 continue
             }
 
-            guard let its = bundle ?? all.first(where: { $0.opens(file) }) else {
+            guard let its = bundle ?? defaults.openers(of: file, among: all).first else {
                 tells("There is no application for “\(file.fileName ?? "")”.", "None of those installed opens a file of this kind.")
                 continue
             }
@@ -735,13 +742,16 @@ public final class Files {
         }
     }
 
-    /// Those that open all of what is selected.
+    /// Whether it is files alone that are selected.
+    var canOpenWith: Bool => !now.targets.isEmpty && !now.targets.contains { Directory.exists($0) }
+
+    package var openerNames: String[] => openers().map { $0.info.name }.toArray()
+
+    /// Those that open all of what is selected, what it is opened in first.
     fn openers() -> Bundle[] {
         let files = now.targets
-        if files.isEmpty || files.contains(where: { Directory.exists($0) }) { return [] }
-        return bundles().filter { bundle in
-            files.allSatisfy { bundle.opens($0) }
-        }
+        if !canOpenWith { return [] }
+        return defaults.openers(of: files, among: bundles())
     }
 
     // Work.

@@ -1,0 +1,21 @@
+@component AppRow
+@tag app-row
+@param ask: OpenWith
+@param bundle: Bundle
+@param at: Int
+<!-- One application that files can be opened in: two clicks open them. -->
+<style>
+    :host { @apply flex shrink-0; }
+</style>
+<Button variant="subtle" class="@(ask.chosen.value == at ? "app-choice here" : "app-choice")" use:name="@bundle.info.name" on:click="@press">
+    <Image class="shrink-0 w-6 h-6" source="@OpenWith.art(bundle)"/>
+    <app-name>@bundle.info.name</app-name>
+</Button>
+
+@code {
+    fn press(_ event: RoutedEvent<ClickEvent>) {
+        event.handled = true
+        ask.chosen.value = at
+        if event.args.count == 2 { ask.open() }
+    }
+}

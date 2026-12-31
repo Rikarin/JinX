@@ -22,6 +22,12 @@
 <Expander title="Name & Extension" isExpanded="true">
     <TextBox class="info-name w-full" label="Name" value="@info.item.name" on:submit="@rename"/>
 </Expander>
+@if (!info.openerNames.isEmpty) {
+    <Expander title="Open With" isExpanded="true">
+        <Select class="info-opener w-full" items="@info.openerNames" value="@info.openerNames[0]" isDisabled="@(info.openerNames.count == 1)" change:value="@openIn"/>
+        <info-note class="mt-1 text-[11px] text-muted">All “@info.kind” files open in it.</info-note>
+    </Expander>
+}
 <Expander title="Preview" isExpanded="true">
     <info-preview class="flex items-center justify-center py-2">
         <Image class="w-28 h-28" source="@info.art"/>
@@ -46,5 +52,9 @@
     fn rename(_ event: RoutedEvent<SubmitEvent>) {
         event.handled = true
         info.rename(event.args.text)
+    }
+
+    fn openIn(_ name: String) {
+        info.open(in: name)
     }
 }
