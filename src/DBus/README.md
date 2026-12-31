@@ -89,7 +89,7 @@ through `Connection.ask`.
 
 ## What it does not do
 
-- Files are not handed over (D-Bus's type `h`): Sable's sockets cannot do that
-  ([Sable#6628](https://github.com/Rikarin/Sable/issues/6628)).
+- Files are not handed over (D-Bus's type `h`). Sable's sockets can, since
+  0.30.0; nothing here has needed it yet.
 - A permission is only its name: there is no list of them yet.
 - Properties are read, not set, and do not tell of a change: a signal does.
