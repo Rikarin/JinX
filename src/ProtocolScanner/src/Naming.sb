@@ -1,5 +1,7 @@
 module Main
 
+import Sable.Generators
+
 /// 'jinx_shell_v1' as 'JinxShellV1'.
 fn typeName(_ name: String) -> String {
     var made = ""
@@ -10,21 +12,8 @@ fn typeName(_ name: String) -> String {
     return made
 }
 
-// Rikarin/Sable#6509: the library does not say what is a keyword, so this is a
-// copy of the compiler's list (SyntaxKinds.txt, 0.30.0).
-let keywords: String[] = """
-    abstract actor alias any as async await borrowing break case catch class const consuming
-    continue default defer deinit do else enum extension fallthrough false final fn for guard
-    if import in init inout internal is lazy let match module move mutating none nonisolated
-    nonmutating open operator out override package postfix prefix private protocol public
-    region repeat required rethrows return self some static struct subscript super switch
-    throw throws true try typealias union unowned unsafe using var weak where while ref yield
-    associatedtype convenience get set comptime unchecked
-    """.splitWhitespace()
-
 /// 'set_corner_radius' as 'setCornerRadius', and 'region' as '`region`'.
 fn memberName(_ name: String) -> String {
     let made = typeName(name)
-    let member = "\(made.prefix(1))".lowercased() + "\(made.dropFirst(1))"
-    return keywords.contains(member) ? "`\(member)`" : member
+    return ("\(made.prefix(1))".lowercased() + "\(made.dropFirst(1))").keywordEscaped()
 }
