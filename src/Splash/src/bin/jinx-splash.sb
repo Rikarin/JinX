@@ -3,6 +3,7 @@ module Main
 import Sable.Concurrency
 import Sable.IO
 import Sable.Process
+import Sable.Time
 import Splash
 
 /// What systemd has done of what it started with, from 0 to 1.
@@ -16,7 +17,8 @@ fn text(_ name: String) -> String => (try? File.read("/sys/class/graphics/fb0/\(
 /// The compositor's socket: from then on the screen is its own.
 const Desktop = "/run/user/1000/wayland-0"
 
-/// Draws until the desktop is there.
+/// Draws until the desktop is there, or for a minute: if there is never one, what
+/// the screen says instead is not drawn over. A slow start is no failure.
 fn main() -> Int {
     // The kernel may tell of one that is not there: a build machine's, seen from
     // inside a container.
@@ -33,7 +35,8 @@ fn main() -> Int {
         let memory = try File.open("/dev/fb0", options)
         var progress = Progress()
         var known = 0.0
-        while !File.exists(Desktop) {
+        let end = Instant.now() + .seconds(60)
+        while !File.exists(Desktop) && Instant.now() < end {
             known = done() ?? known
             for _ in 0..<4 {
                 progress.step(to: known)
