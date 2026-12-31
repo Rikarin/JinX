@@ -17,7 +17,7 @@ final class Opened {
 
 /// A folder with "a.png", "b.txt", "c.txt" and "d" with "e.txt" in it, a Trash,
 /// and the window on it.
-fn trial(_ look: Look, _ body: (AppTrial, Files, FilePath, Opened) -> ()) {
+fn trial(_ look: Look, bringing: (FilePath) -> Bundle[] = { _ in [] }, _ body: (AppTrial, Files, FilePath, Opened) -> ()) {
     let made = try! Temp.directory()
     let whole = try! made.path.canonical()
     let folder = whole.appending("home")
@@ -27,13 +27,14 @@ fn trial(_ look: Look, _ body: (AppTrial, Files, FilePath, Opened) -> ()) {
     }
 
     let opened = Opened()
+    let brought = bringing(whole)
     var files: Files? = none
     let trial = AppTrial(.InsetWindow(Int2(920, 560)), views: views()) { app in
         let waker = app.platform.waker
         let its = Files(
             folder, places: [Place("home", folder, isFavorite: true), Place("Computer", FilePath("/"))],
             trash: Trash(data: whole.appending("data"), disks: { [] }), look: look, favorites: FolderList(in: whole.appending("favorites")), docked: FolderList(in: whole.appending("docked")),
-            bundles: { [] },
+            bundles: { brought },
             launch: { application, files in
                 opened.lines.append("\(application.fileName!) \(files.count)")
                 return none
@@ -797,5 +798,35 @@ fn cellsAreSelectedByDraggingBesideTheNames() {
         sweep(trial, from: (cells[3].x + 14, cells[3].y + 8), to: (right, cells[3].y + 80)) {
             expect(files.held.map { $0.fileName! } == ["d"], "\(files.held)")
         }
+    }
+}
+
+/// An application that brings an icon for texts, and for "png" what is none.
+fn painter(in folder: FilePath) -> Bundle {
+    let its = [("text", "txt"), ("other", "png")].map { DocumentType($0.0, extensions: [$0.1], icon: "Contents/\($0.0).svg") }.toArray()
+    let info = BundleInfo(identifier: "io.jinx.Painter", name: "Painter", version: "1", entryPoint: "Contents/it", documentTypes: its)
+    let path = folder.appending("Painter.app")
+    try! Directory.create(path.appending("Contents"), recursive: true)
+    let drawing = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><rect width=\"8\" height=\"8\"/></svg>"
+    for (name, text) in [("it", "x"), ("text.svg", drawing), ("other.svg", "no drawing"), ("Info.json", info.text())] {
+        try! File.write(FilePath("\(path)/Contents/\(name)"), text)
+    }
+
+    return try! Bundle(at: path)
+}
+
+@test
+fn applicationsBringTheIconsOfTheirFiles() {
+    fn sources(_ tag: String, _ trial: AppTrial) -> String[] => all(tag, in: trial.running.document.root).flatMap { all("image", in: $0) }.map { ($0 as! Picture).source }.toArray()
+
+    trial(.Icons, bringing: { [painter(in: $0)] }) { trial, files, folder, _ in
+        let shown = sources("tile-art", trial)
+        expect(shown.contains("format-io.jinx.Painter-0"), "\(shown)")
+        // What cannot be drawn leaves the picture there is.
+        expect(shown.contains("art-picture") && !shown.contains("format-io.jinx.Painter-1"), "\(shown)")
+    }
+
+    trial(.Columns, bringing: { [painter(in: $0)] }) { trial, files, folder, _ in
+        expect(sources("cell", trial).contains("format-io.jinx.Painter-0"))
     }
 }

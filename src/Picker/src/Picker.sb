@@ -1,5 +1,6 @@
 module PickerApp
 
+import Bundle
 import Folders
 import JinX
 import Sable.Concurrency
@@ -10,6 +11,10 @@ public final class Picker {
     let picking: Picking
     let places: Place[]
     let zone: TimeZone = .system()
+    let bundles: Bundle[]
+
+    /// The pictures that applications have for their files.
+    var formats: FormatArt = FormatArt()
 
     /// Counts what has changed; what is read below reads it too.
     let version: Signal<Int> = Signal(0)
@@ -42,8 +47,9 @@ public final class Picker {
     /// Fills the list again: whether it is another list, whose selection goes.
     var listed: (Bool) -> () = { _ in }
 
-    public init(_ request: PickRequest, places: Place[]) {
+    public init(_ request: PickRequest, places: Place[], bundles: Bundle[] = []) {
         self.places = places
+        self.bundles = bundles
         picking = Picking(request, or: [Environment.knownFolder(.Documents), Environment.homeDirectory].compactMap { $0 })
         name = Signal(picking.name)
     }
@@ -143,7 +149,8 @@ public final class Picker {
     /// One of the list; what is gone meanwhile is empty.
     fn item(_ index: Int) -> FolderItem => items.indices.contains(index) ? items[index] : FolderItem(FilePath(""), name: "", isFolder: false, modified: .unixEpoch)
 
-    fn art(_ index: Int) -> String => item(index).art
+    fn art(_ index: Int) -> String => art(of: item(index))
+    fn art(of item: FolderItem?) -> String => item.map { formats.art(of: $0) } ?? "art-document"
     fn lookOf(_ index: Int) -> String => seen.canChoose(item(index)) ? "" : "pale"
 
     fn dateText(_ index: Int) -> String => item(index).modified.zoned(in: zone).format(pattern: "d MMM yyyy, HH:mm")

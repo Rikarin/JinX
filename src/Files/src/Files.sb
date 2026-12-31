@@ -64,6 +64,9 @@ public final class Files {
     let bundles: () -> Bundle[]
     let launch: (FilePath, FilePath[]) -> String?
 
+    /// The pictures those have for their files.
+    var formats: FormatArt = FormatArt()
+
     // What the window does for it.
     var begins: () -> () = { }
     var tells: (String, String) -> () = { _, _ in }
@@ -99,6 +102,8 @@ public final class Files {
         reader.read(folder)
         reader.watch(Set([folder]))
     }
+
+    fn art(of item: FolderItem?) -> String => item.map { formats.art(of: $0) } ?? "art-document"
 
     /// The folder to begin in for a path that was given: itself, or the one that
     /// a file is in. The Trash is made with the first that is put in it, and is

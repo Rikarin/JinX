@@ -19,6 +19,7 @@ public fn views() -> AppViews {
 /// The window for one question. `picker` hears when it is answered.
 public fn build(_ app: App, _ picker: Picker) {
     app.addPictures(FileArt.pictures)
+    picker.formats = FormatArt(picker.bundles).shown { name, bytes in (try? app.document.images.add(encoded: bytes, named: name)) != none }
     app.show("ui/picker.axml", "picker", picker)
 
     fn add(_ id: String, _ title: String, _ key: KeyCode, _ modifiers: KeyModifiers = .Control, to menu: String, if can: @escaping () -> Bool = { true }, run: @escaping () -> ()) {

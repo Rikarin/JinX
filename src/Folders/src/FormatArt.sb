@@ -39,6 +39,24 @@ public struct FormatArt: Sendable {
         self.pictures = pictures
     }
 
+    /// Those that can be shown, by who shows them: `add` has a picture's name and
+    /// says whether it could be drawn. An application may bring what is none, and
+    /// its files then look as if it had brought nothing.
+    public fn shown(_ add: (String, U8[]) -> Bool) -> FormatArt {
+        var good: String[] = []
+        for picture in pictures {
+            let name = String(picture.path.dropLast(4))
+            if add(name, picture.bytes) { good.append(name) }
+        }
+
+        return FormatArt(names: names.filter { good.contains($1) }, pictures: pictures.filter { good.contains(String($0.path.dropLast(4))) }.toArray())
+    }
+
+    init(names: [String: String], pictures: (path: String, bytes: U8[])[]) {
+        self.names = names
+        self.pictures = pictures
+    }
+
     /// The picture of one thing in a folder: the name of one of these, or of
     /// `FileArt`.
     public fn art(of item: FolderItem) -> String {

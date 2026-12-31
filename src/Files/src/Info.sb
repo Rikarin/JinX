@@ -14,6 +14,7 @@ final class Info {
     var wanted: FilePath? = none
 
     let zone: TimeZone
+    let formats: FormatArt
     let read: Signal<Facts>
 
     /// Of a folder it is counted, which takes as long as it takes.
@@ -36,8 +37,9 @@ final class Info {
         let own: String
     }
 
-    init(_ path: FilePath, zone: TimeZone, wake: @escaping @Sendable () -> ()) {
+    init(_ path: FilePath, zone: TimeZone, formats: FormatArt = FormatArt(), wake: @escaping @Sendable () -> ()) {
         self.zone = zone
+        self.formats = formats
         let facts = Info.facts(of: path, in: zone)
         read = Signal(facts, equals: { _, _ in false })
         let known = facts.item.isFolder ? none : (bytes: facts.item.size, items: 1)
@@ -53,6 +55,7 @@ final class Info {
     }
 
     var item: FolderItem => read.value.item
+    var art: String => formats.art(of: item)
     var path: FilePath => read.peek().item.path
 
     var shortSize: String => size.value.map { Words.size($0.bytes) } ?? "…"

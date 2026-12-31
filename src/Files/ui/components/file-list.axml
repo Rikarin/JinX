@@ -14,7 +14,7 @@
 <DataGrid ref="@grid" class="files grow min-h-0" on:selectionchanged="@select" on:rowactivated="@open">
     <DataGridColumn id="name" header="Name" width="300" minimumWidth="160" isFilling="true">
         <template slot="item" let:index>
-            <file-name class="@(lookOf(index))"><Image source="@(item(index).art)"/>@if (isNaming(index)) {
+            <file-name class="@(lookOf(index))"><Image source="@(files.art(of: item(index)))"/>@if (isNaming(index)) {
                     <TextBox class="new-name grow" label="Name" value="@(item(index).name)"/>
                 } else {
                     <file-text>@(item(index).name)</file-text>

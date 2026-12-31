@@ -337,5 +337,8 @@ fn applicationsBringThePicturesOfTheirFiles() {
         let page = its.pictures[1].bytes.toString()
         expect(page.contains("viewBox=\"0 0 64 64\"") && page.ranges(of: "id=\"paper\"").count == 1 && (try? SvgDocument.parse(page)) != none, page)
         expect(art(FormatArt(), "a.pgn") == "art-document")
+        // One that cannot be drawn is as none.
+        let shown = its.shown { name, _ in name != "format-io.jinx.Chess-0" }
+        expect(shown.pictures.count == 2 && art(shown, "a.pgn") == "art-document" && art(shown, "a.fen") == "format-io.jinx.Chess-1")
     }
 }

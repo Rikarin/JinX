@@ -1,13 +1,14 @@
 module PickerTests
 
 import Anbu.Controls.Advanced
+import Bundle
 import Folders
 import JinX
 import PickerApp
 import Sable.Testing
 
 /// A folder of files, a question about it, and the window that asks it.
-fn trial(_ kind: PickKind, filters: NameFilter[] = [], name: String = "", _ body: (AppTrial, Picker, FilePath) -> ()) {
+fn trial(_ kind: PickKind, filters: NameFilter[] = [], name: String = "", bringing: (FilePath) -> Bundle[] = { _ in [] }, _ body: (AppTrial, Picker, FilePath) -> ()) {
     let made = try! Temp.directory()
     let folder = try! made.path.canonical()
     for file in ["a.png", "b.txt", "c.png"] {
@@ -20,7 +21,7 @@ fn trial(_ kind: PickKind, filters: NameFilter[] = [], name: String = "", _ body
     request.folder = "\(folder)"
     request.filters = filters
     request.name = name
-    let picker = Picker(request, places: [Place("Home", folder, isFavorite: true), Place("Computer", FilePath("/"))])
+    let picker = Picker(request, places: [Place("Home", folder, isFavorite: true), Place("Computer", FilePath("/"))], bundles: bringing(folder))
     let trial = AppTrial(.Panel(Int2(880, 448)), views: views()) { app in build(app, picker) }
     expect(trial.app.viewProblems.isEmpty, "\(trial.app.viewProblems)")
     body(trial, picker, folder)
@@ -265,5 +266,33 @@ fn aNewFolderIsNamedInItsLine() {
         trial.type("Letters", into: naming(trial)!)
         trial.click("Save")
         expect(picker.answer == urls(folder.appending("Letters/x")))
+    }
+}
+
+/// An application that brings an icon for texts, and for "png" what is none.
+fn painter(in folder: FilePath) -> Bundle {
+    let its = [("text", "txt"), ("other", "png")].map { DocumentType($0.0, extensions: [$0.1], icon: "Contents/\($0.0).svg") }.toArray()
+    let info = BundleInfo(identifier: "io.jinx.Painter", name: "Painter", version: "1", entryPoint: "Contents/it", documentTypes: its)
+    let path = folder.appending("Painter.app")
+    try! Directory.create(path.appending("Contents"), recursive: true)
+    let drawing = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><rect width=\"8\" height=\"8\"/></svg>"
+    for (name, text) in [("it", "x"), ("text.svg", drawing), ("other.svg", "no drawing"), ("Info.json", info.text())] {
+        try! File.write(FilePath("\(path)/Contents/\(name)"), text)
+    }
+
+    return try! Bundle(at: path)
+}
+
+@test
+fn applicationsBringTheIconsOfTheirFiles() {
+    fn sources(in element: Element) -> String[] {
+        var all = element.children.flatMap { sources(in: $0) }.toArray()
+        if let picture = element as? Picture { all.append(picture.source) }
+        return all
+    }
+
+    trial(.File, bringing: { [painter(in: $0)] }) { trial, picker, folder in
+        let shown = sources(in: trial.running.document.root)
+        expect(shown.contains("format-io.jinx.Painter-0") && shown.contains("art-picture") && !shown.contains("format-io.jinx.Painter-1"), "\(shown)")
     }
 }

@@ -33,6 +33,7 @@ public fn views() -> AppViews {
 /// `begins` is a command that it was opened for.
 public fn build(_ app: App, _ files: Files, recent: RecentFolders? = none, begins command: String? = none) {
     app.addPictures(FileArt.pictures)
+    files.formats = FormatArt(files.bundles()).shown { name, bytes in (try? app.document.images.add(encoded: bytes, named: name)) != none }
     app.show("ui/files.axml", "files", files)
     addCommands(app, files)
     listen(app, files)
@@ -48,7 +49,7 @@ public fn build(_ app: App, _ files: Files, recent: RecentFolders? = none, begin
     var drag: DragSession? = none
     files.drags = { _, paths in
         // From the page: the file's own element goes as another folder is shown.
-        drag = app.document.startDrag(from: app.root, text: paths.map { $0.fileName ?? "" }.joined(separator: "\n"), kind: Files.dragged, effects: [.Move, .Copy], preview: preview(of: paths)) { done in
+        drag = app.document.startDrag(from: app.root, text: paths.map { $0.fileName ?? "" }.joined(separator: "\n"), kind: Files.dragged, effects: [.Move, .Copy], preview: preview(of: paths, files)) { done in
             drag = none
             files.endDrag(wasTaken: done != none)
         }
@@ -112,12 +113,12 @@ public fn build(_ app: App, _ files: Files, recent: RecentFolders? = none, begin
 
 /// What is seen of files that are dragged: the picture of the first, one or two
 /// behind it for more, and the name or how many there are.
-fn preview(of paths: FilePath[]) -> Element {
+fn preview(of paths: FilePath[], _ files: Files) -> Element {
     let made = Element("drag-files")
     let art = Element("drag-art")
     // The first is drawn last, over the others.
     for (at, path) in paths.prefix(3).enumerated().toArray().reversed() {
-        let picture = Picture(source: Folders.item(at: path)?.art ?? "art-document")
+        let picture = Picture(source: files.art(of: Folders.item(at: path)))
         picture.addClass("behind-\(at)")
         art.append(picture)
     }
@@ -451,7 +452,7 @@ fn ask(_ app: App, _ question: Question, _ zone: TimeZone) {
 /// A window about one file.
 fn inform(_ app: App, _ path: FilePath, _ files: Files) -> (any Anbu.Window, Info)? {
     let waker = app.platform.waker
-    let info = Info(path, zone: files.zone, wake: { waker.wake() })
+    let info = Info(path, zone: files.zone, formats: files.formats, wake: { waker.wake() })
     info.renames = { path, name in files.start(.Rename(path, name)) }
     info.tells = { title, message in files.tells(title, message) }
     guard let window = app.openWindow("\(info.item.name) Info", width: 320, "ui/info.axml", "info", info) else { return none }
