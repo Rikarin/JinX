@@ -294,6 +294,13 @@ extension Compositor: JinxDesktopV1Requests {
     }
 
     fn closeMenus(_ object: JinxDesktopV1, serial: U32) {
+        // The bar has the keyboard since it was clicked in, and is done with it:
+        // it is the active window's again, or the desktop's.
+        if clickedPart?.name == "bar" {
+            clickedPart = none
+            giveKeyboard()
+        }
+
         if serial == desktop.serial {
             closeMenus()
         }
