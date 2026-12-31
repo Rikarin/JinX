@@ -77,7 +77,9 @@ final class Teller: Sendable {
             Console.writeErrorLine("jinx-crash-reports: \(application) crashed, and nobody was told: \(error)")
         }
 
-        told.withLock { told in told.removeAll { $0 == application } }
+        told.withLock { told in
+            told.removeAll { $0 == application }
+        }
     }
 
     /// What the unit wrote last: a trap says there what it was.

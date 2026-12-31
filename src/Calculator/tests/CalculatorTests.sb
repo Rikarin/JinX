@@ -214,7 +214,10 @@ fn aProgrammersNumberIsCharactersToo() {
     let calculator = Calculator()
     calculator.setMode(.Programmer)
     calculator.setRadix(16)
-    for digits in ["4", "A", "5", "B"] { calculator.press(.Digits(digits)) }
+    for digits in ["4", "A", "5", "B"] {
+        calculator.press(.Digits(digits))
+    }
+
     expect(calculator.prefix.value == "0x" && calculator.characters.value == "J[")
     calculator.setUnicode(true)
     expect(calculator.characters.value == "䩛", "\(calculator.characters.value)")
