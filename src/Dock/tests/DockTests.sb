@@ -58,7 +58,7 @@ fn whatIsKeptAndWhatRunsIsInIt() {
     dock.show([DockWindow(id: 2, "org.Other"), DockWindow(id: 1, "io.jinx.Notes", "Shopping", isMinimized: true)])
     ui.run(.Layout)
     expect(names(ui) == ["Files", "Notes", "Paint", "The Other", "Shopping"])
-    expect(ui.query("dock-tile.running").elements.count == 3 && ui.query("dock-line").elements.count == 1)
+    expect(ui.query("dock-tile.running").elements.count == 3 && ui.query("dock-line").elements.count == 2)
     // What has no icon has its letter.
     expect(ui.query("dock-letter").single().text == "O")
     dock.show([])
@@ -245,7 +245,7 @@ fn whatWasOpenedLastIsBehindALine() {
     // It stays when it has closed, and one that is kept is no other.
     open(a)
     open("io.jinx.Notes")
-    expect(names(ui) == ["Files", "Notes", "Ada", "Trash"] && ui.query("dock-line").elements.count == 1, "\(names(ui))")
+    expect(names(ui) == ["Files", "Notes", "Ada", "Trash"] && ui.query("dock-line").elements.count == 2, "\(names(ui))")
     open(b)
     open(c)
     // The same again is where it was, and the one of longest ago goes.
@@ -566,35 +566,36 @@ fn theTrashIsAtItsEnd() {
 fn foldersAreBehindTheLine() {
     let (ui, dock, said) = shown()
     dock.request = { said.lines.append("\($0)") }
+    dock.look = { said.lines.append("look \($0)") }
     dock.keptFolders = { said.lines.append("folders " + $0.joined(separator: " ")) }
     try! dock.addFolderArt(full: icon.utf8.toArray(), empty: icon.utf8.toArray())
     dock.showTrash(isFull: false)
     dock.show([DockWindow(id: 1, "io.jinx.Notes", "Shopping", isMinimized: true)])
     dock.show(folders: [DockFolder("/me/Work", "Work", isFull: true), DockFolder("/me/Play", "Play", isFull: false)])
     ui.run(.Layout)
-    expect(names(ui) == ["Files", "Notes", "Paint", "Work", "Play", "Shopping", "Trash"] && ui.query("dock-line").elements.count == 1, "\(names(ui))")
-    expect((3..<5).map { (ui.query("dock-tile").elements[$0].children[0] as! Picture).source } == ["dock:folder-full", "dock:folder-empty"])
+    expect(names(ui) == ["Files", "Notes", "Paint", "Shopping", "Work", "Play", "Trash"] && ui.query("dock-line").elements.count == 1, "\(names(ui))")
+    expect((4..<6).map { (ui.query("dock-tile").elements[$0].children[0] as! Picture).source } == ["dock:folder-full", "dock:folder-empty"])
 
-    let (x, y) = middle(ui, 3)
+    let (x, y) = middle(ui, 4)
     ui.click(x: x, y: y)
-    expect(said.lines == ["\(DesktopRequest.Open(folder: "/me/Work"))"], "\(said.lines)")
+    expect(said.lines == ["look /me/Work"], "\(said.lines)")
 
     // Among each other, and not among the applications.
-    let (last, _) = middle(ui, 4)
+    let (last, _) = middle(ui, 5)
     ui.drag(fromX: x, fromY: y, toX: last, toY: y)
     ui.run(.Layout)
-    expect(names(ui) == ["Files", "Notes", "Paint", "Play", "Work", "Shopping", "Trash"] && said.lines.last == "folders /me/Play /me/Work", "\(names(ui))")
+    expect(names(ui) == ["Files", "Notes", "Paint", "Shopping", "Play", "Work", "Trash"] && said.lines.last == "folders /me/Play /me/Work", "\(names(ui))")
     ui.pointerLeaves()
     ui.advance(frames: 30, every: 0.016)
     let (first, _) = middle(ui, 0)
-    let (from, _) = middle(ui, 4)
+    let (from, _) = middle(ui, 5)
     ui.drag(fromX: from, fromY: y, toX: first, toY: y)
     ui.run(.Layout)
-    expect(names(ui).prefix(5).toArray() == ["Files", "Notes", "Paint", "Work", "Play"], "\(names(ui))")
+    expect(names(ui) == ["Files", "Notes", "Paint", "Shopping", "Work", "Play", "Trash"], "\(names(ui))")
     ui.pointerLeaves()
     ui.advance(frames: 30, every: 0.016)
 
-    let (at, _) = middle(ui, 3)
+    let (at, _) = middle(ui, 4)
     ui.click(x: at, y: y, button: .Secondary)
     ui.run(.Layout)
     let menu = ui.query("menu").elements[0] as! Menu
@@ -602,5 +603,90 @@ fn foldersAreBehindTheLine() {
     let its = menu.items[1].bounds
     ui.click(x: its.x + its.width / 2, y: its.y + its.height / 2)
     ui.run(.Layout)
-    expect(names(ui) == ["Files", "Notes", "Paint", "Play", "Shopping", "Trash"] && said.lines.last == "folders /me/Play", "\(names(ui))")
+    expect(names(ui) == ["Files", "Notes", "Paint", "Shopping", "Play", "Trash"] && said.lines.last == "folders /me/Play", "\(names(ui))")
+}
+
+@test
+fn aLineIsBetweenItsParts() {
+    let (ui, dock, _) = shown()
+    fn parts() -> String => ui.query("dock-strip").single().children.map { $0.tag == "dock-line" ? "|" : $0.children[1].text }.joined(separator: " ")
+    dock.showTrash(isFull: false)
+    dock.show(folders: [DockFolder("/me/Downloads", "Downloads", isFull: true)])
+    ui.run(.Layout)
+    expect(parts() == "Files Notes Paint | Downloads Trash", parts())
+    dock.show([DockWindow(id: 1, "org.Other"), DockWindow(id: 2, "io.jinx.Notes", "Shopping", isMinimized: true)])
+    ui.run(.Layout)
+    expect(parts() == "Files Notes Paint | Other | Shopping Downloads Trash", parts())
+    dock.show([])
+    ui.run(.Layout)
+    expect(parts() == "Files Notes Paint | Downloads Trash", parts())
+}
+
+@test
+fn aFolderOpensUpAboveItsTile() {
+    let (ui, dock, said) = shown()
+    dock.look = { said.lines.append("look \($0)") }
+    dock.opens = { said.lines.append("open \($0)") }
+    dock.showTrash(isFull: false)
+    dock.show(folders: [DockFolder("/me/Downloads", "Downloads", isFull: true)])
+    ui.run(.Layout)
+    let files = (0..<11).map { DockFile("/me/Downloads/\($0)", "\($0).txt", art: "none") }.toArray()
+    let (x, y) = middle(ui, 3)
+    fn titles() -> String[] => ui.query("fan-name").elements.map { $0.text }
+    fn open() {
+        said.lines = []
+        ui.click(x: x, y: y)
+        expect(said.lines == ["look /me/Downloads"], "\(said.lines)")
+        dock.open(folder: "/me/Downloads", files)
+        ui.advance(frames: 40, every: 0.016)
+        ui.run(.Layout)
+    }
+
+    // What nobody asked for is not shown.
+    dock.open(folder: "/me/Downloads", files)
+    expect(titles().isEmpty && !dock.isOpen)
+    ui.click(x: x, y: y)
+    let before = dock.glass().count
+    dock.open(folder: "/me/Downloads", files)
+    ui.advance(frames: 3, every: 0.016)
+    ui.run(.Layout)
+    let lowest = ui.query("fan-item").elements[0].bounds.y
+    ui.advance(frames: 40, every: 0.016)
+    ui.run(.Layout)
+    expect(ui.query("fan-item").elements[0].bounds.y < lowest, "it comes up out of its tile")
+    expect(titles() == ["0.txt", "1.txt", "2.txt", "3.txt", "4.txt", "5.txt", "6.txt", "7.txt", "3 More in Files"], "\(titles())")
+    let places = ui.query("fan-item").elements.map { $0.bounds }.toArray()
+    expect((1..<places.count).allSatisfy { places[$0].y + places[$0].height <= places[$0 - 1].y } && places.last!.y >= 0, "\(places)")
+    expect(dock.touched() == none && dock.glass().count > before)
+
+    // The same tile closes it, and so does a press beside it.
+    ui.click(x: x, y: y)
+    // Those that go back into the tile do not take its next click.
+    ui.advance(frames: 8, every: 0.016)
+    ui.run(.Layout)
+    expect(!titles().isEmpty)
+    said.lines = []
+    ui.click(x: x, y: y)
+    expect(said.lines == ["look /me/Downloads"], "\(said.lines)")
+    ui.click(x: x, y: y)
+    ui.click(x: 60, y: 200)
+    ui.advance(frames: 40, every: 0.016)
+    expect(titles().isEmpty && !dock.isOpen)
+    open()
+    ui.click(x: 60, y: 200)
+    ui.advance(frames: 40, every: 0.016)
+    expect(titles().isEmpty && !dock.isOpen && said.lines.count == 1)
+    open()
+    ui.pressKey(.Escape)
+    ui.advance(frames: 40, every: 0.016)
+    expect(titles().isEmpty && !dock.isOpen)
+
+    for (at, path) in [(2, "open /me/Downloads/2"), (8, "open /me/Downloads")] {
+        open()
+        let its = ui.query("fan-item").elements[at].bounds
+        ui.click(x: its.x + its.width - 20, y: its.y + its.height / 2)
+        expect(said.lines.last == path, "\(said.lines)")
+        ui.advance(frames: 40, every: 0.016)
+        expect(titles().isEmpty && !dock.isOpen)
+    }
 }

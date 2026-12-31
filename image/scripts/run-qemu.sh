@@ -749,12 +749,12 @@ if [ "$check" -eq 1 ]; then
                 click_at $((at + ${button%,*})) $((top + ${button#*,}))
                 await 'JINX-HELLO: clicked 3' 60 || verdict="$verdict app-without-shell"
 
-                # The dock, with Hello in the middle between Files and the Trash,
-                # opens another in a unit of its own.
+                # The dock has Files and Hello, the line, Downloads and the Trash.
+                # Hello, to the left of its middle, opens another in a unit of its own.
                 # shellcheck disable=SC2016
                 type_line 'systemctl stop jinx-hello; m=HELLO; until [[ $(journalctl -u jinx-compositor -o cat --no-pager) == *"window io.jinx.Hello "*"window closed"* ]]; do sleep 1; done; echo "$m-STOPPED"'
                 await 'HELLO-STOPPED' 60 || true
-                click_at $((screen_width / 2)) $((screen_height - 38))
+                click_at $((screen_width / 2 - 35)) $((screen_height - 38))
                 # shellcheck disable=SC2016
                 type_line 'm=DOCK; until [[ $(systemctl list-units --plain --no-legend --state=running "jinx-open@*") == jinx-open@* && $(journalctl -u jinx-compositor -o cat --no-pager) == *"window closed"*"window io.jinx.Hello "* ]]; do sleep 1; done; echo "$m-OPENED"'
                 if await 'DOCK-OPENED' 90; then

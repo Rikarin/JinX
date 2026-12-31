@@ -50,8 +50,8 @@ public struct DockFolder: Sendable {
 }
 
 /// The dock at the bottom of a screen: the applications that are kept in it;
-/// and behind a line others that run and those that were opened last, folders,
-/// the windows that are minimized, and the Trash.
+/// behind a line others that run and those that were opened last; and behind
+/// another the windows that are minimized, folders, and the Trash.
 ///
 /// It is in a document as wide as the screen, with room above it for what it
 /// opens. It says what is to be done, and is told what there is.
@@ -89,6 +89,12 @@ public final class Dock {
 
     /// The folders the user was in, the last first. Asked for as its menu opens.
     public var folders: () -> String[] = { [] }
+
+    /// What is in a folder is to be read, for `open(folder:_:)`.
+    public var look: (String) -> () = { _ in }
+
+    /// Something in a folder is to be opened, or the folder.
+    public var opens: (String) -> () = { _ in }
 
     /// Other applications are kept in it now, or in another order.
     public var kept: (String[]) -> () = { _ in }
@@ -154,8 +160,15 @@ public final class Dock {
 
     var tiles: Tile[] = []
 
-    // Behind those that are kept.
+    // Behind those that are kept, and before what is no application.
     let separator: Element = Element("dock-line")
+    let last: Element = Element("dock-line")
+
+    // What is open above a folder, one that goes back into its own, and the
+    // folder that is still being read.
+    var fan: Fan? = none
+    var closingFan: Fan? = none
+    var looked: String? = none
 
     // Where the pointer is, and how much the tiles have swollen for it.
     var pointer: F64 = 0
@@ -194,6 +207,25 @@ public final class Dock {
         EventRouter.addHandler(PointerEvent.self, on: strip, strategy: .Direct, [weak self] { _, event in
             if event.args.phase == .Leave {
                 self?.leave()
+            }
+        })
+
+        // Anywhere but on what is open closes it; its tile does so itself.
+        EventRouter.addHandler(PointerEvent.self, on: document.root, strategy: .Tunnel, handledToo: true, [weak self] { _, event in
+            guard let self, let fan = self.fan, event.args.phase == .Down else { return }
+            var at = self.document.hitTest(at: PointF(x: event.args.x, y: event.args.y))
+            while let hit = at {
+                if hit === fan.element || hit === fan.tile { return }
+                at = hit.parent
+            }
+
+            self.closeFan()
+        })
+
+        EventRouter.addHandler(KeyEvent.self, on: document.root, [weak self] { _, event in
+            if let self, self.fan != none, event.args.phase == .Down, event.args.key == .Escape {
+                self.closeFan()
+                event.handled = true
             }
         })
     }
@@ -309,11 +341,44 @@ public final class Dock {
     }
 
     /// Whether its menu is open, so that a press beside it is to be the dock's.
-    public var isOpen: Bool => menu.isOpen
+    public var isOpen: Bool => menu.isOpen || fan != none
 
     /// Closes its menu, as something else was pressed.
     public fn closeMenu() {
         menu.close()
+        closeFan()
+    }
+
+    /// Shows what is in a folder, as `look` asked: as many as there is room for
+    /// above it, and how many more there are.
+    public fn open(folder path: String, _ files: DockFile[]) {
+        // It was closed meanwhile, or another chosen.
+        guard looked == path, let folder = shownFolders.first(where: { $0.path == path }),
+            let tile = tiles.first(where: { $0.application == "\(Dock.folder)\(path)" }) else { return }
+        looked = none
+        let shown = files.prefix(Fan.most).toArray()
+        let made = Fan(tile, shown, more: files.count - shown.count, folder: folder, chosen: [weak self] { chosen in
+            if let self {
+                self.closeFan()
+                self.opens(chosen)
+            }
+        })
+
+        fan = made
+        document.root.append(made.element)
+        isPointed = false
+        name(none)
+        document.requestFrames(for: strip)
+    }
+
+    fn closeFan() {
+        looked = none
+        guard let its = fan else { return }
+        closingFan?.element.removeFromParent()
+        its.close()
+        closingFan = its
+        fan = none
+        document.requestFrames(for: strip)
     }
 
     /// Whether what is behind the glass is blurred.
@@ -345,6 +410,10 @@ public final class Dock {
 
         if menu.isOpen {
             Glass.round(Glass.cells(of: menu.bounds), corner: Glass.menuCorner, into: &parts)
+        }
+
+        for name in fan?.names ?? [] {
+            Glass.round(Glass.cells(of: name), corner: Dock.labelCorner, into: &parts)
         }
 
         return parts
@@ -417,12 +486,13 @@ public final class Dock {
 
     fn rebuild() {
         var wanted: (String, U32?)[] = applications().map { ($0, none) }
-        for folder in shownFolders {
-            wanted.append(("\(Dock.folder)\(folder.path)", none))
-        }
-
         for window in windows.filter({ $0.isMinimized }).sorted(by: { $0.id < $1.id }) {
             wanted.append((window.application, window.id))
+        }
+
+        // Beside the Trash, where they stay as windows come and go.
+        for folder in shownFolders {
+            wanted.append(("\(Dock.folder)\(folder.path)", none))
         }
 
         if isTrashFull != none { wanted.append((Dock.trash, none)) }
@@ -447,16 +517,19 @@ public final class Dock {
                 if gone === dragged {
                     dragged = none
                 }
+
+                if gone === fan?.tile {
+                    closeFan()
+                }
             }
 
             var children: Element[] = []
+            var before: Tile? = none
             for tile in tiles {
-                let isKept = tile.isApplication && pinned.contains(tile.application)
-                if !isKept && !children.isEmpty && !children.contains(where: { $0 === separator }) {
-                    children.append(separator)
-                }
-
+                // A line wherever another part begins.
+                if let before, part(of: before) != part(of: tile) { children.append(tile.isApplication ? separator : last) }
                 children.append(tile)
+                before = tile
             }
 
             for child in strip.children where !children.contains(where: { $0 === child }) {
@@ -500,6 +573,9 @@ public final class Dock {
         strip.mark("empty", tiles.isEmpty)
         arrange()
     }
+
+    // Kept, open or opened last, and no application.
+    fn part(of tile: Tile) -> Int => !tile.isApplication ? 2 : pinned.contains(tile.application) ? 0 : 1
 
     fn folder(of tile: Tile) -> DockFolder? => tile.isFolder ? shownFolders.first { tile.application == "\(Dock.folder)\($0.path)" } : none
 
@@ -545,7 +621,14 @@ public final class Dock {
         }
 
         if let folder = folder(of: tile) {
-            request(.Open(folder: folder.path))
+            if fan?.tile === tile {
+                closeFan()
+            } else {
+                closeFan()
+                looked = folder.path
+                look(folder.path)
+            }
+
             return
         }
 
@@ -600,7 +683,7 @@ public final class Dock {
     var start: F64 => F64(document.width) / 2 + offset
 
     fn point(at x: F32) {
-        if menu.isOpen {
+        if isOpen {
             return
         }
 
@@ -678,8 +761,19 @@ public final class Dock {
             strength -= step
         }
 
-        let isGoing = carry((before.map { now - $0 } ?? .zero).inSeconds)
+        let passed = (before.map { now - $0 } ?? .zero).inSeconds
+        var isGoing = carry(passed)
         arrange()
+        if let fan, fan.step(passed) { isGoing = true }
+        if let its = closingFan {
+            if its.step(passed) {
+                isGoing = true
+            } else {
+                its.element.removeFromParent()
+                closingFan = none
+            }
+        }
+
         let isDone = strength == wanted && !isGoing
         before = isDone ? none : now
         return !isDone
@@ -770,6 +864,7 @@ public final class Dock {
         if tile.application == desktop { return }
         match event.phase {
             case .Started, .Updated => {
+                closeFan()
                 if dragged !== tile { lift(tile, event) }
                 menu.close()
                 point(at: event.x)
@@ -924,6 +1019,7 @@ public final class Dock {
     // Its menu.
 
     fn openMenu(of tile: Tile) {
+        closeFan()
         menu.close()
         menu.clearItems()
         if tile.isTrash {

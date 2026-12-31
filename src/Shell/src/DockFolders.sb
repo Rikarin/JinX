@@ -21,6 +21,15 @@ final class DockFolders {
     init(_ wake: @escaping @Sendable () -> ()) {
         list = Environment.homeDirectory.map { .ofDock(home: $0) }
         guard let list else { return }
+        // The one that is there at first is there to be used, as the Desktop is.
+        if let downloads = Environment.knownFolder(.Downloads), downloads != Environment.homeDirectory, list.all()?.contains(downloads) ?? false {
+            do {
+                try Directory.create(downloads, recursive: true)
+            } catch {
+                say("no Downloads folder: \(error)")
+            }
+        }
+
         let state = state
         _ = Thread.spawn {
             while true {
@@ -40,6 +49,14 @@ final class DockFolders {
 
     static fn look(_ list: FolderList) -> DockFolder[] {
         return (list.all() ?? []).compactMap { Folders.item(at: $0) }.filter { $0.isFolder }.map { DockFolder("\($0.path)", $0.name, isFull: $0.hasContent) }.toArray()
+    }
+
+    /// What is in one of them, what came last first; read beside the loop.
+    fn read(_ folder: String, then: @escaping @Sendable (FolderItem[]) -> ()) {
+        _ = Thread.spawn {
+            let items = (try? Folders.read(FilePath(folder))) ?? []
+            then(items.sorted { ($0.created ?? $0.modified) > ($1.created ?? $1.modified) }.toArray())
+        }
     }
 
     /// The user moved or took out some of those that are shown.

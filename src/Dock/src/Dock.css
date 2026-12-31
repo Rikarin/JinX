@@ -82,3 +82,24 @@ dock-tile.launching > image, dock-tile.launching > dock-letter { animation: hop 
 /* A window is seen to fly there first (jinx_desktop_v1.set_tile). */
 dock-tile.window > image, dock-tile.window > dock-letter { animation: arrive 0.4s; }
 @keyframes arrive { from { opacity: 0; } 75% { opacity: 0; } to { opacity: 1; } }
+
+/* What is in a folder, above it. */
+fan-item { position: absolute; display: flex; flex-direction: row; align-items: center; justify-content: flex-end; gap: 10px; height: 48px; cursor: default; }
+fan-item > image { flex-shrink: 0; }
+fan-name {
+    max-width: 260px;
+    overflow: hidden;
+    padding: 4px 11px;
+    border-radius: 6px;
+    background-color: var(--name);
+    box-shadow: 0px 2px 8px rgba(0, 0, 0, 0.3);
+    color: var(--glass-text);
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+:root.frosted fan-name {
+    background-color: var(--glass);
+    box-shadow: inset 0px 0px 0px 0.5px var(--glass-edge), inset 0px 1px 0px var(--dock-highlight), 0px 2px 8px rgba(0, 0, 0, 0.3);
+}
+:root fan-item:hover > fan-name { background-color: var(--accent); color: var(--accent-text); }
+fan-item:active > image { filter: brightness(0.7); }

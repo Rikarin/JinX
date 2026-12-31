@@ -4,12 +4,15 @@ import Sable.IO
 
 /// Folders that a user chose, in their order: those at the side of Files and of
 /// the Open panel, or those in the dock. There is no list until something of it
-/// is changed.
+/// is changed; the dock has Downloads until then.
 public struct FolderList: Sendable {
     let list: FilePath
+    let first: FilePath[]?
 
-    /// Those in a file, one to a line.
-    public init(in list: FilePath) {
+    /// Those in a file, one to a line; and what is there before anything was
+    /// changed, if that is known.
+    public init(in list: FilePath, first: FilePath[]? = none) {
+        self.first = first
         self.list = list
     }
 
@@ -17,11 +20,11 @@ public struct FolderList: Sendable {
     public static fn ofSide(home: FilePath) -> FolderList => FolderList(in: home.appending(".config/jinx/favorites"))
 
     /// Those in the dock.
-    public static fn ofDock(home: FilePath) -> FolderList => FolderList(in: home.appending(".config/jinx/dock-folders"))
+    public static fn ofDock(home: FilePath) -> FolderList => FolderList(in: home.appending(".config/jinx/dock-folders"), first: [Environment.knownFolder(.Downloads) ?? home.appending("Downloads")])
 
     /// What the user keeps, those too that are not there now; none where that
     /// was never changed.
-    public fn all() -> FilePath[]? => (try? File.read(list)).map { $0.split(separator: '\n').filter { !$0.isEmpty }.map { FilePath(String($0)) }.toArray() }
+    public fn all() -> FilePath[]? => (try? File.read(list)).map { $0.split(separator: '\n').filter { !$0.isEmpty }.map { FilePath(String($0)) }.toArray() } ?? first
 
     /// Keeps others.
     public fn keep(_ folders: FilePath[]) throws(IoError) {

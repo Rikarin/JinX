@@ -1,10 +1,12 @@
 module Main
 
+import Bundle
 import Dock
 import Folders
 import Platform
 import Platform.Ui
 import Platform.Wayland
+import Sable.Concurrency
 import Sable.Drawing
 import Sable.IO
 import Sable.Math.Geometry
@@ -27,6 +29,13 @@ final class DockPart {
     // Where the compositor was told that windows are.
     var places: [U32: Rect] = [:]
 
+    // The pictures of what is in its folders, once one was opened.
+    var formats: FormatArt? = none
+    let bundles: Bundle[]
+
+    // What was read of a folder, for the loop.
+    let found: Channel<(String, FolderItem[])> = Channel()
+
     /// Other applications are kept in it.
     var changed: () -> () = { }
 
@@ -34,6 +43,7 @@ final class DockPart {
         self.whole = whole
         self.display = display
         self.link = link
+        bundles = applications.all
         platform = ScreenPlatform(whole)
         var place = WindowOptions(title: "dock")
         place.displayIndex = display
@@ -108,7 +118,25 @@ final class DockPart {
         }
     }
 
+    /// What is in a folder, which another thread has read.
+    fn show(_ files: FolderItem[], in folder: String) {
+        let images = application.document.images
+        if formats == none {
+            for (path, bytes) in FileArt.pictures {
+                _ = try? images.add(encoded: bytes, named: FilePath(path).stem ?? path)
+            }
+
+            formats = FormatArt(bundles).shown { name, bytes in (try? images.add(encoded: bytes, named: name)) != none }
+        }
+
+        dock.open(folder: folder, files.map { DockFile("\($0.path)", $0.name, art: formats?.art(of: $0) ?? "art-document") })
+    }
+
     fn turn() -> Bool {
+        while let (folder, files) = found.tryReceive() {
+            show(files, in: folder)
+        }
+
         // A press above its window is another's, and is only known by the
         // keyboard that goes with it.
         if hadKeyboard && !window.isFocused {

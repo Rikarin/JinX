@@ -1,0 +1,140 @@
+module Dock
+
+import Anbu
+import Anbu.Controls
+import Anbu.Input
+import Sable.Drawing
+import Sable.Math
+
+/// Something in a folder of the dock.
+@derive(Equatable)
+public struct DockFile: Sendable {
+    public let path: String
+    public let name: String
+
+    /// Its picture, by the name it has in the dock's document.
+    public let art: String
+
+    public init(_ path: String, _ name: String, art: String) {
+        self.art = art
+        self.name = name
+        self.path = path
+    }
+}
+
+/// What a folder of the dock has in it, above its tile: one over the other in a
+/// bow, the first the lowest, and the folder itself on top. They come out of the
+/// tile one after the other, and go back into it.
+final class Fan {
+    /// How many of a folder's there is room for.
+    static let most: Int = 8
+
+    // Of a picture, from one to the next, and above the dock.
+    static let size: F64 = 48
+    static let step: F64 = 58
+    static let gap: F64 = 16
+
+    // How long one is on its way, by how much the next is later, and how long
+    // all take to go back.
+    static let time: F64 = 0.3
+    static let later: F64 = 0.018
+    static let back: F64 = 0.16
+
+    let tile: Tile
+    let element: Element = Element("dock-fan")
+    var items: FanItem[] = []
+
+    // Since it began to open, or to close.
+    var seconds: F64 = 0
+    var isClosing = false
+
+    init(_ tile: Tile, _ files: DockFile[], more: Int, folder: DockFolder, chosen: @escaping (String) -> ()) {
+        self.tile = tile
+        for file in files {
+            items.append(FanItem(file.name, icon: file.art))
+        }
+
+        let paths = [files.map { $0.path }, [folder.path]].flatMap { $0 }.toArray()
+        items.append(FanItem(more > 0 ? "\(more) More in Files" : "Open in Files", icon: folder.isFull ? "dock:folder-full" : "dock:folder-empty"))
+        for (item, path) in zip(items, paths) {
+            EventRouter.addHandler(TapEvent.self, on: item) { _, event in
+                event.handled = true
+                chosen(path)
+            }
+
+            element.append(item)
+        }
+
+        show()
+    }
+
+    // One step; whether there is another.
+    fn step(_ seconds: F64) -> Bool {
+        self.seconds += seconds
+        show()
+        return self.seconds < (isClosing ? Fan.back : Fan.time + Fan.later * F64(items.count))
+    }
+
+    fn close() {
+        if !isClosing {
+            isClosing = true
+            seconds = 0
+        }
+    }
+
+    // A little further than its place, and back to it.
+    static fn eased(_ part: F64) -> F64 {
+        let left = part - 1
+        return 1 + 2.1 * left * left * left + 1.1 * left * left
+    }
+
+    fn show() {
+        let its = tile.bounds
+        let from = (x: F64(its.x + its.width / 2), y: F64(its.y + its.height / 2))
+        let foot = F64(Dock.height - Dock.reserved) - Fan.gap - Fan.size / 2
+        for (index, item) in items.enumerated() {
+            let part = isClosing ? 1 - min(1, seconds / Fan.back) : max(0, min(1, (seconds - Fan.later * F64(index)) / Fan.time))
+            let far = isClosing ? part : Fan.eased(part)
+            // The higher, the further to the right.
+            let bow = F64(index * index) * 0.9
+            item.place(x: from.x + bow * far, y: from.y + (foot - F64(index) * Fan.step - from.y) * far, size: Fan.size * (0.4 + 0.6 * far), opacity: min(1, part * 2), isOut: !isClosing && part * 2 >= 1)
+        }
+    }
+
+    /// Where the glass of the names is, of those that are out.
+    var names: RectF[] => items.filter { $0.isOut }.map { $0.name.bounds }.toArray()
+}
+
+/// One in it: its picture, with its name on the left.
+final class FanItem: Control {
+    let picture: Picture
+
+    // Held by its place in it.
+    unowned let name: Element
+    var isOut = false
+
+    init(_ title: String, icon: String) {
+        picture = Picture(source: icon)
+        let name = Element("fan-name")
+        self.name = name
+        super.init("fan-item")
+        name.text = title
+        append(name)
+        append(picture)
+    }
+
+    override var accessibleRole: AccessibleRole => .Button
+    override var nativeAccessibleName: String? => name.text
+
+    // By the middle of its picture, which is at its right end.
+    fn place(x: F64, y: F64, size: F64, opacity: F64, isOut: Bool) {
+        self.isOut = isOut
+        // On the way it is over the tile, whose clicks are not its own.
+        setStyle("pointer-events", isOut ? "auto" : "none")
+        setStyle("right", "calc(100% - \(x + size / 2)px)")
+        setStyle("top", "\(y - Fan.size / 2)px")
+        setStyle("opacity", "\(opacity)")
+        picture.setStyle("width", "\(size)px")
+        picture.setStyle("height", "\(size)px")
+    }
+}

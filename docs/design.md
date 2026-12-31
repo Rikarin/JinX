@@ -396,8 +396,9 @@ menu, and takes the pointer only where there is something. A minimized window
 has a tile of its own behind a line.
 
 **What is not kept in the dock is behind its line:** what runs, and the three
-applications that were opened last, which stay when they have closed; then
-folders, minimized windows and, always last, the Trash, with no other line. What
+applications that were opened last, which stay when they have closed. Behind
+another are minimized windows, folders and, always last, the Trash. Where nothing
+is between the two lines there is one. What
 is dragged is at the pointer, and its place closes and opens as it goes out and
 comes in. Let go over the Trash it is kept no more, or is none of the three;
 while it runs its tile stays. Let go anywhere else outside the dock it goes back
@@ -410,9 +411,13 @@ that ends with it, and the shell and the compositor stand for the rest. Its menu
 in the dock has what works without a window too. It has the folders the user was
 in last from a list (`RecentFolders`) that Files writes and the shell reads.
 
-**Folders are in the dock behind the line,** before the minimized windows. Files
+**Folders are in the dock beside the Trash,** where they stay as windows come and
+go; Downloads is there until the user takes it out, and the shell makes it. A click
+has what is in one come up out of its tile, in a bow as on a Mac: the eight that
+came last, the newest the lowest, and the folder itself on top, which opens in
+Files. The second button opens it in Files too. Files
 adds them to a list of the user's (`FolderList`), which the shell reads and
-changes as one is moved or taken out; a click opens one in Files. The favorites
+changes as one is moved or taken out. The favorites
 at the side of Files and of the Open panel are such a list too. A folder that is
 renamed or moved in Files stays in both.
 

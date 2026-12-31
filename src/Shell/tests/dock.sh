@@ -13,6 +13,10 @@ logs() { wait_for "grep -q '$1' '$log'"; }
 # <x> <y> <color>: the screen is that there.
 is() { wait_for "shot now; [ \"\$(pixel now $1 $2)\" = $3 ]"; }
 
+# A user who took Downloads out of the dock, until the end.
+export HOME=$work/home
+mkdir -p "$HOME/.config/jinx"
+: > "$HOME/.config/jinx/dock-folders"
 mkdir "$work/applications" "$work/state"
 for one in 'Blue 0000ff' 'Lime 00ff00'; do
     contents="$work/applications/${one% *}.app/Contents"
@@ -169,5 +173,31 @@ wait "$clicks"
 exec 9>&-
 kill -CONT "$shell"
 wait_for '[ "$(grep -c "^opened Lime" "$work/said-open")" = 3 ]'
+
+# One who changed nothing has Downloads beside the Trash. A click has what is in it
+# come up above it, and another opens that.
+kill "$shell"
+wait "$shell" 2> /dev/null || true
+wait_for 'shot now; [ "$(pixel now 577 682)" != 00ff00 ]'
+rm "$HOME/.config/jinx/dock-folders"
+run
+wait_for '[ -d "$HOME/Downloads" ]'
+ln -s "$work/applications/Blue.app" "$HOME/Downloads/"
+is 549 682 00ff00
+sleep_for_picture() { if [ -n "${PICTURE:-}" ]; then sleep 1; grim "$PICTURE-$1.png"; fi; }
+# Two applications, the line, Downloads and the Trash.
+wait_for 'shot closed; [ "$(pixel closed 674 682)" != "$(pixel closed 674 640)" ]'
+"$client" pointer 674,682 down up
+wait_for 'shot now; [ "$(pixel now 674 606)" != "$(pixel closed 674 606)" ]'
+sleep_for_picture fan
+"$client" pointer 1000,200 down up
+wait_for 'shot now; [ "$(pixel now 674 606)" = "$(pixel closed 674 606)" ]'
+"$client" pointer 674,682 down up
+wait_for 'shot now; [ "$(pixel now 674 606)" != "$(pixel closed 674 606)" ]'
+opened=$(grep -c '^opened Blue' "$work/said-open")
+"$client" pointer 674,606 down up
+wait_for '[ "$(grep -c "^opened Blue" "$work/said-open")" -gt "$opened" ]'
+wait_for 'shot now; [ "$(pixel now 674 606)" = "$(pixel closed 674 606)" ]'
+
 stop
-echo 'dock: opened, switched, brought back, moved, kept, and out of the way'
+echo 'dock: opened, switched, brought back, moved, kept, with what is in a folder, and out of the way'

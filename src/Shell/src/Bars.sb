@@ -130,6 +130,15 @@ final class Bars {
                     }
                 }
 
+                let (found, waker) = (dock.found, platform.waker)
+                dock.dock.look = [weak self] { folder in
+                    self?.folders.read(folder) { items in
+                        found.trySend((folder, items))
+                        waker.wake()
+                    }
+                }
+
+                dock.dock.opens = [weak self] { path in self?.open([FilePath(path)]) }
                 dock.dock.keptFolders = [weak self] { paths in self?.folders.keep(paths) }
                 docks[display.id] = dock
                 say("dock on \(display.name)")
