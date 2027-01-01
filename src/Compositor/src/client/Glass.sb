@@ -6,8 +6,9 @@ import Sable.IO
 /// A part of the desktop over the windows, as large as the output, that shows
 /// nothing, and blurs what is behind it in a zone of it. It then does as it is
 /// told, a line at a time: a zone as x,y,width,height, or 'none', or 'gone' to
-/// have no blur object at all.
-async fn glass(_ first: String) throws {
+/// have no blur object at all. It starts at x,y of the output, and hangs out of it
+/// by as much.
+async fn glass(_ first: String, at corner: String) throws {
     let client = try await Connection.open()
     let shell = ZwlrLayerShellV1 { connection: client, object: try await client.bind(ZwlrLayerShellV1.name) }
     let effects = ExtBackgroundEffectManagerV1 { connection: client, object: try await client.bind(ExtBackgroundEffectManagerV1.name) }
@@ -45,6 +46,8 @@ async fn glass(_ first: String) throws {
 
     let part = shell.getLayerSurface(surface: surface, output: none, layer: 2, namespace: "glass")
     part.setAnchor(anchor: 15)
+    let moved = try corner.split(",").map { try I32.parse("\($0)") }.toArray()
+    part.setMargin(top: moved[1], right: -moved[0], bottom: -moved[1], left: moved[0])
     part.setExclusiveZone(zone: -1)
     client.send(surface, 6)
     while true {

@@ -50,7 +50,15 @@ final class PixmanCanvas: Canvas {
             small.blur()
             small.saturate()
             for zone in zones {
-                small.draw(on: start, stride: stride, x: Int(zone.x - area.x), y: Int(zone.y - area.y), width: Int(zone.width), height: Int(zone.height))
+                var box = wlr_box()
+                box.x = zone.x
+                box.y = zone.y
+                box.width = zone.width
+                box.height = zone.height
+                // A window hangs out of the screen, and there is no memory for that.
+                for piece in pieces(of: box, in: .null, width: width, height: height) {
+                    small.draw(on: start, stride: stride, x: Int(piece.x - area.x), y: Int(piece.y - area.y), width: Int(piece.width), height: Int(piece.height))
+                }
             }
 
             small.free()

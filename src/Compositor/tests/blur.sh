@@ -62,5 +62,22 @@ wait_for "grep -q '^now gone' '$work/said-glass'"
 exec 4>&-
 wait "$glass" || fail 'the glass failed'
 
+# What hangs out of the screen is not drawn: not on its other side, and not past
+# its end, which is no memory of the screen's.
+wait_for 'shot whole; [ "$(pixel whole "$((place + 10))" "$((place + 150))")" = ff0000 ]'
+for corner in 700,100 -700,-100; do
+    "$client" glass 0,0,1280,720 "$corner" < "$work/orders" > "$work/said-glass" 2>&1 & glass=$!
+    exec 4> "$work/orders"
+    wait_for 'grep -q "^shown" "$work/said-glass"'
+    "$client" pointer 900,600 901,601
+    shot out
+    for at in "$((place + 10)) $((place + 150))" "$((place + 10)) $((place + 190))"; do
+        [ "$corner" != 700,100 ] || [ "$(pixel out $at)" = ff0000 ] || fail "drawn on the other side, at $at"
+    done
+    kill -0 "$compositor" || fail 'it did not live through glass out of the screen'
+    exec 4>&-
+    wait "$glass" || fail 'the glass failed'
+done
+
 stop
 echo 'blur: behind glass, in its zone alone, once, and gone with it'
