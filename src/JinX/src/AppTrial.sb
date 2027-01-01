@@ -44,7 +44,7 @@ public final class AppTrial {
         given.editingKeymap = .MacOs
         given.frameInterval = .zero
         given.installSystemFont = false
-        running = UiApplication(given, platform: platform, window: platform.createWindow(WindowOptions(size: kind.size)))
+        running = UiApplication(given, platform: platform, window: try! platform.createWindow(WindowOptions(size: kind.size)))
         app.another = [weak self] { self?.others.append($0.map { "\($0)" } ?? "new") }
         running.begin()
         turn()
