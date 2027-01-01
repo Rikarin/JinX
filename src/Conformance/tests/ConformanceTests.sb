@@ -160,6 +160,10 @@ fn aSessionsBusIsAskedAsItsUser() async {
     expect(await look("\"bus\": \"a.b\"", on: recorded(answers: answers)) == Finding(.Failed, "nobody has the name a.b"))
     expect(await look("\"bus\": \"a.b\", \"session\": \"jinx\"", on: recorded(answers: answers)).outcome == .Passed)
     expect(await look("\"bus\": \"a.b\", \"session\": \"jinx\"", on: recorded(user: 1000, answers: [session: Answer("   boolean true\n")])).outcome == .Passed)
+    // One that is started by who asks for it.
+    let start = "dbus-send --system --print-reply=literal --reply-timeout=10000 --dest=org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus.StartServiceByName string:a.b uint32:0"
+    let asleep = [asked("dbus-send --system"): Answer("   boolean false\n"), start: Answer("   uint32 1\n")]
+    expect(await look("\"bus\": \"a.b\"", on: recorded(answers: asleep)).outcome == .Passed)
     expect(await look("\"bus\": \"a.b\", \"session\": \"eve\"") == Finding(.Failed, "there is no user eve"))
     expect(await look("\"bus\": \"a.b\"") == Finding(.Failed, "the bus does not answer: no such answer"))
 }

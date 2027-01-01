@@ -134,8 +134,19 @@ esac
 
 cp "$vars_template" "$vars"
 
+# The processor itself runs x86_64, where it is lent to the container
+# (scripts/run-vm.sh): many times as fast, and as on a real machine. Emulated, one
+# start in three had a byte of a file's page in memory turn to zero, and a program
+# end by it (#152). arm64's processor above is one that only an emulator has.
+accel=()
+if [ "$arch" = x86_64 ] && [ "$(uname -m)" = x86_64 ] && [ -w /dev/kvm ]; then
+    accel=(-accel kvm)
+    echo '==> with KVM'
+fi
+
 args=(
     "${machine[@]}"
+    ${accel[@]+"${accel[@]}"}
     -smp 4
     -m 2048
     -drive "if=pflash,format=raw,unit=0,readonly=on,file=$code"
@@ -313,6 +324,10 @@ if [ "$check" -eq 1 ]; then
     # \r, not \n: this is a terminal line discipline, and it expects the
     # carriage return a real terminal sends.
     type_line() { printf '%s\r' "$1" >&3; sleep 1; }
+
+    # As zsh ends its own, and bash does not: a percent sign, and then it takes what
+    # is pasted in one piece.
+    zsh_prompt='% .*\[?2004h'
 
     # pixel <file> <x> <y> — of a PPM as QEMU writes them, as six hex digits.
     pixel() {
@@ -566,7 +581,8 @@ if [ "$check" -eq 1 ]; then
             if await_count 'Password' 2 120; then
                 type_line "$JINX_LOGIN_PASSWORD"
 
-                if await "$JINX_LOGIN_USER@jinx" 120; then
+                # zsh names neither the user nor the machine where one is at it.
+                if await "$zsh_prompt" 120; then
                     # shellcheck disable=SC2016
                     type_line 'm=LOGIN; echo "$m-SHELL-zsh-$ZSH_VERSION-${options[login]}"'
                     if ! await 'LOGIN-SHELL-zsh-[0-9.]*-on' 60; then
@@ -605,7 +621,7 @@ if [ "$check" -eq 1 ]; then
                     fi
 
                     echo '==> logging in as who was just added'
-                    if await_count 'jinx login:' 3 300 && type_line 'ada' && await_count 'Password:' 3 120 && type_line 'secret' && await 'ada@jinx' 120; then
+                    if await_count 'jinx login:' 3 300 && type_line 'ada' && await_count 'Password:' 3 120 && prompts="$(grep -ac "$zsh_prompt" "$serial_log")" && type_line 'secret' && await_count "$zsh_prompt" $((prompts + 1)) 120; then
                         # shellcheck disable=SC2016
                         type_line 'm=ADA; echo "$m-HAS-$(id -u)-$XDG_RUNTIME_DIR-$(systemctl --user is-active default.target)"'
                         await 'ADA-HAS-1001-/run/user/1001-active' 60 || verdict="$verdict account-session"

@@ -131,12 +131,20 @@ fn bus(_ machine: Machine, _ name: String, _ session: String?) async -> Finding 
         (place, user) = ("--bus=unix:path=/run/user/\(id)/bus", machine.user == id ? none : id)
     }
 
-    let answer = await machine.run([
-        "dbus-send", place, "--print-reply=literal", "--reply-timeout=10000", "--dest=org.freedesktop.DBus", "/org/freedesktop/DBus",
-        "org.freedesktop.DBus.NameHasOwner", "string:\(name)",
-    ], user)
+    fn ask(_ what: String, _ more: String[] = []) async -> Answer {
+        var command = [
+            "dbus-send", place, "--print-reply=literal", "--reply-timeout=10000", "--dest=org.freedesktop.DBus", "/org/freedesktop/DBus",
+            "org.freedesktop.DBus.\(what)", "string:\(name)",
+        ]
+        command.append(contentsOf: more)
+        return await machine.run(command, user)
+    }
+
+    let answer = await ask("NameHasOwner")
     if !answer.succeeded { return Finding(.Failed, "the bus does not answer: \(answer.output.trimmed())") }
-    return answer.output.trimmed() == "boolean true" ? Finding(.Passed, "\(name) has an owner") : Finding(.Failed, "nobody has the name \(name)")
+    if answer.output.trimmed() == "boolean true" { return Finding(.Passed, "\(name) has an owner") }
+    // Some are started by the first who asks.
+    return await ask("StartServiceByName", ["uint32:0"]).succeeded ? Finding(.Passed, "\(name) is there once it is asked for") : Finding(.Failed, "nobody has the name \(name)")
 }
 
 fn kernel(_ machine: Machine, _ option: String, _ wanted: String) -> Finding {
