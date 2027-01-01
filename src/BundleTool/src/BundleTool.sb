@@ -36,7 +36,7 @@ public enum BundleTool {
                         let package = FilePath(given.value("package") ?? ".")
                         let recipe = try PackageRecipe(package)
                         let identity = try Identity.open(given.value("identity"), voice)
-                        let program = try await Builder(voice).build(package, program: given.value("program"), entry: recipe.info.entryPoint)
+                        let program = try await Builder(voice).build(package, program: given.value("program"), entry: recipe.info.entryPoint, isAll: !recipe.info.previews.isEmpty)
                         let output = given.value("output").map { FilePath($0) } ?? package.appending("target").appending("bundles")
                         let path = try recipe.pack(program, into: output, as: identity, at: signingTime())
                         try voice.made(path, by: identity)

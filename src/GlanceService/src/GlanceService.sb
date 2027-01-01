@@ -1,0 +1,33 @@
+module GlanceService
+
+import Sable.Concurrency
+import Sable.IO
+public import Services
+
+/// Looks at files for those who ask, a few at a time.
+@immutable
+public final class Looker: Glances {
+    let shelf: Shelf
+    let makers: Makers
+
+    // Someone waits for a large one; the small ones of a folder are many.
+    let large: AsyncSemaphore = AsyncSemaphore(2)
+    let small: AsyncSemaphore = AsyncSemaphore(2)
+
+    public init(_ shelf: Shelf, _ makers: Makers) {
+        self.shelf = shelf
+        self.makers = makers
+    }
+
+    public async fn look(_ path: String, _ isSmall: Bool) throws -> String {
+        // No pipe, which would be waited for, and no device.
+        guard path.hasPrefix("/"), let file = try? FilePath(path).canonical(), let about = try? File.metadata(file), about.isFile, about.size > 0 else { return "" }
+        let kept = shelf.path(of: file, about, by: makers.standing(for: file), isSmall: isSmall)
+        if File.exists(kept) { return shelf.isNothing(kept) ? "" : "\(kept)" }
+        return try await (isSmall ? small : large).withPermit {
+            // Another may have asked for the same meanwhile.
+            if !File.exists(kept) { try shelf.keep(try await makers.look(at: file, isSmall: isSmall)?.bytes() ?? [], at: kept) }
+            return shelf.isNothing(kept) ? "" : "\(kept)"
+        }
+    }
+}

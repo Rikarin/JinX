@@ -1,0 +1,27 @@
+module Main
+
+import Bundle
+import GlanceService
+import Sable.IO
+import ServiceHost
+import Services
+
+async fn main() -> Never {
+    await ServiceHost(.Session, stopsAfter: .minutes(5)).run { service in
+        let variables = Environment.variables()
+        guard let home = Environment.homeDirectory else { throw IoError.NotFound("a home") }
+        let registry = Registry(in: Bundle.folders(home: "\(home)"))
+        registry.follow { }
+        let logger = service.logger("glances")
+        let folder = variables["CACHE_DIRECTORY"].map { FilePath($0) } ?? home.appending(".cache/jinx-glances")
+        let makers = Makers(
+            home: home,
+            registry,
+            own: variables["JINX_GLANCE_MAKER"] ?? "/usr/lib/jinx/jinx-glance-maker",
+            confine: variables["JINX_CONFINE"] ?? "/usr/lib/jinx/jinx-confine",
+            runtime: variables["XDG_RUNTIME_DIR"] ?? "/run/user/1000",
+            said: { logger.warning($0) }
+        )
+        service.serve(GlancesServer(Looker(Shelf(folder), makers)))
+    }
+}

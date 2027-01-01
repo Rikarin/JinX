@@ -5,7 +5,7 @@ import Sable.Serialize.Json
 
 /// What an application is closed in with: all that it sees of the machine.
 ///
-///     jinx-confine --data <folder> [--shared <folder>] [--bus <socket>] [--system-bus <socket>] [--machine <socket>] [--network] [--all-files] [--see <path>]... -- <program> <argument>...
+///     jinx-confine --data <folder> [--shared <folder>] [--bus <socket>] [--system-bus <socket>] [--machine <socket>] [--network] [--no-screen] [--all-files] [--see <path>]... -- <program> <argument>...
 ///
 /// Files are let through while it runs: each line of standard input is a `Shown`,
 /// and is answered on standard output, by "shown" or by why not. An empty line is
@@ -34,6 +34,9 @@ public struct Sandbox: Sendable {
     /// Whether it is on the machine's network.
     public var hasNetwork: Bool = false
 
+    /// Whether it may have a window. What only reads a file has none.
+    public var hasScreen: Bool = true
+
     /// Whether it sees all files of the machine, where they are, and can do with them
     /// what the user can. What is no file it sees as little as any other. Its home
     /// is the user's then, and `data` is that.
@@ -55,6 +58,7 @@ public struct Sandbox: Sendable {
             if let machine { made.append(contentsOf: ["--machine", machine]) }
             if let shared { made.append(contentsOf: ["--shared", shared]) }
             if hasNetwork { made.append("--network") }
+            if !hasScreen { made.append("--no-screen") }
             if hasAllFiles { made.append("--all-files") }
             for one in seen {
                 made.append(contentsOf: ["--see", one])
@@ -72,8 +76,15 @@ public struct Sandbox: Sendable {
         var made = Sandbox()
         var at = 0
         while at < arguments.count && arguments[at] != "--" {
-            if arguments[at] == "--network" || arguments[at] == "--all-files" {
-                if arguments[at] == "--network" { made.hasNetwork = true } else { made.hasAllFiles = true }
+            var isFlag = true
+            match arguments[at] {
+                case "--network"   => made.hasNetwork = true
+                case "--no-screen" => made.hasScreen = false
+                case "--all-files" => made.hasAllFiles = true
+                case _             => isFlag = false
+            }
+
+            if isFlag {
                 at += 1
                 continue
             }
@@ -110,9 +121,7 @@ public struct Sandbox: Sendable {
         made.append(.Processes)
         // Of the machine's files it is one, with all that listens there.
         made.append(hasAllFiles ? .Empty(runtime) : .Folder(runtime))
-        for name in ["wayland-0"] {
-            made.append(.Socket("\(runtime)/\(name)", at: "\(runtime)/\(name)"))
-        }
+        if hasScreen { made.append(.Socket("\(runtime)/wayland-0", at: "\(runtime)/wayland-0")) }
 
         if let bus { made.append(.Socket(bus, at: "\(runtime)/bus")) }
         if let machine { made.append(.Socket(machine, at: machineInside)) }

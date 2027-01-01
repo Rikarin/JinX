@@ -2,6 +2,7 @@ module Main
 
 import Desktop
 import Folders
+import GlancePanel
 import Platform
 import Platform.Ui
 import Platform.Wayland
@@ -21,6 +22,9 @@ final class DeskPart {
     let application: UiApplication
     let desktop: Desktop
     var formats: FormatArt = FormatArt()
+
+    /// Icons that are what is in the files.
+    let thumbnails: Thumbnails
     var shown: FolderItem[]? = none
 
     init(on whole: WaylandPlatform, _ display: Int, _ applications: Applications, places: Places) throws {
@@ -38,6 +42,8 @@ final class DeskPart {
         application = UiApplication(options, platform: platform, window: window)
         application.host.opensPopups = false
         let images = application.document.images
+        let waker = whole.waker
+        thumbnails = Thumbnails(in: images, Looks(isSmall: true, most: 500) { waker.wake() })
         for (path, bytes) in FileArt.pictures {
             _ = try images.add(encoded: bytes, named: FilePath(path).stem ?? path)
         }
@@ -52,15 +58,16 @@ final class DeskPart {
     fn install(_ applications: Applications) {
         let images = application.document.images
         formats = FormatArt(applications.all, by: applications.defaults).shown { name, bytes in (try? images.add(encoded: bytes, named: name)) != none }
+        thumbnails.bring(applications.all)
         shown = none
     }
 
     /// The icons of these; none on a display that has none.
     fn show(_ items: FolderItem[]) {
-        if items == shown { return }
+        if !thumbnails.turn() && items == shown { return }
         shown = items
-        let formats = formats
-        desktop.show(items) { formats.art(of: $0) }
+        let (formats, thumbnails) = (formats, thumbnails)
+        desktop.show(items) { thumbnails.art(of: $0) ?? formats.art(of: $0) }
     }
 
     /// The picture of a file, wherever it is.

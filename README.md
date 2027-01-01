@@ -40,13 +40,15 @@ PowerShell. JinX keeps its build system and its base, and does the rest again.
 | `src/OpenDialog/` | The window in which `open` asks about an application's first start, says why one does not start, and that one quit unexpectedly |
 | `src/Hello/` | The smallest application on that, which the graphics check clicks and types into |
 | `src/Calculator/`, `src/CalculatorEngine/` | The calculator, and what it works out |
-| `src/Chess/`, `src/ChessEngine/` | Chess, and its rules and the player |
+| `src/Chess/`, `src/ChessEngine/`, `src/ChessPreview/` | Chess, its rules and the player, and what its files look like |
 | `src/Meters/`, `src/Readings/` | The machine's state in the menu bar, and what is read of it from `/proc` and `/sys` |
 | `src/ActivityMonitor/` | What the machine does and which application does it |
 | `src/Console/` | What the system and its programs wrote in the journal, and what crashed |
 | `src/Terminal/` | The user's shell, in tabs and panes |
 | `src/Files/`, `src/FileWork/` | The files on the machine, and what copies, moves, trashes and undoes |
 | `src/WorkProgress/` | The window that says how far a copy or a deletion is, for Files and the desktop |
+| `src/Glance/`, `src/GlanceService/` | A look at what is in a file without opening it, and the service that has it made, by a program closed in with that file |
+| `src/GlancePanel/` | The window of such a look, and icons that are one, for Files and the desktop |
 | `src/TextEdit/` | Plain texts in any encoding, Markdown and RTF |
 | `src/Folders/` | What is in a folder and what can be chosen there, without a window |
 | `src/Picker/` | The window in which files and folders are chosen, for every application |

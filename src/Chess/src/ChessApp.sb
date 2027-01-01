@@ -2,6 +2,7 @@ module Chess
 
 import Anbu.Symbols
 import ChessEngine
+import ChessPreview
 import JinX
 import Sable.Math
 
@@ -22,7 +23,7 @@ public fn build(_ app: App) -> ChessApp {
     let waker = app.platform.waker
     let table = Table(app.preferences, seed: U64(starts.peek())) { waker.wake() }
     let chess = ChessApp(app, table)
-    app.addPictures(ChessApp.pieces)
+    app.addPictures(ChessPreview.pieces)
     app.document.undoManager = table.undone
     app.show("ui/chess.axml", "table", table)
     app.addSettings("Game", icon: "mdi-chess-queen", "ui/settings.axml", "table", table)
@@ -36,9 +37,6 @@ public fn build(_ app: App) -> ChessApp {
 /// Chess as an application: its window, its menus and its settings around a
 /// table.
 public final class ChessApp {
-    // The pieces, drawn for JinX: a file for each, by the names the views use.
-    static let pieces: (path: String, bytes: U8[])[] = #embed(directory: "../pieces", matching: "*.svg", bytes: true)
-
     public let app: App
     public let table: Table
     var shown: Int = 0

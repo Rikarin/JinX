@@ -1,0 +1,55 @@
+module GlanceService
+
+import Sable.Crypto
+import Sable.IO
+import Sable.Text
+
+/// What was seen of files, each in a file named by which file it was and how that
+/// was then: when the file changes, or who can be asked about it, it is looked at
+/// again.
+public struct Shelf: Sendable {
+    public let folder: FilePath
+
+    /// The oldest go when there is more.
+    let most: Int
+
+    public init(_ folder: FilePath, most: Int = 256 * 1024 * 1024) {
+        self.folder = folder
+        self.most = most
+    }
+
+    fn path(of file: FilePath, _ about: FileMetadata, by standing: String, isSmall: Bool) -> FilePath {
+        let what = "\(Shelf.version) \(isSmall) \(about.size) \(about.modified) \(standing) \(file)"
+        return folder.appending("\(Hex.encode(Sha256.hash(what.utf8Bytes()).bytes)).glance")
+    }
+
+    /// Another as what is made of the same file is another.
+    static let version: Int = 1
+
+    /// An empty one is of a file that there is nothing to see of.
+    fn isNothing(_ kept: FilePath) -> Bool => ((try? File.metadata(kept))?.size ?? 0) == 0
+
+    /// Whole or not at all, for who reads it.
+    fn keep(_ bytes: U8[], at path: FilePath) throws {
+        try Directory.create(folder, recursive: true)
+        let made = FilePath("\(path).new")
+        try File.writeBytes(made, bytes)
+        try File.move(from: made, to: path)
+        clear()
+    }
+
+    /// Down to three quarters of the most, so that it is not done for each.
+    fn clear() {
+        var all: (path: FilePath, about: FileMetadata)[] = []
+        for name in (try? Directory.list(folder)) ?? [] where name.hasSuffix(".glance") {
+            if let about = try? File.metadata(folder.appending(name)) { all.append((folder.appending(name), about)) }
+        }
+
+        var size = all.reduce(0) { $0 + $1.about.size }
+        if size <= most { return }
+        for (path, about) in all.sorted(by: { $0.about.modified < $1.about.modified }) {
+            if size <= most / 4 * 3 { return }
+            if (try? File.remove(path)) != none { size -= about.size }
+        }
+    }
+}

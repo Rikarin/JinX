@@ -1,0 +1,40 @@
+module Glance
+
+import Sable.IO
+
+/// A program that looks at a file, as the system starts it: closed in, where it sees
+/// that file and its own bundle, with no network and no screen, and is stopped when
+/// it takes too long.
+///
+///     fn main() -> Int => Making.run { file, side in
+///         Glance(.Picture(try board(of: file, side)))
+///     }
+///
+/// `Info.json` names it, with what it is for:
+///
+///     "previews": [{"extensions": ["pgn"], "program": "Contents/Bin/chess-preview"}]
+public enum Making {
+    /// Where the program leaves what it made, in the folder that it has as its home.
+    public static let result: String = "glance"
+
+    /// It has nothing to show of the file.
+    public static let nothing: Int = 3
+
+    /// `make` is given the file and the longest side that a picture may have.
+    public static fn run(_ make: (FilePath, Int) throws -> Glance?) -> Int {
+        let arguments = Environment.arguments()
+        guard arguments.count == 2, let side = try? Int.parse(arguments[0]), side > 0, side <= Glance.longestSide, let home = Environment.variables()["HOME"] else {
+            Console.writeErrorLine("usage: <longest side of a picture> <file>, with a folder to write to as HOME")
+            return 2
+        }
+
+        do {
+            guard let made = try make(FilePath(arguments[1]), side) else { return nothing }
+            try File.writeBytes("\(home)/\(result)", made.bytes())
+            return 0
+        } catch {
+            Console.writeErrorLine("\(arguments[1]): \(error)")
+            return 1
+        }
+    }
+}

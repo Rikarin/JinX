@@ -1,0 +1,145 @@
+module Glance
+
+import Sable.Drawing
+import Sable.IO
+import Sable.IO.Archives
+import Sable.Math
+import Sable.Math.Geometry
+import Sable.Text
+
+/// What the system shows of files itself.
+public enum KnownKinds {
+    /// A file that is longer is not read whole.
+    static let mostRead: Int = 256 * 1024 * 1024
+
+    /// None for a kind that it does not know, and for a file that is not what it
+    /// says. A picture is no larger than `side`.
+    public static fn look(at path: FilePath, side: Int) throws -> Glance? {
+        let size = try File.metadata(path).size
+        let head = try File.open(path).read(upTo: FileKind.head)
+        guard let kind = FileKind.of(head, named: path.fileName ?? "", isWhole: size <= head.count) else { return none }
+        if size > mostRead && (kind == .Picture || kind == .Drawing || kind == .Font) { return none }
+        return match kind {
+            case .Picture => try picture(File.readBytes(path), side)
+            case .Drawing => try drawing(File.readBytes(path), side)
+            case .Font    => try font(File.readBytes(path), side)
+            case .Archive => try archive(path)
+            case .Text    => try text(path, size)
+        }
+    }
+
+    static fn picture(_ bytes: U8[], _ side: Int) throws -> Glance {
+        let info = try ImageInfo.read(bytes)
+        let whole: Image<Rgba8> = try .decode(bytes, limits: ImageLimits(maximumBytes: 1 << 29))
+        let shown = fit(whole.size, side)
+        return Glance(.Picture(shown == whole.size ? whole : halved(whole, to: shown).resized(to: shown, filter: .Bilinear)), facts: ["\(whole.width) × \(whole.height)", info.format.fileExtension.uppercased()])
+    }
+
+    static fn drawing(_ bytes: U8[], _ side: Int) throws -> Glance {
+        let document = try SvgDocument.parse(bytes: bytes)
+        let own = document.rasterize(width: side)
+        // One that is higher than wide is made anew, no higher than that.
+        let made = own.height > side ? document.rasterize(height: side) : own
+        return Glance(.Picture(made), facts: ["SVG"])
+    }
+
+    /// So many pixels made one that it is still no smaller than `size`. To resize
+    /// every pixel of a photo takes longer than to read it. It is not needed once a
+    /// photo can be read small (https://github.com/Rikarin/Sable/issues/6780).
+    static fn halved(_ whole: Image<Rgba8>, to size: Size) -> Image<Rgba8> {
+        let by = min(whole.width / size.width, whole.height / size.height)
+        if by < 2 { return whole }
+        let (width, height) = (whole.width / by, whole.height / by)
+        var pixels: Rgba8[] = []
+        pixels.reserveCapacity(width * height)
+        // Of red, green, blue and alpha, for each pixel of a line.
+        var sums = Int[](repeating: 0, count: width * 4)
+        for y in 0..<height {
+            for at in 0..<sums.count {
+                sums[at] = 0
+            }
+
+            for line in (y * by)..<(y * by + by) {
+                let row = whole.row(line)
+                var from = row.startIndex
+                for x in 0..<width {
+                    let at = x * 4
+                    for _ in 0..<by {
+                        let pixel = row[from]
+                        // What is not seen has no part in the color.
+                        let alpha = pixel.a as Int
+                        sums[at] += (pixel.r as Int) * alpha
+                        sums[at + 1] += (pixel.g as Int) * alpha
+                        sums[at + 2] += (pixel.b as Int) * alpha
+                        sums[at + 3] += alpha
+                        from += 1
+                    }
+                }
+            }
+
+            for x in 0..<width {
+                let alpha = sums[x * 4 + 3]
+                fn part(_ of: Int) -> U8 => alpha == 0 ? 0 : U8((sums[x * 4 + of] + alpha / 2) / alpha)
+                pixels.append(Rgba8(r: part(0), g: part(1), b: part(2), a: U8(alpha / (by * by))))
+            }
+        }
+
+        return Image(width: width, height: height, pixels: pixels)
+    }
+
+    /// As large as fits, and never larger than it is.
+    static fn fit(_ size: Size, _ side: Int) -> Size {
+        let longest = max(size.width, size.height)
+        if longest <= side { return size }
+        return Size(width: max(1, size.width * side / longest), height: max(1, size.height * side / longest))
+    }
+
+    static let sample: String[] = ["ABCDEFGHIJKLM", "NOPQRSTUVWXYZ", "abcdefghijklm", "nopqrstuvwxyz", "1234567890"]
+
+    static fn font(_ bytes: U8[], _ side: Int) throws -> Glance {
+        let font = try Font(bytes)
+        // A thumbnail has room for two letters.
+        let lines = side <= 256 ? ["Ag"] : sample
+        let shaped = lines.map { OpenTypeShaper().shape($0, font: font) }
+        let widest = shaped.map { line in
+            line.reduce(0) { $0 + $1.xAdvance }
+        }.max() ?? 0
+
+        let edge = F32(side) / 12
+        let high = F32(max(1, font.metrics.lineHeight)) / F32(font.metrics.unitsPerEm)
+        let across = (F32(side) - 2 * edge) * F32(font.metrics.unitsPerEm) / F32(max(1, widest))
+        let size = min(across, (F32(side) - 2 * edge) / (high * F32(lines.count)))
+        let height = Int((size * high * F32(lines.count) + 2 * edge).rounded(.Up))
+        var canvas = Canvas(width: side, height: max(1, min(height, side)), background: .white)
+        for (at, line) in shaped.enumerated() {
+            let wide = F32(line.reduce(0) { $0 + $1.xAdvance }) * size / F32(font.metrics.unitsPerEm)
+            let base = edge + size * (high * F32(at) + F32(font.metrics.ascender) / F32(font.metrics.unitsPerEm))
+            canvas.drawGlyphs(line, at: PointF(x: (F32(side) - wide) / 2, y: base), font: font, size: size, color: .black)
+        }
+
+        return Glance(.Picture(canvas.image), facts: [font.fullName].compactMap { $0 }.filter { Glance.isLine($0) && $0.utf8.count <= Glance.longestFact })
+    }
+
+    static fn archive(_ path: FilePath) throws -> Glance? {
+        var limits = ArchiveLimits()
+        limits.maximumEntries = 100_000
+        limits.maximumTotal = 1 << 31
+        limits.maximumHeader = 1 << 26
+        limits.maximumMemory = 1 << 28
+        let archive = try Archive.open(path, limits: limits)
+        let files = archive.entries.filter { !$0.isDirectory }
+        let listed = archive.entries.prefix(Glance.mostListed).map { entry in
+            // A name may have anything in it.
+            Listed(Glance.line(entry.name), size: max(0, entry.size), isFolder: entry.isDirectory)
+        }
+
+        return Glance(.Listing(listed), facts: [files.count == 1 ? "1 file" : "\(files.count) files"], isCut: archive.entries.count > listed.count)
+    }
+
+    static fn text(_ path: FilePath, _ size: Int) throws -> Glance? {
+        let bytes = try File.open(path).read(upTo: Glance.longestText)
+        let isCut = size > bytes.count
+        guard let text = FileKind.text(of: bytes, isWhole: !isCut) else { return none }
+        return Glance(.Text(text), isCut: isCut)
+    }
+}

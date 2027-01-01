@@ -58,6 +58,7 @@ struct DesktopMenus {
             MenuEntry(id: 4, in: 1, .Separator),
             MenuEntry(id: 6, in: 1, .Item, "Open", isEnabled: hasChosen, chord: KeyChord(.O, .Control)),
             MenuEntry(id: 5, in: 1, .Item, "Get Info", isEnabled: hasFiles && state.hasFolder, chord: KeyChord(.I, .Control)),
+            MenuEntry(id: 46, in: 1, .Item, "Glance", isEnabled: hasChosen, chord: KeyChord(.Y, .Control)),
             MenuEntry(id: 7, in: 1, .Item, "Rename", isEnabled: state.chosen == 1),
             MenuEntry(id: 8, in: 1, .Item, "Duplicate", isEnabled: hasChosen, chord: KeyChord(.D, .Control)),
             MenuEntry(id: 18, in: 1, .Item, "Compress", isEnabled: hasChosen),
@@ -122,6 +123,7 @@ struct DesktopMenus {
                 case .N         => 2
                 case .O, .Down  => 6
                 case .I         => 5
+                case .Y         => 46
                 case .D         => 8
                 case .Backspace => 9
                 case .Z         => 11
@@ -155,7 +157,7 @@ struct DesktopMenus {
             }
 
             if state.hasFiles {
-                if !openers.isEmpty { all.append(MenuEntry(id: 46, in: 40, .Separator)) }
+                if !openers.isEmpty { all.append(MenuEntry(id: 47, in: 40, .Separator)) }
                 all.append(MenuEntry(id: 45, in: 40, .Item, "Other…"))
             }
         }
@@ -169,6 +171,7 @@ struct DesktopMenus {
         all.append(MenuEntry(id: 18, .Item, "Compress \(name)"))
         all.append(MenuEntry(id: 8, .Item, "Duplicate"))
         all.append(MenuEntry(id: 19, .Item, "Make Alias"))
+        all.append(MenuEntry(id: 46, .Item, "Glance \(name)"))
         all.append(MenuEntry(id: 13, .Item, "Copy"))
         return all
     }

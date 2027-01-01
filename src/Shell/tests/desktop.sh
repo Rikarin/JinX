@@ -125,7 +125,7 @@ truncate -s 500G "$HOME/Desktop/a.txt"
 wait_for 'differs 1160 302'
 "$client" pointer 1160,230 down up
 wait_for "grep -q '^window io.jinx.Shell 440x' '$log'"
-at=$(sed -n 's/^window io.jinx.Shell .* at //p' "$log")
+at=$(sed -n 's/^window io.jinx.Shell 440x.* at //p' "$log")
 if [ -n "${PICTURE:-}" ]; then sleep 5; grim "$PICTURE-work.png"; fi
 "$client" pointer "$((at + 412)),$((at + 28 + 68))" down up
 wait_for "grep -q '^window closed, 1 left' '$log'"
@@ -171,5 +171,22 @@ command undo
 wait_for '[ -f "$HOME/here.txt" ] && [ ! -e "$HOME/there.txt" ]'
 [ -f "$HOME/Desktop/New/a.txt" ] || fail 'more was taken back than the last'
 
+# Space opens a window with what is in the file that is selected, which has the
+# keyboard then: an arrow goes to the next, and Space closes it.
+echo text > "$HOME/Desktop/a.txt"
+wait_for 'differs 1216 74'
+key() {
+    local number before=()
+    for number in $(seq "$2"); do before+=(-p "$(printf 'U%04X' $((0x500 + number)))"); done
+    wtype "${before[@]}" -k "$1"
+}
+closed() { grep -c '^window closed' "$log" || true; }
+before_it=$(closed)
+"$client" pointer 1216,74 down up
+key space 56
+wait_for "grep -q '^window io.jinx.Shell 720x556' '$log'"
+key Escape 0
+wait_for '[ "$(closed)" -gt "$before_it" ]'
+
 stop
-echo 'desktop: active after a press on it, with its menus, another wallpaper from there, Files by a shortcut, and the files of the Desktop folder'
+echo 'desktop: active after a press on it, with its menus, another wallpaper from there, Files by a shortcut, the files of the Desktop folder, and what is in one'

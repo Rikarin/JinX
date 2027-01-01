@@ -4,6 +4,7 @@ import Bundle
 import FileWork
 import FileWork.{ Trash }
 import Folders
+import GlancePanel
 import JinX
 import Sable.Collections
 import Sable.Concurrency
@@ -63,6 +64,9 @@ public final class Files {
     /// The pictures those have for their files.
     var formats: FormatArt = FormatArt()
 
+    /// Icons that are what is in the files.
+    var thumbnails: Thumbnails? = none
+
     // What the window does for it.
     var begins: () -> () = { }
     var tells: (String, String) -> () = { _, _ in }
@@ -102,7 +106,22 @@ public final class Files {
         reader.watch(Set([folder]))
     }
 
-    fn art(of item: FolderItem?) -> String => item.map { formats.art(of: $0) } ?? "art-document"
+    package fn art(of item: FolderItem?) -> String {
+        guard let item else { return "art-document" }
+        return thumbnails?.art(of: item) ?? formats.art(of: item)
+    }
+
+    /// The keys that go from file to file, where it is not the list that has them.
+    fn walk(_ key: KeyCode) {
+        if self.key(key, .None) { return }
+        match key {
+            case .Up, .Left    => now.step(-1)
+            case .Down, .Right => now.step(1)
+            case _             => return
+        }
+
+        change(isOther: true)
+    }
 
     /// The folder to begin in for a path that was given: itself, or the one that
     /// a file is in. The Trash is made with the first that is put in it, and is

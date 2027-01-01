@@ -43,6 +43,17 @@ public struct PackageRecipe {
             try add(folder.appending(FilePath(icon).fileName ?? icon), as: icon, to: made)
         }
 
+        // Made with the program, and named as that is: with a prefix or without.
+        for preview in info.previews {
+            let name = FilePath(preview.program).fileName ?? preview.program
+            let built = program.parent ?? FilePath(".")
+            guard let its = [name, "jinx-\(name)"].map({ built.appending($0) }).first(where: { File.exists($0) }) else {
+                throw ToolError("\(preview.program) was not built: there is no \(name) beside \(program)")
+            }
+
+            try add(its, as: preview.program, to: made, isProgram: true)
+        }
+
         let resources = folder.appending("Resources")
         if Directory.exists(resources) {
             try addAll(resources, as: "Contents/Resources", to: made)

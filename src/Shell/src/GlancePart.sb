@@ -1,0 +1,95 @@
+module Main
+
+import Anbu
+import Anbu.Input
+import Desktop
+import Folders
+import GlancePanel
+import Platform
+import Platform.Wayland
+import Sable.IO
+import Sable.Time
+
+/// The window of what is in the file that is selected on the desktop. It is the
+/// same that Files has.
+final class GlanceWindow {
+    let whole: WaylandPlatform
+    let looks: Looks
+    var open: (window: ShellWindow, view: GlanceView)? = none
+    var shown: FilePath? = none
+    var isClosing: Bool = false
+
+    init(on whole: WaylandPlatform) {
+        self.whole = whole
+        let waker = whole.waker
+        looks = Looks(isSmall: false) { waker.wake() }
+    }
+
+    fn ask(at now: Instant) {
+        open?.window.platform.asked = now
+    }
+
+    fn take(_ event: PlatformEvent) {
+        guard let (window, _) = open else { return }
+        if window.isAskedToClose(event) { isClosing = true } else { window.take(event) }
+    }
+
+    /// Closes it; whether it was open.
+    fn leave() -> Bool {
+        isClosing = open != none
+        return isClosing
+    }
+
+    fn toggle(_ desk: DeskPart) {
+        if leave() { return }
+
+        guard let file = desk.desktop.selection.first else { return }
+        do {
+            let window = try ShellWindow(on: whole, file.fileName ?? "", width: GlanceView.width, height: GlanceView.height)
+            for (name, bytes) in desk.formats.pictures {
+                _ = try? window.application.document.images.add(encoded: bytes, named: String(name.dropLast(4)))
+            }
+
+            open = (window, GlanceView(looks, strip: window.strip, page: window.inside))
+            shown = none
+            follow(desk)
+            let desktop = desk.desktop
+            let hears: (Element, RoutedEvent<Anbu.Input.KeyEvent>) -> () = [weak self, weak desktop] { _, event in
+                guard let self, event.args.phase == .Down, event.args.modifiers == .None else { return }
+                match event.args.key {
+                    case .Space, .Escape           => self.isClosing = true
+                    case .Up, .Down, .Left, .Right => desktop?.walk(event.args.key)
+                    case _                         => return
+                }
+
+                event.handled = true
+            }
+
+            EventRouter.addHandler(Anbu.Input.KeyEvent.self, on: window.application.document.root, strategy: .Tunnel, hears)
+            window.show()
+        } catch {
+            say("no window for what is in a file: \(error)")
+        }
+    }
+
+    // What is selected stays in view when nothing is.
+    fn follow(_ desk: DeskPart) {
+        guard let file = desk.desktop.selection.first, file != shown, let item = Folders.item(at: file) else { return }
+        shown = file
+        open?.view.show(item, art: desk.formats.art(of: item))
+    }
+
+    /// Whether it wants another frame.
+    fn turn(_ desk: DeskPart?) -> Bool {
+        if isClosing {
+            isClosing = false
+            open?.window.end()
+            open = none
+        }
+
+        guard let (window, view) = open else { return false }
+        if let desk { follow(desk) }
+        view.turn()
+        return window.turn(shown?.fileName ?? "")
+    }
+}

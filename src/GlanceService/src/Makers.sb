@@ -1,0 +1,133 @@
+module GlanceService
+
+import Bundle
+import Glance
+import Sable.Concurrency
+import Sable.IO
+import Sable.Process
+import Sable.Text
+import Sable.Time
+import Sandbox
+
+/// The programs that look at files. Each start is for one file, and sees that, its
+/// own bundle and the system: whoever made the file may have it do what they like,
+/// and it can do nothing.
+@immutable
+public final class Makers: Sendable {
+    let home: FilePath
+    let registry: Registry
+
+    /// The system's own.
+    let own: String
+    let confine: String
+    let runtime: String
+
+    /// A picture that takes longer is not worth the wait.
+    let patience: Duration
+    let said: @Sendable (String) -> ()
+
+    public init(home: FilePath, _ registry: Registry, own: String = "/usr/lib/jinx/jinx-glance-maker", confine: String = "/usr/lib/jinx/jinx-confine", runtime: String = "/run/user/1000", patience: Duration = .seconds(8), said: @escaping @Sendable (String) -> () = { _ in }) {
+        self.home = home
+        self.registry = registry
+        self.own = own
+        self.confine = confine
+        self.runtime = runtime
+        self.patience = patience
+        self.said = said
+    }
+
+    public static let smallSide: Int = 256
+    public static let largeSide: Int = 1600
+
+    /// The system's own is asked first, but for a file that is a text to it and
+    /// more to an application: a game of chess is one. Throws where the time was
+    /// over, which may be the machine's fault and not the file's.
+    async fn look(at file: FilePath, isSmall: Bool) throws(TimeoutError) -> Glance? {
+        let made = try await run(own, sees: [], file, isSmall)
+        if let made, !isText(made.sight) { return made }
+        guard let (program, bundle) = brought(for: file) else { return made }
+        return try await run(program, sees: [bundle], file, isSmall) ?? made
+    }
+
+    fn isText(_ sight: Sight) -> Bool {
+        if case .Text(_) = sight { return true }
+        return false
+    }
+
+    /// The program of an application for a file, and its bundle: of one that is what
+    /// was signed, now, and that the user has opened before, unless it is of the
+    /// system.
+    fn brought(for file: FilePath) -> (String, String)? {
+        for (bundle, preview) in able(for: file) {
+            do {
+                let path = "\(try bundle.path.canonical())"
+                let isSystem = path.hasPrefix("/usr/")
+                let verified = try Bundle.verify(FilePath(path), by: .ofSystem(), isSealed: isSystem)
+                if !isSystem && !FirstStarts.ofUser(home: "\(home)").contains(verified) { continue }
+                return ("\(path)/\(preview.program)", path)
+            } catch {
+                said("no preview of \(bundle.info.identifier): \(error)")
+            }
+        }
+
+        return none
+    }
+
+    /// The applications with a program for a file of its name, whoever made them.
+    fn able(for file: FilePath) -> (Bundle, PreviewProgram)[] {
+        let end = (file.fileName ?? "").split(separator: '.').dropFirst(1).last.map { String($0).lowercased() } ?? ""
+        var able: (Bundle, PreviewProgram)[] = []
+        for bundle in registry.all {
+            if let preview = bundle.info.previews.first(where: { $0.extensions.contains(end) }) { able.append((bundle, preview)) }
+        }
+
+        return able
+    }
+
+    /// Another as other applications may be asked about a file: one came, is of
+    /// another version, or was opened for the first time.
+    fn standing(for file: FilePath) -> String {
+        let able = able(for: file)
+        if able.isEmpty { return "" }
+        let opened = try? File.metadata(home.appending(".local/state/jinx/opened"))
+        return "\(able.map { "\($0.0.path) \($0.0.info.version)" }.joined(separator: " ")) \(opened.map { "\($0.modified)" } ?? "")"
+    }
+
+    async fn run(_ program: String, sees: String[], _ file: FilePath, _ isSmall: Bool) throws(TimeoutError) -> Glance? {
+        do {
+            // On its own, and gone with all that was left there.
+            let given = try Temp.directory(startingWith: "jinx-glance-")
+            var sandbox = Sandbox()
+            sandbox.data = "\(try given.path.canonical())"
+            sandbox.runtime = runtime
+            sandbox.hasScreen = false
+            sandbox.seen = [sees, ["\(file)"]].flatMap { $0 }.toArray()
+            sandbox.command = [program, "\(isSmall ? Makers.smallSide : Makers.largeSide)", "\(file)"]
+            let child = try Command(confine).arguments(sandbox.arguments).stdin(.Piped).stdout(.Null).spawn()
+            defer {
+                // With it goes all that is inside.
+                child.kill()
+            }
+
+            // It begins with nothing more to be shown.
+            try await child.stdin?.write("\n".utf8Bytes())
+            let status = try await withTimeout(patience) { try await child.wait() }
+            if status.code == Making.nothing { return none }
+            // What is there is the program's: no link that leads elsewhere, and no
+            // more than one can be.
+            let result = given.path.appending(Making.result)
+            guard status.code == 0, let about = try? File.metadata(result, followLinks: false), about.isFile, about.size <= Glance.mostBytes, let made = Glance.parse(try File.readBytes(result)) else {
+                said("\(program) had no answer for \(file)")
+                return none
+            }
+
+            return made
+        } catch let error as TimeoutError {
+            said("\(program) took too long for \(file)")
+            throw error
+        } catch {
+            said("\(program) of \(file): \(error)")
+            return none
+        }
+    }
+}

@@ -1,0 +1,101 @@
+module GlancePanel
+
+import Folders
+import Glance
+import Sable.Collections
+import Sable.Concurrency
+import Sable.IO
+import Sable.Time
+import Services
+
+/// What there is of a file.
+@derive(Equatable)
+public union Seen: Sendable {
+    /// It is on its way.
+    Asked
+    Nothing
+    Found(Glance)
+}
+
+/// Looks at files, asked for beside the frame loop. Each answer wakes the loop.
+public final class Looks {
+    let isSmall: Bool
+
+    /// Asks for one: the bytes of `Glance.bytes`, or none.
+    let ask: @Sendable async (String, Bool) -> U8[]?
+
+    // A folder has many, and each is a question of its own.
+    let turns: AsyncSemaphore = AsyncSemaphore(4)
+    let wake: @Sendable () -> ()
+
+    /// How many are kept, and what of which file each is.
+    let most: Int
+    var known: [String: Seen] = [:]
+    var order: String[] = []
+    let answers: Mutex<(key: String, look: Seen)[]> = Mutex([])
+
+    public init(isSmall: Bool, most: Int = 12, ask: @escaping @Sendable async (String, Bool) -> U8[]? = { await Looks.asked($0, $1) }, wake: @escaping @Sendable () -> ()) {
+        self.isSmall = isSmall
+        self.most = most
+        self.ask = ask
+        self.wake = wake
+    }
+
+    /// Of the service of the session. One that is not there says nothing.
+    public static async fn asked(_ path: String, _ isSmall: Bool) -> U8[]? {
+        guard let address = try? Address.session() else { return none }
+        return await asked(path, isSmall, on: address)
+    }
+
+    package static async fn asked(_ path: String, _ isSmall: Bool, on address: String) -> U8[]? {
+        guard let connection = try? await Connection.open(address) else { return none }
+        defer {
+            connection.close()
+        }
+
+        guard let kept = try? await GlancesClient(connection, patience: .seconds(30)).look(path, isSmall), !kept.isEmpty else { return none }
+        return try? File.readBytes(kept)
+    }
+
+    /// A file that changed is another.
+    static fn key(_ item: FolderItem) -> String => "\(item.size) \(item.modified) \(item.path)"
+
+    /// Asks for it the first time.
+    public fn look(at item: FolderItem) -> Seen {
+        take()
+        let key = Looks.key(item)
+        if let there = known[key] { return there }
+        known[key] = .Asked
+        order.append(key)
+        if order.count > most { known[order.remove(at: 0)] = none }
+        let (path, isSmall, answers, turns) = ("\(item.path)", isSmall, answers, turns)
+        let ask = ask
+        let wake = wake
+        _ = Task.detached {
+            var look = Seen.Nothing
+            if let bytes = (try? await turns.withPermit { await ask(path, isSmall) }), let glance = Glance.parse(bytes) { look = .Found(glance) }
+            let found = look
+            answers.withLock { $0.append((key: key, look: found)) }
+            wake()
+        }
+
+        return .Asked
+    }
+
+    /// Whether there were answers since the last time.
+    @discardable
+    public fn take() -> Bool {
+        let taken = answers.withLock { answers in
+            let taken = answers
+            answers = []
+            return taken
+        }
+
+        // One that was let go of meanwhile is asked for again when it is wanted.
+        for (key, look) in taken where known[key] != none {
+            known[key] = look
+        }
+
+        return !taken.isEmpty
+    }
+}

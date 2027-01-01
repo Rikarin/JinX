@@ -1,0 +1,60 @@
+module Glance
+
+public import Sable.Drawing
+
+/// What a file is seen as.
+@derive(Equatable)
+public union Sight: Sendable {
+    Picture(Image<Rgba8>)
+
+    /// The file's own text.
+    Text(String)
+
+    /// What is in it, as an archive has files.
+    Listing(Listed[])
+}
+
+/// One of those that are in a file.
+@derive(Equatable, Debug)
+public struct Listed: Sendable {
+    /// With the folders on the way.
+    public let name: String
+    public let size: Int
+    public let isFolder: Bool
+
+    public init(_ name: String, size: Int, isFolder: Bool = false) {
+        self.name = name
+        self.size = size
+        self.isFolder = isFolder
+    }
+}
+
+/// A look at a file: what is seen, and what there is to say of it.
+@derive(Equatable)
+public struct Glance: Sendable {
+    static let schema: String = "jinx.glance/1"
+
+    /// The longest side of a picture, the most of a text, and the most names.
+    public static let longestSide: Int = 2048
+    public static let longestText: Int = 256 * 1024
+    public static let mostListed: Int = 2000
+
+    /// No file of one is longer.
+    public static let mostBytes: Int = 4 * longestSide * longestSide + 4096
+    static let mostFacts: Int = 8
+    static let longestFact: Int = 200
+
+    public var sight: Sight
+
+    /// Few and short, as "1200 × 800" is.
+    public var facts: String[]
+
+    /// Whether there is more of it in the file.
+    public var isCut: Bool
+
+    public init(_ sight: Sight, facts: String[] = [], isCut: Bool = false) {
+        self.sight = sight
+        self.facts = facts
+        self.isCut = isCut
+    }
+}

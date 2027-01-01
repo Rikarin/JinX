@@ -1,0 +1,74 @@
+module FilesApp
+
+import Anbu
+import Anbu.Input
+import Folders
+import GlancePanel
+import JinX
+import Sable.IO
+
+/// The window that shows what is in the file that is selected, and goes along as
+/// another is.
+public final class Glancing {
+    let app: App
+    let files: Files
+    let looks: Looks
+    package private(set) var opened: (window: any Anbu.Window, view: GlanceView)? = none
+    var version: Int = -1
+
+    init(_ app: App, _ files: Files, _ looks: Looks) {
+        self.app = app
+        self.files = files
+        self.looks = looks
+    }
+
+    package var isOpen: Bool => opened.map { !$0.window.isClosed } ?? false
+
+    fn toggle() {
+        if let opened, !opened.window.isClosed {
+            opened.window.close()
+            self.opened = none
+            return
+        }
+
+        guard files.hasTargets, let window = app.openWindow("Glance", width: GlanceView.width, "ui/glance.axml", "files", files) else { return }
+        let page = window.surface.root.children[0]
+        opened = (window, GlanceView(looks, strip: page.children[0], page: page.children[1]))
+        version = -1
+        let hears: (Element, RoutedEvent<Anbu.Input.KeyEvent>) -> () = [weak self] { _, event in
+            guard let self, event.args.phase == .Down, event.args.modifiers == .None, self.key(event.args.key) else { return }
+            event.handled = true
+        }
+
+        EventRouter.addHandler(Anbu.Input.KeyEvent.self, on: window.surface.root, strategy: .Tunnel, hears)
+        turn()
+    }
+
+    /// Of the window; whether it is one of its keys.
+    package fn key(_ key: KeyCode) -> Bool {
+        match key {
+            case .Space, .Escape           => toggle()
+            case .Up, .Down, .Left, .Right => files.walk(key)
+            case _                         => return false
+        }
+
+        return true
+    }
+
+    /// Once in each frame.
+    fn turn() {
+        guard let (window, view) = opened else { return }
+        if window.isClosed {
+            opened = none
+            return
+        }
+
+        // What is selected stays in view when nothing is.
+        if version != files.version.peek() {
+            version = files.version.peek()
+            if let path = files.now.targets.first, let item = Folders.item(at: path) { view.show(item, art: files.art(of: item)) }
+        }
+
+        view.turn()
+    }
+}

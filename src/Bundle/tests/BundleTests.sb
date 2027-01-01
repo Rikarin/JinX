@@ -116,3 +116,13 @@ fn aRequestIsOneLine() {
     expect(!request.text().contains("\n") && OpenRequest.parse(request.text()) == request)
     expect(OpenRequest.parse("{}") == none && OpenRequest.parse("x") == none)
 }
+
+@test
+fn aProgramThatLooksAtFilesIsOneOfItsFiles() {
+    var plain = BundleInfo(identifier: "io.jinx.A", name: "A", version: "1", entryPoint: "Contents/Bin/a")
+    plain.previews = [PreviewProgram("Contents/Bin/a-preview", extensions: ["one"])]
+    expect((try? BundleInfo.parse(plain.text()))?.previews == plain.previews && plain.problems().isEmpty)
+    plain.previews = [PreviewProgram("Contents/../../bin/sh", extensions: [".One"])]
+    expect(plain.problems().count == 2, "\(plain.problems())")
+    expect((try? BundleInfo.parse(plain.text())) == none)
+}

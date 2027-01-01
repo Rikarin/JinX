@@ -1,0 +1,42 @@
+module GlancePanelTests
+
+import DBus
+import DBusTesting
+import Folders
+import Glance
+import GlancePanel
+import Sable.Concurrency
+import Sable.IO
+import Sable.Testing
+import Services
+
+/// A service that has the same of each file, but nothing of a "none".
+@immutable
+final class Kept: Glances {
+    let kept: String
+
+    init(_ kept: String) {
+        self.kept = kept
+    }
+
+    async fn look(_ path: String, _ isSmall: Bool) throws -> String => path.hasSuffix("none") ? "" : "\(kept)\(isSmall ? "-small" : "")"
+}
+
+@test
+fn aFileIsAskedForOverTheBus() async throws {
+    let made = try Temp.directory()
+    let (large, small) = (Glance(.Text("large")).bytes(), Glance(.Text("small")).bytes())
+    try File.writeBytes(made.path.appending("kept"), large)
+    try File.writeBytes(made.path.appending("kept-small"), small)
+    let bus = try TestBus.start()
+    let service = try await Connection.open(bus.address)
+    service.serve(GlancesServer(Kept("\(made.path.appending("kept"))")), at: GlancesServer.path)
+    try await service.take(name: GlancesServer.bus)
+
+    // The dot in its name is in no object's path.
+    expect(await Looks.asked("/home/one.txt", false, on: bus.address) == large)
+    expect(await Looks.asked("/home/one.txt", true, on: bus.address) == small)
+    expect(await Looks.asked("/home/none", false, on: bus.address) == none)
+    service.close()
+    await bus.stop()
+}

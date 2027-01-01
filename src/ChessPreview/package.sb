@@ -1,0 +1,13 @@
+import Sable.Build
+
+// What a game of chess looks like without being opened: the board as it stands at
+// the end of it. src/Chess brings it as the program that src/GlanceService starts
+// for its files; without a window, it is apart from the application.
+
+let manifest = Package {
+    name: "chess-preview",
+    version: "0.1.0",
+    publish: false,
+    targets: [.library(path: "src/ChessPreview.sb")],
+    dependencies: [.path("chess-engine", "../ChessEngine"), .path("glance", "../Glance")],
+}

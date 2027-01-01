@@ -19,6 +19,13 @@ public final class Desktop {
     /// Files are to be opened.
     public var opens: (FilePath[]) -> () = { _ in }
 
+    /// What is in the one that is selected is to be seen.
+    public var glances: () -> () = { }
+
+    /// Whether a window with that was open, which it then closes: by Escape, before
+    /// anything else is let go.
+    public var leavesGlance: () -> Bool = { false }
+
     /// Files are to go into one of the folders here, or with Option a copy.
     public var puts: (FilePath[], FilePath, Bool) -> () = { _, _, _ in }
     public var trashes: (FilePath[]) -> () = { _ in }
@@ -294,6 +301,9 @@ public final class Desktop {
         if event.button == .Secondary { menus(event.point) }
     }
 
+    /// An arrow that was pressed where the desktop does not have the keyboard.
+    public fn walk(_ key: KeyCode) => _ = self.key(key, .None)
+
     fn key(_ key: KeyCode, _ modifiers: KeyModifiers) -> Bool {
         let extends = modifiers == .Shift
         if modifiers != .None && !extends { return false }
@@ -303,8 +313,9 @@ public final class Desktop {
             case .Up                   => step(0, -1, extends)
             case .Down                 => step(0, 1, extends)
             case .Enter where !extends => rename()
+            case .Space where !extends => glances()
             case .Escape => {
-                if held != none { endDrag() } else { select([]) }
+                if held != none { endDrag() } else if !leavesGlance() { select([]) }
             }
             case _ => return false
         }

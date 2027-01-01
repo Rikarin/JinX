@@ -1,0 +1,38 @@
+module ChessPreviewTests
+
+import ChessPreview
+import Glance
+import Sable.Drawing
+import Sable.IO
+import Sable.Testing
+
+fn look(_ text: String) throws -> Glance? {
+    let made = try Temp.directory()
+    try File.write(made.path.appending("a.pgn"), text)
+    return try ChessPreview.look(at: made.path.appending("a.pgn"), side: 256)
+}
+
+@test
+fn theBoardIsAsItStandsAtTheEnd() throws {
+    guard let made = try look("[White \"Ada\"]\n[Black \"Grace\"]\n[Result \"1-0\"]\n\n1. e4 e5 2. Qh5 Nc6 3. Bc4 Nf6 4. Qxf7# 1-0\n"), case .Picture(let board) = made.sight else {
+        expect(false, "no picture")
+        return
+    }
+
+    expect(made.facts == ["Ada – Grace", "1-0", "4 moves"], "\(made.facts)")
+    expect(board.width == 256 && board.height == 256)
+    // The corner of a square is its color alone; what stands there is in the middle.
+    let (light, dark) = (Rgba8(r: 0xE8, g: 0xEB, b: 0xDD), Rgba8(r: 0x7D, g: 0x9B, b: 0x8C))
+    fn corner(_ file: Int, _ rank: Int) -> Rgba8 => board[file * 32 + 2, (7 - rank) * 32 + 2]
+    fn middle(_ file: Int, _ rank: Int) -> Rgba8 => board[file * 32 + 16, (7 - rank) * 32 + 20]
+    expect(corner(0, 0) == dark && corner(7, 0) == light)
+    // The queen went from d1 to f7, and nothing is on e2 any more.
+    expect(middle(3, 0) == light && middle(4, 1) == light)
+    expect(middle(5, 6) != light && middle(5, 6) != dark)
+    expect(Glance.parse(made.bytes()) == made)
+}
+
+@test
+fn whatIsNoGameIsNone() {
+    expect((try? look("1. e4 e4 e4")) == none)
+}

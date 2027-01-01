@@ -49,7 +49,9 @@ struct Place {
 @service("io.jinx.Notes", name: "io.jinx.Test", path: "/io/jinx/Notes", version: 2)
 protocol Notes: Sendable {
     fn post(_ request: Request) async throws -> Place
-    fn update(_ place: Place, with request: Request) async throws
+
+    // As names within the client that is made of this.
+    fn update(_ path: Place, with service: Request) async throws
     fn moods(_ moods: Mood[]) async throws -> Int
     fn table() async throws -> [String: Int[]]
     fn asker() async throws -> String

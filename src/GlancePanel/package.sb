@@ -1,0 +1,20 @@
+import Sable.Build
+
+// What is in a file, as Files and the desktop both show it: a window of a look at
+// it, and its icon, which is a small one. They ask src/GlanceService, which is on
+// the session's bus.
+
+let manifest = Package {
+    name: "glance-panel",
+    version: "0.1.0",
+    publish: false,
+    targets: [.library(path: "src/GlancePanel.sb")],
+    dependencies: [
+        .path("bundle", "../Bundle"),
+        .path("folders", "../Folders"),
+        .path("glance", "../Glance"),
+        .path("services", "../Services"),
+        .git("anbu", "https://github.com/SableLang/Anbu", rev: "36a0f0d666687f18330882df87947d1a476167ce"),
+    ],
+    devDependencies: [.path("dbus-testing", "../DBusTesting")],
+}

@@ -3,6 +3,7 @@ module Main
 import Bundle
 import FilesApp
 import Folders
+import GlancePanel
 import JinX
 
 /// A window on the folder it is given, or on the user's home; with `--info` one
@@ -42,7 +43,7 @@ fn main() -> Int => App.run("io.jinx.Files", isAbout ? .FixedWindow(Int2(320, 64
 
     let options = Environment.arguments()
     let command = options.contains("--find") ? "file.find" : options.contains("--go-to") ? "go.to" : options.contains("--empty-trash") ? "file.empty" : none
-    build(app, files, recent: .ofUser(home: home), begins: command)
+    build(app, files, recent: .ofUser(home: home), begins: command, looks: Looks(isSmall: false, wake: { wake.wake() }), thumbnails: Looks(isSmall: true, most: 500, wake: { wake.wake() }))
 }
 
 var isAbout: Bool => Environment.arguments().contains("--info")

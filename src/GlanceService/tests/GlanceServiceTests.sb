@@ -1,0 +1,108 @@
+module GlanceServiceTests
+
+import Bundle
+import Glance
+import GlanceService
+import Sable.IO
+import Sable.Testing
+import Sable.Time
+
+/// A folder with a file, and a program that looks at it which does what is said.
+/// What closes it in is only for the test: it is started, with its folder as HOME.
+struct Trial {
+    let made: TempDirectory
+    let looker: Looker
+    var file: FilePath => made.path.appending("file.txt")
+    var starts: Int => ((try? File.readLines(made.path.appending("starts"))) ?? []).count
+
+    init(_ does: String, patience: Duration = .minutes(1)) throws {
+        made = try Temp.directory()
+        let (program, confine) = (made.path.appending("maker"), made.path.appending("confine"))
+        try File.write(program, "#!/bin/sh\necho >> '\(made.path)/starts'\n\(does)\n")
+        try File.write(confine, "#!/bin/sh\nHOME=$2; export HOME\nwhile [ \"$1\" != -- ]; do shift; done\nshift\nexec \"$@\"\n")
+        for path in [program, confine] {
+            try File.setPermissions(path, FilePermissions(mode: 0o755))
+        }
+
+        try File.write(made.path.appending("file.txt"), "one")
+        looker = Trial.looker(made.path, Registry(in: []), patience)
+    }
+
+    static fn looker(_ folder: FilePath, _ registry: Registry, _ patience: Duration) -> Looker => Looker(Shelf(folder.appending("kept")), Makers(home: folder, registry, own: "\(folder)/maker", confine: "\(folder)/confine", patience: patience))
+
+    /// Another start of the service, with what was kept.
+    fn with(_ registry: Registry) -> Looker => Trial.looker(made.path, registry, .minutes(1))
+}
+
+/// What it leaves of a text.
+let says: String = "printf '{\"schema\":\"jinx.glance/1\",\"kind\":\"text\",\"facts\":[]}\\n%s' \"$(cat \"$2\")\" > \"$HOME/glance\""
+
+fn text(_ path: String) -> String? {
+    guard let bytes = try? File.readBytes(path), case .Text(let text)? = Glance.parse(bytes)?.sight else { return none }
+    return text
+}
+
+@test
+fn aFileIsLookedAtOnceUntilItIsAnother() async throws {
+    let trial = try Trial(says)
+    let first = try await trial.looker.look("\(trial.file)", false)
+    expect(text(first) == "one")
+    expect(try await trial.looker.look("\(trial.file)", false) == first && trial.starts == 1)
+    // A small one is another.
+    expect(try await trial.looker.look("\(trial.file)", true) != first && trial.starts == 2)
+    try File.write(trial.file, "another")
+    expect(text(try await trial.looker.look("\(trial.file)", false)) == "another" && trial.starts == 3)
+}
+
+@test
+fn aProgramThatFailsLeavesNothing() async throws {
+    for does in ["kill -SEGV $$", "exit 3", "exit 1", "echo nothing of the kind > \"$HOME/glance\"", "ln -s '/etc/passwd' \"$HOME/glance\"", "mkfifo \"$HOME/glance\"", "mkdir \"$HOME/glance\""] {
+        let trial = try Trial(does)
+        expect(try await trial.looker.look("\(trial.file)", false) == "")
+        // It is not tried again for a file that is the same.
+        expect(try await trial.looker.look("\(trial.file)", false) == "" && trial.starts == 1)
+    }
+}
+
+@test
+fn aLinkThatTheProgramLeftIsNotFollowed() async throws {
+    let trial = try Trial("printf '{\"schema\":\"jinx.glance/1\",\"kind\":\"text\",\"facts\":[]}\\nsecret' > \"$HOME/../secret-$$\"; ln -s \"$HOME/../secret-$$\" \"$HOME/glance\"; rm -f \"$HOME/../nothing\"")
+    expect(try await trial.looker.look("\(trial.file)", false) == "")
+}
+
+@test
+fn aProgramThatNeverEndsIsEnded() async throws {
+    let trial = try Trial("while :; do read line < /dev/zero; done", patience: .milliseconds(200))
+    expect((try? await trial.looker.look("\(trial.file)", false)) == none)
+    // The machine may only have been busy: it is not taken for a file with nothing to see.
+    expect(((try? Directory.list(trial.made.path.appending("kept"))) ?? []).isEmpty)
+}
+
+@test
+fn anApplicationThatComesIsAskedAboutWhatWasSeen() async throws {
+    let trial = try Trial(says)
+    let first = try await trial.looker.look("\(trial.file)", false)
+    // One of the same kind, that nobody signed: it is not started, but what is kept
+    // was made without knowing of it.
+    let contents = trial.made.path.appending("Applications/Text.app/Contents")
+    try Directory.create(contents.appending("Bin"), recursive: true)
+    for name in ["Bin/text", "Bin/preview"] {
+        try File.write(contents.appending(name), "")
+    }
+
+    try File.write(contents.appending("Info.json"), "{\"schema\": \"jinx.bundle/1\", \"identifier\": \"io.jinx.Text\", \"name\": \"Text\", \"version\": \"1\", \"entryPoint\": \"Contents/Bin/text\", \"previews\": [{\"extensions\": [\"txt\"], \"program\": \"Contents/Bin/preview\"}]}")
+    let later = trial.with(Registry(in: [trial.made.path.appending("Applications")]))
+    let second = try await later.look("\(trial.file)", false)
+    expect(second != first && text(second) == "one" && trial.starts == 2)
+    expect(try await later.look("\(trial.file)", false) == second && trial.starts == 2)
+}
+
+@test
+fn onlyAFileIsLookedAt() async throws {
+    let trial = try Trial(says)
+    for path in ["\(trial.made.path)", "/dev/zero", "/nothing", "file.txt", ""] {
+        expect(try await trial.looker.look(path, false) == "")
+    }
+
+    expect(trial.starts == 0)
+}

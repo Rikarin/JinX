@@ -321,12 +321,15 @@ jinx_sable_build() {
     install_sable_libraries "$built" "$DESTDIR/usr/lib"
 }
 
-# <package> <binary>: the same, as an application of the system's, from the
-# package's Info.json, with its own libraries beside the program, where it looks
-# first. The recipe depends on jinx-bundle, the program that packs it. It is
-# signed when all are there (sign_applications).
+# <package> <binary> [<binary> ...]: the same, as an application of the system's,
+# from the package's Info.json, with its own libraries beside the program, where it
+# looks first. What else the Info.json names, such as a program for previews, is
+# among the others, and is taken from beside the first. The recipe depends on
+# jinx-bundle, the program that packs it. It is signed when all are there
+# (sign_applications).
 jinx_sable_application() {
-    local package="$1" binary="$2" built library
+    local package="$1" binary="$2" built library other
+    for other in "${@:3}"; do sable_build "$package" --bin "$other" > /dev/null; done
     built="$(sable_build "$package" --bin "$binary")"
     for library in "$built"/lib*.so; do
         [ ! -e "$library" ] || system_has "${library##*/}" || true

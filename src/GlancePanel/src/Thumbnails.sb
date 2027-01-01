@@ -1,0 +1,69 @@
+module GlancePanel
+
+import Anbu
+import Anbu.Draw
+public import Anbu.Reactive
+import Bundle
+import Folders
+import Glance
+import Sable.Collections
+import Sable.Drawing
+
+/// Icons that are what is in the file: of pictures, of fonts, and of what an
+/// application has a program for. The rest look as their kind does.
+public final class Thumbnails {
+    let looks: Looks
+    let images: ImageTable
+    var endings: Set<String>
+    var names: [String: String] = [:]
+    var order: String[] = []
+    var made: Int = 0
+
+    /// Counts them, for views to read.
+    public let version: Signal<Int> = Signal(0)
+
+    static let own: String[] = ["png", "apng", "jpg", "jpeg", "jfif", "gif", "webp", "bmp", "qoi", "tif", "tiff", "ico", "svg", "ttf", "otf", "ttc"]
+
+    /// More than a window shows at once.
+    static let most: Int = 400
+
+    public init(in images: ImageTable, _ looks: Looks, _ bundles: Bundle[] = []) {
+        self.images = images
+        self.looks = looks
+        endings = Set(Thumbnails.own)
+        bring(bundles)
+    }
+
+    /// The applications are others by now.
+    public fn bring(_ bundles: Bundle[]) {
+        endings = Set([Thumbnails.own, bundles.flatMap { $0.info.previews.flatMap { $0.extensions } }.toArray()].flatMap { $0 })
+    }
+
+    /// The name of its picture once there is one.
+    public fn art(of item: FolderItem) -> String? {
+        if item.isFolder || item.size == 0 || !endings.contains(item.ending) { return none }
+        _ = version.value
+        let key = Looks.key(item)
+        if let name = names[key] { return name }
+        guard case .Found(let glance) = looks.look(at: item), case .Picture(let pixels) = glance.sight else { return none }
+        made += 1
+        let name = "glance-\(made)"
+        guard (try? images.add(encoded: Qoi.encode(pixels), named: name)) != none else { return none }
+        names[key] = name
+        order.append(key)
+        if order.count > Thumbnails.most, let old = names[order.remove(at: 0)] {
+            if let handle = images.handle(named: old) { images.remove(handle) }
+            names = names.filter { $1 != old }
+        }
+
+        return name
+    }
+
+    /// Once in each frame; whether there are more.
+    @discardable
+    public fn turn() -> Bool {
+        if !looks.take() { return false }
+        version.value += 1
+        return true
+    }
+}

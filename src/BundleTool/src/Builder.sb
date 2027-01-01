@@ -14,11 +14,12 @@ struct Builder {
 
     /// The program that was made: the one asked for, the only one, or that whose
     /// name the bundle's program has, with or without a prefix (`jinx-hello`).
-    fn build(_ package: FilePath, program: String?, entry: String) async throws -> FilePath {
+    /// With `isAll` the package's others are built too, for a bundle that has more.
+    fn build(_ package: FilePath, program: String?, entry: String, isAll: Bool) async throws -> FilePath {
         // Run by `sable bundle`, this is the compiler that runs it.
         let sable = Environment.variables()["SABLE"] ?? "sable"
         var command = Command(sable).arguments(["build", "--release", "--message-format", "json"]).workingDirectory(package).stdin(.Null).stdout(.Piped)
-        if let program {
+        if let program, !isAll {
             command = command.arguments(["--bin", program])
         }
 

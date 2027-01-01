@@ -187,7 +187,8 @@ fn client(_ body: TextBuilder, _ contract: String, _ access: String, interface: 
             body.appendLine("        return try await connection.property(\(gives ?? "").self, \"\(its.name)\", of: \"\(interface)\", service, path)")
         } else {
             let given = method.parameters.map { ".with(\($0.name))" }.joined()
-            let call = "try await connection.ask(Message.call(service, path, \"\(interface)\", \"\(its.name)\")\(given), within: patience)"
+            // By `self`, as a parameter may have one of these names too.
+            let call = "try await self.connection.ask(Message.call(self.service, self.path, \"\(interface)\", \"\(its.name)\")\(given), within: self.patience)"
             if let gives {
                 body.appendLine("        let answer = \(call)")
                 body.appendLine("        return try answer.value(\(gives).self)")

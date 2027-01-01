@@ -39,24 +39,24 @@ public struct FolderItem: Sendable {
     public var opens: Bool => isFolder && !name.lowercased().hasSuffix(".app")
 
     /// Its size as it is read, in thousands as a disk is sold; none for a folder.
-    public var sizeText: String {
-        get {
-            if isFolder { return "--" }
-            if size == 1 { return "1 byte" }
-            if size < 1000 { return "\(size) bytes" }
-            var unit = 1000
-            for name in ["KB", "MB", "GB", "TB"] {
-                // Rounded, 999 960 is 1.0 of the next.
-                let tenths = (size * 10 + unit / 2) / unit
-                if tenths < 10000 || name == "TB" {
-                    return tenths < 100 && name != "KB" ? "\(tenths / 10).\(tenths % 10) \(name)" : "\((size + unit / 2) / unit) \(name)"
-                }
+    public var sizeText: String => isFolder ? "--" : FolderItem.sizeText(of: size)
 
-                unit *= 1000
+    /// So many bytes, as a person reads them.
+    public static fn sizeText(of size: Int) -> String {
+        if size == 1 { return "1 byte" }
+        if size < 1000 { return "\(size) bytes" }
+        var unit = 1000
+        for name in ["KB", "MB", "GB", "TB"] {
+            // Rounded, 999 960 is 1.0 of the next.
+            let tenths = (size * 10 + unit / 2) / unit
+            if tenths < 10000 || name == "TB" {
+                return tenths < 100 && name != "KB" ? "\(tenths / 10).\(tenths % 10) \(name)" : "\((size + unit / 2) / unit) \(name)"
             }
 
-            return "\(size) bytes"
+            unit *= 1000
         }
+
+        return "\(size) bytes"
     }
 
     public var kindText: String {
@@ -79,7 +79,7 @@ public struct FolderItem: Sendable {
     }
 
     /// The ending of its name, in small letters.
-    var ending: String => FilePath(name).pathExtension?.lowercased() ?? ""
+    public var ending: String => FilePath(name).pathExtension?.lowercased() ?? ""
 
     /// Which picture of `FileArt` a format has.
     static fn art(for ending: String) -> String? {

@@ -145,3 +145,12 @@ fn sableBundleAloneBuilds() {
     expect(BundleTool.building([]) == ["build"] && BundleTool.building(["--image"]) == ["build", "--image"])
     expect(BundleTool.building(["verify", "A.app"]) == ["verify", "A.app"] && BundleTool.building(["--help"]) == ["--help"])
 }
+
+@test
+fn aProgramThatLooksAtFilesComesAlong() throws {
+    let trial = Trial(", \"previews\": [{\"extensions\": [\"note\"], \"program\": \"Contents/Bin/notes-preview\"}]")
+    expect(trial.problem().contains("notes-preview was not built"), trial.problem())
+    trial.write("built/jinx-notes-preview", "#!/bin/sh\n")
+    let found = try trial.verified(try trial.pack())
+    expect(found.manifest.files.contains { $0.path == "Contents/Bin/notes-preview" && $0.isExecutable })
+}

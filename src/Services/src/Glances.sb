@@ -1,0 +1,13 @@
+module Services
+
+import DBus
+
+/// What is in a file, for who shows files: made once by a program that sees no more
+/// than that file, and kept. Of applications only the gate of one that reaches
+/// every file lets this through.
+@service("io.jinx.Glances", name: "io.jinx.Glances", path: "/io/jinx/Glances", version: 1)
+public protocol Glances: Sendable {
+    /// The path of a file to read by `Glance.parse`, or nothing where there is
+    /// nothing to see. A small one is a picture for an icon.
+    fn look(_ path: String, _ isSmall: Bool) async throws -> String
+}

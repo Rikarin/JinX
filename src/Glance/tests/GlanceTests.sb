@@ -1,0 +1,125 @@
+module GlanceTests
+
+import Glance
+import Sable.Drawing
+import Sable.IO
+import Sable.IO.Archives
+import Sable.Testing
+
+fn folder(_ body: (FilePath) throws -> ()) {
+    let made = try! Temp.directory()
+    try! body(made.path)
+}
+
+let red: Rgba8 = Rgba8(r: 200, g: 10, b: 20)
+
+@test
+fn whatIsWrittenDownIsReadAgain() {
+    let picture = Image(width: 3, height: 2) { x, y in Rgba8(r: U8(x), g: U8(y), b: 7, a: 128) }
+    for one in [
+        Glance(.Picture(picture), facts: ["3 × 2"]),
+        Glance(.Text("a line\nand “another”"), isCut: true),
+        Glance(.Listing([Listed("a/", size: 0, isFolder: true), Listed("a/b", size: 12)]), facts: ["1 file"]),
+    ] {
+        expect(Glance.parse(one.bytes()) == one)
+    }
+}
+
+@test
+fn whatIsNotAsItShouldBeIsNone() {
+    fn read(_ head: String, _ rest: U8[] = []) -> Glance? => Glance.parse([head.utf8.toArray(), [10], rest].flatMap { $0 }.toArray())
+    let start = "{\"schema\":\"jinx.glance/1\",\"facts\":[],"
+    expect(read("\(start)\"kind\":\"picture\",\"width\":1,\"height\":1}", [1, 2, 3, 4]) != none)
+    // Fewer or more pixels than it says, and sizes that would take all memory.
+    expect(read("\(start)\"kind\":\"picture\",\"width\":2,\"height\":1}", [1, 2, 3, 4]) == none)
+    expect(read("\(start)\"kind\":\"picture\",\"width\":1,\"height\":1}", [1, 2, 3, 4, 5]) == none)
+    expect(read("\(start)\"kind\":\"picture\",\"width\":-1,\"height\":-1}", [1, 2, 3, 4]) == none)
+    expect(read("\(start)\"kind\":\"picture\",\"width\":4611686018427387905,\"height\":4}", []) == none)
+    expect(read("\(start)\"kind\":\"text\"}", [0xFF, 0xFE]) == none)
+    expect(read("\(start)\"kind\":\"listing\"}", "[[\"a\",-1,false]]".utf8.toArray()) == none)
+    expect(read("\(start)\"kind\":\"listing\"}", "[[\"a\\nb\",1,false]]".utf8.toArray()) == none)
+    expect(read("{\"schema\":\"jinx.glance/1\",\"facts\":[\"a\\nb\"],\"kind\":\"text\"}") == none)
+    expect(read("{}") == none && Glance.parse([]) == none)
+}
+
+@test
+fn aFileIsWhatIsInItAndNotItsName() {
+    folder { folder in
+        let png = Png.encode(Image(width: 8, height: 4, fill: red))
+        try File.writeBytes(folder.appending("notes.txt"), png)
+        let made = try KnownKinds.look(at: folder.appending("notes.txt"), side: 100)
+        expect(made?.facts == ["8 × 4", "PNG"])
+        try File.write(folder.appending("picture.png"), "no picture")
+        expect(try KnownKinds.look(at: folder.appending("picture.png"), side: 100) == Glance(.Text("no picture")))
+        try File.writeBytes(folder.appending("data"), [1, 0, 2, 0])
+        expect(try KnownKinds.look(at: folder.appending("data"), side: 100) == none)
+        try File.write(folder.appending("a.pdf"), "%PDF-1.7 and so on")
+        expect(try KnownKinds.look(at: folder.appending("a.pdf"), side: 100) == none)
+        try File.write(folder.appending("empty"), "")
+        expect(try KnownKinds.look(at: folder.appending("empty"), side: 100) == none)
+    }
+}
+
+@test
+fn aPictureIsNoLargerThanAskedFor() {
+    folder { folder in
+        let path = folder.appending("wide.png")
+        try File.writeBytes(path, Png.encode(Image(width: 400, height: 100, fill: red)))
+        guard case .Picture(let shown)? = try KnownKinds.look(at: path, side: 200)?.sight else {
+            expect(false, "no picture")
+            return
+        }
+
+        expect(shown.width == 200 && shown.height == 50 && shown[10, 10] == red)
+        let high = folder.appending("high.svg")
+        try File.write(high, "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 40'><rect width='10' height='40' fill='red'/></svg>")
+        guard case .Picture(let drawn)? = try KnownKinds.look(at: high, side: 200)?.sight else {
+            expect(false, "no drawing")
+            return
+        }
+
+        expect(drawn.width == 50 && drawn.height == 200)
+    }
+}
+
+@test
+fn aBrokenPictureIsAnErrorAndNoMore() {
+    folder { folder in
+        let path = folder.appending("cut.png")
+        let png = Png.encode(Image(width: 64, height: 64) { x, y in Rgba8(r: U8(x * 3), g: U8(y * 3), b: U8((x * y) % 251)) })
+        try File.writeBytes(path, png[0..<(png.count / 2)])
+        expect((try? KnownKinds.look(at: path, side: 100)) == none)
+    }
+}
+
+@test
+fn aLongTextIsCutAtALetter() {
+    folder { folder in
+        let path = folder.appending("long.txt")
+        // Two bytes each, and one before: the end is in the middle of one.
+        try File.write(path, "a\((0..<Glance.longestText).map { _ in "é" }.joined())")
+        guard let made = try KnownKinds.look(at: path, side: 100), case .Text(let text) = made.sight else {
+            expect(false, "no text")
+            return
+        }
+
+        expect(made.isCut && text.utf8.count == Glance.longestText - 1 && Glance.parse(made.bytes()) == made)
+    }
+}
+
+@test
+fn aLargePictureIsTheSameSmall() {
+    folder { folder in
+        // The left half is red, the right one nothing, but for its color.
+        let path = folder.appending("large.png")
+        try File.writeBytes(path, Png.encode(Image(width: 1000, height: 600) { x, _ in x < 500 ? red : Rgba8(r: 0, g: 255, b: 0, a: 0) }))
+        guard case .Picture(let shown)? = try KnownKinds.look(at: path, side: 100)?.sight else {
+            expect(false, "no picture")
+            return
+        }
+
+        expect(shown.width == 100 && shown.height == 60 && shown[10, 30] == red && shown[90, 30].a == 0)
+        // Nothing of the green is at the edge.
+        expect(shown[49, 30].g <= red.g + 1, "\(shown[49, 30])")
+    }
+}

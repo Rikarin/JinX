@@ -338,3 +338,14 @@ fn ofTheMachineItAsksWhatIsItsToAsk() {
         expect(!all.allows(.List(path)), path)
     }
 }
+
+@test
+fn whatIsInAFileIsToldToOneThatReachesAllAndToNoOther() {
+    let look = Message.call("io.jinx.Glances", "/io/jinx/Glances", "io.jinx.Glances", "Look").with("/home/jinx/a.png").with(false)
+    let files = GateRules("io.jinx.Files", hasAllFiles: true)
+    expect(files.outgoing(look) == .Passes)
+    expect(GateRules("io.jinx.Chess").outgoing(look) != .Passes)
+    expect(GateRules("io.jinx.SystemSettings", changesSystem: true).outgoing(look) != .Passes)
+    expect(files.outgoing(.call("io.jinx.Glances", "/", "io.jinx.Glances", "Look")) != .Passes)
+    expect(files.outgoing(.call("io.jinx.Glances", "/io/jinx/Glances", "io.jinx.Glances", "Other")) != .Passes)
+}

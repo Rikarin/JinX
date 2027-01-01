@@ -6,6 +6,8 @@ import FilesApp
 import FileWork
 import FileWork.{ Trash }
 import Folders
+import Glance
+import GlancePanel
 import JinX
 import Sable.Concurrency
 import Sable.Drawing
@@ -15,11 +17,20 @@ import Sable.Time
 /// What an application was opened with.
 final class Opened {
     var lines: String[] = []
+
+    /// The window of what is in a file.
+    var glancing: Glancing? = none
+}
+
+/// What the service would have of a file.
+fn seen(_ path: String) -> U8[]? {
+    if path.hasSuffix(".png") { return Glance(.Picture(Image(width: 4, height: 2, fill: Rgba8(r: 9, g: 9, b: 9))), facts: ["4 × 2"]).bytes() }
+    return path.hasSuffix("b.txt") ? Glance(.Text("what is in b")).bytes() : none
 }
 
 /// A folder with "a.png", "b.txt", "c.txt" and "d" with "e.txt" in it, a Trash,
 /// and the window on it.
-fn trial(_ look: Look, bringing: (FilePath) -> Bundle[] = { _ in [] }, patience: Duration? = none, holds: @escaping @Sendable () -> () = { }, _ body: (AppTrial, Files, FilePath, Opened) -> ()) {
+fn trial(_ look: Look, bringing: (FilePath) -> Bundle[] = { _ in [] }, patience: Duration? = none, glances: Bool = false, holds: @escaping @Sendable () -> () = { }, _ body: (AppTrial, Files, FilePath, Opened) -> ()) {
     let made = try! Temp.directory()
     let whole = try! made.path.canonical()
     let folder = whole.appending("home")
@@ -49,7 +60,11 @@ fn trial(_ look: Look, bringing: (FilePath) -> Bundle[] = { _ in [] }, patience:
         )
 
         files = its
-        build(app, its)
+        let looks = [false, true].map { isSmall in
+            Looks(isSmall: isSmall, most: 50, ask: { path, _ in seen(path) }, wake: { waker.wake() })
+        }.toArray()
+
+        opened.glancing = build(app, its, looks: glances ? looks[0] : none, thumbnails: glances ? looks[1] : none)
     }
 
     let its = files!
@@ -323,12 +338,12 @@ fn theMenuAtThePointerIsForWhatIsThere() {
         fn labels() -> String => all("menu-item", in: all("context-menu", in: trial.running.document.root).last!).map { ($0 as! MenuItem).label }.joined(separator: ", ")
         click(trial, "b.txt", button: .Secondary)
         expect(names(trial) == "a.png [b.txt] c.txt d")
-        expect(labels() == "Open, Open With, Move to Trash, Get Info, Rename, Compress “b.txt”, Duplicate, Make Alias, Copy", labels())
+        expect(labels() == "Open, Open With, Move to Trash, Get Info, Rename, Compress “b.txt”, Duplicate, Make Alias, Glance “b.txt”, Copy", labels())
         trial.press(.Escape, .None)
         // Of several it is for them all.
         click(trial, "a.png", .Meta)
         click(trial, "a.png", button: .Secondary)
-        expect(labels().hasSuffix("Compress 2 Items, Duplicate, Make Alias, Copy"), labels())
+        expect(labels().hasSuffix("Compress 2 Items, Duplicate, Make Alias, Glance 2 Items, Copy"), labels())
     }
 }
 
@@ -1044,5 +1059,49 @@ fn anotherApplicationIsAskedFor() {
         click(trial, "a.png", count: 2)
         trial.turn()
         expect(opened.lines == ["One.app 1", "Two.app 1", "Two.app 1"], "\(opened.lines)")
+    }
+}
+
+@test(arguments: [Look.Icons, .Columns])
+fn whatIsInAFileIsSeenBySpaceAndTheArrows(_ look: Look) {
+    trial(look, glances: true) { trial, _, _, opened in
+        fn shown() -> (window: any Anbu.Window, view: GlanceView)? => opened.glancing?.opened
+        fn page() -> Element => shown()!.window.surface.root
+        click(trial, "a.png")
+        trial.turn()
+        trial.press(.Space, .None)
+        expect(shown() != none)
+        trial.turn(until: { !all("image", in: page()).isEmpty && text(of: page()).contains("4 × 2") })
+        expect(text(of: page()).contains("a.png"))
+        // From the window itself, where the keyboard is by then. The icons are in one
+        // line.
+        let next: KeyCode = look == .Icons ? .Right : .Down
+        expect(opened.glancing!.key(next))
+        trial.turn(until: { !all("code-editor", in: page()).isEmpty })
+        expect((all("code-editor", in: page())[0] as! CodeEditor).source == "what is in b")
+        // Of the next there is nothing but its icon.
+        expect(opened.glancing!.key(next))
+        trial.turn(until: { text(of: page()).contains("c.txt") && all("code-editor", in: page()).isEmpty })
+        expect(all("image", in: page()).count == 1)
+        expect(opened.glancing!.key(.Space))
+        trial.turn()
+        expect(shown() == none)
+        trial.press(.Space, .None)
+        expect(shown() != none)
+        shown()!.window.close()
+        trial.turn()
+        expect(opened.glancing?.isOpen == false)
+    }
+}
+
+@test
+fn aPictureIsItsOwnIcon() {
+    trial(.Icons, glances: true) { trial, files, folder, _ in
+        let (a, b) = (Folders.item(at: folder.appending("a.png"))!, Folders.item(at: folder.appending("b.txt"))!)
+        trial.turn(until: { files.art(of: a).hasPrefix("glance-") })
+        expect(files.art(of: b) == "art-text")
+        // Changed, it is the kind's until it was looked at again.
+        try! File.write(folder.appending("a.png"), "another picture")
+        expect(files.art(of: Folders.item(at: a.path)) == "art-picture")
     }
 }

@@ -369,7 +369,11 @@ extension Compositor {
             opened += 1
             window.move(x: at, y: at)
             if let free = screen(of: window)?.free {
-                window.move(x: free.x + at, y: free.y + at)
+                // One that would go under the dock is higher up, if it can be.
+                let x = max(free.x, min(free.x + at, free.x + free.width - window.box.width))
+                let y = max(free.y, min(free.y + at, free.y + free.height - window.box.height))
+                window.move(x: x, y: y)
+                at = x - free.x
             }
         }
 

@@ -628,8 +628,31 @@ copy has another name until it is whole, and what is replaced goes to the Trash,
 so that neither a full disk nor a pull of the plug leaves half a file where a
 whole one was. Between two disks a file is removed only after its copy has been
 written out. The Trash is that of freedesktop.org, one for each disk, so that
-other programs share it. Pictures of what is in a file, and Quick Look, wait for
-[their service](https://github.com/Rikarin/JinX/issues/54).
+other programs share it.
+
+**What is in a file is seen without opening it.** Space opens a window with it, in
+Files and on the desktop, and the arrows go from file to file; it is called Glance.
+Pictures, fonts and what applications have a program for are their own icons. The
+window is in who shows the files (`src/GlancePanel`), as that of the copies is.
+What it shows is made by `jinx-glances`, which the session's bus starts, and kept in
+`~/.cache/jinx-glances` until the file changes, 256 MB of it at most.
+
+A file from anywhere is read as soon as it is seen, so whatever reads it is taken to
+be the file's from then on. Each file has a process of its own, closed in by
+`jinx-confine`: it sees the system, its own bundle and that one file, to read, and
+has no network, no screen and no bus. After eight seconds it is ended. What it
+leaves is pixels, a text or a list of names, never a file in a format, and is read
+as something that a stranger wrote. Where a program fails there is the file's icon,
+and nothing else has happened. What a file is goes by what is in it, and by its name
+only where that says too little.
+
+An application brings a program for kinds of its own (`previews` in its `Info.json`),
+made with `src/Glance`; Chess shows the board. The system's own goes first, but for a
+file that is only a text to it. One from elsewhere is asked once the user has opened
+its application, and only while that is what was signed. Of applications only one that reaches
+every file may ask, which is Files: for the others it would be a way to read what
+they were not shown. A PDF has its icon until there is something that draws its
+pages, and so have sounds and movies.
 
 **A document saves itself,** where its application says so
 (`FileDocument.savesItself`): once nothing was changed for two seconds, in the

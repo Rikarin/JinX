@@ -110,6 +110,7 @@ covered either, and one more or less is not noticed.
 | `entryPoint` | The program, from the bundle's folder and in its `Contents` |
 | `icon` | Optional: an SVG, from the bundle's folder |
 | `documentTypes` | Optional: `[{"name": "Text", "extensions": ["txt"]}]`. One may have an `icon` too, an SVG from the bundle's folder that its files are shown by |
+| `previews` | Optional: `[{"extensions": ["pgn"], "program": "Contents/Bin/chess-preview"}]`, a program that shows what is in such a file where it is not opened. It is started closed in, with that file and the bundle to read and nothing else ([design.md](design.md)) |
 | `urlSchemes` | Optional: the links it opens, by how they begin, `["https"]` |
 | `opensFolders` | Optional: `true` for what shows folders |
 | `permissions` | Optional: what it asks for, by the names below |

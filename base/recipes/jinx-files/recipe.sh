@@ -4,7 +4,7 @@
 
 RECIPE_SOURCE=""
 RECIPE_EXTRA_SOURCES="anbu platform"
-RECIPE_SABLE="Files FileWork WorkProgress Folders Bundle JinX Theme Services DBus"
+RECIPE_SABLE="Files FileWork WorkProgress GlancePanel Glance Folders Bundle JinX Theme Services DBus"
 # Platform opens the libraries it needs as it runs. The font is the one it
 # looks for.
 RECIPE_DEPENDS="glibc-runtime llvm-runtime jinx-libraries wayland libxkbcommon dbus jinx-bundle inter jetbrains-mono dejavu-fonts"

@@ -5,6 +5,7 @@ import Anbu.Symbols
 import Bundle
 import FileWork
 import Folders
+public import GlancePanel
 import JinX
 import Sable.Drawing
 import Sable.IO
@@ -33,13 +34,17 @@ public fn views() -> AppViews {
 }
 
 /// The window, on the files it is given. What it is in is kept in `recent`, and
-/// `begins` is a command that it was opened for.
-public fn build(_ app: App, _ files: Files, recent: RecentFolders? = none, begins command: String? = none) {
+/// `begins` is a command that it was opened for. Gives the window of what is in a
+/// file, where there are `looks`.
+@discardable
+public fn build(_ app: App, _ files: Files, recent: RecentFolders? = none, begins command: String? = none, looks: Looks? = none, thumbnails: Looks? = none) -> Glancing? {
     app.addPictures(FileArt.pictures)
     files.formats = FormatArt(files.bundles(), by: files.defaults).shown { name, bytes in (try? app.document.images.add(encoded: bytes, named: name)) != none }
+    files.thumbnails = thumbnails.map { Thumbnails(in: app.document.images, $0, files.bundles()) }
     app.show("ui/files.axml", "files", files)
-    addCommands(app, files)
-    listen(app, files)
+    let glancing = looks.map { Glancing(app, files, $0) }
+    addCommands(app, files, glancing)
+    listen(app, files, glancing)
     files.begins = { beginNaming(app, files) }
     files.tells = { title, message in
         app.dialogs.choose(title, message: message, choices: ["OK"]) { _ in }
@@ -85,6 +90,8 @@ public fn build(_ app: App, _ files: Files, recent: RecentFolders? = none, begin
     var work: (any Anbu.Window, WorkView)? = none
     app.frame = { running in
         files.turn()
+        files.thumbnails?.turn()
+        glancing?.turn()
         work = showWork(app, files, work)
         refuse(running, drag.map { $0.isRunning && !$0.isTaken } ?? false)
         if files.title != title {
@@ -127,6 +134,8 @@ public fn build(_ app: App, _ files: Files, recent: RecentFolders? = none, begin
             app.application?.stop()
         }
     }
+
+    return glancing
 }
 
 /// The window of what takes long, while there is such. Where the user closes it the
@@ -193,7 +202,7 @@ fn refuse(_ running: UiApplication, _ isRefused: Bool) {
     }
 }
 
-fn addCommands(_ app: App, _ files: Files) {
+fn addCommands(_ app: App, _ files: Files, _ glancing: Glancing?) {
     let chosen = FilesSettings(app.preferences)
     fn add(_ id: String, _ title: String, _ chord: KeyChord = .unbound, to menu: String, if can: @escaping () -> Bool = { true }, on: (() -> Bool)? = none, run: @escaping () -> ()) {
         let command = EditorCommand(id, title: title, run: run)
@@ -210,6 +219,10 @@ fn addCommands(_ app: App, _ files: Files) {
     app.separate(in: "File")
     add("file.open", "Open", KeyChord(.O, .Control), to: "File", if: { files.hasTargets }) { files.open() }
     add("file.info", "Get Info", KeyChord(.I, .Control), to: "File") { files.inform() }
+    if let glancing {
+        add("file.glance", "Glance", KeyChord(.Y, .Control), to: "File", if: { files.hasTargets || glancing.isOpen }) { glancing.toggle() }
+    }
+
     add("file.rename", "Rename", to: "File", if: { files.now.targets.count == 1 && !files.isInTrash }) { files.rename() }
     add("file.duplicate", "Duplicate", KeyChord(.D, .Control), to: "File", if: { files.hasTargets && files.canPut }) { files.duplicate() }
     add("file.compress", "Compress", to: "File", if: { files.hasTargets && files.canPut }) { files.compress() }
@@ -296,7 +309,7 @@ fn askWhereTo(_ app: App, _ files: Files) {
     }
 }
 
-fn listen(_ app: App, _ files: Files) {
+fn listen(_ app: App, _ files: Files, _ glancing: Glancing?) {
     fn isFree() -> Bool => app.document.openOverlays.isEmpty && !(app.document.commandFocus is TextField)
 
     // Before the list has them, which opens by Return.
@@ -318,6 +331,9 @@ fn listen(_ app: App, _ files: Files) {
         if pressed.key == .Enter && pressed.modifiers == .None && !(app.document.commandFocus is ButtonBase) && files.hasTargets {
             event.handled = true
             files.rename()
+        } else if pressed.key == .Space && pressed.modifiers == .None && !(app.document.commandFocus is ButtonBase) && files.hasTargets && !files.ahead.isTyping(at: pressed.timestamp), let glancing {
+            event.handled = true
+            glancing.toggle()
         } else if pressed.key == .Down && (pressed.modifiers == .Meta || pressed.modifiers == .Control) && files.hasTargets {
             event.handled = true
             files.open()
@@ -432,6 +448,7 @@ fn fill(_ menu: ContextMenu, _ app: App, _ files: Files) {
     add("Compress \(name)", "file.compress")
     add("Duplicate", "file.duplicate")
     add("Make Alias", "file.alias")
+    add("Glance \(name)", "file.glance")
     add("Copy", UndoCommands.copy)
     if !files.toKeep().isEmpty || !files.chosenFolders.isEmpty { menu.addSeparator() }
     if !files.toKeep().isEmpty { add("Add to Sidebar", "file.keep") }

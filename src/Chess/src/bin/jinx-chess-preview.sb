@@ -1,0 +1,14 @@
+module Main
+
+import Anbu.Markup
+import ChessPreview
+import Glance
+
+/// Looks at a saved game, for Files and the desktop.
+fn main() -> Int {
+    // Without it the compiler fails on the rest of the package, which is not used
+    // here (https://github.com/Rikarin/JinX/issues/150).
+    let first: ElementTypes? = none
+    _ = first
+    return Making.run { file, side in try ChessPreview.look(at: file, side: side) }
+}

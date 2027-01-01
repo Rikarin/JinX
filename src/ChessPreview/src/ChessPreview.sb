@@ -1,0 +1,66 @@
+module ChessPreview
+
+public import ChessEngine
+public import Glance
+import Sable.Drawing
+public import Sable.IO
+
+/// A look at the games in a file.
+public enum ChessPreview {
+    /// Drawn for JinX: a file for each, by color and kind, "white-knight".
+    public static let pieces: (path: String, bytes: U8[])[] = #embed(directory: "../pieces", matching: "*.svg", bytes: true)
+
+    /// A file of games is no longer than this.
+    static let most: Int = 4 * 1024 * 1024
+
+    /// The last position of the first game; none for a file without one.
+    public static fn look(at path: FilePath, side: Int) throws -> Glance? {
+        if try File.metadata(path).size > most { return none }
+        let games = try PgnGame.read(File.read(path))
+        guard let first = games.first else { return none }
+        let board = try SvgDocument.parse(drawing(of: first.game.position)).rasterize(width: side, height: side)
+        return Glance(.Picture(board), facts: facts(of: first, among: games.count))
+    }
+
+    static fn facts(of game: PgnGame, among count: Int) -> String[] {
+        var facts: String[] = []
+        // "?" is how a game says that nobody knows.
+        if let white = game["White"], let black = game["Black"], white != "?", black != "?" { facts.append(short("\(white) – \(black)")) }
+        // By the board or by what the file says, which the game has both.
+        if let ending = game.game.ending { facts.append(ending.result.text) }
+        let moves = (game.game.turns.count + 1) / 2
+        facts.append(moves == 1 ? "1 move" : "\(moves) moves")
+        if count > 1 { facts.append("the first of \(count) games") }
+        return facts
+    }
+
+    static fn short(_ text: String) -> String => text.count > 60 ? "\(text.prefix(59))…" : text
+
+    /// The board with White below, in the colors that Chess has in the light.
+    static fn drawing(of position: Position) -> String {
+        var parts = ["<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'>"]
+        for index in 0..<64 {
+            let square = Square(index)
+            let (x, y) = (square.file * 64, (7 - square.rank) * 64)
+            parts.append("<rect x='\(x)' y='\(y)' width='64' height='64' fill='\(square.isLight ? "#e8ebdd" : "#7d9b8c")'/>")
+            guard let piece = position.piece(at: square) else { continue }
+            let name = "\(piece.side == .White ? "white" : "black")-\(ChessPreview.name(of: piece.kind)).svg"
+            if let picture = pieces.first(where: { $0.path.hasSuffix(name) }) {
+                // Each is a drawing of its own, which would be as large as the board.
+                parts.append(picture.bytes.toString().replacing("<svg ", with: "<svg x='\(x)' y='\(y)' width='64' height='64' "))
+            }
+        }
+
+        parts.append("</svg>")
+        return parts.joined()
+    }
+
+    static fn name(of kind: Kind) -> String => match kind {
+        case .Pawn   => "pawn"
+        case .Knight => "knight"
+        case .Bishop => "bishop"
+        case .Rook   => "rook"
+        case .Queen  => "queen"
+        case .King   => "king"
+    }
+}

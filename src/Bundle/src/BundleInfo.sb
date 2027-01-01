@@ -55,6 +55,9 @@ public struct BundleInfo: Sendable {
     /// The oldest JinX that it runs on.
     public var minimumSystemVersion: String?
 
+    /// What shows the files that it knows, where they are not opened.
+    public var previews: PreviewProgram[] = []
+
     public init(identifier: String, name: String, version: String, entryPoint: String, icon: String? = none, documentTypes: DocumentType[] = []) {
         self.identifier = identifier
         self.name = name
@@ -105,6 +108,16 @@ public struct BundleInfo: Sendable {
             }
         }
 
+        for each in json["previews"]?.items ?? [] {
+            let extensions = (each["extensions"]?.items ?? []).compactMap { $0.string }
+            guard let program = each["program"]?.string, !extensions.isEmpty else {
+                wrong.append("a preview has no program or no extensions")
+                continue
+            }
+
+            info.previews.append(PreviewProgram(program, extensions: extensions))
+        }
+
         info.opensFolders = json["opensFolders"]?.bool ?? false
 
         for each in json["usageDescriptions"]?.members ?? [] {
@@ -124,12 +137,13 @@ public struct BundleInfo: Sendable {
         return info
     }
 
-    /// The files of its own that it names: its program and its icons.
+    /// The files of its own that it names: its programs and its icons.
     var files: String[] {
         get {
             var all = [entryPoint]
             if let icon { all.append(icon) }
             all.append(contentsOf: documentTypes.compactMap { $0.icon })
+            all.append(contentsOf: previews.map { $0.program })
             return all
         }
     }
@@ -157,7 +171,7 @@ public struct BundleInfo: Sendable {
             wrong.append("\(path) is not in its Contents")
         }
 
-        for each in documentTypes.flatMap({ $0.extensions }) where each.isEmpty || each != each.lowercased() || each.contains(".") || each.contains("/") {
+        for each in [documentTypes.flatMap { $0.extensions }, previews.flatMap { $0.extensions }].flatMap({ $0 }) where each.isEmpty || each != each.lowercased() || each.contains(".") || each.contains("/") {
             wrong.append("a document's extension is \(each), and has to be small letters without a point")
         }
 
@@ -209,6 +223,14 @@ public struct BundleInfo: Sendable {
             }
 
             members.append(Member("documentTypes", .Array(items: types)))
+        }
+
+        if !previews.isEmpty {
+            let programs = previews.map { one in
+                JsonValue.Object(members: [Member("extensions", .Array(items: one.extensions.map { JsonValue.Text(value: $0) })), Member("program", .Text(value: one.program))])
+            }
+
+            members.append(Member("previews", .Array(items: programs)))
         }
 
         if !urlSchemes.isEmpty {

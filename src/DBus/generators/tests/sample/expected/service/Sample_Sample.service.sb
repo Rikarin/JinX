@@ -27,12 +27,12 @@ public final class SampleClient: Sample {
     }
 
     public async fn describe(_ name: String, at point: Point) throws -> Shape {
-        let answer = try await connection.ask(Message.call(service, path, "io.jinx.Sample", "Describe").with(name).with(point), within: patience)
+        let answer = try await self.connection.ask(Message.call(self.service, self.path, "io.jinx.Sample", "Describe").with(name).with(point), within: self.patience)
         return try answer.value(Shape.self)
     }
 
     public async fn reset() throws {
-        _ = try await connection.ask(Message.call(service, path, "io.jinx.Sample", "Clear"), within: patience)
+        _ = try await self.connection.ask(Message.call(self.service, self.path, "io.jinx.Sample", "Clear"), within: self.patience)
     }
 
     public async fn look() throws -> Look {

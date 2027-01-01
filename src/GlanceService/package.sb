@@ -1,0 +1,13 @@
+import Sable.Build
+
+// What answers `io.jinx.Glances` on the session's bus: it has a program look at a
+// file, closed in with that file alone, and keeps what it saw. The programs are the
+// system's (src/Glance) and those that applications bring for kinds of their own.
+
+let manifest = Package {
+    name: "glance-service",
+    version: "0.1.0",
+    publish: false,
+    targets: [.library(path: "src/GlanceService.sb"), .executable("jinx-glances", path: "src/bin/jinx-glances.sb")],
+    dependencies: [.path("bundle", "../Bundle"), .path("glance", "../Glance"), .path("sandbox", "../Sandbox"), .path("service-host", "../ServiceHost"), .path("services", "../Services")],
+}

@@ -170,7 +170,11 @@ packs and opens. Beside `package.sb` are:
 
 - `Info.json`: what it is, as [Hello's](../Hello/Info.json). `documentTypes` has
   the files it opens: `[{"name": "Text", "extensions": ["txt"]}]`. `open` gives
-  them as arguments, which `App.run` opens.
+  them as arguments, which `App.run` opens. `previews` names a program that shows
+  what is in such a file where it is not opened, for Files and the desktop: a few
+  lines over [`src/Glance`](../Glance), apart from the application, as
+  [Chess](../Chess/src/bin/jinx-chess-preview.sb) has. Nothing in it may wait for a
+  window, the network or another file, as it has none.
 - `<id>.svg`: its icon, drawn for JinX as the others are: 128 × 128 with a tile
   of 108 × 108 and round corners of 26, a clear color that is lighter at the
   top, a bright edge, and one raised shape with a soft shadow. No outlines, and

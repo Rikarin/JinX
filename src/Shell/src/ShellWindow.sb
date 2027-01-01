@@ -1,0 +1,105 @@
+module Main
+
+import Anbu
+import Folders
+import Platform
+import Platform.Ui
+import Platform.Wayland
+import Sable.Drawing
+import Sable.IO
+import Sable.Math.Geometry
+import Sable.Time
+import Theme
+
+/// A window of the shell's own, one as any other: it can be moved, minimized and
+/// closed. Its buttons are in a strip above what it is made for.
+final class ShellWindow {
+    let platform: ScreenPlatform
+    let window: WaylandWindow
+    let application: UiApplication
+    let page: Element = Element("own-page")
+    let strip: Element = Element("own-strip")
+    let inside: Element = Element("own-inside")
+    let width: I32
+
+    init(on whole: WaylandPlatform, _ title: String, width: F32, height: F32) throws {
+        self.width = I32(width)
+        platform = ScreenPlatform(whole)
+        var place = WindowOptions(title: title)
+        place.size = Int2(I32(width), I32(height))
+        place.isResizable = false
+        place.titleBar = .Drawn
+        window = try whole.create(place)
+        var options = UiApplicationOptions()
+        options.title = title
+        options.renderer = .Software
+        options.clock = [platform] { platform.asked }
+        options.styles = Look.sheets(with: ShellWindow.sheet)
+        options.editingKeymap = .MacOs
+        application = UiApplication(options, platform: platform, window: window)
+        for (path, bytes) in FileArt.pictures {
+            _ = try application.document.images.add(encoded: bytes, named: FilePath(path).stem ?? path)
+        }
+
+        page.append(strip)
+        page.append(inside)
+        application.document.root.append(page)
+    }
+
+    /// With what is in it by now.
+    fn show() {
+        let document = application.document
+        application.begin()
+        application.showTitleBar(strip)
+        window.dragArea = [weak document] { place in
+            var at = document?.hitTest(at: PointF(x: place.x, y: place.y))
+            while let hit = at {
+                if hit.focusable { return false }
+                at = hit.parent
+            }
+
+            return true
+        }
+
+        fit()
+        window.show()
+    }
+
+    static let sheet: String = """
+        own-page { display: flex; flex-direction: column; flex-grow: 1; background-color: var(--surface); color: var(--text); }
+        own-strip { display: flex; align-items: center; justify-content: center; flex-shrink: 0; height: 36px; padding: 0 80px; font-size: 13px; font-weight: 600; }
+        own-inside { display: flex; flex-direction: column; }
+        """
+
+    /// Whether an event is for it alone, which it then has.
+    fn take(_ event: PlatformEvent) {
+        if event.windowId == window.id || event.windowId == 0 { platform.waiting.append(event) }
+    }
+
+    fn isAskedToClose(_ event: PlatformEvent) -> Bool => event.kind == .WindowCloseRequested && event.windowId == window.id
+
+    /// Whether it wants another frame.
+    fn turn(_ title: String) -> Bool {
+        if window.title != title { window.title = title }
+        let isActive = window.isFocused
+        if page.hasClass("inactive") == isActive {
+            if isActive { page.removeClass("inactive") } else { page.addClass("inactive") }
+        }
+
+        fit()
+        application.turnFrame()
+        return application.document.wantsFrames
+    }
+
+    // As high as what is in it.
+    fn fit() {
+        application.document.update()
+        let height = I32((page.children.map { $0.bounds.maxY }.max() ?? 0).rounded(.Up))
+        if height > 1 && height != window.size.y { window.size = Int2(width, height) }
+    }
+
+    fn end() {
+        _ = application.end()
+        window.dispose()
+    }
+}

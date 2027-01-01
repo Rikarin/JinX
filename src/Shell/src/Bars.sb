@@ -47,6 +47,7 @@ final class Bars {
     var desks: [U32: DeskPart] = [:]
     let deskFiles: DeskFiles
     let workWindow: WorkWindow
+    let glanceWindow: GlanceWindow
     var deskState = DeskState()
     let deskList: String?
 
@@ -64,6 +65,7 @@ final class Bars {
         applications.follow { waker.wake() }
         deskFiles = DeskFiles { waker.wake() }
         workWindow = WorkWindow(on: platform, deskFiles.work)
+        glanceWindow = GlanceWindow(on: platform)
         deskList = Environment.variables()["STATE_DIRECTORY"].map { "\($0)/desktop" }
         do {
             link = try DesktopLink(waker: platform.waker)
@@ -284,10 +286,12 @@ final class Bars {
         }
 
         workWindow.ask(at: now)
+        glanceWindow.ask(at: now)
     }
 
     fn take(_ event: PlatformEvent) {
         workWindow.take(event)
+        glanceWindow.take(event)
         for (id, bar) in all {
             if event.kind == .WindowCloseRequested && event.windowId == bar.window.id {
                 // The compositor closes one as its display goes.
@@ -367,6 +371,8 @@ final class Bars {
         let desktop = desk.desktop
         desktop.opens = [weak self] { files in self?.open(files) }
         desktop.puts = [weak self] { files, folder, copies in self?.deskFiles.put(files, in: folder, copies: copies) }
+        desktop.glances = [weak self] { self?.chose(46) }
+        desktop.leavesGlance = [weak self] { self?.glanceWindow.leave() ?? false }
         desktop.trashes = [weak self] { files in self?.deskFiles.toTrash(files) }
         desktop.renames = [weak self] { file, name in self?.deskFiles.rename(file, to: name) }
         desktop.kept = [weak self] { places in self?.keep(places) }
@@ -446,6 +452,7 @@ final class Bars {
             }
             case 45 => _ = applications.open(DesktopMenus.application, [["--open-with"], files.map { "\($0)" }].flatMap { $0 }.toArray())
             case 6  => desktop.open()
+            case 46 => glanceWindow.toggle(desk!)
             case 7  => desktop.rename()
             case 8  => deskFiles.duplicate(files)
             case 9  => deskFiles.toTrash(files)
@@ -577,6 +584,7 @@ final class Bars {
 
         deskFiles.turn()
         wantsFrames = workWindow.turn() || wantsFrames
+        wantsFrames = glanceWindow.turn(its) || wantsFrames
         for desk in desks.values {
             wantsFrames = desk.turn() || wantsFrames
         }

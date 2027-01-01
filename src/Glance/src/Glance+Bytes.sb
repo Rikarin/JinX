@@ -1,0 +1,98 @@
+module Glance
+
+import Sable.Drawing
+import Sable.Serialize.Json
+import Sable.Text
+
+/// How one is written down: a line that says what follows, and that. A picture is
+/// its pixels, so that who shows it decodes nothing.
+///
+/// What it was made of may have taken over the program that made it, so that all of
+/// it is looked at as it is read, and is none where anything is not as it should be.
+extension Glance {
+    public fn bytes() -> U8[] {
+        var head = [Member("schema", .Text(value: Glance.schema)), Member("facts", .Array(items: facts.map { JsonValue.Text(value: $0) })), Member("isCut", .Bool(value: isCut))]
+        var rest: U8[] = []
+        match sight {
+            case .Picture(let picture) => {
+                head.append(Member("kind", .Text(value: "picture")))
+                head.append(Member("width", .integer(picture.width)))
+                head.append(Member("height", .integer(picture.height)))
+                rest.reserveCapacity(picture.pixelCount * 4)
+                let whole = picture.unpremultiplied()
+                for y in 0..<whole.height {
+                    for pixel in whole.row(y) {
+                        rest.append(pixel.r)
+                        rest.append(pixel.g)
+                        rest.append(pixel.b)
+                        rest.append(pixel.a)
+                    }
+                }
+            }
+            case .Text(let text) => {
+                head.append(Member("kind", .Text(value: "text")))
+                rest = text.utf8.toArray()
+            }
+            case .Listing(let listed) => {
+                head.append(Member("kind", .Text(value: "listing")))
+                let items = listed.map { JsonValue.Array(items: [.Text(value: $0.name), .integer($0.size), .Bool(value: $0.isFolder)]) }
+                rest = JsonValue.Array(items: items).text().utf8.toArray()
+            }
+        }
+
+        var made = JsonValue.Object(members: head).text().utf8.toArray()
+        made.append(10)
+        made.append(contentsOf: rest)
+        return made
+    }
+
+    public static fn parse(_ bytes: U8[]) -> Glance? {
+        guard bytes.count <= mostBytes, let end = bytes.prefix(4096).firstIndex(of: 10) else { return none }
+        guard let line = try? String.fromUtf8(bytes[0..<end]), let head = try? JsonValue.parse(line), head["schema"]?.string == schema else { return none }
+        let rest = bytes[(end + 1)...]
+        let facts = (head["facts"]?.items ?? []).compactMap { $0.string }
+        guard facts.count <= mostFacts, facts.allSatisfy({ isLine($0) && $0.utf8.count <= longestFact }), let sight = sight(head, rest) else { return none }
+        return Glance(sight, facts: facts, isCut: head["isCut"]?.bool ?? false)
+    }
+
+    static fn sight(_ head: JsonValue, _ rest: U8[:]) -> Sight? {
+        match head["kind"]?.string ?? "" {
+            case "picture" => {
+                guard let width = head["width"]?.int, let height = head["height"]?.int else { return none }
+                guard width > 0, height > 0, width <= longestSide, height <= longestSide, rest.count == width * height * 4 else { return none }
+                var pixels: Rgba8[] = []
+                pixels.reserveCapacity(width * height)
+                var at = rest.startIndex
+                while at < rest.endIndex {
+                    pixels.append(Rgba8(r: rest[at], g: rest[at + 1], b: rest[at + 2], a: rest[at + 3]))
+                    at += 4
+                }
+
+                return .Picture(Image(width: width, height: height, pixels: pixels))
+            }
+            case "text" => {
+                guard rest.count <= longestText, let text = try? String.fromUtf8(rest) else { return none }
+                return .Text(text)
+            }
+            case "listing" => {
+                guard let text = try? String.fromUtf8(rest), let items = (try? JsonValue.parse(text))?.items, items.count <= mostListed else { return none }
+                var listed: Listed[] = []
+                for item in items {
+                    guard let parts = item.items, parts.count == 3, let name = parts[0].string, let size = parts[1].int, let isFolder = parts[2].bool else { return none }
+                    guard size >= 0, isLine(name) else { return none }
+                    listed.append(Listed(name, size: size, isFolder: isFolder))
+                }
+
+                return .Listing(listed)
+            }
+            case _ => return none
+        }
+    }
+
+    /// Nothing in it that breaks a line or is not seen.
+    static fn isLine(_ text: String) -> Bool => text.utf8.allSatisfy { $0 >= 32 && $0 != 127 }
+
+    /// The same with a question mark for what may not be in one.
+    static fn line(_ text: String) -> String =>
+        isLine(text) ? text : (try? String.fromUtf8(text.utf8.map { $0 >= 32 && $0 != 127 ? $0 : 63 }.toArray())) ?? "?"
+}

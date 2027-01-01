@@ -1,0 +1,55 @@
+module Glance
+
+import Sable.Drawing
+import Sable.Text
+
+/// What a file is, by what is in it. Its name is asked only where that says nothing
+/// or too much: a file is not what somebody called it.
+@derive(Equatable, Debug)
+public enum FileKind: Sendable {
+    Picture
+    Drawing
+    Font
+    Archive
+    Text
+
+    /// How much of the start of a file is looked at.
+    public static let head: Int = 4096
+
+    // Archives by their format that nobody thinks of as one.
+    static let documents: String[] = ["docx", "xlsx", "pptx", "odt", "ods", "odp", "epub", "jdi"]
+
+    /// None for what there is nothing to see of. `head` is the start of the file, and
+    /// all of it where `isWhole`.
+    public static fn of(_ head: U8[:], named name: String, isWhole: Bool) -> FileKind? {
+        fn begins(_ bytes: U8[]) -> Bool => head.starts(with: bytes)
+        fn says(_ text: String) -> Bool => head.starts(with: text.utf8)
+
+        if head.isEmpty { return none }
+        if ImageFormat.detect(head) != none { return .Picture }
+        if begins([0, 1, 0, 0]) || says("OTTO") || says("true") && head.count > 4 && head[head.startIndex + 4] == 0 || says("ttcf") { return .Font }
+        let end = name.split(separator: '.').last.map { String($0).lowercased() } ?? ""
+        let isPacked = begins([0x50, 0x4B, 3, 4]) || begins([0x50, 0x4B, 5, 6]) || begins([0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C])
+            || begins([0x1F, 0x8B]) || begins([0xFD, 0x37, 0x7A, 0x58, 0x5A]) || begins([0x28, 0xB5, 0x2F, 0xFD]) || says("BZh")
+        if isPacked || head.count > 262 && head[(head.startIndex + 257)...].starts(with: "ustar".utf8) {
+            return documents.contains(end) ? none : .Archive
+        }
+
+        guard let text = text(of: head, isWhole: isWhole), !text.hasPrefix("%PDF-") else { return none }
+        return text.contains("<svg") && (end == "svg" || text.trimmed().hasPrefix("<")) ? .Drawing : .Text
+    }
+
+    /// The text that bytes are, none where they are none. The end may have cut a
+    /// letter in two.
+    static fn text(of bytes: U8[:], isWhole: Bool) -> String? {
+        if bytes.contains(0) { return none }
+        var end = bytes.endIndex
+        for _ in 0..<(isWhole ? 1 : 4) {
+            if let text = try? String.fromUtf8(bytes[bytes.startIndex..<end]) { return text }
+            if end == bytes.startIndex { return none }
+            end -= 1
+        }
+
+        return none
+    }
+}

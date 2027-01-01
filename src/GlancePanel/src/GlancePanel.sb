@@ -1,0 +1,126 @@
+module GlancePanel
+
+import Anbu
+import Anbu.Controls
+import Anbu.Controls.Advanced
+public import Folders
+import Glance
+import Sable.IO
+import Sable.Text
+
+/// What is in the window: the file's name in the strip that has the window's
+/// buttons, what is seen of it, and a line of what there is to say.
+public final class GlanceView {
+    /// How large the window is, whatever is in it: it stays where it is as one goes
+    /// from file to file.
+    public static let width: F32 = 720
+    public static let height: F32 = 556
+    let looks: Looks
+    let name: Element = Element("glance-name")
+    let place: Element
+    let line: Element = Element("glance-line")
+    private(set) var item: FolderItem? = none
+    var art: String = ""
+
+    // What it shows was asked for, and is not there yet.
+    var isAsked: Bool = false
+
+    public init(_ looks: Looks, strip: Element, page: Element) {
+        self.looks = looks
+        place = GlanceSight()
+        strip.append(name)
+        page.append(place)
+        page.append(line)
+    }
+
+    /// Of more than one the first is seen.
+    public fn show(_ item: FolderItem, art: String) {
+        if self.item == item { return }
+        self.item = item
+        self.art = art
+        name.text = item.name
+        isAsked = !item.isFolder
+        let there = isAsked ? looks.look(at: item) : .Nothing
+        if there == .Asked { put(none) } else { settle(there) }
+    }
+
+    /// Once in each frame.
+    public fn turn() {
+        guard isAsked, let item else { return }
+        let there = looks.look(at: item)
+        if there != .Asked { settle(there) }
+    }
+
+    fn settle(_ found: Seen) {
+        isAsked = false
+        if case .Found(let glance) = found { put(glance) } else { put(none) }
+    }
+
+    // Without one it is the file's icon and what is known of every file.
+    fn put(_ glance: Glance?) {
+        for child in place.children {
+            place.remove(child)
+        }
+
+        guard let item else { return }
+        var facts = [item.kindText]
+        if !item.isFolder { facts.append(item.sizeText) }
+        if let glance { facts.append(contentsOf: glance.facts) }
+        line.text = facts.joined(separator: "   ·   ")
+        guard let glance else {
+            let icon = Picture(source: art)
+            icon.addClass("glance-icon")
+            place.append(icon)
+            return
+        }
+
+        match glance.sight {
+            case .Picture(let pixels) => {
+                let picture = Picture(description: item.name)
+                picture.pixels = pixels
+                picture.addClass("glance-picture")
+                place.append(picture)
+            }
+            case .Text(let text) => {
+                let editor = CodeEditor()
+                editor.isReadOnly = true
+                editor.autoFold = false
+                editor.wordWrap = .On
+                editor.source = glance.isCut ? "\(text)\n…" : text
+                place.append(editor)
+            }
+            case .Listing(let listed) => place.append(list(listed))
+            case _                    => { }
+        }
+    }
+
+    fn list(_ listed: Listed[]) -> Element {
+        let list = VirtualizingPanel()
+        list.makeRow = {
+            let row = Element("glance-row")
+            for tag in ["glance-file", "glance-size"] {
+                row.append(Element(tag))
+            }
+
+            return row
+        }
+
+        list.bindRow = { row, at in
+            row.children[0].text = listed[at].name
+            row.children[1].text = listed[at].isFolder ? "" : FolderItem.sizeText(of: listed[at].size)
+        }
+
+        list.itemCount = listed.count
+        return list
+    }
+}
+
+/// Where the file is seen.
+final class GlanceSight: Control {
+    static let styles: TypeStyles = TypeStyles("glance-sight", #embed("GlancePanel.css"))
+    override var typeStyles: TypeStyles? => GlanceSight.styles
+
+    init() {
+        super.init("glance-sight")
+    }
+}

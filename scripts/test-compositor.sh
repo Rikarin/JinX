@@ -18,4 +18,6 @@ docker run --rm --init --security-opt seccomp=unconfined --security-opt systempa
         confine=/work/Sandbox/target/release/jinx-confine
         jinx-try Sandbox "runuser -u tester -- tests/escape.sh $confine" "runuser -u tester -- tests/all-files.sh $confine"
         jinx-try Gate "runuser -u tester -- tests/gate.sh target/release/jinx-gate $confine /work/Settings/target/release/jinx-settings"
+        install -D -t /usr/lib/jinx Glance/target/release/jinx-glance-maker GlanceService/tests/hostile.py
+        jinx-try GlanceService "runuser -u tester -- env HOME=/home/tester tests/glances.sh target/release/jinx-glances /usr/lib/jinx/jinx-glance-maker $confine /usr/lib/jinx/hostile.py"
         jinx-try --report'
