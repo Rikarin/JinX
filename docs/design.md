@@ -774,8 +774,14 @@ it, and an update replaces the other slot whole. Everything that changes is on
 **The time zone is set as anywhere,** by `timedatectl set-timezone`, and the
 wallpaper's hours follow within a minute. `/etc/localtime` is a link to a link in
 `/var/lib/jinx`, which systemd is told to write instead; without one it is UTC.
-The zones are compiled from the pinned releases of IANA. Locales are
-[still open](https://github.com/Rikarin/JinX/issues/7).
+The zones are compiled from the pinned releases of IANA.
+
+**The locales are those of the languages that macOS has,** 33 of them in every
+region glibc knows: 114, which take 54 MB, nearly all of it the order in which a
+language sorts. All 326 would be 207 MB, a quarter of a root slot, and a language
+can be added in the `glibc-runtime` recipe. The system's own is C.UTF-8, which
+belongs to no region; who wants another sets `LANG` in `~/.zprofile`, until System
+Settings has a page for it.
 
 **Applications are bundles.** A signed `.app` directory that is installed by
 copying it and removed by deleting it. An application is confined by default and
