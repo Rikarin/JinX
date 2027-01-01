@@ -39,8 +39,8 @@ public final class Desk {
         colors = preferences.setting("colors", .Night, of: Colors.all, named: { $0.name }, "The colors of the terminal")
         size = preferences.setting("size", 13, in: 10...32, "The size of the text")
         scrollback = preferences.setting("scrollback", 10000, in: 0...1_000_000, "How many lines are kept of what scrolled away")
-        altIsMeta = preferences.setting("altIsMeta", true, "Whether Alt with a key is Escape and the key, and types nothing else")
-        sameFolder = preferences.setting("sameFolder", true, "Whether a new tab or window opens in the folder of the one before")
+        altIsMeta = preferences.setting("alt-is-meta", true, "Whether Alt with a key is Escape and the key, and types nothing else")
+        sameFolder = preferences.setting("same-folder", true, "Whether a new tab or window opens in the folder of the one before")
         open(in: folder)
         colors.changed = [weak self] { _ in self?.change() }
         size.changed = [weak self] { _ in self?.change() }

@@ -24,6 +24,11 @@ public struct SettingDeclaration: Sendable {
     /// For who lists the settings.
     public var summary: String
 
+    /// Whether its name is one.
+    public var isNamed: Bool => !name.isEmpty && name.utf8.count <= 255 && name.allSatisfy {
+        $0 == '-' || $0 == '.' || $0.isAscii && ($0.isDigit || $0.isLetter && $0.isLowercase)
+    }
+
     /// Whether it may be this.
     public fn takes(_ value: Variant) -> Bool {
         if value.type != standard.type || !SettingDeclaration.kinds.contains(value.type) { return false }

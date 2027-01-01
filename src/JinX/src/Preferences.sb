@@ -80,6 +80,8 @@ public final class Preferences {
             return same
         }
 
+        // The store would not have it, which is only seen on a desktop.
+        if !declared.isNamed { fatalError("'\(declared.name)' is no name of a setting: those have small letters, digits, hyphens and dots") }
         let now = values[declared.name].flatMap { declared.takes($0) ? read($0) : none }
         let setting = Setting(declared, now ?? standard, write, read, [weak self] { value in self?.keep(declared.name, value) })
         made[declared.name] = setting

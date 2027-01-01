@@ -737,7 +737,7 @@ public final class App {
 
     // Has what is behind the glass blurred, and says on an element whether it is.
     fn frost(_ window: any Platform.Window, _ glass: Element, marking marked: Element) {
-        guard let window = window as? WaylandWindow else { return }
+        guard let window = window as? WaylandWindow, !window.isClosed else { return }
         let unit = App.unit(of: window)
         let its = glass.bounds
         let (left, top) = (Int((its.x * unit).rounded()), Int((its.y * unit).rounded()))
@@ -756,6 +756,8 @@ public final class App {
         for shown in application.host.windows where !shown.isClosed && shown.popupArea != none {
             guard let window = shown.window as? WaylandWindow, let panel = shown.surface.root.children.first else { continue }
             document.update()
+            // That can have closed it, as when what was chosen in it is done.
+            if shown.isClosed || window.isClosed { continue }
             var parts: Rect[] = []
             if ((panel as? Overlay)?.isOpen ?? true) && (document.styleText(of: panel, "backdrop-filter") ?? "none") != "none" {
                 let unit = App.unit(of: window)
