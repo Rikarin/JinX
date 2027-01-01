@@ -1,0 +1,108 @@
+module Beacon
+
+import Sable.Collections
+import Sable.Text
+
+/// A text with marks in it, such as HTML: what is between them. It need not be right.
+package enum Marked {
+    /// Marks of a page that are in the middle of a word as well.
+    static let inside: Set<String> = Set(["a", "abbr", "b", "bdi", "bdo", "cite", "code", "em", "font", "i", "ins", "kbd", "mark", "q", "s", "small", "span", "strong", "sub", "sup", "u", "wbr"])
+
+    /// The few marks of an office document that are between words. Its other ones change
+    /// how a part of a word looks.
+    static let between: Set<String> = Set(["p", "h", "br", "tab", "line-break", "si", "table-cell", "tc", "cr"])
+
+    package static fn words(of text: String, isDocument: Bool) -> String {
+        let bytes = text.utf8Bytes()
+        var kept: U8[] = []
+        kept.reserveCapacity(bytes.count / 2)
+        var at = 0
+        while at < bytes.count {
+            let byte = bytes[at]
+            if byte == ampersand {
+                let (letter, next) = named(bytes, at)
+                kept.append(contentsOf: letter)
+                at = next
+                continue
+            }
+
+            if byte != open {
+                kept.append(byte)
+                at += 1
+                continue
+            }
+
+            if starts(bytes, at, "<!--") {
+                at = after(bytes, at + 4, "-->")
+                continue
+            }
+
+            let end = after(bytes, at + 1, ">")
+            let name = name(bytes, at + 1, end)
+            at = end
+            if !isDocument && (name == "script" || name == "style") {
+                at = after(bytes, at, "</\(name)")
+                at = after(bytes, at, ">")
+            }
+
+            let isBetween = isDocument ? between.contains(name) : !inside.contains(name)
+            if isBetween && kept.last != space { kept.append(space) }
+        }
+
+        return (try? String.fromUtf8(kept)) ?? ""
+    }
+
+    static let ampersand: U8 = 0x26
+    static let slash: U8 = 0x2F
+    static let semicolon: U8 = 0x3B
+    static let open: U8 = 0x3C
+    static let space: U8 = 0x20
+
+    static fn starts(_ bytes: U8[], _ at: Int, _ text: String) -> Bool => at < bytes.count && bytes[at...].starts(with: text.utf8)
+
+    // Past the next one, or at the end.
+    static fn after(_ bytes: U8[], _ from: Int, _ text: String) -> Int {
+        let wanted = text.utf8Bytes()
+        var at = from
+        while at + wanted.count <= bytes.count {
+            if bytes[at] == wanted[0] && starts(bytes, at, text) { return at + wanted.count }
+            at += 1
+        }
+
+        return bytes.count
+    }
+
+    // Without what is before the colon, and in small letters.
+    static fn name(_ bytes: U8[], _ from: Int, _ end: Int) -> String {
+        var start = from
+        if start < end && bytes[start] == slash { start += 1 }
+        var at = start
+        while at < end && at - start < 32 {
+            let byte = bytes[at]
+            if byte == 0x3A { start = at + 1 } else if !(byte >= 0x30 && byte <= 0x39 || byte >= 0x41 && byte <= 0x5A || byte >= 0x61 && byte <= 0x7A || byte == 0x2D) { break }
+            at += 1
+        }
+
+        return ((try? String.fromUtf8(bytes[start..<at])) ?? "").lowercased()
+    }
+
+    static let letters: [String: String] = ["amp": "&", "lt": "<", "gt": ">", "quot": "\"", "apos": "'", "nbsp": " ", "shy": ""]
+
+    // The letter that is called by its name or number, and what follows it.
+    static fn named(_ bytes: U8[], _ at: Int) -> (U8[], Int) {
+        var end = at + 1
+        while end < bytes.count && end - at < 12 && bytes[end] != semicolon {
+            end += 1
+        }
+
+        guard end < bytes.count, bytes[end] == semicolon, let name = try? String.fromUtf8(bytes[(at + 1)..<end]) else { return ([ampersand], at + 1) }
+        if let letter = letters[name] { return (letter.utf8Bytes(), end + 1) }
+        if name.hasPrefix("#") {
+            let digits = String(name.dropFirst(1))
+            let isHex = digits.hasPrefix("x") || digits.hasPrefix("X")
+            if let number = try? Int.parse(isHex ? String(digits.dropFirst(1)) : digits, radix: isHex ? 16 : 10), let letter = Char.fromCodePoint(number) { return ("\(letter)".utf8Bytes(), end + 1) }
+        }
+
+        return ([space], end + 1)
+    }
+}

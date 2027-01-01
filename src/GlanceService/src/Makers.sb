@@ -4,8 +4,6 @@ import Bundle
 import Glance
 import Sable.Concurrency
 import Sable.IO
-import Sable.Process
-import Sable.Text
 import Sable.Time
 import Sandbox
 
@@ -19,20 +17,15 @@ public final class Makers: Sendable {
 
     /// The system's own.
     let own: String
-    let confine: String
-    let runtime: String
-
-    /// A picture that takes longer is not worth the wait.
-    let patience: Duration
+    let reading: FileReading
     let said: @Sendable (String) -> ()
 
+    /// A picture that takes longer than `patience` is not worth the wait.
     public init(home: FilePath, _ registry: Registry, own: String = "/usr/lib/jinx/jinx-glance-maker", confine: String = "/usr/lib/jinx/jinx-confine", runtime: String = "/run/user/1000", patience: Duration = .seconds(8), said: @escaping @Sendable (String) -> () = { _ in }) {
         self.home = home
         self.registry = registry
         self.own = own
-        self.confine = confine
-        self.runtime = runtime
-        self.patience = patience
+        reading = FileReading(confine: confine, runtime: runtime, patience: patience, said: said)
         self.said = said
     }
 
@@ -94,40 +87,13 @@ public final class Makers: Sendable {
     }
 
     async fn run(_ program: String, sees: String[], _ file: FilePath, _ isSmall: Bool) throws(TimeoutError) -> Glance? {
-        do {
-            // On its own, and gone with all that was left there.
-            let given = try Temp.directory(startingWith: "jinx-glance-")
-            var sandbox = Sandbox()
-            sandbox.data = "\(try given.path.canonical())"
-            sandbox.runtime = runtime
-            sandbox.hasScreen = false
-            sandbox.seen = [sees, ["\(file)"]].flatMap { $0 }.toArray()
-            sandbox.command = [program, "\(isSmall ? Makers.smallSide : Makers.largeSide)", "\(file)"]
-            let child = try Command(confine).arguments(sandbox.arguments).stdin(.Piped).stdout(.Null).spawn()
-            defer {
-                // With it goes all that is inside.
-                child.kill()
-            }
-
-            // It begins with nothing more to be shown.
-            try await child.stdin?.write("\n".utf8Bytes())
-            let status = try await withTimeout(patience) { try await child.wait() }
-            if status.code == Making.nothing { return none }
-            // What is there is the program's: no link that leads elsewhere, and no
-            // more than one can be.
-            let result = given.path.appending(Making.result)
-            guard status.code == 0, let about = try? File.metadata(result, followLinks: false), about.isFile, about.size <= Glance.mostBytes, let made = Glance.parse(try File.readBytes(result)) else {
-                said("\(program) had no answer for \(file)")
-                return none
-            }
-
-            return made
-        } catch let error as TimeoutError {
-            said("\(program) took too long for \(file)")
-            throw error
-        } catch {
-            said("\(program) of \(file): \(error)")
+        let arguments = ["\(isSmall ? Makers.smallSide : Makers.largeSide)", "\(file)"]
+        guard let bytes = try await reading.read(file, by: program, arguments, sees: sees, result: Making.result, most: Glance.mostBytes) else { return none }
+        guard let made = Glance.parse(bytes) else {
+            said("\(program) had no answer for \(file)")
             return none
         }
+
+        return made
     }
 }

@@ -485,8 +485,10 @@ _units() {
     ln -sfn /usr/lib/systemd/system/user@.service \
             "$DESTDIR/etc/systemd/system/graphical.target.wants/user@$JINX_USER_UID.service"
     install -d "$DESTDIR/etc/systemd/user/default.target.wants"
-    ln -sfn /usr/lib/systemd/user/jinx-settings.service \
-            "$DESTDIR/etc/systemd/user/default.target.wants/jinx-settings.service"
+    for unit in jinx-settings jinx-beacon; do
+        ln -sfn "/usr/lib/systemd/user/$unit.service" \
+                "$DESTDIR/etc/systemd/user/default.target.wants/$unit.service"
+    done
     # How an application is opened, how it asks for a file, and how the user is
     # told that one crashed.
     for unit in jinx-open jinx-picker jinx-crashed; do
@@ -637,7 +639,7 @@ jinx_check() {
                     etc/systemd/system/graphical.target.wants/jinx-compositor.service \
                     etc/systemd/system/graphical.target.wants/jinx-shell.service \
                     etc/systemd/system/graphical.target.wants/user@1000.service \
-                    etc/systemd/user/default.target.wants/jinx-settings.service \
+                    etc/systemd/user/default.target.wants/jinx-{settings,beacon}.service \
                     etc/systemd/system/graphical.target.wants/jinx-open.socket \
                     etc/systemd/system/graphical.target.wants/jinx-picker.socket \
                     etc/systemd/system/graphical.target.wants/jinx-crash{ed.socket,-reports.service} \

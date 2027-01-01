@@ -102,6 +102,34 @@ for path in pathlib.Path("base/recipes").glob("*/recipe.sh"):
             if needed not in given:
                 problems.append(f"{path.parent.name} builds src/{name}, which needs src/{needed}: it is not in RECIPE_SABLE")
 
+# A library that two recipes build is one of both, and only the first has it: it is to
+# be made by jinx-libraries, or the build stops at the second.
+def parts(names, seen):
+    for name in names:
+        manifest = pathlib.Path("src", name, "package.sb")
+        if name in seen or not manifest.is_file():
+            continue
+        # Not what its tests and its build use.
+        written = re.sub(r"(?:devDependencies|tools): \[[^\]]*\]", "", manifest.read_text())
+        if ".library(path" in written:
+            seen.add(name)
+        seen.update(re.findall(r'\.git\("([^"]*)"', written))
+        parts(re.findall(r'\.path\("[^"]*",\s*"\.\./([^"/]*)"', written), seen)
+    return seen
+
+made = pathlib.Path("base/recipes/jinx-libraries/recipe.sh").read_text()
+shared = parts(re.search(r"for package in ([^;]*);", made).group(1).split(), set())
+owners = {}
+for path in sorted(pathlib.Path("base/recipes").glob("*/recipe.sh")):
+    if path.parent.name == "jinx-libraries":
+        continue
+    written = path.read_text()
+    built = re.findall(r"jinx_sable_(?:build|application) (\S+)", written)
+    for name in parts([n for n in built if n in value(written, "RECIPE_SABLE")], set()) - shared:
+        owners.setdefault(name, []).append(path.parent.name)
+problems += [f"{name} is built by {' and '.join(all)}: add its package to jinx-libraries"
+             for name, all in sorted(owners.items()) if len(all) > 1]
+
 # The compiler in the image's build is the one `sable` takes in this repository.
 toolchain = pathlib.Path("sable-toolchain").read_text().strip()
 problems += [f"{name} is {pins[name]['version']}, and sable-toolchain says {toolchain}"

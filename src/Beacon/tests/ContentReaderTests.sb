@@ -1,0 +1,35 @@
+module BeaconTests
+
+import Beacon
+import Sable.Concurrency
+import Sable.IO
+import Sable.Testing
+import Sandbox
+
+@test
+async fn onBatteryWhatWasThereBeforeWaits() throws {
+    let given = try Temp.directory(startingWith: "beacon-")
+    let index = try await Index.open(none)
+    let (old, saved) = (given.path.appending("old.txt"), given.path.appending("saved.txt"))
+    try File.write(old, "before")
+    try File.write(saved, "after")
+    try await index.change([file("\(old)", modified: 1000)])
+    try await index.change([file("\(saved)", modified: 2000)], isFresh: true)
+
+    let isOnBattery = Mutex(true)
+    let reader = ContentReader(index, FileReading(), watch: { _ in
+        Machine(isOnBattery: isOnBattery.withLock { $0 }, isBusy: false)
+    })
+
+    // It may not be written to its end.
+    expect(try await reader.step(at: 1500) != none)
+    expect(try await found(index, "after") == [])
+    _ = try await reader.step(at: 5000)
+    expect(try await found(index, "after") == ["\(saved)"])
+    expect(try await reader.step(at: 6000) != none)
+    expect(try await found(index, "before") == [])
+    isOnBattery.withLock { $0 = false }
+    _ = try await reader.step(at: 7000)
+    expect(try await found(index, "before") == ["\(old)"])
+    expect(try await reader.step(at: 8000) == none)
+}

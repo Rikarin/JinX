@@ -1,0 +1,84 @@
+module Beacon
+
+import Sable.Concurrency
+import Sable.IO
+import Sable.Text
+import Sable.Time
+import Sandbox
+
+/// Reads what is in the files that are new or changed, one at a time.
+public actor ContentReader {
+    let index: Index
+    nonisolated let reading: FileReading
+    nonisolated let program: String
+    nonisolated let watch: @Sendable (Int) -> Machine
+    nonisolated let said: @Sendable (String) -> ()
+
+    /// There may be more to read.
+    nonisolated let more: AsyncSemaphore = AsyncSemaphore(0)
+    var pace: Pace = Pace()
+
+    /// For so long a file is left alone after it changed, in milliseconds: who saves
+    /// one may write it in parts.
+    static let calm: Int = 1000
+
+    public init(_ index: Index, _ reading: FileReading, program: String = "/usr/lib/jinx/jinx-beacon-reader", watch: @escaping @Sendable (Int) -> Machine, said: @escaping @Sendable (String) -> () = { _ in }) {
+        self.index = index
+        self.reading = reading
+        self.program = program
+        self.watch = watch
+        self.said = said
+    }
+
+    /// There is more to read, maybe.
+    public nonisolated fn wake() {
+        more.release()
+    }
+
+    public async fn run() {
+        while !Task.isCanceled {
+            do {
+                let wait = try await step(at: UtcDateTime.now().unixMilliseconds)
+                if let wait {
+                    // Not through a wait for a better time: what was saved meanwhile is
+                    // read before the rest.
+                    _ = try? await withTimeout(wait) { try await more.acquire() }
+                } else {
+                    try await more.acquire()
+                }
+
+                while more.tryAcquire() { }
+            } catch {
+                if Task.isCanceled { return }
+                said("\(error)")
+                try? await Task.sleep(for: .seconds(5))
+            }
+        }
+    }
+
+    /// Reads the next one, if it is time for that. How long until the one after it, and
+    /// none where there is no other.
+    package async fn step(at now: Int) throws -> Duration? {
+        guard let next = try await index.unread(before: now - ContentReader.calm) else {
+            // One that changed just now.
+            return try await index.hasUnread() ? .seconds(1) : none
+        }
+
+        guard pace.allows(isFresh: next.fresh, watch(now), at: now) else { return .seconds(5) }
+        let began = Instant.now()
+        try await index.keep(await words(of: FilePath(next.key)), of: next)
+        // Of those from before no more than half of the time is taken.
+        return next.fresh ? .zero : began.elapsed
+    }
+
+    nonisolated async fn words(of path: FilePath) -> String? {
+        match FileWords.way(of: path) {
+            case .Plain? => return try? FileWords.plain(path)
+            case .Format? => {
+                guard let bytes = try? await reading.read(path, by: program, ["\(path)"], result: FileWords.result, most: FileWords.most) else { return none }
+                return (try? String.fromUtf8(bytes)).flatMap { $0 }
+            }
+            case none => return none
+        }
+    }
+}

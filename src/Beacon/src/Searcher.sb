@@ -1,0 +1,81 @@
+module Beacon
+
+import Bundle
+import DBus
+import Sable.Concurrency
+import Sable.IO
+import Sable.Time
+public import Services
+
+/// Answers who searches, and takes what applications have.
+@immutable
+public final class Searcher: Search {
+    let index: Index
+
+    /// What one application may have, and say at once.
+    static let mostItems: Int = 100_000
+    static let mostAtOnce: Int = 1000
+    static let mostOfText: Int = 256 * 1024
+    static let mostFound: Int = 200
+
+    public init(_ index: Index) {
+        self.index = index
+    }
+
+    static var now: Int => UtcDateTime.now().unixMilliseconds
+
+    public async fn find(_ words: String, _ folder: String, _ most: U32) throws -> SearchResult[] {
+        guard let query = Query.of(words) else { return [] }
+        guard folder.isEmpty || folder.hasPrefix("/") else { throw invalid("'\(folder)' is no path of a folder") }
+        let inside = folder.isEmpty || folder == "/" ? none : "\(FilePath(folder).lexicallyNormalized())"
+        let limit = Int(most) < Searcher.mostFound ? Int(most) : Searcher.mostFound
+        return (try await index.find(query, in: inside, most: limit, at: Searcher.now)).map { found in
+            SearchResult { source: found.source, key: found.key, kind: found.kind, name: found.name, modified: found.modified }
+        }.toArray()
+    }
+
+    public async fn used(_ source: String, _ key: String) throws => try await index.used(source, key, at: Searcher.now)
+
+    public async fn forgetUses() throws => try await index.forgetUses()
+
+    public async fn put(_ application: String, _ items: SearchItem[], _ gone: String[], _ state: String) throws {
+        try check(application)
+        guard items.count <= Searcher.mostAtOnce, gone.count <= Searcher.mostAtOnce else { throw invalid("no more than \(Searcher.mostAtOnce) items are taken at once") }
+        guard state.utf8.count <= 1024 else { throw invalid("the state is too long") }
+        for item in items {
+            guard !item.key.isEmpty, item.key.utf8.count <= 1024, !item.title.isEmpty, item.title.utf8.count <= 1024 else { throw invalid("an item has a key and a title, each of 1024 bytes at most") }
+            guard item.text.utf8.count <= Searcher.mostOfText else { throw invalid("the text of '\(item.key)' is too long") }
+        }
+
+        guard try await index.count(of: application) + items.count <= Searcher.mostItems else { throw invalid("'\(application)' has too many items") }
+        let entries = items.map { item in
+            var entry = Entry(application, item.key, kind: "item", name: item.title)
+            entry.text = item.text
+            entry.modified = item.modified
+            return entry
+        }.toArray()
+
+        try await index.put(application, entries, gone: gone, state)
+    }
+
+    public async fn state(_ application: String) throws -> String => try await index.state(of: application)
+
+    public async fn clear(_ application: String) throws {
+        try check(application)
+        try await index.clear(application)
+    }
+
+    // The files and the applications are nobody's to change.
+    fn check(_ application: String) throws {
+        guard BundleInfo.isIdentifier(application) else { throw invalid("'\(application)' is no identifier of an application") }
+    }
+
+    fn invalid(_ why: String) -> ServiceError => ServiceError(ServiceError.invalidArguments, why)
+
+    /// Those that are installed, as they can be found.
+    public static fn entries(of bundles: Bundle[]) -> Entry[] => bundles.map { bundle in
+        var entry = Entry(Entry.applications, "\(bundle.path)", kind: "application", name: bundle.info.name)
+        entry.text = bundle.info.identifier.replacing(".", with: " ")
+        return entry
+    }.toArray()
+}

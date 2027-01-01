@@ -1,0 +1,24 @@
+module BeaconTests
+
+import Beacon
+import Sable.Testing
+
+@test
+fn whatIsTypedHasNoMeaningButItsWords() {
+    expect(Query.of("Tax  report")?.pattern == "\"Tax\"* AND \"report\"*")
+    expect(Query.of("Tax  Report")?.plain == "tax report")
+    expect(Query.of("a OR name:b* NEAR(c)")?.pattern == "\"a\"* AND \"OR\"* AND \"name:b*\"* AND \"NEAR(c)\"*")
+    expect(Query.of("\"two words\" more")?.pattern == "\"two words\" AND \"more\"*")
+    expect(Query.of("\"not done")?.pattern == "\"not done\"")
+}
+
+@test(arguments: ["", "   ", "\"", "* ( -", "\"\" \"-\""])
+fn nothingToLookForIsNoQuery(_ typed: String) {
+    expect(Query.of(typed) == none)
+}
+
+@test
+fn aNameIsFoundByItsParts() {
+    expect(Query.name("TaxReport2026.pdf") == "TaxReport2026.pdf Tax Report 2026.pdf")
+    expect(Query.name("notes.txt") == "notes.txt")
+}

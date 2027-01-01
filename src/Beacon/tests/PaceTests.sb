@@ -1,0 +1,40 @@
+module BeaconTests
+
+import Beacon
+import Readings
+import Sable.Concurrency
+import Sable.Testing
+
+@test
+fn onBatteryOnlyWhatWasJustSavedIsRead() {
+    var pace = Pace()
+    for machine in [Machine(isOnBattery: true, isBusy: false), Machine(isOnBattery: false, isBusy: true)] {
+        expect(!pace.allows(isFresh: false, machine, at: 0))
+    }
+
+    let battery = Machine(isOnBattery: true, isBusy: false)
+    for at in 0..<Pace.mostFresh {
+        expect(pace.allows(isFresh: true, battery, at: at))
+    }
+
+    // A copy of many files waits.
+    expect(!pace.allows(isFresh: true, battery, at: 59_000))
+    expect(pace.allows(isFresh: true, battery, at: 61_000))
+    expect(pace.allows(isFresh: false, Machine(isOnBattery: false, isBusy: false), at: 61_000))
+}
+
+@test
+fn whatIsDoneWithALowPriorityMakesNoMachineBusy() {
+    let stat = Mutex("cpu  100 0 0 900 0 0 0 0\n")
+    let watch = MachineWatch(SystemFiles(read: { $0 == "/proc/stat" ? stat.withLock { $0 } : none }, list: { _ in [] }))
+    // The first look has nothing to compare with.
+    expect(!watch.look(at: 0).isBusy)
+    // user nice system idle
+    stat.withLock { $0 = "cpu  110 800 10 980 0 0 0 0\n" }
+    expect(!watch.look(at: 2000).isBusy)
+    stat.withLock { $0 = "cpu  510 800 110 1480 0 0 0 0\n" }
+    // Too soon to say.
+    expect(!watch.look(at: 2010).isBusy)
+    expect(watch.look(at: 4000).isBusy)
+    expect(!watch.look(at: 6000).isBusy)
+}

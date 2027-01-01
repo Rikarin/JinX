@@ -1,0 +1,51 @@
+module BeaconTests
+
+import Beacon
+import Sable.IO
+import Sable.IO.Archives
+import Sable.Testing
+import Sable.Text
+
+@test
+fn aPageIsWhatIsBetweenItsMarks() {
+    let page = "<html><head><title>Trip</title><style>p { color: red }</style></head><!-- hidden --><body><p>To <b>Ice</b>land &amp; back&#33;</p><script>var x = '<p>code';</script><p>End"
+    expect(Marked.words(of: page, isDocument: false).splitWhitespace().joined(separator: " ") == "Trip To Iceland & back! End")
+}
+
+@test
+fn aWordOfADocumentIsNotCutByHowItLooks() {
+    let text = "<w:p><w:r><w:t>Ice</w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t>land</w:t></w:r></w:p><w:p><w:t>next</w:t></w:p>"
+    expect(Marked.words(of: text, isDocument: true).splitWhitespace().joined(separator: " ") == "Iceland next")
+}
+
+@test(arguments: ["<", "<!--", "&", "&#x", "&#xFFFFFFFF;", "&#-1;", "<script", "<script>", "</", "<:", "a<b", ""])
+fn whatIsBrokenIsNoHarm(_ text: String) {
+    _ = Marked.words(of: text, isDocument: false)
+    _ = Marked.words(of: text, isDocument: true)
+}
+
+fn words(_ name: String, _ parts: (String, String)[]) throws -> String[] {
+    let given = try Temp.directory(startingWith: "beacon-")
+    let writer = ZipWriter(MemoryStream())
+    for (part, text) in parts {
+        try writer.add(part, text.utf8Bytes())
+    }
+
+    try writer.finish()
+    let path = given.path.appending(name)
+    try File.writeBytes(path, writer.inner.bytes)
+    return ((try FileWords.read(path)) ?? "").splitWhitespace().toArray()
+}
+
+@test
+fn aDocumentIsWhatIsWrittenInIt() throws {
+    let parts = [("[Content_Types].xml", "<Types>no</Types>"), ("word/styles.xml", "<w:t>no</w:t>"), ("word/document.xml", "<w:p><w:t>Dear Ada</w:t></w:p>")]
+    expect(try words("letter.docx", parts) == ["Dear", "Ada"])
+    expect(try words("text.odt", [("content.xml", "<text:p>Dear</text:p><text:p>Bob</text:p>"), ("meta.xml", "<x>no</x>")]) == ["Dear", "Bob"])
+    expect(try words("sheet.xlsx", [("xl/sharedStrings.xml", "<si><t>Rent</t></si><si><t>Food</t></si>"), ("xl/worksheets/sheet1.xml", "<v>1</v>")]) == ["Rent", "Food"])
+}
+
+@test
+fn ofAnArchiveThereAreTheNames() throws {
+    expect(try words("all.zip", [("photos/Oslo.png", "secret")]) == ["photos/Oslo.png"])
+}

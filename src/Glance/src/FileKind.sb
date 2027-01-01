@@ -41,7 +41,7 @@ public enum FileKind: Sendable {
 
     /// The text that bytes are, none where they are none. The end may have cut a
     /// letter in two.
-    static fn text(of bytes: U8[:], isWhole: Bool) -> String? {
+    public static fn text(of bytes: U8[:], isWhole: Bool) -> String? {
         if bytes.contains(0) { return none }
         var end = bytes.endIndex
         for _ in 0..<(isWhole ? 1 : 4) {

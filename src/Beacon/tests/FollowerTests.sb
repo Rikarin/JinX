@@ -1,0 +1,80 @@
+module BeaconTests
+
+import Beacon
+import Sable.Concurrency
+import Sable.IO
+import Sable.Testing
+
+/// A home that is followed, and what is found in it. What a test waits for is that
+/// something changed, for as long as it takes.
+final class Home {
+    let given: TempDirectory
+    let path: FilePath
+    let index: Index
+    let follower: Follower
+    let changes: Channel<Bool>
+    let running: Task<()>
+
+    async init(_ files: String[], excluded: String[] = []) throws {
+        given = try Temp.directory(startingWith: "beacon-")
+        path = try given.path.canonical()
+        for file in files {
+            try Home.write(path.appending(file), "")
+        }
+
+        index = try await .open(none)
+        let changes = Channel<Bool>()
+        let follower = Follower(index, Places(path, excluded: excluded), changed: { changes.trySend(true) })
+        self.changes = changes
+        self.follower = follower
+        running = Task.detached { await follower.run() }
+    }
+
+    static fn write(_ path: FilePath, _ text: String) throws {
+        try Directory.create(path.parent!, recursive: true)
+        try File.write(path, text)
+    }
+
+    fn write(_ name: String, _ text: String = "") throws => try Home.write(path.appending(name), text)
+
+    async fn finds(_ word: String, _ names: String[]) throws {
+        let wanted = names.map { "\(path.appending($0))" }.sorted()
+        while (try await found(index, word)).sorted() != wanted {
+            _ = await changes.receive()
+        }
+    }
+}
+
+@test
+async fn whatIsThereIsFoundAndWhatChangesIsFollowed() throws {
+    let home = try await Home(["Documents/deep/er/tree-1.txt", "Documents/.hidden/tree-2.txt", "Library/tree-3.txt", "tree-4.txt"])
+    try await home.finds("tree", ["Documents/deep/er/tree-1.txt", "tree-4.txt"])
+    try home.write("Documents/new/folder/tree-5.txt")
+    try home.write("tree-6.txt")
+    // A folder that was not there when it began.
+    try home.write("Later/tree-7.txt")
+    try await home.finds("tree", ["Documents/deep/er/tree-1.txt", "tree-4.txt", "Documents/new/folder/tree-5.txt", "tree-6.txt", "Later/tree-7.txt"])
+    try home.write("Later/more/tree-8.txt")
+    try File.remove(home.path.appending("tree-6.txt"))
+    try File.move(from: home.path.appending("Documents/deep"), to: home.path.appending("Documents/moved"))
+    try await home.finds("tree", ["Documents/moved/er/tree-1.txt", "tree-4.txt", "Documents/new/folder/tree-5.txt", "Later/tree-7.txt", "Later/more/tree-8.txt"])
+    home.running.cancel()
+}
+
+@test
+async fn aFolderThatIsTakenOutIsForgottenAndComesBack() throws {
+    let home = try await Home(["Documents/a/tree-1.txt", "Documents/b/tree-2.txt"], excluded: ["~/Documents/b"])
+    try await home.finds("tree", ["Documents/a/tree-1.txt"])
+    home.follower.exclude(["~/Documents/a"])
+    try await home.finds("tree", ["Documents/b/tree-2.txt"])
+    home.running.cancel()
+}
+
+@test
+async fn whatCanBeMadeAnewGoesWhenItSaysSo() throws {
+    let home = try await Home(["Documents/target/tree-1.txt", "Documents/tree-2.txt"])
+    try await home.finds("tree", ["Documents/target/tree-1.txt", "Documents/tree-2.txt"])
+    try home.write("Documents/target/CACHEDIR.TAG", "Signature")
+    try await home.finds("tree", ["Documents/tree-2.txt"])
+    home.running.cancel()
+}

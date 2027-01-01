@@ -1,0 +1,23 @@
+module Main
+
+import Beacon
+import Sable.IO
+import Sandbox
+
+/// The words of the file that is named, left in the folder that it has as its home.
+fn main() -> Int {
+    let arguments = Environment.arguments()
+    guard arguments.count == 1, let home = Environment.variables()["HOME"] else {
+        Console.writeErrorLine("usage: jinx-beacon-reader <file>, with a folder to write to as HOME")
+        return 2
+    }
+
+    do {
+        guard let words = try FileWords.read(FilePath(arguments[0])), !words.isEmpty else { return FileReading.nothing }
+        try File.write("\(home)/\(FileWords.result)", words)
+        return 0
+    } catch {
+        Console.writeErrorLine("\(arguments[0]): \(error)")
+        return 1
+    }
+}

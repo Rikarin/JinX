@@ -568,6 +568,12 @@ if [ "$check" -eq 1 ]; then
                         verdict="$verdict zsh-completion"
                     fi
 
+                    # A file is found as it is saved, by its name and then by
+                    # what is in it.
+                    # shellcheck disable=SC2016
+                    type_line 'm=FOUND; mkdir -p ~/Documents; echo "a quokka" > ~/Documents/sighting.txt; until jinx-beacon find sighting; do sleep 0.2; done; echo "$m-BY-NAME"; until jinx-beacon find quokka; do sleep 0.2; done; echo "$m-BY-CONTENT"'
+                    await 'FOUND-BY-NAME' 60 && await 'FOUND-BY-CONTENT' 60 || verdict="$verdict search"
+
                     # An administrator, but not the system.
                     # shellcheck disable=SC2016
                     type_line 'm=EVE; busctl call io.jinx.Accounts /io/jinx/Accounts io.jinx.Accounts Create ssbs eve Eve true x; id eve >/dev/null 2>&1 || echo "$m-REFUSED"'

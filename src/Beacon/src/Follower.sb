@@ -1,0 +1,225 @@
+module Beacon
+
+import Sable.Collections
+import Sable.Concurrency
+import Sable.IO
+import Sable.Text
+import Sable.Time
+
+/// Keeps the names up: looks through the user's folders once, and from then on at what
+/// changed in them. One thing is done after the other, and what changed goes first, so
+/// that no folder is looked at as it no longer is.
+public actor Follower {
+    union Touch: Sendable {
+        /// Something is there, or is not any more.
+        At(FilePath)
+
+        /// More changed below it than was told.
+        Below(FilePath)
+
+        /// Other folders are taken out than before.
+        Excluded(String[])
+    }
+
+    let index: Index
+    nonisolated let places: Places
+
+    /// Called when there may be something to be read.
+    nonisolated let changed: @Sendable () -> ()
+    nonisolated let said: @Sendable (String) -> ()
+    nonisolated let touched: Channel<Touch> = Channel()
+    var watched: [String: Task<()>] = [:]
+
+    // Folders that are to be looked through, the next one last.
+    var pending: FilePath[] = []
+
+    // The home's, whose disk is the only one that is followed.
+    nonisolated let device: Int?
+
+    /// So many things are written at once.
+    static let batch: Int = 500
+
+    public init(_ index: Index, _ places: Places, said: @escaping @Sendable (String) -> () = { _ in }, changed: @escaping @Sendable () -> () = { }) {
+        self.index = index
+        self.places = places
+        self.said = said
+        self.changed = changed
+        device = (try? File.metadata(places.home))?.device
+    }
+
+    /// Takes other folders out, and those that were back in.
+    public nonisolated fn exclude(_ folders: String[]) {
+        touched.trySend(.Excluded(folders))
+    }
+
+    /// For as long as the service runs.
+    public async fn run() {
+        watch(places.home, isDeep: false)
+        for name in (try? Directory.list(places.home)) ?? [] {
+            follow(places.home.appending(name))
+        }
+
+        // What was there when it ran last and may have been taken out since.
+        pending = [places.home]
+        do {
+            try await index.forget(places.excluded)
+        } catch {
+            said("\(error)")
+        }
+
+        while !Task.isCanceled {
+            do {
+                try await step()
+            } catch {
+                if Task.isCanceled { break }
+                said("\(error)")
+                // Such as a disk that is full.
+                try? await Task.sleep(for: .seconds(5))
+            }
+        }
+
+        for task in watched.values {
+            task.cancel()
+        }
+    }
+
+    async fn step() throws {
+        var touches: Touch[] = []
+        if let touch = touched.tryReceive() {
+            touches.append(touch)
+        } else if let folder = pending.popLast() {
+            try await look(through: folder)
+            return
+        } else {
+            guard let touch = await touched.receive() else { return }
+            touches.append(touch)
+            // A file that is saved is changed several times in a moment.
+            try await Task.sleep(for: .milliseconds(100))
+        }
+
+        while touches.count < 10_000, let touch = touched.tryReceive() {
+            touches.append(touch)
+        }
+
+        try await take(touches)
+    }
+
+    async fn take(_ touches: Touch[]) throws {
+        var seen = Set<String>()
+        var (entries, gone): (Entry[], String[]) = ([], [])
+        for touch in touches {
+            match touch {
+                case .Excluded(let folders) => try await leaveOut(folders)
+                case .Below(let folder)     => pending.append(folder)
+                case .At(let path) => {
+                    guard !seen.contains("\(path)") else { continue }
+                    seen.insert("\(path)")
+                    if path.fileName == Places.tag, let folder = path.parent, places.takes(folder) {
+                        // Now it is one that can be made anew, or no longer.
+                        if !places.opens(folder) { gone.append("\(folder)/") } else { pending.append(folder) }
+                        continue
+                    }
+
+                    guard places.takes(path) else { continue }
+                    guard let entry = entry(at: path) else {
+                        gone.append("\(path)")
+                        continue
+                    }
+
+                    entries.append(entry)
+                    // What is in it may have come with it, by another name.
+                    if entry.kind == "folder" {
+                        pending.append(path)
+                        if path.parent == places.home { follow(path) }
+                    }
+                }
+            }
+        }
+
+        if try await index.change(entries, gone: gone, isFresh: true) { changed() }
+    }
+
+    async fn leaveOut(_ folders: String[]) throws {
+        let before = places.excluded
+        places.exclude(folders)
+        let now = places.excluded
+        try await index.forget(now.filter { !before.contains($0) }.toArray())
+        for folder in before where !now.contains(folder) && places.takes(FilePath(folder)) {
+            touched.trySend(.At(FilePath(folder)))
+        }
+
+        // One may have been a folder with home in it.
+        if before.contains(where: { Places.isIn("\(places.home)", $0) }) { pending.append(places.home) }
+    }
+
+    // None where there is nothing, or nothing that is indexed.
+    nonisolated fn entry(at path: FilePath) -> Entry? {
+        guard let its = try? File.metadata(path, followLinks: false), its.device == device, its.isFile || its.isDirectory || its.isSymlink, let name = path.fileName else { return none }
+        let isApplication = its.isDirectory && name.lowercased().hasSuffix(".app")
+        var entry = Entry(Entry.files, "\(path)", kind: isApplication ? "application" : its.isDirectory ? "folder" : "file", name: name)
+        entry.folder = "\(path.parent ?? places.home)"
+        // That of a folder changes with each file in it.
+        if !its.isDirectory {
+            entry.size = its.size
+            entry.modified = its.modified.unixMilliseconds
+            entry.isReadable = its.isFile && its.size > 0
+        }
+
+        return entry
+    }
+
+    // Its files and folders are as the index has them from then on. The folders in it
+    // come next.
+    async fn look(through folder: FilePath) throws {
+        if folder != places.home && !places.takes(folder) { return }
+        guard places.opens(folder) else {
+            try await index.change([], gone: ["\(folder)/"])
+            return
+        }
+
+        var entries: Entry[] = []
+        var there = Set<String>()
+        for name in (try? Directory.list(folder)) ?? [] {
+            let path = folder.appending(name)
+            guard places.takes(path), let entry = entry(at: path) else { continue }
+            there.insert(entry.key)
+            entries.append(entry)
+            if entry.kind == "folder" { pending.append(path) }
+            if entries.count >= Follower.batch {
+                if try await index.change(entries) { changed() }
+                entries = []
+            }
+        }
+
+        let gone = (try await index.known(in: "\(folder)")).filter { !there.contains($0) }.toArray()
+        if try await index.change(entries, gone: gone) { changed() }
+    }
+
+    // Each folder of the home is followed for itself, as some are not: what is hidden
+    // there changes all the time.
+    fn follow(_ path: FilePath) {
+        guard places.takes(path), let its = try? File.metadata(path, followLinks: false), its.isDirectory, its.device == device else { return }
+        watch(path, isDeep: true)
+    }
+
+    fn watch(_ path: FilePath, isDeep: Bool) {
+        watched["\(path)"]?.cancel()
+        guard let watcher = try? FileWatcher.watch(path, recursive: isDeep) else {
+            said("\(path) cannot be followed: what changes there is found when this starts again")
+            return
+        }
+
+        let touched = touched
+        watched["\(path)"] = Task.detached {
+            for await event in watcher {
+                if event.kind == .Rescan {
+                    touched.trySend(.Below(event.path))
+                    continue
+                }
+
+                touched.trySend(.At(event.path))
+                if let old = event.oldPath { touched.trySend(.At(old)) }
+            }
+        }
+    }
+}

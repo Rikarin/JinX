@@ -1,0 +1,69 @@
+module Beacon
+
+import Sable.IO
+import Sable.IO.Archives
+import Sable.Text
+
+/// The words that are in a file.
+public enum FileWords {
+    /// How much of a text is read: a book has less. What is longer is a log.
+    public static let most: Int = 1 << 20
+
+    /// By which `jinx-beacon-reader` leaves them.
+    public static let result: String = "words"
+
+    static fn way(of path: FilePath) -> Way? {
+        guard let about = try? File.metadata(path), about.isFile, about.size > 0, let head = try? File.open(path).read(upTo: Way.head) else { return none }
+        return Way.of(head, named: path.fileName ?? "", path.pathExtension?.lowercased() ?? "", isWhole: about.size <= head.count)
+    }
+
+    static fn plain(_ path: FilePath) throws -> String? {
+        let bytes = try File.open(path).read(upTo: most)
+        return Way.text(bytes, isWhole: bytes.count < most)
+    }
+
+    /// Of a page, a document or an archive. This is run closed in.
+    public static fn read(_ path: FilePath) throws -> String? {
+        let end = path.pathExtension?.lowercased() ?? ""
+        if Way.pages.contains(end) {
+            return try plain(path).map { Marked.words(of: $0, isDocument: false) }
+        }
+
+        var limits = ArchiveLimits()
+        limits.maximumEntries = 100_000
+        limits.maximumTotal = 1 << 31
+        limits.maximumHeader = 1 << 26
+        limits.maximumMemory = 1 << 28
+        let archive = try Archive.open(path, limits: limits)
+        let isDocument = Way.documents.contains(end)
+        var text = ""
+        for entry in archive.entries where !entry.isDirectory {
+            if text.utf8.count >= most { break }
+            if !isDocument {
+                text += "\(Query.name(entry.name))\n"
+                continue
+            }
+
+            guard has(words: entry.name, end) else { continue }
+            let bytes = try archive.read(entry, limit: 1 << 26)
+            if let part = try? String.fromUtf8(bytes) { text += "\(Marked.words(of: part, isDocument: end != "epub"))\n" }
+        }
+
+        return cut(text)
+    }
+
+    /// Whether what is written in a document is in this part of it.
+    static fn has(words name: String, _ end: String) -> Bool => match end {
+        case "docx" => name.hasPrefix("word/") && name.hasSuffix(".xml") && !["word/styles.xml", "word/settings.xml", "word/fontTable.xml", "word/webSettings.xml", "word/numbering.xml"].contains(name) && !name.contains("theme/")
+        case "pptx" => (name.hasPrefix("ppt/slides/") || name.hasPrefix("ppt/notesSlides/")) && name.hasSuffix(".xml")
+        case "xlsx" => name == "xl/sharedStrings.xml" || name == "xl/workbook.xml"
+        case "epub" => Way.pages.contains(FilePath(name).pathExtension?.lowercased() ?? "")
+        case _      => name == "content.xml"
+    }
+
+    /// No more than is read of a text, and no letter cut in two.
+    static fn cut(_ text: String) -> String {
+        if text.utf8.count <= most { return text }
+        return Way.text(text.utf8Bytes()[..<most].toArray(), isWhole: false) ?? ""
+    }
+}

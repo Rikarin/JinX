@@ -1,0 +1,71 @@
+module Sandbox
+
+import Sable.Concurrency
+import Sable.IO
+import Sable.Process
+import Sable.Text
+import Sable.Time
+
+/// Has a program look at a file which may have been made to do harm. Each start is
+/// for one file, and sees that, the system, and what is said besides: whoever made
+/// the file may have it do what they like, and it can do nothing.
+public struct FileReading: Sendable {
+    let confine: String
+    let runtime: String
+
+    /// How long one file may take.
+    let patience: Duration
+    let said: @Sendable (String) -> ()
+
+    /// By which a program says that there is nothing in the file for it.
+    public static let nothing: Int = 3
+
+    public init(confine: String = "/usr/lib/jinx/jinx-confine", runtime: String = "/run/user/1000", patience: Duration = .seconds(8), said: @escaping @Sendable (String) -> () = { _ in }) {
+        self.confine = confine
+        self.runtime = runtime
+        self.patience = patience
+        self.said = said
+    }
+
+    /// What the program left in its home by the name `result`; none where it had
+    /// nothing or failed, or left more than `most` bytes. Throws where the time was
+    /// over, which may be the machine's fault and not the file's.
+    public async fn read(_ file: FilePath, by program: String, _ arguments: String[], sees: String[] = [], result: String, most: Int) throws(TimeoutError) -> U8[]? {
+        do {
+            // On its own, and gone with all that was left there.
+            let given = try Temp.directory(startingWith: "jinx-reading-")
+            var sandbox = Sandbox()
+            sandbox.data = "\(try given.path.canonical())"
+            sandbox.runtime = runtime
+            sandbox.hasScreen = false
+            sandbox.seen = [sees, ["\(file)"]].flatMap { $0 }.toArray()
+            sandbox.command = [[program], arguments].flatMap { $0 }.toArray()
+            let child = try Command(confine).arguments(sandbox.arguments).stdin(.Piped).stdout(.Null).spawn()
+            defer {
+                // With it goes all that is inside.
+                child.kill()
+            }
+
+            // It begins with nothing more to be shown. One that did not wait for that may
+            // be done by now, and is taken by how it ended.
+            _ = try? await child.stdin?.write("\n".utf8Bytes())
+            let status = try await withTimeout(patience) { try await child.wait() }
+            if status.code == FileReading.nothing { return none }
+            // What is there is the program's: no link that leads elsewhere, and no
+            // more than one can be.
+            let left = given.path.appending(result)
+            guard status.code == 0, let about = try? File.metadata(left, followLinks: false), about.isFile, about.size <= most else {
+                said("\(program) had no answer for \(file)")
+                return none
+            }
+
+            return try File.readBytes(left)
+        } catch let error as TimeoutError {
+            said("\(program) took too long for \(file)")
+            throw error
+        } catch {
+            said("\(program) of \(file): \(error)")
+            return none
+        }
+    }
+}

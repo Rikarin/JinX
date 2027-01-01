@@ -657,6 +657,34 @@ every file may ask, which is Files: for the others it would be a way to read wha
 they were not shown. A PDF has its icon until there is something that draws its
 pages, and so have sounds and movies.
 
+**What the user has is found by its name at once, and by its words soon after.**
+`jinx-beacon` keeps an index for each user, in SQLite's FTS5, and answers
+`io.jinx.Search`; its command line is `jinx-beacon find <words>`. The names follow the
+kernel's events. What is in a file is read once it was left alone for a second, and
+what was there before only while the machine is on its charger and less than a third of
+its processors are at work. On battery no more than twenty files a minute are read, so
+what somebody saves is found, and a copy of a thousand waits. All of it has a low
+priority. A name comes before a word in a file, and what the user uses before the rest;
+that counts half after two weeks, and can be forgotten.
+
+It indexes the home folder without what is hidden, `Library`, what says that it can be
+made anew (`CACHEDIR.TAG`), `node_modules`, and other disks. An application is one thing,
+and not its files. `excluded-folders` of the settings `io.jinx.Search` takes more out, and
+what was known of them goes at once, from the disk as well; a test looks for the words in
+the file's bytes. The index has words and no texts, so no file can be read from it, though
+who has it knows which words the user has; it is readable by the user alone.
+
+A plain text is read by the service, which has nothing to understand in it. A page, an
+office document, a book and the names in an archive are read by a program closed in with
+that one file, as Glance's are, by the same code (`FileReading` in `src/Sandbox`). Of a
+PDF, a picture and a sound there is the name.
+
+An application adds what is its own (`SearchItems` in the SDK), under its identifier and
+no other: the gate looks at it. It goes with the application. To search is for
+applications that reach every file, as with Glance. What is there only while it is asked
+for, such as a sum, is the search window's
+([#65](https://github.com/Rikarin/JinX/issues/65)), and not in the index.
+
 **A document saves itself,** where its application says so
 (`FileDocument.savesItself`): once nothing was changed for two seconds, in the
 file it has. It does not when another program has changed that file since, or

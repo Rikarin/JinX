@@ -23,6 +23,7 @@ public struct GateRules: Sendable {
     static let portal = "org.freedesktop.portal.Desktop"
 
     static let glances = "io.jinx.Glances"
+    static let search = "io.jinx.Search"
 
     /// Answered at the gate.
     static let documents = "io.jinx.Documents"
@@ -44,8 +45,8 @@ public struct GateRules: Sendable {
     /// the machine. The services still ask for a password where they would.
     public let changesSystem: Bool
 
-    /// Whether it may ask what is in a file, which is for one that reads all of
-    /// them itself.
+    /// Whether it may ask what is in a file and search all of them, which is for one
+    /// that reads them itself.
     public let hasAllFiles: Bool
 
     public init(_ application: String, isSystem: Bool = false, changesSystem: Bool = false, hasAllFiles: Bool = false) {
@@ -57,7 +58,7 @@ public struct GateRules: Sendable {
 
     var services: String[] {
         get {
-            if !isSystem { return [[GateRules.bus, GateRules.settings, GateRules.portal], hasAllFiles ? [GateRules.glances] : []].flatMap { $0 }.toArray() }
+            if !isSystem { return [[GateRules.bus, GateRules.settings, GateRules.portal, GateRules.search], hasAllFiles ? [GateRules.glances] : []].flatMap { $0 }.toArray() }
             return changesSystem ? [GateRules.bus, GateRules.about, GateRules.accounts, GateRules.approval] : [GateRules.bus, GateRules.about]
         }
     }
@@ -72,6 +73,7 @@ public struct GateRules: Sendable {
             case "org.freedesktop.DBus"           => return message.interface == GateRules.bus ? toBus(message) : what
             case "io.jinx.Settings"               => return message.path == "/io/jinx/Settings" ? toSettings(message) : what
             case "org.freedesktop.portal.Desktop" => return toPortal(message)
+            case "io.jinx.Search"                 => return message.path == "/io/jinx/Search" && message.interface == GateRules.search ? toSearch(message) : what
             case "io.jinx.Glances" where hasAllFiles => return message.path == "/io/jinx/Glances" && message.interface == GateRules.glances && message.member == "Look" ? .Passes : what
             case _                                => return what
         }
@@ -113,6 +115,15 @@ public struct GateRules: Sendable {
             case "Declare", "Write", "Reset" where domain == application                  => return .Passes
             case "Write", "Reset" where changesSystem && domain == DesktopSettings.domain => return .Passes
             case _                                                                        => return .Refused("\(message.member) of the settings\(domain.isEmpty ? "" : " of \(domain)")")
+        }
+    }
+
+    fn toSearch(_ message: Message) -> Verdict {
+        match message.member {
+            // What it has itself, by its own name.
+            case "Put", "State", "Clear" where first(message) == application => return .Passes
+            case "Find", "Used" where hasAllFiles                            => return .Passes
+            case _                                                           => return .Refused("\(message.member) of search")
         }
     }
 

@@ -99,6 +99,7 @@ RUN jinx-try Sandbox 'sable fmt --check' 'sable test --locked --offline' 'sable 
 RUN jinx-try Gate 'sable fmt --check' 'sable test --locked --offline' 'sable build --release --locked --offline'
 RUN jinx-try ServiceHost 'sable fmt --check' 'sable test --locked --offline'
 RUN jinx-try GlanceService 'sable fmt --check' 'sable test --locked --offline' 'sable build --release --locked --offline'
+RUN jinx-try Beacon 'sable fmt --check' 'sable test --locked --offline' 'sable build --release --locked --offline'
 RUN jinx-try Services 'sable fmt --check' && jinx-try SystemInfo 'sable fmt --check' 'sable test --locked --offline'
 RUN jinx-try Accounts 'sable fmt --check' 'sable test --locked --offline'
 RUN jinx-try Approval 'sable fmt --check' && jinx-try Approvals 'sable fmt --check' 'sable test --locked --offline' 'sable build --locked --offline'

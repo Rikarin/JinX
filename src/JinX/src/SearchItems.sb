@@ -1,0 +1,88 @@
+module JinX
+
+import Sable.Math
+import Sable.Time
+import Services
+
+/// Something of an application's that the desktop's search finds, such as a note or
+/// a message. A file of the user's is found without it.
+@derive(Equatable)
+public struct FoundItem: Sendable {
+    /// What the application knows it by.
+    public let key: String
+
+    /// What is shown.
+    public let title: String
+
+    /// What else it is found by, 256 KB at most. It is kept as words alone.
+    public let text: String
+    public let modified: UtcDateTime
+
+    public init(_ key: String, title: String, text: String = "", modified: UtcDateTime = .now()) {
+        self.key = key
+        self.title = title
+        self.text = text
+        self.modified = modified
+    }
+}
+
+/// What the desktop's search finds of an application. The user can have it forgotten,
+/// and it goes with the application, so an application asks how far it had come, and
+/// says all it has where that is nothing.
+///
+/// ```sable ignore
+/// let search = SearchItems("io.jinx.Notes")
+/// if try await search.state() != "\(notes.revision)" {
+///     try await search.put(notes.all.map { FoundItem($0.id, title: $0.title, text: $0.text) }.toArray(), state: "\(notes.revision)")
+/// }
+/// ```
+@derive(Equatable)
+public struct SearchItems: Sendable {
+    /// The application's identifier. Of any other the system refuses it.
+    public let application: String
+
+    static let atOnce: Int = 200
+
+    public init(_ application: String) {
+        self.application = application
+    }
+
+    /// What was said at the last `put`; empty where nothing is known.
+    public async fn state() throws -> String {
+        let application = application
+        return try await SearchItems.asked { try await $0.state(application) }
+    }
+
+    /// Adds items or changes those of the same key, and takes out the keys that are
+    /// gone. The state is kept once all of it is there.
+    public async fn put(_ items: FoundItem[], removing gone: String[] = [], state: String) throws {
+        let application = application
+        try await SearchItems.asked { try await SearchItems.put(application, items, gone, state, to: $0) }
+    }
+
+    // In parts, since a message has an end. One that is broken off is said again the next
+    // time, since only the last has the new state.
+    package static async fn put(_ application: String, _ items: FoundItem[], _ gone: String[], _ state: String, to search: some Search) throws {
+        let before = try await search.state(application)
+        let parts = max(1, (max(items.count, gone.count) + atOnce - 1) / atOnce)
+        for part in 0..<parts {
+            let next = items.dropFirst(part * atOnce).prefix(atOnce).map { SearchItem { key: $0.key, title: $0.title, text: $0.text, modified: $0.modified.unixMilliseconds } }.toArray()
+            try await search.put(application, next, gone.dropFirst(part * atOnce).prefix(atOnce).toArray(), part == parts - 1 ? state : before)
+        }
+    }
+
+    /// Takes all of them out.
+    public async fn clear() throws {
+        let application = application
+        try await SearchItems.asked { try await $0.clear(application) }
+    }
+
+    static async fn asked<T: Sendable>(_ work: @Sendable async (SearchClient) throws -> T) throws -> T {
+        let connection = try await Connection.session()
+        defer {
+            connection.close()
+        }
+
+        return try await work(SearchClient(connection))
+    }
+}

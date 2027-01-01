@@ -1,0 +1,345 @@
+module Beacon
+
+import Sable.Collections
+import Sable.Concurrency
+import Sable.Data
+import Sable.IO
+import Sable.Serialize
+import Sable.Text
+import Sqlite
+
+@derive(Serializable)
+struct FoundRow {
+    var id: Int
+    var source: String
+    var key: String
+    var kind: String
+    var name: String
+    var modified: Int
+    var uses: F64
+    var used: Int
+}
+
+/// A file that is to be read.
+@derive(Serializable, Equatable)
+package struct UnreadRow {
+    package var id: Int
+    package var key: String
+    package var modified: Int
+    package var size: Int
+
+    /// Whether it changed while it was looked at, and was not there from before.
+    package var fresh: Bool
+}
+
+@derive(Serializable)
+struct KnownRow {
+    var id: Int
+    var name: String
+    var kind: String
+    var size: Int
+    var modified: Int
+}
+
+/// What was indexed, in a SQLite database: each thing with its name, and the words of
+/// both the names and the contents. These are kept as words only: nobody can read a
+/// file from here.
+///
+/// All of it can be made anew but for what was used, so one that is damaged or of
+/// another version is thrown away.
+@immutable
+public final class Index: Sendable {
+    let source: DataSource
+
+    // One change after the other.
+    let changing: AsyncMutex = AsyncMutex()
+
+    /// Another as what is in the file is another.
+    static let version: Int = 1
+
+    static let schema: String = """
+        CREATE TABLE items (
+            id INTEGER PRIMARY KEY,
+            source TEXT NOT NULL,
+            key TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            name TEXT NOT NULL,
+            folder TEXT NOT NULL,
+            size INTEGER NOT NULL,
+            modified INTEGER NOT NULL,
+            unread INTEGER NOT NULL,
+            fresh INTEGER NOT NULL,
+            uses REAL NOT NULL DEFAULT 0,
+            used INTEGER NOT NULL DEFAULT 0,
+            UNIQUE (source, key)
+        );
+        CREATE INDEX of_folder ON items (source, folder);
+        CREATE INDEX to_read ON items (fresh DESC, modified DESC) WHERE unread = 1;
+        CREATE TABLE states (source TEXT PRIMARY KEY, state TEXT NOT NULL) WITHOUT ROWID;
+        CREATE VIRTUAL TABLE names USING fts5(name, content='', contentless_delete=1, tokenize='unicode61 remove_diacritics 2', prefix='1 2 3');
+        CREATE VIRTUAL TABLE texts USING fts5(text, content='', contentless_delete=1, tokenize='unicode61 remove_diacritics 2', prefix='3');
+        PRAGMA user_version = \(version);
+        """
+
+    init(_ source: DataSource) {
+        self.source = source
+    }
+
+    /// That of a file, which is made where there is none; in memory without one.
+    public static async fn open(_ file: String?) throws -> Index {
+        guard let file else { return try await opened(none)! }
+        if let index = try? await opened(file) { return index }
+        for end in ["", "-wal", "-shm"] where File.exists("\(file)\(end)") {
+            try File.remove("\(file)\(end)")
+        }
+
+        guard let index = try await opened(file) else { throw IoError.NotFound(file) }
+        return index
+    }
+
+    // None for one of another version.
+    static async fn opened(_ file: String?) throws -> Index? {
+        // Its log is as open to others as the file is.
+        if let file, !File.exists(file) { try File.replaceContents(file, "", permissions: FilePermissions(mode: 0o600)) }
+        var settings = ConnectionString()
+        settings["Data Source"] = file ?? ":memory:"
+        // A database in memory is one connection's. In a file one asks while another
+        // writes.
+        settings["Maximum Pool Size"] = file == none ? "1" : "4"
+        settings["Minimum Pool Size"] = "1"
+        if file != none {
+            settings["Journal Mode"] = "Wal"
+            settings["Synchronous"] = "Normal"
+        }
+
+        let source = try DataSource(driver: SqliteDriver(), connectionString: settings)
+        do {
+            let version = (try await source.queryFirst(Int.self, Statement("PRAGMA user_version"))) ?? 0
+            if version == 0 {
+                _ = try await source.execute(Statement(schema))
+            } else if version != Index.version {
+                source.close()
+                return none
+            }
+
+            return Index(source)
+        } catch {
+            source.close()
+            throw error
+        }
+    }
+
+    public fn close() {
+        source.close()
+    }
+
+    /// All or nothing.
+    async fn change<R: Sendable>(_ work: @escaping @Sendable async (Connection) throws -> R) throws -> R {
+        let source = source
+        return try await changing.withLock { () async throws in
+            try await source.transaction { transaction in
+                // What is taken out is not left in the file.
+                _ = try await transaction.connection.execute(Statement("PRAGMA secure_delete = ON"))
+                // The work is Sendable and so is what it gives: neither keeps the
+                // connection, which is not.
+                return unsafe { try await work(transaction.connection) }
+            }
+        }
+    }
+
+    // Changing.
+
+    /// Takes in what is new or another than it was, and takes out files that are gone,
+    /// with all that was below them; of a path with a slash at its end only what was
+    /// below it. Whether something was another.
+    @discardable
+    public async fn change(_ entries: Entry[], gone: String[] = [], isFresh: Bool = false) throws -> Bool {
+        if entries.isEmpty && gone.isEmpty { return false }
+        return try await change { connection in
+            var isOther = false
+            for path in gone {
+                if try await Index.remove(Index.below + (path.hasSuffix("/") ? "" : " OR source = 'files' AND key = $1"), [.Text(path.hasSuffix("/") ? "\(path.dropLast(1))" : path)], connection) { isOther = true }
+            }
+
+            for entry in entries {
+                if try await Index.take(entry, isFresh, connection) { isOther = true }
+            }
+
+            return isOther
+        }
+    }
+
+    // What comes after a folder's name with a slash, and before that with the letter after
+    // the slash.
+    static let below: String = "source = 'files' AND key > $1 || '/' AND key < $1 || '0'"
+
+    static async fn take(_ entry: Entry, _ isFresh: Bool, _ connection: Connection) throws -> Bool {
+        let known = try await connection.queryFirst(KnownRow.self, Statement("SELECT id, name, kind, size, modified FROM items WHERE source = $1 AND key = $2", [.Text(entry.source), .Text(entry.key)]))
+        // What an application says again is another: its text may be.
+        if let known, entry.text == none, known.size == entry.size, known.modified == entry.modified, known.kind == entry.kind, known.name == entry.name { return false }
+        let isUnread = DataValue.Int(entry.isReadable ? 1 : 0)
+        let id: Int
+        if let known {
+            id = known.id
+            _ = try await connection.execute(Statement("UPDATE items SET kind = $2, name = $3, size = $4, modified = $5, unread = $6, fresh = $7 WHERE id = $1", [.Int(id), .Text(entry.kind), .Text(entry.name), .Int(entry.size), .Int(entry.modified), isUnread, .Int(isFresh ? 1 : 0)]))
+        } else {
+            let sql = "INSERT INTO items (source, key, kind, name, folder, size, modified, unread, fresh) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id"
+            id = (try await connection.queryFirst(Int.self, Statement(sql, [.Text(entry.source), .Text(entry.key), .Text(entry.kind), .Text(entry.name), .Text(entry.folder), .Int(entry.size), .Int(entry.modified), isUnread, .Int(isFresh ? 1 : 0)])))!
+        }
+
+        if known?.name != entry.name {
+            if known != none { _ = try await connection.execute(Statement("DELETE FROM names WHERE rowid = $1", [.Int(id)])) }
+            _ = try await connection.execute(Statement("INSERT INTO names (rowid, name) VALUES ($1, $2)", [.Int(id), .Text(Query.name(entry.name))]))
+        }
+
+        if let text = entry.text {
+            try await write(text, named: entry.name, of: id, connection)
+        } else if known != none && !entry.isReadable {
+            try await write("", named: "", of: id, connection)
+        }
+
+        return true
+    }
+
+    // The name as well: who types two words may mean one of each.
+    static async fn write(_ text: String, named name: String, of id: Int, _ connection: Connection) throws {
+        _ = try await connection.execute(Statement("DELETE FROM texts WHERE rowid = $1", [.Int(id)]))
+        if !text.isEmpty { _ = try await connection.execute(Statement("INSERT INTO texts (rowid, text) VALUES ($1, $2)", [.Int(id), .Text("\(Query.name(name))\n\(text)")])) }
+    }
+
+    static async fn remove(_ which: String, _ values: DataValue[], _ connection: Connection) throws -> Bool {
+        for table in ["names", "texts"] {
+            _ = try await connection.execute(Statement("DELETE FROM \(table) WHERE rowid IN (SELECT id FROM items WHERE \(which))", values))
+        }
+
+        return try await connection.execute(Statement("DELETE FROM items WHERE \(which)", values)) > 0
+    }
+
+    /// Takes folders out for good: nothing of them stays in the file, as it would until
+    /// the words are put in order the next time.
+    public async fn forget(_ folders: String[]) throws {
+        if folders.isEmpty || !(try await change([], gone: folders)) { return }
+        _ = try await change { connection in
+            for table in ["names", "texts"] {
+                _ = try await connection.execute(Statement("INSERT INTO \(table) (\(table)) VALUES ('optimize')"))
+            }
+
+            return true
+        }
+
+        // Nor in the log that is beside it.
+        _ = try await source.execute(Statement("PRAGMA wal_checkpoint(TRUNCATE)"))
+    }
+
+    /// What is known to be in a folder, by its path.
+    package async fn known(in folder: String) throws -> String[] => try await source.query(String.self, Statement("SELECT key FROM items WHERE source = 'files' AND folder = $1", [.Text(folder)]))
+
+    /// The next file to be read, one that changed just now before those from before. Of
+    /// one that changed later than `before` more may be to come, but for one that says it
+    /// will only change in a minute or a year.
+    package async fn unread(before: Int) throws -> UnreadRow? => try await source.queryFirst(UnreadRow.self, Statement("SELECT id, key, modified, size, fresh FROM items WHERE unread = 1 AND (modified <= $1 OR modified > $1 + 60000) ORDER BY fresh DESC, modified DESC LIMIT 1", [.Int(before)]))
+
+    package async fn hasUnread() throws -> Bool => try await source.queryFirst(Int.self, Statement("SELECT 1 FROM items WHERE unread = 1 LIMIT 1")) != none
+
+    /// What was in a file, unless it has changed since.
+    package async fn keep(_ text: String?, of row: UnreadRow) throws {
+        try await change { connection in
+            guard try await connection.execute(Statement("UPDATE items SET unread = 0, fresh = 0 WHERE id = $1 AND modified = $2 AND size = $3", [.Int(row.id), .Int(row.modified), .Int(row.size)])) > 0 else { return }
+            try await Index.write(text ?? "", named: FilePath(row.key).fileName ?? "", of: row.id, connection)
+        }
+    }
+
+    // Of applications.
+
+    /// The applications that are there now, and no other; what those gave that are not
+    /// goes with them.
+    public async fn setApplications(_ all: Entry[], identifiers: String[]) throws {
+        try await change { connection in
+            let known = try await connection.query(String.self, Statement("SELECT key FROM items WHERE source = 'applications'"))
+            for key in known where !all.contains(where: { $0.key == key }) {
+                _ = try await Index.remove("source = 'applications' AND key = $1", [.Text(key)], connection)
+            }
+
+            for entry in all {
+                _ = try await Index.take(entry, false, connection)
+            }
+
+            for source in try await connection.query(String.self, Statement("SELECT source FROM states")) where !identifiers.contains(source) {
+                try await Index.clear(source, connection)
+            }
+        }
+    }
+
+    package async fn put(_ source: String, _ entries: Entry[], gone: String[], _ state: String) throws {
+        try await change { connection in
+            for key in gone {
+                _ = try await Index.remove("source = $1 AND key = $2", [.Text(source), .Text(key)], connection)
+            }
+
+            for entry in entries {
+                _ = try await Index.take(entry, false, connection)
+            }
+
+            _ = try await connection.execute(Statement("INSERT INTO states VALUES ($1, $2) ON CONFLICT (source) DO UPDATE SET state = $2", [.Text(source), .Text(state)]))
+        }
+    }
+
+    async fn count(of source: String) throws -> Int => (try await self.source.queryFirst(Int.self, Statement("SELECT count(*) FROM items WHERE source = $1", [.Text(source)]))) ?? 0
+
+    async fn state(of source: String) throws -> String => (try await self.source.queryFirst(String.self, Statement("SELECT state FROM states WHERE source = $1", [.Text(source)]))) ?? ""
+
+    async fn clear(_ source: String) throws => try await change { connection in try await Index.clear(source, connection) }
+
+    static async fn clear(_ source: String, _ connection: Connection) throws {
+        _ = try await remove("source = $1", [.Text(source)], connection)
+        _ = try await connection.execute(Statement("DELETE FROM states WHERE source = $1", [.Text(source)]))
+    }
+
+    // Asking.
+
+    /// How many are weighed, of those that were found by their name and by what is in
+    /// them.
+    static let weighed: Int = 300
+
+    /// The best first. `folder` is none for everywhere, and `now` in milliseconds since
+    /// 1970.
+    public async fn find(_ query: Query, in folder: String? = none, most: Int, at now: Int) throws -> Entry[] {
+        let columns = "i.id, i.source, i.key, i.kind, i.name, i.modified, i.uses, i.used"
+        // As `below` has it.
+        let inside: (String) -> String = { folder == none ? "" : " AND i.source = 'files' AND i.key > \($0) || '/' AND i.key < \($0) || '0'" }
+        var nameValues: DataValue[] = [.Text(query.pattern), .Text(query.plain)]
+        var textValues: DataValue[] = [.Text(query.pattern)]
+        if let folder {
+            nameValues.append(.Text(folder))
+            textValues.append(.Text(folder))
+        }
+
+        let begins = "substr(lower(i.name), 1, length($2)) = $2"
+        let byName = "SELECT \(columns) FROM names JOIN items i ON i.id = names.rowid WHERE names MATCH $1\(inside("$3")) ORDER BY \(begins) DESC, i.kind = 'application' DESC, i.uses DESC, length(i.name) = length($2) DESC, i.modified DESC LIMIT \(Index.weighed)"
+        let byText = "SELECT \(columns) FROM texts JOIN items i ON i.id = texts.rowid WHERE texts MATCH $1\(inside("$2")) ORDER BY texts.rank LIMIT \(Index.weighed)"
+        let named = try await source.query(FoundRow.self, Statement(byName, nameValues))
+        let told = try await source.query(FoundRow.self, Statement(byText, textValues))
+        var scored = named.map { (found: $0, score: Ranking.score($0, query, place: none, at: now)) }.toArray()
+        let ids = Set(named.map { $0.id })
+        for (place, found) in told.enumerated() where !ids.contains(found.id) {
+            scored.append((found: found, score: Ranking.score(found, query, place: place, at: now)))
+        }
+
+        return scored.sorted { $0.score != $1.score ? $0.score > $1.score : $0.found.key < $1.found.key }.prefix(most).map { one in
+            var entry = Entry(one.found.source, one.found.key, kind: one.found.kind, name: one.found.name)
+            entry.modified = one.found.modified
+            return entry
+        }.toArray()
+    }
+
+    public async fn used(_ source: String, _ key: String, at now: Int) throws {
+        try await change { connection in
+            guard let row = try await connection.queryFirst(FoundRow.self, Statement("SELECT id, source, key, kind, name, modified, uses, used FROM items WHERE source = $1 AND key = $2", [.Text(source), .Text(key)])) else { return }
+            _ = try await connection.execute(Statement("UPDATE items SET uses = $2, used = $3 WHERE id = $1", [.Int(row.id), .Float(Ranking.uses(row.uses, last: row.used, at: now) + 1), .Int(now)]))
+        }
+    }
+
+    public async fn forgetUses() throws {
+        try await change { connection in _ = try await connection.execute(Statement("UPDATE items SET uses = 0, used = 0 WHERE uses > 0")) }
+    }
+}

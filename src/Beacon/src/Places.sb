@@ -1,0 +1,79 @@
+module Beacon
+
+import Sable.Collections
+import Sable.Concurrency
+import Sable.IO
+import Sable.Text
+
+/// What of the user's folder is indexed: all but what is hidden, `Library`, where
+/// applications keep what is theirs, what can be made anew, and what the user took out.
+@immutable
+public final class Places: Sendable {
+    public let home: FilePath
+    let root: String
+    let taken: Mutex<String[]>
+
+    // Folders that say themselves that they can be made anew.
+    let caches: Mutex<Set<String>> = Mutex(Set())
+
+    /// By https://bford.info/cachedir/, which compilers and package managers follow.
+    static let tag: String = "CACHEDIR.TAG"
+
+    public init(_ home: FilePath, excluded: String[] = []) {
+        self.home = home
+        root = "\(home)"
+        taken = Mutex(Places.folders(excluded, root))
+    }
+
+    /// Other folders are taken out from now on.
+    public fn exclude(_ folders: String[]) {
+        let root = root
+        taken.withLock { $0 = Places.folders(folders, root) }
+    }
+
+    public var excluded: String[] => taken.withLock { $0 }
+
+    static fn folders(_ given: String[], _ root: String) -> String[] => given.map { path in
+        "\(FilePath(path.hasPrefix("~/") ? "\(root)\(path.dropFirst(1))" : path).lexicallyNormalized())"
+    }.filter { $0.hasPrefix("/") }.toArray()
+
+    static fn isIn(_ path: String, _ folder: String) -> Bool => path == folder || path.hasPrefix(folder == "/" ? folder : "\(folder)/")
+
+    /// Whether something by this path is indexed. An application is one thing, and what
+    /// is in it is not looked at.
+    public fn takes(_ path: FilePath) -> Bool {
+        let text = "\(path)"
+        guard text.hasPrefix("\(root)/") else { return false }
+        let parts = text.dropFirst(root.count + 1).split(separator: '/')
+        for (at, part) in parts.enumerated() {
+            if part.hasPrefix(".") || part == "node_modules" { return false }
+            if at < parts.count - 1 && part.lowercased().hasSuffix(".app") { return false }
+        }
+
+        // Those in Applications are known by the registry of applications.
+        if parts.first == "Library" || parts.first == "Applications" && parts.count > 1 { return false }
+        if excluded.contains(where: { Places.isIn(text, $0) }) { return false }
+        return !caches.withLock { caches in
+            if caches.isEmpty { return false }
+            var folder: FilePath? = path
+            while let its = folder, its != home {
+                if caches.contains("\(its)") { return true }
+                folder = its.parent
+            }
+
+            return false
+        }
+    }
+
+    /// Whether there is anything to look for in a folder that is indexed.
+    package fn opens(_ folder: FilePath) -> Bool {
+        if "\(folder)".lowercased().hasSuffix(".app") { return false }
+        let path = "\(folder)"
+        let isCache = folder != home && File.exists(folder.appending(Places.tag))
+        caches.withLock { caches in
+            if isCache { caches.insert(path) } else { caches.remove(path) }
+        }
+
+        return !isCache
+    }
+}

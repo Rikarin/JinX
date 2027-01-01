@@ -1,0 +1,29 @@
+import Sable.Build
+
+// What can be found: the names of the user's files and what is in them, kept up as
+// they change, with the applications and what these add themselves. It answers
+// `io.jinx.Search` on the session's bus. Formats that are more than a text are read
+// by a program of their own, closed in with one file at a time.
+//
+// SQLite is the system's, which the image has.
+
+let manifest = Package {
+    name: "beacon",
+    version: "0.1.0",
+    publish: false,
+    targets: [
+        .library(path: "src/Beacon.sb"),
+        .executable("jinx-beacon", path: "src/bin/jinx-beacon.sb"),
+        .executable("jinx-beacon-reader", path: "src/bin/jinx-beacon-reader.sb"),
+    ],
+    dependencies: [
+        .path("bundle", "../Bundle"),
+        .path("glance", "../Glance"),
+        .path("readings", "../Readings"),
+        .path("sandbox", "../Sandbox"),
+        .path("service-host", "../ServiceHost"),
+        .path("services", "../Services"),
+        .git("sable-sqlite", "https://github.com/SableLang/Clients", rev: "edc68c41156a5ad4d429713cdb1be32c3f271532", features: ["system"]),
+    ],
+    devDependencies: [.path("dbus-testing", "../DBusTesting")],
+}

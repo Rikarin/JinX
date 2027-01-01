@@ -47,7 +47,7 @@ kept=$(look "$work/hostile-$(cat "$work/port")")
 printf crash > "$work/crash-1"
 [ -z "$(look "$work/crash-1")" ] || fail 'one that crashed had an answer'
 [ -n "$(look "$work/hostile-$(cat "$work/port")" true)" ] || fail 'the service went with a crash'
-! compgen -G '/tmp/jinx-glance-*' > /dev/null || fail 'a folder stayed behind'
+! compgen -G '/tmp/jinx-reading-*' > /dev/null || fail 'a folder stayed behind'
 kill "$served"; wait "$served" || true
 
 serve "$maker" own

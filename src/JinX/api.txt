@@ -35,7 +35,7 @@ JinX/App/name	public static fn name(of id: String) -> String
 JinX/App/name-2	public var name: String { get }
 JinX/App/open	public fn open(_ item: StatusItem)
 JinX/App/openAnother	public fn openAnother(_ path: FilePath? = none)
-JinX/App/openWindow	public fn openWindow(_ title: String, width: F32, _ view: String, _ name: String, _ model: any Any) -> (any Window)?
+JinX/App/openWindow	public fn openWindow(_ title: String, width: F32, _ view: String, _ name: String, _ model: any Any, hasGlass: Bool = false) -> (any Window)?
 JinX/App/platform	public let platform: any Platform
 JinX/App/preferences	public let preferences: Preferences
 JinX/App/reopened	public var reopened: ((String[]) -> Void)?
@@ -49,6 +49,7 @@ JinX/App/started	public var started: (UiApplication) -> Void
 JinX/App/themes	public var themes: (light: Theme, dark: Theme)
 JinX/App/viewProblems	public var viewProblems: String[] { get }
 JinX/AppKind	public union AppKind
+JinX/AppKind/FixedWindow	case FixedWindow(Int2)
 JinX/AppKind/InsetWindow	case InsetWindow(Int2)
 JinX/AppKind/MenuBar	case MenuBar
 JinX/AppKind/Panel	case Panel(Int2)
@@ -58,6 +59,7 @@ JinX/AppTrial	public final class AppTrial
 JinX/AppTrial/app	public let app: App
 JinX/AppTrial/button	public static fn button(_ label: String, in element: Element) -> Button?
 JinX/AppTrial/choose	public fn choose(_ menu: String, _ title: String)
+JinX/AppTrial/choose-2	public fn choose(_ menu: String, _ submenu: String, _ title: String)
 JinX/AppTrial/click	public fn click(_ label: String)
 JinX/AppTrial/end	public fn end()
 JinX/AppTrial/files	public let files: HeadlessFileSystemHost
@@ -71,6 +73,7 @@ JinX/AppTrial/platform	public let platform: HeadlessPlatform
 JinX/AppTrial/press	public fn press(_ key: KeyCode, _ modifiers: KeyModifiers)
 JinX/AppTrial/press-2	public fn press(statusItem description: String)
 JinX/AppTrial/running	public let running: UiApplication
+JinX/AppTrial/submenu	public fn submenu(_ menu: String, _ title: String) -> String[]
 JinX/AppTrial/turn	public fn turn()
 JinX/AppTrial/turn-2	public fn turn(until isSo: () -> Bool)
 JinX/AppTrial/type	public fn type(_ text: String, into field: Element)
@@ -86,6 +89,13 @@ JinX/FileDocument/save	public override fn save() -> Bool
 JinX/FileDocument/savesItself	public open var savesItself: Bool { get }
 JinX/FileDocument/touch	public fn touch()
 JinX/FileDocument/written	public open fn written() throws -> U8[]
+JinX/FoundItem	public struct FoundItem: Sendable, Equatable
+JinX/FoundItem/==	public operator == (lhs: FoundItem, rhs: FoundItem) -> Bool
+JinX/FoundItem/init	public init(_ key: String, title: String, text: String = "", modified: UtcDateTime = .now())
+JinX/FoundItem/key	public let key: String
+JinX/FoundItem/modified	public let modified: UtcDateTime
+JinX/FoundItem/text	public let text: String
+JinX/FoundItem/title	public let title: String
 JinX/People	public protocol People: Sendable
 JinX/People/add	fn add(_ person: Person, password: String) async throws
 JinX/People/all	fn all() async throws -> Person[]
@@ -109,6 +119,13 @@ JinX/Preferences/setting-2	public fn setting(_ name: String, _ standard: Int, in
 JinX/Preferences/setting-3	public fn setting(_ name: String, _ standard: F64, in range: ClosedRange<F64>? = none, _ summary: String) -> Setting<F64>
 JinX/Preferences/setting-4	public fn setting(_ name: String, _ standard: String, _ summary: String) -> Setting<String>
 JinX/Preferences/setting-5	public fn setting<T: Equatable>(_ name: String, _ standard: T, of all: T[], named: @escaping (T) -> String, _ summary: String) -> Setting<T>
+JinX/SearchItems	public struct SearchItems: Sendable, Equatable
+JinX/SearchItems/==	public operator == (lhs: SearchItems, rhs: SearchItems) -> Bool
+JinX/SearchItems/application	public let application: String
+JinX/SearchItems/clear	public fn clear() async throws
+JinX/SearchItems/init	public init(_ application: String)
+JinX/SearchItems/put	public fn put(_ items: FoundItem[], removing gone: String[] = [], state: String) async throws
+JinX/SearchItems/state	public fn state() async throws -> String
 JinX/Setting	public final class Setting<T: Equatable>: AnySetting
 JinX/Setting/changed	public var changed: (T) -> Void
 JinX/Setting/peek	public fn peek() -> T

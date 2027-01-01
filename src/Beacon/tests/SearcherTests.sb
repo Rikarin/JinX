@@ -1,0 +1,54 @@
+module BeaconTests
+
+import Beacon
+import DBus
+import Sable.Testing
+import Sable.Text
+import Services
+
+fn item(_ key: String, _ title: String, _ text: String = "") -> SearchItem => SearchItem { key: key, title: title, text: text, modified: 0 }
+
+async fn isRefused(_ work: async () throws -> ()) -> Bool {
+    do {
+        try await work()
+        return false
+    } catch let error as ServiceError {
+        return error.name == ServiceError.invalidArguments
+    } catch {
+        return false
+    }
+}
+
+@test
+async fn anApplicationSaysWhatItHas() throws {
+    let index = try await Index.open(none)
+    let searcher = Searcher(index)
+    expect(try await searcher.state("io.jinx.Notes") == "")
+    try await searcher.put("io.jinx.Notes", [item("1", "Shopping", "milk"), item("2", "Trip")], [], "a")
+    expect(try await searcher.state("io.jinx.Notes") == "a")
+    let found = try await searcher.find("milk", "", 10)
+    expect(found == [SearchResult { source: "io.jinx.Notes", key: "1", kind: "item", name: "Shopping", modified: 0 }])
+    // Changed, and gone.
+    try await searcher.put("io.jinx.Notes", [item("1", "Shopping", "bread")], ["2"], "b")
+    expect((try await searcher.find("milk", "", 10)).isEmpty)
+    expect((try await searcher.find("trip", "", 10)).isEmpty)
+    try await searcher.clear("io.jinx.Notes")
+    expect(try await searcher.state("io.jinx.Notes") == "")
+    expect((try await searcher.find("bread", "", 10)).isEmpty)
+}
+
+@test(arguments: ["files", "applications", "", "../x"])
+async fn nobodySaysWhatFilesThereAre(_ source: String) throws {
+    let searcher = Searcher(try await Index.open(none))
+    expect(await isRefused { try await searcher.put(source, [item("/etc/passwd", "passwd")], [], "") })
+    expect(await isRefused { try await searcher.clear(source) })
+}
+
+@test
+async fn noApplicationFillsTheDisk() throws {
+    let searcher = Searcher(try await Index.open(none))
+    let much = (0..<1001).map { item("\($0)", "x") }.toArray()
+    expect(await isRefused { try await searcher.put("io.jinx.Notes", much, [], "") })
+    expect(await isRefused { try await searcher.put("io.jinx.Notes", [item("1", "x", "x".repeated(300_000))], [], "") })
+    expect(await isRefused { try await searcher.put("io.jinx.Notes", [item("1", "")], [], "") })
+}

@@ -1,0 +1,45 @@
+# The index of what the user has, kept up for as long as the session. All it does is
+# done after everything else: who uses the machine must not notice.
+
+[Unit]
+Description=JinX search
+Documentation=https://github.com/Rikarin/JinX
+Requires=dbus.socket
+# The settings say what is not to be found.
+Wants=jinx-settings.service
+After=dbus.socket jinx-settings.service
+
+[Service]
+# Ready once it answers.
+Type=notify
+NotifyAccess=main
+ExecStart=/usr/bin/jinx-beacon
+Slice=background.slice
+StateDirectory=jinx-beacon
+StateDirectoryMode=0700
+
+Nice=10
+CPUWeight=20
+IOSchedulingClass=idle
+
+# What a file has a program do is held here: where it takes too much memory it goes,
+# and not the service. The index itself is the one large file.
+LimitFSIZE=4G
+LimitCORE=0
+MemoryMax=1G
+MemorySwapMax=0
+TasksMax=256
+OOMPolicy=continue
+
+# No more than these: jinx-confine makes namespaces, which it could not in one of
+# systemd's, and it closes in what the files are read by.
+NoNewPrivileges=yes
+MemoryDenyWriteExecute=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

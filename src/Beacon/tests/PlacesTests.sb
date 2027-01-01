@@ -1,0 +1,32 @@
+module BeaconTests
+
+import Beacon
+import Sable.IO
+import Sable.Testing
+
+@test(arguments: [
+    ("/home/ada/Documents/a.txt", true), ("/home/ada/Desktop", true), ("/home/ada/a.txt", true),
+    ("/home/ada", false), ("/home/adam/a.txt", false), ("/etc/passwd", false),
+    ("/home/ada/.ssh/id", false), ("/home/ada/Documents/.git/config", false),
+    ("/home/ada/Library/Mail/1", false), ("/home/ada/Documents/Library/a.txt", true),
+    ("/home/ada/Applications/Chess.app", false), ("/home/ada/Downloads/Chess.app", true), ("/home/ada/Downloads/Chess.app/Info.json", false),
+    ("/home/ada/web/node_modules/a.js", false),
+    ("/home/ada/Secret", false), ("/home/ada/Secret/a.txt", false), ("/home/ada/Secrets/a.txt", true), ("/home/ada/Work/b/a.txt", false),
+])
+fn onlyWhatIsTheUsersOwnIsIndexed(_ path: String, _ isTaken: Bool) {
+    let places = Places(FilePath("/home/ada"), excluded: ["/home/ada/Secret/", "~/Work/b", "nonsense"])
+    expect(places.takes(FilePath(path)) == isTaken)
+}
+
+@test
+fn whatCanBeMadeAnewIsNotIndexed() throws {
+    let given = try Temp.directory(startingWith: "beacon-")
+    let places = Places(given.path)
+    let target = given.path.appending("target")
+    try Directory.create(target.appending("deep"), recursive: true)
+    expect(places.opens(target))
+    try File.write(target.appending("CACHEDIR.TAG"), "Signature: 8a477f597d28d172789f06886806bc55")
+    expect(!places.opens(target))
+    expect(!places.takes(target.appending("deep").appending("a.txt")))
+    expect(places.takes(given.path.appending("targets")))
+}

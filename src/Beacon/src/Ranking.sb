@@ -1,0 +1,40 @@
+module Beacon
+
+import Sable.Math
+import Sable.Text
+
+/// What comes first: a name before what is in a file, and of two names that of what
+/// the user uses.
+enum Ranking {
+    /// How long until a use counts half, in milliseconds: two weeks.
+    static let half: F64 = 14 * 24 * 3600 * 1000
+
+    /// How often something was used, as far as it still counts.
+    static fn uses(_ counted: F64, last: Int, at now: Int) -> F64 => counted * F64.pow(2, -F64(max(0, now - last)) / half)
+
+    /// `place` is where it was among those that were found by what is in them; none for
+    /// one that was found by its name.
+    static fn score(_ found: FoundRow, _ query: Query, place: Int?, at now: Int) -> F64 {
+        var score: F64
+        if let place {
+            score = 200 - 100 * F64(place) / F64(place + 20)
+        } else {
+            let name = found.name.lowercased()
+            let stem = name.lastIndex(of: '.').map { String(name[..<$0]) } ?? name
+            score = name == query.plain || stem == query.plain ? 1000 : name.hasPrefix(query.plain) ? 800 : 600
+            // Of two that begin alike the one that says least besides.
+            score += 20 / F64(1 + max(0, name.count - query.plain.count))
+        }
+
+        let used = uses(found.uses, last: found.used, at: now)
+        score += 150 * used / (used + 3)
+        score += match found.kind {
+            case "application" => 120
+            case "folder"      => 20
+            case _             => 0
+        }
+
+        let days = F64(max(0, now - found.modified)) / (24 * 3600 * 1000)
+        return score + 40 / (1 + days / 30)
+    }
+}

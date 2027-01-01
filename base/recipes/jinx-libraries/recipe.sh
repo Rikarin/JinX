@@ -9,15 +9,15 @@
 
 RECIPE_SOURCE=""
 RECIPE_EXTRA_SOURCES="anbu platform clients"
-RECIPE_SABLE="JinX Theme Bundle Folders Readings Wire DBus ServiceHost DBusTesting Services SettingsStore Accounts Approval FileWork WorkProgress Glance GlancePanel"
-RECIPE_DEPENDS="glibc-runtime llvm-runtime libxcrypt"
+RECIPE_SABLE="JinX Theme Bundle Folders Readings Wire DBus ServiceHost DBusTesting Services SettingsStore Accounts Approval FileWork WorkProgress Glance GlancePanel Sandbox"
+RECIPE_DEPENDS="glibc-runtime llvm-runtime libxcrypt sqlite"
 
 jinx_build() {
     jinx_sable_packages anbu=https://github.com/SableLang/Anbu \
                         platform=https://github.com/SableLang/Platform \
                         clients=https://github.com/SableLang/Clients
     local package
-    for package in JinX Bundle Folders Readings Wire ServiceHost Accounts Approval FileWork WorkProgress Glance GlancePanel; do
+    for package in JinX Bundle Folders Readings Wire ServiceHost Accounts Approval FileWork WorkProgress Glance GlancePanel Sandbox SettingsStore; do
         jinx_sable_libraries "$package" "$DESTDIR/usr/lib"
     done
 }

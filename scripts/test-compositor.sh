@@ -20,4 +20,6 @@ docker run --rm --init --security-opt seccomp=unconfined --security-opt systempa
         jinx-try Gate "runuser -u tester -- tests/gate.sh target/release/jinx-gate $confine /work/Settings/target/release/jinx-settings"
         install -D -t /usr/lib/jinx Glance/target/release/jinx-glance-maker GlanceService/tests/hostile.py
         jinx-try GlanceService "runuser -u tester -- env HOME=/home/tester tests/glances.sh target/release/jinx-glances /usr/lib/jinx/jinx-glance-maker $confine /usr/lib/jinx/hostile.py"
+        install -D -t /usr/lib/jinx Beacon/target/release/jinx-beacon-reader
+        jinx-try Beacon "runuser -u tester -- env HOME=/home/tester tests/beacon.sh target/release/jinx-beacon /usr/lib/jinx/jinx-beacon-reader $confine /work/Settings/target/release/jinx-settings"
         jinx-try --report'

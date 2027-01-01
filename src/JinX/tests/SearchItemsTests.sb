@@ -1,0 +1,37 @@
+module JinXTests
+
+import JinX
+import Sable.Testing
+import Services
+
+/// What it was told, and no more than a few things at once.
+actor Searched: Search {
+    var items: String[] = []
+    var gone: String[] = []
+    var states: String[] = []
+
+    async fn find(_ words: String, _ folder: String, _ most: U32) throws -> SearchResult[] => []
+    async fn used(_ source: String, _ key: String) throws { }
+    async fn forgetUses() throws { }
+    async fn clear(_ application: String) throws { }
+    async fn state(_ application: String) throws -> String => states.last ?? "before"
+
+    async fn put(_ application: String, _ items: SearchItem[], _ gone: String[], _ state: String) throws {
+        expect(items.count <= 200 && gone.count <= 200)
+        self.items.append(contentsOf: items.map { $0.key })
+        self.gone.append(contentsOf: gone)
+        states.append(state)
+    }
+}
+
+@test
+async fn manyItemsAreSaidInPartsAndTheStateAtTheEnd() throws {
+    let search = Searched()
+    let items = (0..<450).map { FoundItem("\($0)", title: "x") }.toArray()
+    try await SearchItems.put("io.jinx.Notes", items, ["gone"], "after", to: search)
+    expect(await search.items == items.map { $0.key }.toArray())
+    expect(await search.gone == ["gone"])
+    expect(await search.states == ["before", "before", "after"])
+    try await SearchItems.put("io.jinx.Notes", [], [], "later", to: search)
+    expect(await search.states.last == "later")
+}

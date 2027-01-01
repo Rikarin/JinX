@@ -1,0 +1,50 @@
+module Beacon
+
+import Sable.Text
+
+/// What was typed, as the index is asked for it: each word is the start of one, and
+/// what is in quotes are words that follow each other.
+@derive(Equatable, Debug)
+public struct Query: Sendable {
+    /// In small letters, with one space between the words.
+    public let plain: String
+
+    /// For FTS5, in which a text in quotes has no meaning but its letters.
+    public let pattern: String
+
+    /// More words than anyone types make no better search.
+    static let mostWords: Int = 16
+
+    /// None where there is nothing to look for.
+    public static fn of(_ typed: String) -> Query? {
+        var words: String[] = []
+        var parts: String[] = []
+        for (at, piece) in typed.split("\"", omittingEmpty: false).enumerated() {
+            // Every other piece is in quotes, also one whose end is not typed yet.
+            let isTogether = at % 2 == 1
+            for word in isTogether ? ["\(piece)"] : Query.words(in: "\(piece)") {
+                guard parts.count < mostWords, word.contains(where: { $0.isLetter || $0.isDigit }) else { continue }
+                parts.append("\"\(word.replacing("\0", with: " "))\"\(isTogether ? "" : "*")")
+                words.append(contentsOf: Query.words(in: word.lowercased()))
+            }
+        }
+
+        return parts.isEmpty ? none : Query(plain: words.joined(separator: " "), pattern: parts.joined(separator: " AND "))
+    }
+
+    static fn words(in text: String) -> String[] => text.split(where: { $0.isWhitespace }).map { String($0) }.filter { !$0.isEmpty }.toArray()
+
+    /// A name as it is found by: also by the words that are written as one, "Report"
+    /// and "2026" of "TaxReport2026".
+    package static fn name(_ name: String) -> String {
+        var apart = ""
+        var last: Char? = none
+        for letter in name {
+            if let last, letter.isUppercase && last.isLowercase || letter.isLetter && last.isDigit || letter.isDigit && last.isLetter { apart += " " }
+            apart += "\(letter)"
+            last = letter
+        }
+
+        return apart == name ? name : "\(name) \(apart)"
+    }
+}

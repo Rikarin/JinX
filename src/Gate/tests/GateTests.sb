@@ -349,3 +349,27 @@ fn whatIsInAFileIsToldToOneThatReachesAllAndToNoOther() {
     expect(files.outgoing(.call("io.jinx.Glances", "/", "io.jinx.Glances", "Look")) != .Passes)
     expect(files.outgoing(.call("io.jinx.Glances", "/io/jinx/Glances", "io.jinx.Glances", "Other")) != .Passes)
 }
+
+@test
+fn anApplicationAddsToSearchOnlyByItsOwnName() {
+    fn call(_ member: String, _ first: String) -> Message => Message.call("io.jinx.Search", "/io/jinx/Search", "io.jinx.Search", member).with(first)
+    let notes = GateRules("io.jinx.Notes")
+    for member in ["Put", "State", "Clear"] {
+        expect(notes.outgoing(call(member, "io.jinx.Notes")) == .Passes)
+        expect(notes.outgoing(call(member, "io.jinx.Mail")) != .Passes)
+        expect(notes.outgoing(call(member, "files")) != .Passes)
+        expect(notes.outgoing(.call("io.jinx.Search", "/io/jinx/Search", "io.jinx.Search", member)) != .Passes)
+    }
+
+    // What is in the user's files is not told to one that may not read them.
+    for member in ["Find", "Used", "ForgetUses"] {
+        expect(notes.outgoing(call(member, "io.jinx.Notes")) != .Passes)
+    }
+
+    let files = GateRules("io.jinx.Files", hasAllFiles: true)
+    expect(files.outgoing(call("Find", "secret")) == .Passes)
+    expect(files.outgoing(call("Used", "files")) == .Passes)
+    expect(files.outgoing(call("ForgetUses", "")) != .Passes)
+    expect(files.outgoing(call("Put", "io.jinx.Notes")) != .Passes)
+    expect(files.outgoing(.call("io.jinx.Search", "/", "io.jinx.Search", "Find")) != .Passes)
+}

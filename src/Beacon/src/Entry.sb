@@ -1,0 +1,35 @@
+module Beacon
+
+/// Something that can be found.
+@derive(Equatable, Debug)
+public struct Entry: Sendable {
+    /// Of the files, and of the applications. All others are of an application, by its
+    /// identifier, which has a dot.
+    public static let files: String = "files"
+    public static let applications: String = "applications"
+
+    public var source: String
+    public var key: String
+    public var kind: String
+    public var name: String
+
+    /// The path of the folder it is in, for a file.
+    public var folder: String = ""
+    public var size: Int = 0
+
+    /// In milliseconds since 1970.
+    public var modified: Int = 0
+
+    /// What it is found by besides its name. None for a file, which is read later.
+    public var text: String? = none
+
+    /// Whether there is something in it to be read.
+    public var isReadable: Bool = false
+
+    public init(_ source: String, _ key: String, kind: String, name: String) {
+        self.source = source
+        self.key = key
+        self.kind = kind
+        self.name = name
+    }
+}

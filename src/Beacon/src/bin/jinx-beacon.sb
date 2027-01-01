@@ -1,0 +1,124 @@
+module Main
+
+import Beacon
+import Bundle
+import DBus
+import Readings
+import Sable.Concurrency
+import Sable.IO
+import Sable.Process
+import Sandbox
+import ServiceHost
+import Services
+
+// What can be found of the user's.
+//
+//   jinx-beacon                              answers and keeps up, for as long as the session
+//   jinx-beacon find [--in <folder>] <word>...   the paths, the best first
+
+async fn main() -> Int {
+    let arguments = Environment.arguments()
+    if !arguments.isEmpty { return await find(arguments) }
+    let variables = Environment.variables()
+    await ServiceHost(.Session).run { service in
+        guard let home = Environment.homeDirectory else { throw IoError.NotFound("a home") }
+        let logger = service.logger("beacon")
+        let folder = FilePath(variables["STATE_DIRECTORY"] ?? "\(home)/.local/state/jinx-beacon")
+        try Directory.create(folder, recursive: true, permissions: FilePermissions(mode: 0o700))
+        // SQLite holds its files by locks that are the process's: to read one as any
+        // other file, and close it, would let go of them.
+        let own = "\(try folder.canonical())"
+        let index = try await Index.open("\(own)/index.db")
+        let settings = SettingsClient(service.connection, patience: .seconds(20))
+        // Nothing is indexed before it is known what is not to be.
+        let changes = try await settings.changed.values()
+        try await settings.declare(SearchSettings.domain, [
+            SettingDeclaration { name: SearchSettings.excluded, standard: .List("s", []), limits: [], choices: [], summary: "Folders in which nothing is found" },
+        ])
+        let places = Places(try home.canonical(), excluded: try await excluded(settings, own))
+
+        let reading = FileReading(
+            confine: variables["JINX_CONFINE"] ?? "/usr/lib/jinx/jinx-confine",
+            runtime: variables["XDG_RUNTIME_DIR"] ?? "/run/user/1000",
+            said: { logger.warning($0) }
+        )
+        let watch = MachineWatch(.machine)
+        let reader = ContentReader(index, reading, program: variables["JINX_BEACON_READER"] ?? "/usr/lib/jinx/jinx-beacon-reader", watch: { watch.look(at: $0) }, said: { logger.warning($0) })
+        let follower = Follower(index, places, said: { logger.warning($0) }, changed: { reader.wake() })
+        _ = Task.detached {
+            for await change in changes where change.domain == SearchSettings.domain {
+                do {
+                    follower.exclude(try await excluded(settings, own))
+                } catch {
+                    logger.warning("what is not to be found is not known: \(error)")
+                }
+            }
+        }
+
+        service.serve(SearchServer(Searcher(index)))
+        service.onServed {
+            keepApplications(index, home) { logger.warning($0) }
+            _ = Task.detached { await follower.run() }
+            _ = Task.detached { await reader.run() }
+        }
+    }
+}
+
+/// What the user took out, and the index itself.
+async fn excluded(_ settings: SettingsClient, _ own: String) throws -> String[] {
+    let state = try await settings.list(SearchSettings.domain).first { $0.declaration.name == SearchSettings.excluded }
+    var folders = state?.value.held.compactMap { $0.text }.toArray() ?? []
+    folders.append(own)
+    return folders
+}
+
+fn keepApplications(_ index: Index, _ home: FilePath, _ said: @escaping @Sendable (String) -> ()) {
+    let registry = Registry(in: Bundle.folders(home: "\(home)"))
+    let changed = AsyncSemaphore(1)
+    registry.follow { changed.release() }
+    _ = Task.detached {
+        while (try? await changed.acquire()) != none {
+            while changed.tryAcquire() { }
+            let all = registry.all
+            do {
+                try await index.setApplications(Searcher.entries(of: all), identifiers: all.map { $0.info.identifier }.toArray())
+            } catch {
+                said("the applications are not found: \(error)")
+            }
+        }
+    }
+}
+
+async fn find(_ arguments: String[]) -> Int {
+    var words = arguments.dropFirst(1).toArray()
+    var folder = ""
+    if words.count > 2 && words[0] == "--in" {
+        folder = "\((try? FilePath(words[1]).canonical()) ?? FilePath(words[1]))"
+        words = words.dropFirst(2).toArray()
+    }
+
+    guard arguments[0] == "find", !words.isEmpty else {
+        Console.writeErrorLine("usage: jinx-beacon find [--in <folder>] <word>...")
+        return 2
+    }
+
+    do {
+        let connection = try await Connection.session()
+        defer {
+            connection.close()
+        }
+
+        let found = try await SearchClient(connection).find(words.joined(separator: " "), folder, 50)
+        for one in found {
+            print(one.kind == "item" ? "\(one.source): \(one.name)" : one.key)
+        }
+
+        return found.isEmpty ? 1 : 0
+    } catch let error as ServiceError {
+        Console.writeErrorLine("jinx-beacon: \(error.message)")
+    } catch {
+        Console.writeErrorLine("jinx-beacon: \(error)")
+    }
+
+    return 2
+}

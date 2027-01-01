@@ -1,0 +1,33 @@
+module Beacon
+
+import Glance
+import Sable.Collections
+
+/// How the words of a file are read.
+enum Way {
+    /// It is a text, and there is nothing to be understood of it.
+    Plain
+
+    /// It is a format, which a program of its own reads.
+    Format
+
+    static let pages: Set<String> = Set(["html", "htm", "xhtml"])
+    static let documents: Set<String> = Set(["docx", "xlsx", "pptx", "odt", "ods", "odp", "epub"])
+
+    /// How much of the start of a file tells.
+    static let head: Int = FileKind.head
+
+    /// None for what has no words, or none that are read. `end` is that of its name.
+    static fn of(_ head: U8[], named name: String, _ end: String, isWhole: Bool) -> Way? {
+        if documents.contains(end) && head.starts(with: [0x50, 0x4B]) { return .Format }
+        match FileKind.of(head, named: name, isWhole: isWhole) {
+            case .Text?    => return pages.contains(end) ? .Format : .Plain
+            case .Archive? => return .Format
+            case _         => return none
+        }
+    }
+
+    /// The text that bytes are, none where they are none. The end may have cut a letter
+    /// in two.
+    static fn text(_ bytes: U8[], isWhole: Bool) -> String? => FileKind.text(of: bytes, isWhole: isWhole)
+}

@@ -1,0 +1,77 @@
+module Services
+
+import DBus
+
+/// Something of an application's that is found by search: a note, a message.
+@record
+@derive(Equatable)
+public struct SearchItem: Sendable {
+    /// What the application knows it by.
+    public var key: String
+
+    /// What is shown, and what is found first.
+    public var title: String
+
+    /// What else it is found by. It is not shown.
+    public var text: String
+
+    /// When it changed, in milliseconds since 1970.
+    public var modified: Int
+}
+
+/// What was found.
+@record
+@derive(Equatable)
+public struct SearchResult: Sendable {
+    /// Whose it is: "files", "applications", or the identifier of an application
+    /// that gave it.
+    public var source: String
+
+    /// The path of a file or an application, or what the application that gave it
+    /// knows it by.
+    public var key: String
+
+    /// "file", "folder", "application" or "item".
+    public var kind: String
+    public var name: String
+
+    /// When it changed, in milliseconds since 1970.
+    public var modified: Int
+}
+
+/// All that can be found of the user's: files by their names and by what is in them,
+/// applications, and what these add themselves.
+///
+/// Of applications the gate lets each say what it has, and nobody but one that
+/// reaches every file ask.
+@service("io.jinx.Search", name: "io.jinx.Search", path: "/io/jinx/Search", version: 1)
+public protocol Search: Sendable {
+    /// The best first. Each word is the start of one that is found, and those in
+    /// quotes are found together. `folder` is where it is looked for, or empty.
+    fn find(_ words: String, _ folder: String, _ most: U32) async throws -> SearchResult[]
+
+    /// The user chose it: what is used comes first.
+    fn used(_ source: String, _ key: String) async throws
+
+    /// Forgets what was used.
+    fn forgetUses() async throws
+
+    /// What an application has more, or has changed, and the keys of what is gone.
+    /// `state` is what `state(of:)` says from then on.
+    fn put(_ application: String, _ items: SearchItem[], _ gone: String[], _ state: String) async throws
+
+    /// How far an application had come when it said what it has: empty where nothing
+    /// is known of it any more, and it says all of it again.
+    fn state(_ application: String) async throws -> String
+
+    /// Forgets all that an application has.
+    fn clear(_ application: String) async throws
+}
+
+/// The settings of search, which its service declares.
+public enum SearchSettings {
+    public static let domain = "io.jinx.Search"
+
+    /// The paths of folders in which nothing is found.
+    public static let excluded = "excluded-folders"
+}

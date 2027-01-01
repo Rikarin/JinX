@@ -1,0 +1,192 @@
+module BeaconTests
+
+import Beacon
+import Sable.IO
+import Sable.Testing
+import Sable.Text
+
+let day: Int = 24 * 3600 * 1000
+
+fn file(_ path: String, modified: Int = 0) -> Entry {
+    let its = FilePath(path)
+    var entry = Entry(Entry.files, path, kind: "file", name: its.fileName!)
+    entry.folder = "\(its.parent!)"
+    entry.size = 1
+    entry.modified = modified
+    entry.isReadable = true
+    return entry
+}
+
+async fn found(_ index: Index, _ words: String, in folder: String? = none, at now: Int = 0) throws -> String[] => (try await index.find(Query.of(words)!, in: folder, most: 50, at: now)).map { $0.key }.toArray()
+
+async fn read(_ index: Index, _ path: String, _ text: String) throws {
+    while let next = try await index.unread(before: .max) {
+        try await index.keep(next.key == path ? text : none, of: next)
+    }
+}
+
+@test
+async fn aFileIsFoundByNameAndThenByContent() throws {
+    let index = try await Index.open(none)
+    try await index.change([file("/h/Budget.txt"), file("/h/other.txt")])
+    expect(try await found(index, "bud") == ["/h/Budget.txt"])
+    expect(try await found(index, "groceries") == [])
+    try await read(index, "/h/other.txt", "Groceries: crème brûlée")
+    expect(try await found(index, "groceries") == ["/h/other.txt"])
+    expect(try await found(index, "creme brulee") == ["/h/other.txt"])
+    expect(try await found(index, "\"brulee creme\"") == [])
+    // One word of the name and one of what is in it.
+    expect(try await found(index, "other groc") == ["/h/other.txt"])
+    expect(!(try await index.hasUnread()))
+}
+
+@test
+async fn whatIsGoneIsNotFound() throws {
+    let index = try await Index.open(none)
+    try await index.change([file("/h/a/one.txt"), file("/h/a/b/one.md"), file("/h/ab/one.txt"), file("/h/a.txt")])
+    try await read(index, "/h/a/one.txt", "inside")
+    try await index.change([], gone: ["/h/a"])
+    expect(try await found(index, "one") == ["/h/ab/one.txt"])
+    expect(try await found(index, "inside") == [])
+    expect(try await found(index, "a") == ["/h/a.txt"])
+    try await index.change([file("/h/c")])
+    try await index.change([file("/h/c/one.txt")])
+    try await index.change([], gone: ["/h/c/"])
+    expect(try await found(index, "c") == ["/h/c"])
+}
+
+@test
+async fn aChangedFileIsReadAgain() throws {
+    let index = try await Index.open(none)
+    try await index.change([file("/h/one.txt", modified: 1)])
+    try await read(index, "/h/one.txt", "before")
+    expect(!(try await index.change([file("/h/one.txt", modified: 1)])))
+    expect(!(try await index.hasUnread()))
+    expect(try await index.change([file("/h/one.txt", modified: 2)], isFresh: true))
+    let next = try require(try await index.unread(before: 2))
+    expect(next.fresh)
+    // It changed once more while it was read.
+    try await index.change([file("/h/one.txt", modified: 3)], isFresh: true)
+    try await index.keep("between", of: next)
+    expect(try await found(index, "between") == [])
+    try await read(index, "/h/one.txt", "after")
+    expect(try await found(index, "before") == [])
+    expect(try await found(index, "after") == ["/h/one.txt"])
+}
+
+@test
+async fn whatChangedJustNowIsReadFirst() throws {
+    let index = try await Index.open(none)
+    try await index.change([file("/h/old.txt", modified: 1), file("/h/newer.txt", modified: 5)])
+    try await index.change([file("/h/saved.txt", modified: 3)], isFresh: true)
+    var order: String[] = []
+    while let next = try await index.unread(before: 9) {
+        order.append(next.key)
+        try await index.keep(none, of: next)
+    }
+
+    expect(order == ["/h/saved.txt", "/h/newer.txt", "/h/old.txt"])
+    // One that changed just now waits, and one that says next year does not.
+    try await index.change([file("/h/now.txt", modified: 10)])
+    expect(try await index.unread(before: 9) == none)
+    try await index.change([file("/h/late.txt", modified: 365 * day)])
+    expect(try await index.unread(before: 9)?.key == "/h/late.txt")
+}
+
+@test
+async fn theBestComesFirst() throws {
+    let index = try await Index.open(none)
+    try await index.change([file("/h/my chess.txt"), file("/h/chess"), file("/h/chess-club.txt"), file("/h/letter.txt")])
+    try await read(index, "/h/letter.txt", "We play chess.")
+    expect(try await found(index, "chess") == ["/h/chess", "/h/chess-club.txt", "/h/my chess.txt", "/h/letter.txt"])
+    // An application over a file of the same name.
+    var chess = Entry(Entry.applications, "/a/Chess.app", kind: "application", name: "Chess")
+    chess.text = "io jinx Chess"
+    try await index.setApplications([chess], identifiers: ["io.jinx.Chess"])
+    expect(try await found(index, "chess").first == "/a/Chess.app")
+    expect(try await found(index, "ch", in: "/h").count == 4)
+}
+
+@test
+async fn whatIsUsedComesFirstAndIsForgottenInTime() throws {
+    let index = try await Index.open(none)
+    try await index.change([file("/h/plan-a.txt"), file("/h/plan-b.txt")])
+    expect(try await found(index, "plan") == ["/h/plan-a.txt", "/h/plan-b.txt"])
+    try await index.used(Entry.files, "/h/plan-b.txt", at: 0)
+    expect(try await found(index, "plan") == ["/h/plan-b.txt", "/h/plan-a.txt"])
+    // What was used long ago counts less than what was used lately.
+    for _ in 0..<2 {
+        try await index.used(Entry.files, "/h/plan-a.txt", at: 100 * day)
+    }
+
+    expect(try await found(index, "plan", at: 100 * day).first == "/h/plan-a.txt")
+    try await index.forgetUses()
+    try await index.used(Entry.files, "/h/plan-b.txt", at: 100 * day)
+    expect(try await found(index, "plan", at: 100 * day).first == "/h/plan-b.txt")
+    // A use makes no other file's name.
+    try await index.used(Entry.files, "/h/none.txt", at: 0)
+}
+
+@test
+async fn whatAFolderIsNamedMatchesNoOther() throws {
+    let index = try await Index.open(none)
+    try await index.change([file("/h/50%/x.txt"), file("/h/50_/x.txt"), file("/h/50%0/x.txt")])
+    expect(try await found(index, "x", in: "/h/50%") == ["/h/50%/x.txt"])
+}
+
+@test
+async fn applicationsThatAreGoneTakeTheirItemsWithThem() throws {
+    let index = try await Index.open(none)
+    var note = Entry("io.jinx.Notes", "1", kind: "item", name: "Shopping")
+    note.text = "milk"
+    try await index.put("io.jinx.Notes", [note], gone: [], "7")
+    expect(try await found(index, "milk") == ["1"])
+    try await index.setApplications([Entry(Entry.applications, "/a/Notes.app", kind: "application", name: "Notes")], identifiers: ["io.jinx.Notes"])
+    expect(try await found(index, "milk") == ["1"])
+    try await index.setApplications([], identifiers: [])
+    expect(try await found(index, "milk") == [])
+    expect(try await found(index, "notes") == [])
+}
+
+/// Every byte of the index's files, as who steals the disk has them.
+fn isLeft(_ word: String, in folder: FilePath) throws -> Bool {
+    for name in try Directory.list(folder) {
+        let bytes = try File.readBytes(folder.appending(name))
+        if bytes.firstRange(of: word.utf8Bytes()) != none { return true }
+    }
+
+    return false
+}
+
+@test
+async fn nothingStaysOfAFolderThatIsTakenOut() throws {
+    let given = try Temp.directory(startingWith: "beacon-")
+    let path = "\(given.path.appending("index.db"))"
+    let index = try await Index.open(path)
+    try await index.change([file("/h/private/zanzibar.txt"), file("/h/public/open.txt")])
+    try await read(index, "/h/private/zanzibar.txt", "quixotic")
+    expect(try isLeft("quixotic", in: given.path))
+    try await index.forget(["/h/private"])
+    expect(!(try isLeft("quixotic", in: given.path)))
+    expect(!(try isLeft("zanzibar", in: given.path)))
+    expect(try await found(index, "open") == ["/h/public/open.txt"])
+    index.close()
+}
+
+@test
+async fn aBrokenIndexIsMadeAnew() throws {
+    let given = try Temp.directory(startingWith: "beacon-")
+    let path = "\(given.path.appending("index.db"))"
+    let first = try await Index.open(path)
+    try await first.change([file("/h/one.txt")])
+    first.close()
+    let second = try await Index.open(path)
+    expect(try await found(second, "one") == ["/h/one.txt"])
+    second.close()
+    try File.write(path, "no database ".repeated(1000))
+    let third = try await Index.open(path)
+    expect(try await found(third, "one") == [])
+    try await third.change([file("/h/one.txt")])
+    expect(try await found(third, "one") == ["/h/one.txt"])
+    third.close()
+}

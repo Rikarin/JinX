@@ -1,0 +1,72 @@
+module Beacon
+
+import Readings
+import Sable.Concurrency
+
+/// How the machine is.
+@derive(Equatable)
+public struct Machine: Sendable {
+    public var isOnBattery: Bool
+    public var isBusy: Bool
+
+    public init(isOnBattery: Bool, isBusy: Bool) {
+        self.isOnBattery = isOnBattery
+        self.isBusy = isBusy
+    }
+}
+
+/// When a file is read: one that the user just saved soon, and those that were there
+/// before only while nobody is the worse for it.
+package struct Pace {
+    /// So many that changed in a minute are what someone saves. More are a download or a
+    /// copy, and wait as the others do.
+    package static let mostFresh: Int = 20
+
+    // When each of the last was read, in milliseconds.
+    var fresh: Int[] = []
+
+    package init() { }
+
+    /// Whether the next may be read.
+    package mutating fn allows(isFresh: Bool, _ machine: Machine, at now: Int) -> Bool {
+        if !machine.isOnBattery && !machine.isBusy { return true }
+        fresh = fresh.filter { (0..<60_000).contains(now - $0) }.toArray()
+        guard isFresh, fresh.count < Pace.mostFresh else { return false }
+        fresh.append(now)
+        return true
+    }
+}
+
+/// What the machine does, from one look to the next.
+@immutable
+public final class MachineWatch: Sendable {
+    let files: SystemFiles
+    let last: Mutex<(used: Int, whole: Int, at: Int, found: Machine)?> = Mutex(none)
+
+    /// What a processor does is counted in hundredths of a second, and less than this, in
+    /// milliseconds, says nothing.
+    static let apart: Int = 2000
+
+    public init(_ files: SystemFiles) {
+        self.files = files
+    }
+
+    /// Busy is when more than a third of all processors was at work since the last
+    /// look, two seconds ago at least. What is done with a low priority, as all is that
+    /// is done here, does not count.
+    public fn look(at now: Int) -> Machine {
+        if let last = last.withLock({ $0 }), (0..<MachineWatch.apart).contains(now - last.at) { return last.found }
+        let battery = BatteryReading.read(files)
+        // user nice system idle iowait irq softirq
+        let counts = (files.read("/proc/stat") ?? "").split(separator: '\n').first?.split(separator: ' ').dropFirst(1).compactMap { try? Int.parse(String($0)) }.toArray() ?? []
+        let isOnBattery = battery.map { !$0.isPluggedIn } ?? false
+        let (used, whole) = counts.count < 7 ? (0, 0) : (counts[0] + counts[2] + counts[5] + counts[6], counts[0..<7].reduce(0) { $0 + $1 })
+        return last.withLock { last in
+            // The first look has nothing to compare with.
+            let isBusy = last.map { whole > $0.whole && (used - $0.used) * 3 > whole - $0.whole } ?? false
+            let found = Machine(isOnBattery: isOnBattery, isBusy: isBusy)
+            last = (used, whole, now, found)
+            return found
+        }
+    }
+}
