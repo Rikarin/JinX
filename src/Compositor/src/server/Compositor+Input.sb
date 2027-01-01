@@ -15,7 +15,7 @@ extension Compositor {
                 unsafe {
                     let asked = event.cast(to: wlr_seat_request_set_selection_event.self).load()
                     if let self {
-                        wlr_seat_set_selection(self.seat, asked.source, asked.serial)
+                        self.clipboard.set(asked.source, serial: asked.serial)
                     }
                 }
             })

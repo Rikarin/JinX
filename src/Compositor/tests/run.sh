@@ -22,13 +22,13 @@ for profile in dev release; do
     for _ in 1 2 3 4 5; do
         # Each has a compositor of its own. Not all at once: their pictures are
         # in /dev/shm, of which a container has 64 MB.
-        for group in 'windows pointer touch desktop minimize focus status layers requests frames' 'blur scale fraction fit spaces overview switch places lock'; do
+        for group in 'windows pointer touch desktop minimize focus status layers requests frames' 'clipboard blur scale fraction fit spaces overview switch places lock'; do
             running=()
             for test in $group; do
                 "tests/$test.sh" "$program" "$client" & running+=($!)
             done
 
-            if [ "${group%% *}" = blur ]; then
+            if [ "${group%% *}" = clipboard ]; then
                 tests/extensions.sh "$program" "$client" "$demo" & running+=($!)
             fi
 

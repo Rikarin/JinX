@@ -79,6 +79,14 @@ speak it still gets a shadow.
 keyboard, a virtual pointer and copies of the screen are served only with
 `--testing`, which the unit does not have.
 
+**What is copied outlives its application, and only who is typed in can read it.**
+On Wayland it is the application's to give, and gone with it. The compositor reads it
+as it is copied, up to 64 MB, and gives it itself once the application has ended: a
+text by all its names, one format of a picture (PNG where there is one), and nothing
+that had not come whole. What a password manager marks as one is not read. There is
+no protocol by which a program without the keyboard is told what was copied, and so
+no history of it.
+
 **An application takes the focus only for what the user did in it.** It may have
 another activated (`xdg-activation`) for a press or a key that was its own while
 it had the focus. Without one the request is refused, not shown as a wish. A game

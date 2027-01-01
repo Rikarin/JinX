@@ -152,5 +152,5 @@ wtype -M logo q -m logo
 kill "$(jobs -p | tail -n 1)" 2> /dev/null || true
 echo 'requests: held, kept awake, activated, dragged, copied and pasted'
 for left in $(jobs -p); do [ "$left" = "$compositor" ] || kill "$left" 2> /dev/null || true; done
-wait_for 'grep -q "^window closed, 0 left" <(tail -n 1 "$log")'
+wait_for 'grep -q "^window closed, 0 left" <(grep "^window" "$log" | tail -n 1)'
 stop

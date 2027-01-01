@@ -136,13 +136,17 @@ extension Compositor {
         say("drawn by \(made.name)")
     }
 
-    /// Once all is done that is being done.
     fn soon(_ act: @escaping () -> ()) {
-        unsafe {
-            let held = RawPtr<() -> ()>.allocate(count: 1)
-            held.initialize(to: act)
-            _ = wl_event_loop_add_idle(wl_display_get_event_loop(display), cFunction(actSoon), held.cast(to: Opaque.self))
-        }
+        Main.soon(in: display, act)
+    }
+}
+
+/// Once all is done that is being done.
+fn soon(in display: RawPtr<wl_display>, _ act: @escaping () -> ()) {
+    unsafe {
+        let held = RawPtr<() -> ()>.allocate(count: 1)
+        held.initialize(to: act)
+        _ = wl_event_loop_add_idle(wl_display_get_event_loop(display), cFunction(actSoon), held.cast(to: Opaque.self))
     }
 }
 

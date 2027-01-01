@@ -1,0 +1,439 @@
+module Main
+
+import Sable.Collections
+import Sable.Interop
+import Sable.Text
+import Wlroots
+
+@extern("c")
+unsafe fn pipe2(_ files: RawPtr<CInt>, _ flags: CInt) -> CInt
+
+@extern("c")
+unsafe fn fcntl(_ file: CInt, _ command: CInt, _ value: CInt) -> CInt
+
+@extern("c")
+unsafe fn read(_ file: CInt, _ bytes: RawPtr<Opaque>, _ count: CSize) -> Int
+
+@extern("c")
+unsafe fn write(_ file: CInt, _ bytes: RawPtr<Opaque>, _ count: CSize) -> Int
+
+@extern("c")
+unsafe fn strdup(_ text: RawPtr<CChar>) -> RawPtr<CChar>
+
+@extern("c")
+unsafe fn poll(_ files: RawPtr<U32>, _ count: CSize, _ milliseconds: CInt) -> CInt
+
+@extern("c")
+unsafe fn signal(_ signal: CInt, _ act: Int) -> Int
+
+struct FileAct {
+    let act: () -> ()
+}
+
+fn actOnFile(_ _file: CInt, _ _mask: U32, _ data: RawPtr<Opaque>) -> CInt {
+    unsafe {
+        // Copied out first: what is called may drop the LoopFile it is of.
+        let act = data.cast(to: FileAct.self).load().act
+        act()
+        return 0
+    }
+}
+
+/// An open file that the loop waits for, and closes as this goes.
+final class LoopFile {
+    let file: CInt
+    let held: RawPtr<FileAct>
+    let source: RawPtr<wl_event_source>
+
+    /// Whether the loop can wait for it: not for a file on a disk, which is given
+    /// where a pipe should be.
+    var isWaitedFor: Bool => !source.isNull
+
+    /// Takes the file over. It never makes the compositor wait.
+    init(_ file: CInt, writes: Bool, in display: RawPtr<wl_display>, _ act: @escaping () -> ()) {
+        self.file = file
+        unsafe {
+            _ = fcntl(file, 4, fcntl(file, 3, 0) | 0o4000) // F_SETFL, F_GETFL, O_NONBLOCK
+            held = .allocate(count: 1)
+            held.initialize(to: FileAct { act: act })
+            source = wl_event_loop_add_fd(
+                wl_display_get_event_loop(display), file, U32(writes ? WL_EVENT_WRITABLE : WL_EVENT_READABLE), cFunction(actOnFile),
+                held.cast(to: Opaque.self))
+        }
+    }
+
+    deinit {
+        unsafe {
+            if isWaitedFor { _ = wl_event_source_remove(source) }
+            held.deinitialize()
+            held.deallocate()
+            _ = close(file)
+        }
+    }
+}
+
+/// What is kept of something that was copied, for when its application is gone.
+enum CopiedKinds {
+    /// The most that is kept of one thing, and of how many kinds.
+    static let limit: Int = 64 * 1024 * 1024
+    static let most: Int = 64
+
+    /// A password manager's word for what must not stay anywhere.
+    static let secret = "x-kde-passwordManagerHint"
+
+    /// One text by its many names.
+    static let texts: String[] = ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "TEXT", "STRING"]
+
+    /// What to ask the application for, each with all it is offered as later.
+    /// A picture is asked for once: toolkits offer it in every format they can
+    /// write, and would have to encode each.
+    static fn wanted(of offered: String[]) -> (String, String[])[] {
+        if offered.contains(secret) { return [] }
+        var wanted: (String, String[])[] = []
+        if let text = texts.first(where: { offered.contains($0) }) {
+            wanted.append((text, texts.filter { offered.contains($0) }.toArray()))
+        }
+
+        let pictures = offered.filter { $0.hasPrefix("image/") }.toArray()
+        let picture = pictures.contains("image/png") ? "image/png" : pictures.first
+        for type in offered where !texts.contains(type) && !wanted.contains(where: { $0.0 == type }) {
+            // These name something that the application would be asked for.
+            if type.hasPrefix("application/vnd.portal.") { continue }
+            if type.hasPrefix("image/") && type != picture { continue }
+            wanted.append((type, [type]))
+        }
+
+        return wanted.prefix(most).toArray()
+    }
+}
+
+/// What an application has copied, read as soon as it is there: once the
+/// application is gone it cannot be asked.
+final class Copied {
+    let source: RawPtr<wlr_data_source>
+
+    /// Its application's, by which that is known to be there.
+    let client: RawPtr<wl_client>
+    var wanted: (String, String[])[]
+    var kept: [String: U8[]] = [:]
+
+    /// In the order they were offered, which says what the application would
+    /// rather have taken.
+    var types: String[] = []
+    var size = 0
+    var coming: U8[] = []
+
+    /// Whether what comes is let go: it is too much, or something else was copied
+    /// by now. It is read to its end nevertheless, for many a program is ended by
+    /// writing to who has stopped listening.
+    var isLetGo = false
+    var file: LoopFile? = none
+    var gone: Listener? = none // sable:allow unused_internal: it hears for as long as it is kept
+
+    init(_ source: RawPtr<wlr_data_source>, by client: RawPtr<wl_client>) {
+        self.source = source
+        self.client = client
+        wanted = CopiedKinds.wanted(of: Copied.types(of: source))
+    }
+
+    /// Whether its application has ended, which the loop may not have come to yet:
+    /// what it was writing ends there too, as if it were whole.
+    var isGone: Bool {
+        get {
+            unsafe {
+                let asked = RawPtr<U32>.allocate(count: 2)
+                defer {
+                    asked.deallocate()
+                }
+
+                asked.store(U32(wl_client_get_fd(client)))
+                asked.store(0, at: 1)
+                // A 'struct pollfd', whose second half is what there is of it.
+                return poll(asked, 1, 0) > 0 && ((asked.load(at: 1) >> 16) & 0x18) != 0 // POLLERR, POLLHUP
+            }
+        }
+    }
+
+    static fn types(of source: RawPtr<wlr_data_source>) -> String[] {
+        unsafe {
+            let its = source.load().mime_types
+            let names = its.data.cast(to: RawPtr<CChar>.self)
+            return (0..<Int(its.size) / 8).map { WaylandWire.text(names.advanced(by: $0).load()) }.toArray()
+        }
+    }
+}
+
+/// A source of ours, in the place of one that is gone.
+struct KeptSource {
+    var base: wlr_data_source
+    let give: (String, CInt) -> ()
+
+    static let implementation: RawPtr<wlr_data_source_impl> = makeImplementation()
+
+    static fn makeImplementation() -> RawPtr<wlr_data_source_impl> {
+        unsafe {
+            var made = wlr_data_source_impl()
+            made.send = cFunction(giveKept)
+            made.destroy = cFunction(freeKept)
+            let place = RawPtr<wlr_data_source_impl>.allocate(count: 1)
+            place.initialize(to: made)
+            return place
+        }
+    }
+
+    static fn make(_ types: String[], _ give: @escaping (String, CInt) -> ()) -> RawPtr<wlr_data_source> {
+        unsafe {
+            let made = RawPtr<KeptSource>.allocate(count: 1)
+            made.initialize(to: KeptSource { base: wlr_data_source(), give: give })
+            let source = made.cast(to: wlr_data_source.self)
+            wlr_data_source_init(source, implementation)
+            for type in types {
+                let place = wl_array_add(source.pointer(to: \.mime_types), 8).cast(to: RawPtr<CChar>.self)
+                place.store(type.withCString {
+                    unsafe {
+                        return strdup($0.pointer)
+                    }
+                })
+            }
+
+            return source
+        }
+    }
+}
+
+fn giveKept(_ source: RawPtr<wlr_data_source>, _ type: RawPtr<CChar>, _ file: I32) {
+    unsafe {
+        let give = source.cast(to: KeptSource.self).load().give
+        give(WaylandWire.text(type), file)
+    }
+}
+
+fn freeKept(_ source: RawPtr<wlr_data_source>) {
+    unsafe {
+        let whole = source.cast(to: KeptSource.self)
+        whole.deinitialize()
+        whole.deallocate()
+    }
+}
+
+/// Bytes on their way to an application that pastes them.
+final class Giving {
+    let bytes: U8[]
+    var given = 0
+    var file: LoopFile? = none
+
+    init(_ bytes: U8[]) {
+        self.bytes = bytes
+    }
+}
+
+/// On Wayland what is copied is its application's to give, and is gone with it.
+/// So it is read as it is copied, and given from here once that is no more.
+/// Nobody can read it but the application with the keyboard: there is no
+/// protocol here that hands it to one in the background.
+final class Clipboard {
+    let display: RawPtr<wl_display>
+    let seat: RawPtr<wlr_seat>
+    var copied: Copied? = none
+    var old: Copied[] = []
+    var givings: Giving[] = []
+
+    /// How many may be given at once, so that none that does not read takes all
+    /// the files the compositor may open.
+    static let most: Int = 16
+
+    init(_ display: RawPtr<wl_display>, _ seat: RawPtr<wlr_seat>) {
+        self.display = display
+        self.seat = seat
+        unsafe {
+            // Nor is this to be ended by who has stopped reading: SIGPIPE, SIG_IGN.
+            _ = signal(13, 1)
+        }
+    }
+
+    /// An application copies something, or empties what it had copied.
+    fn set(_ source: RawPtr<wlr_data_source>, serial: U32) {
+        // What was there before is let go of by wlroots, and not kept.
+        if let copied, copied.file != none {
+            copied.gone = none
+            copied.wanted = []
+            copied.coming = []
+            copied.isLetGo = true
+            old.append(copied)
+        }
+
+        copied = none
+        unsafe {
+            wlr_seat_set_selection(seat, source, serial)
+        }
+
+        guard !source.isNull, let client = client(of: serial) else { return }
+        let its = Copied(source, by: client)
+        copied = its
+        unsafe {
+            its.gone = Listener(source.pointer(to: \.events.destroy), [weak self, weak its] { _ in
+                if let self, let its { self.ended(its) }
+            })
+        }
+
+        ask(its)
+    }
+
+    /// Who was told of a press or a key by this number.
+    fn client(of serial: U32) -> RawPtr<wl_client>? {
+        unsafe {
+            let all = wl_display_get_client_list(display)
+            var link = all.load().next
+            while link != all {
+                let one = wl_client_from_link(link)
+                let its = wlr_seat_client_for_wl_client(seat, one)
+                if !its.isNull && wlr_seat_client_validate_event_serial(its, serial) { return one }
+                link = link.load().next
+            }
+
+            return none
+        }
+    }
+
+    /// Asks for the next of what is to be kept.
+    fn ask(_ its: Copied) {
+        its.file = none
+        its.coming = []
+        guard let (type, _) = its.wanted.first else {
+            if !its.types.isEmpty {
+                say("copied: \(its.types.count) kinds kept, \(its.size) bytes")
+            }
+
+            return
+        }
+
+        unsafe {
+            let ends = RawPtr<CInt>.allocate(count: 2)
+            defer {
+                ends.deallocate()
+            }
+
+            if pipe2(ends, 0o2000000) != 0 { return } // O_CLOEXEC
+            let (from, to) = (ends.load(), ends.advanced(by: 1).load())
+            its.file = LoopFile(from, writes: false, in: display, [weak self, weak its] {
+                if let self, let its { self.read(its) }
+            })
+
+            type.withCString {
+                unsafe {
+                    // It closes that end.
+                    wlr_data_source_send(its.source, $0.pointer, to)
+                }
+            }
+        }
+    }
+
+    /// Some of it came, or all of it has.
+    fn read(_ its: Copied) {
+        guard let file = its.file else { return }
+        unsafe {
+            var bytes = U8[](repeating: 0, count: 65536)
+            let count = bytes.withMutablePointer { start in
+                unsafe {
+                    return Main.read(file.file, start.cast(to: Opaque.self), 65536)
+                }
+            }
+
+            if count > 0 {
+                if its.isLetGo { return }
+                its.coming.append(contentsOf: bytes[0..<count])
+                if its.size + its.coming.count > CopiedKinds.limit {
+                    // The application gives it while it is there.
+                    its.coming = []
+                    its.isLetGo = true
+                    say("copied: too much to keep")
+                }
+
+                return
+            } else if count == 0 {
+                if its.isGone {
+                    its.file = none
+                    return
+                }
+
+                if its !== copied {
+                    its.file = none
+                    old.removeAll { $0 === its }
+                    return
+                }
+
+                let names = its.isLetGo ? [] : its.wanted[0].1
+                its.isLetGo = false
+                its.size += its.coming.count
+                for name in names {
+                    its.kept[name] = its.coming
+                    its.types.append(name)
+                }
+            } else {
+                // Nothing there yet after all.
+                return
+            }
+        }
+
+        its.wanted.remove(at: 0)
+        ask(its)
+    }
+
+    /// Its application is gone, or let go of it. What had not come whole is not
+    /// kept.
+    fn ended(_ its: Copied) {
+        its.file = none
+        its.gone = none
+        if its !== copied { return }
+        copied = none
+        if its.types.isEmpty { return }
+        // wlroots is not done with the one that ends.
+        soon(in: display) {
+            unsafe {
+                if !self.seat.load().selection_source.isNull || self.copied != none { return }
+                let kept = its.kept
+                let source = KeptSource.make(its.types, [weak self] { type, file in
+                    if let self, let bytes = kept[type] {
+                        self.give(bytes, to: file)
+                    } else {
+                        unsafe {
+                            _ = close(file)
+                        }
+                    }
+                })
+
+                wlr_seat_set_selection(self.seat, source, self.seat.load().selection_serial)
+                say("copied: its application is gone, and it is not")
+            }
+        }
+    }
+
+    fn give(_ bytes: U8[], to file: CInt) {
+        if givings.count >= Clipboard.most { givings.remove(at: 0) }
+        let its = Giving(bytes)
+        givings.append(its)
+        its.file = LoopFile(file, writes: true, in: display, [weak self, weak its] {
+            guard let self, let its, let file = its.file else { return }
+            var wrote = 0
+            if its.given < its.bytes.count {
+                its.bytes.withPointer { start in
+                    unsafe {
+                        wrote = write(file.file, start.advanced(by: its.given).cast(to: Opaque.self), CSize(its.bytes.count - its.given))
+                    }
+                }
+            }
+
+            // Who reads is gone, or has it all. That there is no room just now
+            // is not told of a file that there is room in.
+            its.given += wrote.max(0)
+            if wrote <= 0 || its.given == its.bytes.count {
+                its.file = none
+                self.givings.removeAll { $0 === its }
+            }
+        })
+
+        if its.file?.isWaitedFor == false {
+            givings.removeAll { $0 === its }
+        }
+    }
+}

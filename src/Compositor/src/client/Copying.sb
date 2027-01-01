@@ -1,0 +1,170 @@
+module Main
+
+import Wire
+import Sable.Collections
+import Sable.Concurrency
+import Sable.Interop
+import Sable.IO
+
+@extern("c")
+unsafe fn pipe2(_ files: RawPtr<CInt>, _ flags: CInt) -> CInt
+
+/// A window of 100 by 100 that copies what these files have as a button is
+/// pressed on it, each '<type>=<path>'. Of a type without a path it says nothing
+/// when it is asked for it, and with another button it empties what it copied.
+async fn copies(_ name: String, _ kinds: String[]) throws {
+    let client = try await Connection.open()
+    let (device, manager, its) = try await client.copier(name)
+    var source: U32 = 0
+    let (hand, surface, toplevel) = (its.hand, its.surface, its.toplevel)
+    var heard = 0
+    // What is asked for and not given stays open.
+    var open: OwnedFd[] = [] // sable:allow unused_local: kept, so that who asks goes on waiting
+    while true {
+        while heard == client.events.count {
+            _ = try await client.next()
+        }
+
+        let event = client.events[heard]
+        heard += 1
+        match (event.object, event.opcode) {
+            case (hand, 3) where event.number(3) == 1 => {
+                let isLast = event.number(2) != 0x110
+                if !isLast {
+                    source = client.newId()
+                    client.send(manager, 0, Arguments().number(source))
+                    for kind in kinds {
+                        client.send(source, 0, Arguments().text("\(kind.split(separator: '=')[0])"))
+                    }
+                }
+
+                client.send(device, 1, Arguments().number(isLast ? 0 : source).number(event.number(0)))
+                try await client.sync()
+                tell(isLast ? "emptied" : "copied")
+            }
+            case (source, 1) where source != 0 => {
+                let type = event.text(0)
+                let file = try client.files[0].duplicate()
+                client.files.remove(at: 0)
+                let parts = (kinds.first { $0.hasPrefix("\(type)=") } ?? "").split(separator: '=')
+                if parts.count < 2 {
+                    tell("asked for \(type), and says nothing")
+                    open.append(file)
+                } else {
+                    let pipe = FileHandle.owning(file, path: type)
+                    // Who asks may have had enough.
+                    try? pipe.write(try File.readBytes("\(parts[1])"))
+                    pipe.close()
+                    tell("gave \(type)")
+                }
+            }
+            case (source, 2) where source != 0 => tell("canceled")
+            case (surface, 0) where heard > its.answered => {
+                client.send(surface, 4, Arguments().number(event.number(0)))
+                try await client.sync()
+            }
+            case (toplevel, 1) => return
+            case _             => ()
+        }
+    }
+}
+
+/// A window of 100 by 100 that takes all there is to paste whenever it hears that
+/// there is something, each kind into a file of this folder. Or it gives the file
+/// itself to be written, which is no pipe that can be waited for; or it does not
+/// read at all.
+async fn pastes(_ name: String, into folder: String, how: String) throws {
+    let client = try await Connection.open()
+    let (device, _, its) = try await client.copier(name)
+    var kinds: [U32: String[]] = [:]
+    let (surface, toplevel) = (its.surface, its.toplevel)
+    var heard = 0
+    while true {
+        while heard == client.events.count {
+            _ = try await client.next()
+        }
+
+        let event = client.events[heard]
+        heard += 1
+        match (event.object, event.opcode) {
+            case (device, 0) => kinds[event.number(0)] = []
+            case (device, 5) => {
+                let offer = event.number(0)
+                let types = kinds[offer] ?? []
+                for type in types {
+                    let path = "\(folder)/\(type.replacing("/", with: "_"))"
+                    if how == "files" {
+                        client.send(offer, 1, Arguments().text(type), file: try File.open(path, options: .writing).takeDescriptor())
+                    } else {
+                        client.send(offer, 1, Arguments().text(type), file: reading(into: how == "shut" ? none : path))
+                    }
+
+                    try await client.flush()
+                }
+
+                tell(types.isEmpty ? "nothing to paste" : "to paste: \(types)")
+            }
+            case (let offer, 0) where kinds[offer] != none => kinds[offer]!.append(event.text(0))
+            case (surface, 0) where heard > its.answered => {
+                client.send(surface, 4, Arguments().number(event.number(0)))
+                try await client.sync()
+            }
+            case (toplevel, 1) => return
+            case _             => ()
+        }
+    }
+}
+
+/// The end of a pipe to write to; what is written there is in the file once it is
+/// closed.
+fn reading(into path: String?) -> OwnedFd {
+    unsafe {
+        let ends = RawPtr<CInt>.allocate(count: 2)
+        defer {
+            ends.deallocate()
+        }
+
+        _ = pipe2(ends, 0o2000000) // O_CLOEXEC
+        let from = ends.load()
+        _ = Thread.spawn {
+            unsafe {
+                let pipe = FileHandle.owning(.taking(from), path: "what is pasted")
+                guard let path else { return }
+                try? File.writeBytes(path, try pipe.readToEnd())
+            }
+        }
+
+        return .taking(ends.advanced(by: 1).load())
+    }
+}
+
+/// What such a window is, as it hears.
+struct Copier {
+    let hand: U32
+    let surface: U32
+    let toplevel: U32
+
+    /// How much it had heard as it was shown.
+    let answered: Int
+}
+
+extension Connection {
+    /// Shows one: its data device, that one's manager, and the window.
+    async fn copier(_ name: String) throws -> (U32, U32, Copier) {
+        let seat = try await bind("wl_seat")
+        let hand = newId()
+        send(seat, 0, Arguments().number(hand))
+        let its = try await window()
+        send(its.2, 3, Arguments().text(name))
+        let viewports = try await bind("wp_viewporter")
+        let viewport = newId()
+        send(viewports, 1, Arguments().number(viewport).number(its.0))
+        send(viewport, 2, Arguments().signed(100).signed(100))
+        let manager = try await bind("wl_data_device_manager", version: 3)
+        let device = newId()
+        send(manager, 1, Arguments().number(device).number(seat))
+        try await show(its)
+        tell("shown")
+        return (device, manager, Copier { hand: hand, surface: its.1, toplevel: its.2, answered: events.count })
+    }
+}
