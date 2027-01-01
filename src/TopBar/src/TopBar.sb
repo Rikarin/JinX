@@ -301,6 +301,20 @@ public final class TopBar {
         set { system.sleep.isDisabled = !newValue }
     }
 
+    /// To lock the screen, and to go to the login window with this left as it is.
+    public var locked: () -> () = { }
+    public var switched: () -> () = { }
+
+    /// Whether there is a login window to go to.
+    public var canLogOut: Bool {
+        get => !system.logOut.isDisabled
+        set {
+            for item in [system.logOut, system.lock, system.switchUser] {
+                item.isDisabled = !newValue
+            }
+        }
+    }
+
     /// Says that a restart came to nothing, and by what.
     public fn show(interrupted request: PowerRequest, by applications: String[]) {
         let names = applications.map { TopBar.name(of: $0, names) }.filter { !$0.isEmpty }
@@ -325,12 +339,15 @@ public final class TopBar {
 
     fn choose(_ choice: SystemMenu.Choice) {
         match choice {
-            case .About     => showComputer()
-            case .Settings  => settings("")
-            case .ForceQuit => showForceQuit()
-            case .Sleep     => powered(.Sleep)
-            case .Restart   => confirm(.Restart)
-            case .ShutDown  => confirm(.ShutDown)
+            case .About      => showComputer()
+            case .Settings   => settings("")
+            case .ForceQuit  => showForceQuit()
+            case .Sleep      => powered(.Sleep)
+            case .Restart    => confirm(.Restart)
+            case .ShutDown   => confirm(.ShutDown)
+            case .LogOut     => confirm(.LogOut)
+            case .Lock       => locked()
+            case .SwitchUser => switched()
         }
     }
 
@@ -347,6 +364,14 @@ public final class TopBar {
         bar.current?.close()
         about.close()
         panel.show(running: running, icons: icons, chosen: application, end: [weak self] { application in self?.forced?(application) })
+    }
+
+    /// Asks whether the user wants to log out, where they can.
+    public fn askLogOut() {
+        if !canLogOut { return }
+        bar.current?.close()
+        about.close()
+        confirm(.LogOut)
     }
 
     fn confirm(_ request: PowerRequest) {

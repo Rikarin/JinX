@@ -1,0 +1,256 @@
+module LoginPanel
+
+import Anbu
+import Anbu.Controls
+import Anbu.Input
+import Anbu.Symbols
+public import Sable.Drawing
+import Sable.Text
+import Sable.Time
+public import Services
+import Theme
+
+/// What someone wants who gives no password.
+public enum LoginWish: Sendable, Equatable {
+    Sleep = 0
+    Restart = 1
+    ShutDown = 2
+
+    /// The login window, from a screen that is locked.
+    SwitchUser = 3
+}
+
+/// Over a wallpaper: the time above, and below it those who may come in, of whom
+/// one is chosen and gives a password.
+public final class LoginPanel {
+    public static let sheet: String = #embed("LoginPanel.css")
+
+    /// Someone gave a password, by the name they log in with.
+    public var given: (String, String) -> () = { _, _ in }
+    public var wished: (LoginWish) -> () = { _ in }
+
+    let document: Document
+    let shade: Element
+    let day: Element
+    let time: Element
+    let row: Element
+    let name: Element
+    let password: SecureTextBox
+    let enter: IconButton
+    let word: Element
+    let wishes: Element
+    var faces: IconButton[] = []
+    var people: LoginPerson[] = []
+    var chosen: Int = 0
+    var isWaiting: Bool = false
+
+    public init(in document: Document, wishes offered: LoginWish[]) {
+        self.document = document
+        shade = Element("login-shade")
+        day = Element("login-day")
+        time = Element("login-time")
+        row = Element("login-people")
+        name = Element("login-name")
+        password = SecureTextBox(placeholder: "Enter Password")
+        enter = IconButton(label: "Log In")
+        word = Element("login-word")
+        wishes = Element("login-wishes")
+        let clock = Element("login-clock")
+        clock.append(day)
+        clock.append(time)
+        let field = Element("login-field")
+        field.append(password)
+        field.append(enter)
+        LoginPanel.mark(enter, "arrow-right")
+        let who = Element("login-who")
+        for part in [row, name, field, word] as Element[] {
+            who.append(part)
+        }
+
+        for part in [clock, who, wishes] as Element[] {
+            shade.append(part)
+        }
+
+        document.root.append(shade)
+        for wish in offered {
+            let button = Button(LoginPanel.label(of: wish))
+            LoginPanel.mark(button, LoginPanel.sign(of: wish))
+            wishes.append(button)
+            EventRouter.addHandler(ClickEvent.self, on: button, [weak self] { _, _ in self?.wished?(wish) })
+        }
+
+        EventRouter.addHandler(ClickEvent.self, on: enter, [weak self] { _, _ in self?.give() })
+        EventRouter.addHandler(KeyEvent.self, on: document.root, strategy: .Tunnel, [weak self] { _, event in
+            guard let self, event.args.phase == .Down else { return }
+            match event.args.key {
+                case .Enter, .KeypadEnter => {
+                    // On one of the buttons it is that.
+                    if event.source is ButtonBase && !(event.source === self.enter) { return }
+                    event.handled = true
+                    self.give()
+                }
+                case .Escape => {
+                    event.handled = true
+                    self.clear()
+                }
+                // While there is no text to go through.
+                case .Left where self.password.value.isEmpty  => event.handled = self.step(-1)
+                case .Right where self.password.value.isEmpty => event.handled = self.step(1)
+                case _                                        => ()
+            }
+        })
+
+        apply()
+    }
+
+    /// Those who may come in. Whoever was chosen still is, if they are among them.
+    public fn show(_ people: LoginPerson[]) {
+        if people == self.people { return }
+        let before = self.people.isEmpty ? none : self.people[chosen].name
+        self.people = people
+        chosen = people.firstIndex { $0.name == before } ?? 0
+        row.removeAll()
+        faces = []
+        for (index, person) in people.enumerated() {
+            let face = IconButton(label: LoginPanel.name(of: person), classes: ["login-face"])
+            let initials = Element("login-initials")
+            initials.text = LoginPanel.initials(of: person)
+            face.append(initials)
+            // That their desktop is there already.
+            if person.isLoggedIn { face.append(Element("login-here")) }
+            row.append(face)
+            faces.append(face)
+            EventRouter.addHandler(ClickEvent.self, on: face, [weak self] { _, _ in self?.choose?(index) })
+        }
+
+        apply()
+    }
+
+    public fn tell(_ now: ZonedDateTime) {
+        set(day, now.format(pattern: "dddd, d MMMM"))
+        set(time, now.format(pattern: "HH:mm"))
+    }
+
+    /// The password was not right.
+    public fn again() {
+        settle(isWaiting: false)
+        set(word, "That is not the right password.")
+        shade.addClass("wrong")
+        password.value = ""
+        document.focus(password)
+    }
+
+    /// Something else went wrong, which is no fault of theirs.
+    public fn fail(_ why: String) {
+        settle(isWaiting: false)
+        set(word, why)
+        shade.addClass("wrong")
+        document.focus(password)
+    }
+
+    /// As it was when nobody had done anything.
+    public fn clear() {
+        settle(isWaiting: false)
+        set(word, "")
+        shade.removeClass("wrong")
+        password.value = ""
+        document.focus(password)
+    }
+
+    /// Where there is glass.
+    public fn glass() -> Rect[] {
+        var parts: Rect[] = []
+        for (element, corner) in [(password as Element, 16)] {
+            Glass.round(Glass.cells(of: element.bounds), corner: corner, into: &parts)
+        }
+
+        return parts
+    }
+
+    // ------------------------------------------------------------------------
+
+    fn give() {
+        if isWaiting || people.isEmpty || password.value.isEmpty { return }
+        let text = password.value
+        password.value = ""
+        set(word, "")
+        shade.removeClass("wrong")
+        settle(isWaiting: true)
+        given(people[chosen].name, text)
+    }
+
+    fn choose(_ index: Int) {
+        if isWaiting || !people.indices.contains(index) { return }
+        if index != chosen {
+            chosen = index
+            clear()
+        }
+
+        apply()
+        document.focus(password)
+    }
+
+    /// To who is beside. Whether there is anyone else at all.
+    fn step(_ by: Int) -> Bool {
+        if people.count < 2 { return false }
+        choose(chosen + by)
+        return true
+    }
+
+    fn settle(isWaiting: Bool) {
+        self.isWaiting = isWaiting
+        password.isDisabled = isWaiting
+        enter.isDisabled = isWaiting
+        if isWaiting { shade.addClass("waiting") } else { shade.removeClass("waiting") }
+    }
+
+    fn apply() {
+        for (index, face) in faces.enumerated() {
+            if index == chosen { face.addClass("chosen") } else { face.removeClass("chosen") }
+        }
+
+        set(name, people.isEmpty ? "" : LoginPanel.name(of: people[chosen]))
+        document.focus(password)
+    }
+
+    fn set(_ element: Element, _ text: String) {
+        if element.text != text { element.text = text }
+    }
+
+    static fn name(of person: LoginPerson) -> String => person.fullName.isEmpty ? person.name : person.fullName
+
+    /// Of the first and the last of their names: "AL".
+    package static fn initials(of person: LoginPerson) -> String {
+        let words = name(of: person).split(separator: ' ').toArray()
+        var letters = words.first.map { String($0.prefix(1)) } ?? ""
+        if words.count > 1 { letters += String(words[words.count - 1].prefix(1)) }
+        return letters.uppercased()
+    }
+
+    static fn label(of wish: LoginWish) -> String => match wish {
+        case .Sleep      => "Sleep"
+        case .Restart    => "Restart"
+        case .ShutDown   => "Shut Down"
+        case .SwitchUser => "Switch User"
+    }
+
+    static fn sign(of wish: LoginWish) -> String => match wish {
+        case .Sleep      => "power-sleep"
+        case .Restart    => "restart"
+        case .ShutDown   => "power"
+        case .SwitchUser => "account-switch-outline"
+    }
+
+    // Puts one of the Material Design Icons before what it says.
+    static fn mark(_ button: ButtonBase, _ name: String) {
+        guard let art = SymbolLibrary.material.art(named: name) else { return }
+        if button is IconButton {
+            button.leadingIcon.art = art
+            return
+        }
+
+        let icon = Icon()
+        icon.art = art
+        button.insert(icon, at: 0)
+    }
+}

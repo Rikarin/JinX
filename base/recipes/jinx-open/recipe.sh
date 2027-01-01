@@ -4,7 +4,7 @@
 
 RECIPE_SOURCE=""
 RECIPE_SABLE="Bundle"
-RECIPE_DEPENDS="glibc-runtime llvm-runtime jinx-libraries jinx-gate"
+RECIPE_DEPENDS="glibc-runtime llvm-runtime jinx-libraries jinx-gate jinx-as-caller"
 
 jinx_build() {
     jinx_sable_build Bundle open

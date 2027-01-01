@@ -49,6 +49,13 @@ public final class Settings {
     let noticeProblem: Signal<String> = Signal("")
     let setNotices: (NoticeSettings, NoticeSettings, @escaping (SystemError?) -> ()) -> ()
 
+    /// When the screen is dimmed and locked, whoever changed it, and why it did not
+    /// become otherwise.
+    public let lock: Signal<LockSettings> = Signal(LockSettings())
+    let heardLock: Channel<LockSettings> = Channel()
+    let lockProblem: Signal<String> = Signal("")
+    let setLock: (LockSettings, LockSettings, @escaping (SystemError?) -> ()) -> ()
+
     /// What is known of the machine, of the system and of the displays, a line
     /// for each thing.
     let machine: Signal<Fact[]> = Signal([])
@@ -60,10 +67,11 @@ public final class Settings {
     let setDark: (Bool, @escaping (SystemError?) -> ()) -> ()
 
     init(_ users: Users, setDark: @escaping (Bool, @escaping (SystemError?) -> ()) -> (), setDock: @escaping (DockSettings, DockSettings, @escaping (SystemError?) -> ()) -> (),
-        setNotices: @escaping (NoticeSettings, NoticeSettings, @escaping (SystemError?) -> ()) -> ()) {
+        setNotices: @escaping (NoticeSettings, NoticeSettings, @escaping (SystemError?) -> ()) -> (), setLock: @escaping (LockSettings, LockSettings, @escaping (SystemError?) -> ()) -> ()) {
         self.users = users
         self.setDock = setDock
         self.setNotices = setNotices
+        self.setLock = setLock
         self.setDark = setDark
     }
 
@@ -126,6 +134,21 @@ public final class Settings {
             guard let self, let problem else { return }
             self.notices.value = now
             self.noticeProblem.value = Users.sentence(problem)
+        })
+    }
+
+    /// Has the screen be locked at another time, which is shown at once.
+    public fn changeLock(_ how: (inout LockSettings) -> ()) {
+        let now = lock.peek()
+        var next = now
+        how(&next)
+        if next == now { return }
+        lock.value = next
+        lockProblem.value = ""
+        setLock(now, next, [weak self] { problem in
+            guard let self, let problem else { return }
+            self.lock.value = now
+            self.lockProblem.value = Users.sentence(problem)
         })
     }
 

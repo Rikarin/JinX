@@ -48,7 +48,7 @@ extension Compositor {
                 let drag = event.cast(to: wlr_drag.self)
                 guard let self else { return }
                 unsafe {
-                    let tree = wlr_scene_tree_create(self.scene.cast(to: wlr_scene_tree.self))
+                    let tree = wlr_scene_tree_create(self.layers.desk)
                     if !drag.load().icon.isNull {
                         _ = wlr_scene_drag_icon_create(tree, drag.load().icon)
                     }
@@ -140,6 +140,8 @@ extension Compositor {
                 wlr_idle_notifier_v1_notify_activity(idleness, seat)
             }
         }
+
+        stir()
     }
 
     fn tellIdle() {
@@ -156,5 +158,7 @@ extension Compositor {
         unsafe {
             wlr_idle_notifier_v1_set_inhibited(idleness, isWakeful)
         }
+
+        stir()
     }
 }

@@ -126,6 +126,7 @@ extension Compositor {
                         self?.placeFlights(on: output)
                         self?.placeSurvey(on: output, shown)
                         self?.placeWindows(on: output)
+                        self?.placeShade(on: output)
                         self?.placeGlass(on: shown)
                         // Where nothing has changed there is no frame to measure.
                         if wlr_scene_output_needs_frame(shown) {
@@ -138,6 +139,8 @@ extension Compositor {
 
                             self?.keepSlides(from: output, true)
                         }
+
+                        self?.drew(on: output)
 
                         self?.keepFlying(on: output)
                         var now = monotonicTime()

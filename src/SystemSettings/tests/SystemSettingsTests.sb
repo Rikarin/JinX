@@ -79,11 +79,12 @@ final class Trial {
     let dark: Mutex<Bool[]> = Mutex([])
     let docks: Mutex<DockSettings[]> = Mutex([])
     let notices: Mutex<NoticeSettings[]> = Mutex([])
+    let locks: Mutex<LockSettings[]> = Mutex([])
 
     init(isGiven: Bool = true) {
         let house = Household([jinx, ada, grace], isGiven: isGiven)
         self.house = house
-        let (dark, docks, notices) = (dark, docks, notices)
+        let (dark, docks, notices, locks) = (dark, docks, notices, locks)
         var made: Settings? = none
         base = AppTrial(.InsetWindow(Int2(760, 540)), views: views()) { app in
             let waker = app.platform.waker
@@ -95,6 +96,9 @@ final class Trial {
             }, setNotices: { _, next in
                 if next.from == 0 { throw SystemError("the disk is full") }
                 notices.withLock { $0.append(next) }
+            }, setLock: { _, next in
+                if next.dimsAfter == 1 { throw SystemError("the disk is full") }
+                locks.withLock { $0.append(next) }
             })
         }
 
@@ -147,7 +151,7 @@ final class Trial {
 @test
 fn aPaneIsFoundByWhatIsInIt() {
     let trial = Trial()
-    expect(trial.all("settings-row").count == 5)
+    expect(trial.all("settings-row").count == 6)
     trial.base.type("passw", into: trial.base.first("search-box"))
     expect(trial.settings.found.map { $0.0 } == [.Users] && trial.settings.found[0].1 == ["Change password"], "\(trial.settings.found)")
     trial.base.press(.Enter, .None)
@@ -180,7 +184,7 @@ fn generalLeadsToOthersAndBack() {
     trial.base.choose("View", "General")
     trial.base.turn()
     let links = trial.all("link-row")
-    expect(links.count == 2 && trial.all("settings-row").count == 5)
+    expect(links.count == 2 && trial.all("settings-row").count == 6)
     trial.base.click("Storage")
     expect(trial.settings.pane.peek() == .Storage)
     trial.base.choose("View", "Back")
@@ -240,6 +244,28 @@ fn whoMayNotifyIsSaidHere() {
     trial.base.turn { trial.settings.notices.peek().from == 22 * 60 }
 }
 
+@test(timeout: .seconds(30))
+fn theScreenIsLockedWhenItIsSaidHere() {
+    let trial = Trial()
+    trial.base.choose("View", "Lock Screen")
+    expect(trial.settings.pane.peek() == .Lock && trial.all("lock-row").count == 2)
+    let chosen = trial.all("select").map { ($0 as! Select).value }.toArray()
+    expect(chosen == ["For 5 minutes", "For 10 minutes"], "\(chosen)")
+    // The last there is, by the keys.
+    trial.base.running.document.focus(trial.all("select")[1])
+    trial.base.press(.Space, .None)
+    trial.base.press(.End, .None)
+    trial.base.press(.Enter, .None)
+    expect(trial.settings.lock.peek().locksAfter == 0, "\((trial.all("select")[1] as! Select).value)")
+    trial.base.turn { trial.locks.withLock { $0.count == 1 } }
+    expect(trial.locks.withLock { $0[0].locksAfter == 0 && $0[0].dimsAfter == 5 })
+    trial.settings.changeLock { $0.dimsAfter = 1 }
+    trial.base.turn { trial.settings.lock.peek().dimsAfter == 5 }
+    trial.base.turn()
+    expect(words(in: trial.all("pane-problem").first!).contains("disk is full"))
+    trial.end()
+}
+
 @test
 fn theDockIsAsItIsSaidHere() {
     let trial = Trial()
@@ -279,7 +305,7 @@ fn whatIsUnlockedIsLockedWithTheWindow() {
     var made: Settings? = none
     let base = AppTrial(.InsetWindow(Int2(760, 540)), views: views()) { app in
         let waker = app.platform.waker
-        made = build(app, wake: { waker.wake() }, people: { Household([ada], isGiven: true, gone: gone) }, setDark: { _ in }, setDock: { _, _ in }, setNotices: { _, _ in })
+        made = build(app, wake: { waker.wake() }, people: { Household([ada], isGiven: true, gone: gone) }, setDark: { _ in }, setDock: { _, _ in }, setNotices: { _, _ in }, setLock: { _, _ in })
     }
 
     let settings = made!

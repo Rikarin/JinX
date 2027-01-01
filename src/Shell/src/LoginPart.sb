@@ -1,0 +1,129 @@
+module Main
+
+import DBus
+import LoginPanel
+import Platform
+import Platform.Wayland
+import Sable.Concurrency
+import Sable.Drawing
+import Sable.Math.Geometry
+import Sable.Time
+import Services
+
+/// What the login service answered.
+union LoginAnswer: Sendable {
+    People(LoginPerson[])
+    Refused
+
+    /// Their desktop is there, and this one goes.
+    Done
+    Failed(String)
+}
+
+/// The login window: the panel on the first display, over the wallpaper that is on
+/// each, and what it asks `io.jinx.Login`.
+final class LoginPart {
+    let whole: WaylandPlatform
+    let computer: Computer
+    let answers: Channel<LoginAnswer> = Channel()
+    var side: (window: PanelWindow, panel: LoginPanel)? = none
+    var people: LoginPerson[] = []
+
+    init(on whole: WaylandPlatform, _ computer: Computer) {
+        self.whole = whole
+        self.computer = computer
+        follow()
+        refresh()
+    }
+
+    /// Who there is changes with the settings, and whether they are logged in.
+    fn refresh() {
+        ask { login in .People(try await login.people()) }
+    }
+
+    /// Has it on the first display, whichever that is.
+    fn follow() {
+        if side != none || whole.displays.displays.isEmpty { return }
+        do {
+            let window = try PanelWindow(on: whole, 0, "login", Int2(0, 0), WaylandLayer(level: .Overlay, edges: .All, reserved: -1, keyboard: .Always, isTransparent: true), sheet: LoginPanel.sheet)
+            let panel = LoginPanel(in: window.application.document, wishes: Computer.canSleep ? [.Sleep, .Restart, .ShutDown] : [.Restart, .ShutDown])
+            panel.given = [weak self] { name, password in
+                self?.ask { login in try await login.logIn(name, password) ? .Done : .Refused }
+            }
+
+            panel.wished = [weak self] { wish in
+                match wish {
+                    case .Sleep    => _ = self?.computer.ask(.Sleep)
+                    case .Restart  => _ = self?.computer.ask(.Restart)
+                    case .ShutDown => _ = self?.computer.ask(.ShutDown)
+                    case _         => ()
+                }
+            }
+
+            panel.show(people)
+            side = (window, panel)
+            window.window.show()
+            say("login window on \(whole.displays.displays[0].name)")
+        } catch {
+            say("no login window: \(error)")
+        }
+    }
+
+    fn ask(_ question: @escaping @Sendable async (LoginClient) throws -> LoginAnswer) {
+        let (answers, waker) = (answers, whole.waker)
+        _ = Task.detached {
+            do {
+                let connection = try await Connection.system()
+                defer {
+                    connection.close()
+                }
+
+                answers.trySend(try await question(LoginClient(connection)))
+            } catch let error as ServiceError {
+                answers.trySend(.Failed(error.message))
+            } catch {
+                answers.trySend(.Failed("\(error)"))
+            }
+
+            waker.wake()
+        }
+    }
+
+    fn take(_ event: PlatformEvent) {
+        guard let side, side.window.take(event) else { return }
+        side.window.end()
+        self.side = none
+    }
+
+    /// Whether it wants another frame.
+    fn turn(_ now: ZonedDateTime, asked: Instant) -> Bool {
+        while let answer = answers.tryReceive() {
+            match answer {
+                case .People(let people) => {
+                    self.people = people
+                    side?.panel.show(people)
+                    say("\(people.count) may log in")
+                }
+                case .Refused => {
+                    side?.panel.again()
+                    say("the password was wrong")
+                }
+                case .Done => say("logged in")
+                case .Failed(let why) => {
+                    side?.panel.fail("That did not work.")
+                    say("the login failed: \(why)")
+                }
+            }
+        }
+
+        guard let (window, panel) = side else { return false }
+        window.platform.asked = asked
+        panel.tell(now)
+        window.shade.follow(window.application.document)
+        window.application.document.update()
+        window.blur(panel.glass())
+        window.application.turnFrame()
+        window.blur(panel.glass())
+        return window.application.document.wantsFrames
+    }
+}

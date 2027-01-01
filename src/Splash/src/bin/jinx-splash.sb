@@ -14,8 +14,8 @@ fn done() -> F64? {
 
 fn text(_ name: String) -> String => (try? File.read("/sys/class/graphics/fb0/\(name)")) ?? ""
 
-/// The compositor's socket: from then on the screen is its own.
-const Desktop = "/run/user/1000/wayland-0"
+/// Whether a compositor runs, whoever's: from then on the screen is its own.
+fn isTaken() -> Bool => ((try? Directory.list("/run/user")) ?? []).contains { File.exists("/run/user/\($0)/wayland-0") }
 
 /// Draws until the desktop is there, or for a minute: if there is never one, what
 /// the screen says instead is not drawn over. A slow start is no failure.
@@ -36,7 +36,7 @@ fn main() -> Int {
         var progress = Progress()
         var known = 0.0
         let end = Instant.now() + .seconds(60)
-        while !File.exists(Desktop) && Instant.now() < end {
+        while !isTaken() && Instant.now() < end {
             known = done() ?? known
             for _ in 0..<4 {
                 progress.step(to: known)

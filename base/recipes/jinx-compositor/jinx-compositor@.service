@@ -1,0 +1,49 @@
+# JinX's window server, of the user whose number is the instance's.
+#
+# Not root: seatd owns the display and the input devices, and being in its
+# group is the one privilege this has, which the user's own programs have not.
+# seatd gives it the console that is in front when it starts, and takes the screen
+# from it while another is.
+
+[Unit]
+Description=JinX compositor of user %i
+Documentation=https://github.com/Rikarin/JinX
+After=seatd.service systemd-udevd.service
+Requires=seatd.service
+# The login, which makes /run/user/%i.
+After=jinx-session@%i.service user-runtime-dir@%i.service
+Requires=jinx-session@%i.service user-runtime-dir@%i.service
+# Once it has failed too often.
+OnFailure=jinx-desktop-ended@%i.service
+
+[Service]
+# Ready once its socket is there: what is ordered after this has a display.
+Type=notify
+NotifyAccess=main
+# Who may be the shell is said here, by its unit.
+ExecStart=/usr/bin/jinx-compositor --socket wayland-0 --shell-cgroup /system.slice/jinx-shell@%i.service --lock-cgroup /system.slice/jinx-lock@%i.service
+
+User=%i
+SupplementaryGroups=_seatd
+
+StandardOutput=journal
+StandardError=journal
+
+Environment=XDG_RUNTIME_DIR=/run/user/%i
+Environment=XDG_SESSION_TYPE=wayland
+# logind would give the devices to a program of the session itself, and this is a
+# unit of the system.
+Environment=LIBSEAT_BACKEND=seatd
+
+# Where the windows of each application were last.
+StateDirectory=jinx-compositor/%i
+
+NoNewPrivileges=yes
+MemoryDenyWriteExecute=yes
+# full, not strict: the socket has to be made in /run.
+ProtectSystem=full
+PrivateTmp=yes
+RestrictSUIDSGID=yes
+
+Restart=on-failure
+RestartSec=2

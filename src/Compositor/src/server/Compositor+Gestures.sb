@@ -113,7 +113,7 @@ extension Compositor {
     fn startSwipe(_ time: U32) {
         // Of the screen that the pointer is on.
         let (x, y) = (whole(position.0), whole(position.1))
-        guard case .Free = pointer, let screen = screens.first(where: { $0.has(x, y) }) else { return }
+        guard !isScreenLocked, case .Free = pointer, let screen = screens.first(where: { $0.has(x, y) }) else { return }
         swipe = Swipe { output: screen.output, time: time }
         // What is on its way stays where the fingers have come down.
         slides[screen.output.address]?.slide.hold()

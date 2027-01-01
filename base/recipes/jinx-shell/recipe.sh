@@ -3,7 +3,7 @@
 
 RECIPE_SOURCE=""
 RECIPE_EXTRA_SOURCES="anbu platform"
-RECIPE_SABLE="Shell SearchPanel CalculatorEngine Approval ApprovalDialog Bundle FileWork WorkProgress GlancePanel Glance Services DBus Folders Wallpaper Theme TopBar Desktop Dock DockLink Notices NoticeCenter ShellLink Players ControlCenter DBusTesting Wire Readings ProtocolScanner"
+RECIPE_SABLE="Shell SearchPanel CalculatorEngine Approval ApprovalDialog Bundle FileWork WorkProgress LoginPanel GlancePanel Glance Services DBus Folders Wallpaper Theme TopBar Desktop Dock DockLink Notices NoticeCenter ShellLink Players ControlCenter DBusTesting Wire Readings ProtocolScanner"
 # Platform opens the libraries it needs as it runs. The fonts are the ones
 # it looks for; DejaVu has the signs the others lack.
 RECIPE_DEPENDS="glibc-runtime llvm-runtime jinx-libraries wayland libxkbcommon \
@@ -23,10 +23,10 @@ jinx_build() {
 
     install -d "$DESTDIR/usr/share/jinx/wallpapers"
     install -m 644 Wallpaper/pictures/*.svg "$DESTDIR/usr/share/jinx/wallpapers/"
-    # Enabled by the jinx-system recipe.
-    install -D -m 644 "$RECIPE_DIR/jinx-shell.service" \
-                      "$DESTDIR/usr/lib/systemd/system/jinx-shell.service"
-    install -m 644 "$RECIPE_DIR/jinx-shell-approval.socket" "$DESTDIR/usr/lib/systemd/system/"
+    # Started by the login.
+    install -D -m 644 "$RECIPE_DIR/jinx-shell@.service" \
+                      "$DESTDIR/usr/lib/systemd/system/jinx-shell@.service"
+    install -m 644 "$RECIPE_DIR/jinx-shell-approval@.socket" "$DESTDIR/usr/lib/systemd/system/"
     install -m 644 "$RECIPE_DIR"/jinx-power@.{socket,service} "$DESTDIR/usr/lib/systemd/system/"
 }
 

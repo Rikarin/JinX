@@ -6,8 +6,8 @@ import Wlroots
 
 /// The menu bar as the shell was last told of it.
 struct Desktop {
-    /// What only the shell may bind, by address.
-    var kept: Int[] = []
+    /// What only the processes of one control group may bind, by address.
+    var kept: [Int: String] = [:]
     var shells: JinxDesktopV1[] = []
 
     /// Whether the shell was told that Command is held.
@@ -65,7 +65,8 @@ extension Compositor: JinxDesktopV1Requests {
             let filter = RawPtr<Filter>.allocate(count: 1)
             filter.initialize(to: Filter { allows: [weak self] { client, global in
                 guard let self else { return false }
-                return !self.desktop.kept.contains(global) || self.isShell(client)
+                guard let cgroup = self.desktop.kept[global] else { return true }
+                return self.isOf(cgroup, client)
             } })
 
             wl_display_set_global_filter(display, cFunction(allow), filter.cast(to: Opaque.self))
@@ -74,17 +75,23 @@ extension Compositor: JinxDesktopV1Requests {
 
     /// No client but the shell finds this global or can bind it.
     fn keepForShell(_ global: RawPtr<wl_global>) {
-        desktop.kept.append(global.address)
+        keep(global, for: shellCgroup)
+    }
+
+    fn keep(_ global: RawPtr<wl_global>, for cgroup: String) {
+        desktop.kept[global.address] = cgroup
     }
 
     /// Whether systemd started the client's process as the shell. Everything
     /// of a user's runs as the same user, and any program can be started under
     /// the shell's name; but none can put itself in the control group of a
     /// service of the system.
-    fn isShell(_ client: RawPtr<wl_client>) -> Bool {
+    fn isShell(_ client: RawPtr<wl_client>) -> Bool => isOf(shellCgroup, client)
+
+    fn isOf(_ cgroup: String, _ client: RawPtr<wl_client>) -> Bool {
         unsafe {
             guard let process = PeerProcess.connected(to: wl_client_get_fd(client)) else { return false }
-            return process.controlGroup == shellCgroup
+            return !cgroup.isEmpty && process.controlGroup == cgroup
         }
     }
 

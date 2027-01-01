@@ -1,0 +1,5 @@
+[
+  {"name": "window", "promise": "The login window is a desktop of its own, whose account can do nothing else", "run": ["/usr/bin/bash", "-c", "[[ $(getent passwd jinx-login-window) == *:34:34:*:/usr/bin/false ]] && echo nobody"], "says": "nobody"},
+  {"name": "sandbox", "promise": "The login service is root, and can gain nothing more", "unit": "jinx-login.service", "has": {"ActiveState": "active", "NoNewPrivileges": "yes", "ProtectSystem": "strict"}},
+  {"name": "others", "promise": "Nobody but the login window logs someone in", "run": ["/usr/bin/bash", "-c", "systemd-run --uid=jinx --wait -q busctl call io.jinx.Login /io/jinx/Login io.jinx.Login LogIn ss jinx jinx || echo refused"], "says": "refused"}
+]

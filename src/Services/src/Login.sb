@@ -1,0 +1,46 @@
+module Services
+
+import DBus
+
+/// Someone whom the login window offers.
+@record
+@derive(Equatable)
+public struct LoginPerson {
+    public var name: String
+    public var fullName: String
+    public var id: Int
+
+    /// Whether their desktop is there already, behind a lock.
+    public var isLoggedIn: Bool
+}
+
+/// Who is at the screen: each has a desktop of their own, and one is in front.
+@service("io.jinx.Login", name: "io.jinx.Login", path: "/io/jinx/Login", version: 1)
+public protocol Login: Sendable {
+    /// Those who can log in, by their number.
+    fn people() async throws -> LoginPerson[]
+
+    /// Brings someone's desktop to the front, and starts it if it is not there.
+    /// Only the login window asks. False is that the password is not theirs.
+    fn logIn(_ name: String, _ password: String) async throws -> Bool
+
+    /// Whether this is the caller's own password, for what locks their screen.
+    fn unlock(_ password: String) async throws -> Bool
+
+    /// Locks the caller's own screen, and answers once nothing of it is seen.
+    fn lock() async throws
+
+    /// Ends the caller's own desktop with all that is on it. Who wants
+    /// applications to be asked first has done so.
+    fn logOut() async throws
+
+    /// Locks the caller's screen and shows the login window, from where they come
+    /// back with their password.
+    fn switchUser() async throws
+
+    /// As 'logIn', without a password: only root asks.
+    fn open(_ name: String) async throws
+
+    /// Someone's desktop has failed for good: only root says so.
+    fn ended(_ id: Int) async throws
+}

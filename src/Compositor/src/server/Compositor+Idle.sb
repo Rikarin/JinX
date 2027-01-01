@@ -1,0 +1,141 @@
+module Main
+
+import Sable.Interop
+import Sable.Math
+import Wlroots
+
+/// What becomes of the screen when nothing is done for long: first it is dimmed, then
+/// the shell is asked to lock it. Each in milliseconds, 0 for never.
+struct Idle {
+    var dims: U32 = 0
+    var locks: U32 = 0
+    var timer: RawPtr<wl_event_source> = .null
+
+    /// When something was done last, and whether the shell was asked since.
+    var since: U32 = 0
+    var isAsked = false
+
+    /// Over all there is, a locked screen as well, and since when.
+    var shade: RawPtr<wlr_scene_rect>? = none
+    var shadeSince: U32 = 0
+
+    /// How dark it gets, and how soon.
+    static let depth: F64 = 0.6
+    static let fade: F64 = 700
+}
+
+fn actOnTimer(_ data: RawPtr<Opaque>) -> CInt {
+    unsafe {
+        data.cast(to: TimerAct.self).load().act()
+    }
+
+    return 0
+}
+
+struct TimerAct {
+    let act: () -> ()
+}
+
+extension Compositor {
+    /// As the shell has it from the settings.
+    fn setIdle(_ object: JinxDesktopV1, dim: U32, lock: U32) {
+        idle.dims = dim
+        idle.locks = lock
+        if idle.timer.isNull {
+            unsafe {
+                let act = RawPtr<TimerAct>.allocate(count: 1)
+                act.initialize(to: TimerAct { act: [weak self] { self?.sit() } })
+                idle.timer = wl_event_loop_add_timer(wl_display_get_event_loop(display), cFunction(actOnTimer), act.cast(to: Opaque.self))
+            }
+        }
+
+        stir()
+    }
+
+    /// Something was done: it begins anew.
+    fn stir() {
+        idle.since = milliseconds()
+        idle.isAsked = false
+        undim()
+        sit()
+    }
+
+    /// Does what is due, and waits for what is next.
+    fn sit() {
+        if idle.timer.isNull { return }
+        // A film is watched with the hands away from the keys.
+        if isKeptAwake { idle.since = milliseconds() }
+        let passed = milliseconds() &- idle.since
+        var next: U32 = 0
+        if idle.dims > 0 {
+            if passed >= idle.dims { dim() } else { next = idle.dims - passed }
+        }
+
+        if idle.locks > 0 && !isScreenLocked && !idle.isAsked {
+            if passed >= idle.locks {
+                idle.isAsked = true
+                for shell in desktop.shells {
+                    shell.sendLockAsked()
+                }
+            } else {
+                let left = idle.locks - passed
+                next = next == 0 ? left : min(next, left)
+            }
+        }
+
+        if isKeptAwake && next == 0 { next = 1000 }
+        unsafe {
+            _ = wl_event_source_timer_update(idle.timer, CInt(min(next, 86_400_000)))
+        }
+    }
+
+    fn dim() {
+        if idle.shade != none { return }
+        let clear: CFloat[] = [0, 0, 0, 0]
+        idle.shade = clear.withPointer {
+            unsafe {
+                return wlr_scene_rect_create(layers.shade, 16384, 16384, $0)
+            }
+        }
+
+        idle.shadeSince = milliseconds()
+        say("dimmed")
+        drawAnew()
+    }
+
+    fn undim() {
+        guard let shade = idle.shade else { return }
+        idle.shade = none
+        unsafe {
+            wlr_scene_node_destroy(shade.cast(to: wlr_scene_node.self))
+        }
+
+        say("no longer dimmed")
+    }
+
+    /// One step darker with each picture, until it is dark enough.
+    fn placeShade(on output: RawPtr<wlr_output>) {
+        guard let shade = idle.shade else { return }
+        let part = min(F64(milliseconds() &- idle.shadeSince) / Idle.fade, 1)
+        let color = [0, 0, 0, CFloat(Idle.depth * part)]
+        color.withPointer {
+            unsafe {
+                wlr_scene_rect_set_color(shade, $0)
+            }
+        }
+
+        if part < 1 {
+            unsafe {
+                wlr_output_schedule_frame(output)
+            }
+        }
+    }
+
+    fn drawAnew() {
+        for screen in screens {
+            unsafe {
+                wlr_output_schedule_frame(screen.output)
+            }
+        }
+    }
+}

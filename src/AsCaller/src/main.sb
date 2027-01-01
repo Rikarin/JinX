@@ -1,0 +1,175 @@
+module Main
+
+import Sable.Interop
+import Sable.IO
+import Sable.Process
+import Sable.Text
+
+// Runs a program as whoever is at the other end of the socket on its standard
+// input, with what a session gives them:
+//
+//   jinx-as-caller [--named] <program> [<arguments>]
+//
+// One socket of the system's so serves everyone who has a desktop, and who asks
+// gets what they ask for as themselves: the kernel says who it is, and not they.
+// It starts as root, and reads nothing from them before it is them.
+//
+// With --named a line comes first, with the number of whom it is for. That is
+// for a socket on which nobody connects but the system.
+
+/// What people have: below are the system's own.
+let first = 1000
+let nobody = 65534
+
+/// The last number of a user: the one after it means none to the kernel, and so
+/// "stay who you are".
+let last = 4_294_967_294
+
+/// How long a line with a number may be.
+let longest = 12
+
+/// `struct ucred`.
+struct Peer {
+    var process: CInt = 0 // sable:allow unused_internal: the kernel's layout
+    var user: U32 = 0
+    var group: U32 = 0 // sable:allow unused_internal: the kernel's layout
+}
+
+/// `struct passwd`, as glibc has it.
+struct Person {
+    var name: RawPtr<CChar> = .null
+    var password: RawPtr<CChar> = .null // sable:allow unused_internal: glibc's layout
+    var user: U32 = 0
+    var group: U32 = 0
+    var fullName: RawPtr<CChar> = .null // sable:allow unused_internal: glibc's layout
+    var home: RawPtr<CChar> = .null
+    var shell: RawPtr<CChar> = .null
+}
+
+@extern("c")
+unsafe fn getsockopt(_ socket: CInt, _ level: CInt, _ option: CInt, _ value: RawPtr<Peer>, _ size: RawPtr<U32>) -> CInt
+
+@extern("c")
+unsafe fn read(_ file: CInt, _ bytes: RawPtr<U8>, _ count: U64) -> Int
+
+@extern("c")
+unsafe fn getpwuid(_ user: U32) -> RawPtr<Person>
+
+@extern("c")
+unsafe fn initgroups(_ name: RawPtr<CChar>, _ group: U32) -> CInt
+
+@extern("c")
+unsafe fn setresgid(_ real: U32, _ effective: U32, _ saved: U32) -> CInt
+
+@extern("c")
+unsafe fn setresuid(_ real: U32, _ effective: U32, _ saved: U32) -> CInt
+
+@extern("c")
+unsafe fn setenv(_ name: CStr, _ value: RawPtr<CChar>, _ overwrite: CInt) -> CInt
+
+@extern("c")
+unsafe fn chdir(_ path: RawPtr<CChar>) -> CInt
+
+@extern("c")
+unsafe fn execv(_ program: CStr, _ arguments: RawPtr<RawPtr<CChar>>) -> CInt
+
+/// The user at the other end, as the kernel has it from when they connected.
+fn caller() -> Int? {
+    var peer = [Peer()]
+    var size = [12 as U32]
+    let status = peer.withMutablePointer { peer in
+        size.withMutablePointer { size in
+            unsafe {
+                return getsockopt(0, 1, 17, peer, size)
+            }
+        }
+    }
+
+    return status == 0 ? Int(peer[0].user) : none
+}
+
+/// The number in the first line, a byte at a time: the rest is the program's.
+fn named() -> Int? {
+    var line: U8[] = []
+    while line.count < longest {
+        var byte = [0 as U8]
+        let count = byte.withMutablePointer { byte in
+            unsafe {
+                return read(0, byte, 1)
+            }
+        }
+
+        if count != 1 { return none }
+        if byte[0] == 10 { return try? Int.parse(String.fromUtf8Lossy(line)) }
+        line.append(byte[0])
+    }
+
+    return none
+}
+
+fn set(_ name: String, _ value: String) -> Bool => name.withCString { name in
+    value.withCString { value in
+        unsafe {
+            return setenv(name, value.pointer, 1) == 0
+        }
+    }
+}
+
+/// Becomes them for good: the groups first, which only root may set.
+fn turn(into user: Int) -> Bool {
+    unsafe {
+        let found = getpwuid(U32(user))
+        if found.isNull { return false }
+        let person = found.load()
+        guard person.user == U32(user), initgroups(person.name, person.group) == 0,
+            setresgid(person.group, person.group, person.group) == 0, setresuid(person.user, person.user, person.user) == 0 else { return false }
+        for (name, value) in [("HOME", person.home), ("USER", person.name), ("LOGNAME", person.name), ("SHELL", person.shell)] {
+            if name.withCString({ name in
+                unsafe {
+                    setenv(name, value, 1)
+                }
+            }) != 0 {
+                return false
+            }
+        }
+
+        // A home that is not there keeps nobody from being told so.
+        _ = chdir(person.home)
+    }
+
+    return set("XDG_RUNTIME_DIR", "/run/user/\(user)") && set("WAYLAND_DISPLAY", "wayland-0")
+}
+
+fn main() -> Int {
+    var arguments = Environment.arguments()
+    let isNamed = arguments.first == "--named"
+    if isNamed { arguments.remove(at: 0) }
+    guard let program = arguments.first, program.hasPrefix("/") else {
+        Console.writeErrorLine("usage: jinx-as-caller [--named] <program> [<arguments>]")
+        return 2
+    }
+
+    guard let user = isNamed ? named() : caller() else {
+        Console.writeErrorLine("jinx-as-caller: nobody knows who asks")
+        return 1
+    }
+
+    guard user >= first && user <= last && user != nobody else {
+        Console.writeErrorLine("jinx-as-caller: user \(user) has no desktop")
+        return 1
+    }
+
+    guard turn(into: user) else {
+        Console.writeErrorLine("jinx-as-caller: cannot be user \(user)")
+        return 1
+    }
+
+    arguments.withCStrings { arguments in
+        program.withCString { program in
+            _ = unsafe { execv(program, arguments) }
+        }
+    }
+
+    Console.writeErrorLine("jinx-as-caller: \(program) did not start")
+    return 1
+}

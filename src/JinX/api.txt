@@ -154,6 +154,9 @@ JinX/SystemError/==	public operator == (lhs: SystemError, rhs: SystemError) -> B
 JinX/SystemError/init	public init(_ message: String, isRefused: Bool = false)
 JinX/SystemError/isRefused	public let isRefused: Bool
 JinX/SystemError/message	public let message: String
+JinX/SystemLock	public enum SystemLock
+JinX/SystemLock/change	public static fn change(_ now: LockSettings, to next: LockSettings) async throws
+JinX/SystemLock/follow	public static fn follow(_ told: @escaping @Sendable (LockSettings) -> Void)
 JinX/SystemNotices	public enum SystemNotices
 JinX/SystemNotices/change	public static fn change(_ now: NoticeSettings, to next: NoticeSettings) async throws
 JinX/SystemNotices/follow	public static fn follow(_ told: @escaping @Sendable (NoticeChange) -> Void)

@@ -15,9 +15,9 @@ jinx_build() {
         --target="$SABLE_TRIPLE" --sysroot="$SYSROOT"
     jinx_sable_build Compositor jinx-compositor
 
-    # Enabled by the jinx-system recipe.
-    install -D -m 644 "$RECIPE_DIR/jinx-compositor.service" \
-                      "$DESTDIR/usr/lib/systemd/system/jinx-compositor.service"
+    # Started by the login.
+    install -D -m 644 "$RECIPE_DIR/jinx-compositor@.service" \
+                      "$DESTDIR/usr/lib/systemd/system/jinx-compositor@.service"
 }
 
 jinx_check() {

@@ -158,18 +158,24 @@ start() {
     # /data/cores, also what has a read-only system around it, as the shell.
     run "[ -e /usr/lib/systemd/systemd-coredump ]" || {
         run "mkdir -p /data/cores && chmod 1733 /data/cores && echo '/data/cores/%e.%p.%t' > /proc/sys/kernel/core_pattern" || die 'crashes are not kept'
-        run "for u in /usr/lib/systemd/system/jinx-*.service; do d=/run/systemd/system/\${u##*/}.d; mkdir -p \$d; printf '[Service]\\nReadWritePaths=/data/cores\\n' > \$d/cores.conf; done; systemctl daemon-reload; systemctl try-restart jinx-shell" || die 'crashes are not kept'
+        run "for u in /usr/lib/systemd/system/jinx-*.service; do d=/run/systemd/system/\${u##*/}.d; mkdir -p \$d; printf '[Service]\\nReadWritePaths=/data/cores\\n' > \$d/cores.conf; done; systemctl daemon-reload; systemctl try-restart jinx-shell@1000" || die 'crashes are not kept'
     }
+    # What is pushed is for a desktop that is open: nobody has to log in for it. Who
+    # logs out of it sees the login window.
+    run 'jinx-login open jinx' || die 'the desktop does not open'
     # As sharp and as large as on the machine the window is on.
     [ "$scale" = 1 ] || {
         start_with jinx-compositor /usr/bin/jinx-compositor " --size $size --scale $scale"
-        run 'systemctl restart jinx-compositor jinx-shell'
+        run 'systemctl restart jinx-compositor@1000 jinx-shell@1000'
     }
-    run 'systemctl is-active jinx-compositor jinx-shell' || die 'the desktop is not up'
+    run 'systemctl is-active jinx-compositor@1000 jinx-shell@1000' || die 'the desktop is not up'
 }
 
 # <program>: whose systemd has its unit, the system's or the user's own.
 manager_of() { case "$1" in jinx-settings) echo user ;; *) echo system ;; esac; }
+# <program>: the unit it is the program of, and that of the desktop that is open.
+file_of() { case "$1" in jinx-shell|jinx-compositor) echo "$1@" ;; *) echo "$1" ;; esac; }
+unit_of() { case "$1" in jinx-shell|jinx-compositor) echo "$1@1000" ;; *) echo "$1" ;; esac; }
 # <program> <arguments of systemctl>: what asks that one.
 control() {
     case "$(manager_of "$1")" in
@@ -180,7 +186,7 @@ control() {
 
 # <program> <path> [<options>]: what its unit starts, until the VM stops.
 start_with() {
-    run "s=/usr/lib/systemd/$(manager_of "$1"); for u in $1.service; do [ -e \$s/\$u ] || continue; d=/run/systemd/$(manager_of "$1")/\$u.d; mkdir -p \$d; c=\$(while read -r l; do [[ \$l != ExecStart=* ]] || echo \"\$l\"; done < \$s/\$u); printf '[Service]\\nExecStart=\\n%s\\n' \"\${c/\\/usr\\/bin\\/$1/$2}${3:-}\" > \$d/live.conf; done; $(control "$1" daemon-reload)"
+    run "s=/usr/lib/systemd/$(manager_of "$1"); for u in $(file_of "$1").service; do [ -e \$s/\$u ] || continue; d=/run/systemd/$(manager_of "$1")/\$u.d; mkdir -p \$d; c=\$(while read -r l; do [[ \$l != ExecStart=* ]] || echo \"\$l\"; done < \$s/\$u); printf '[Service]\\nExecStart=\\n%s\\n' \"\${c/\\/usr\\/bin\\/$1/$2}${3:-}\" > \$d/live.conf; done; $(control "$1" daemon-reload)"
 }
 
 # <program>: whether it is an application.
@@ -214,7 +220,7 @@ push() {
         return
     fi
     start_with "$1" "/data/live/$1" "$more"
-    run "$(control "$1" "restart $1") && $(control "$1" "is-active $1")"
+    run "$(control "$1" "restart $(unit_of "$1")") && $(control "$1" "is-active $(unit_of "$1")")"
 }
 
 reset() {
@@ -226,7 +232,7 @@ reset() {
             run "$(find_program "$name") && umount -l \"\${its%/Contents/*}\" 2> /dev/null; true"
             continue
         fi
-        run "f=/run/systemd/$(manager_of "$name")/$name.service.d/live.conf; [ ! -e \$f ] || { rm -f \$f; $(control "$name" daemon-reload); $(control "$name" "try-restart $name"); }"
+        run "f=/run/systemd/$(manager_of "$name")/$(file_of "$name").service.d/live.conf; [ ! -e \$f ] || { rm -f \$f; $(control "$name" daemon-reload); $(control "$name" "try-restart $(unit_of "$name")"); }"
     done
 }
 

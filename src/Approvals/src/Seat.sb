@@ -1,0 +1,24 @@
+module ApprovalService
+
+import DBus
+
+/// The screen and what is before it, as logind knows it.
+public enum Seat {
+    static let logind: String = "org.freedesktop.login1"
+
+    /// Who is logged in on the desktop that is in front; none at the login window,
+    /// and on a console without one.
+    public static async fn user(on connection: Connection) -> Int? {
+        do {
+            let active = try await get(connection, "/org/freedesktop/login1/seat/seat0", "Seat", "ActiveSession")
+            guard let path = active.held.last?.text, path != "/" else { return none }
+            guard try await get(connection, path, "Session", "Type").text == "wayland", try await get(connection, path, "Session", "Class").text == "user" else { return none }
+            return try await get(connection, path, "Session", "User").held.first?.number
+        } catch {
+            return none
+        }
+    }
+
+    static async fn get(_ connection: Connection, _ path: String, _ interface: String, _ name: String) throws -> Variant =>
+        try (await connection.ask(Message.call(logind, path, "org.freedesktop.DBus.Properties", "Get").with("\(logind).\(interface)").with(name))).value(Variant.self)
+}

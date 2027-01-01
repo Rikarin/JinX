@@ -1,0 +1,16 @@
+import Sable.Build
+
+// What asks who is there, before a desktop and over one that is locked: the time,
+// the people and a password. Nothing here knows of a screen or the bus.
+
+let manifest = Package {
+    name: "login-panel",
+    version: "0.1.0",
+    publish: false,
+    targets: [.library(path: "src/LoginPanel.sb")],
+    dependencies: [
+        .path("services", "../Services"),
+        .path("theme", "../Theme"),
+        .git("anbu", "https://github.com/SableLang/Anbu", rev: "36a0f0d666687f18330882df87947d1a476167ce"),
+    ],
+}

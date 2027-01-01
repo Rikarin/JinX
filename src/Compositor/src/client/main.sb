@@ -412,6 +412,10 @@ async fn main() -> Int {
             try await ask(arguments[1], of: arguments[2])
         } else if arguments.first == "part" {
             try await part(arguments.dropFirst(1).toArray())
+        } else if arguments.first == "waiting" {
+            try await waiting(dims: U32.parse(arguments[1]), locks: U32.parse(arguments[2]))
+        } else if arguments.first == "lock" {
+            try await lock(arguments.dropFirst(1).toArray())
         } else if arguments.first == "glass" {
             try await glass(arguments[1], at: arguments.count > 2 ? arguments[2] : "0,0")
         } else if arguments.first == "guess" {

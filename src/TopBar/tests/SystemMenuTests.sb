@@ -29,7 +29,7 @@ fn isShown(_ ui: TestDocument) -> Bool => ui.query("system-panel").single().boun
 fn theSystemsMenuIsLaidOutAsOnAMac() {
     let (ui, _, _) = shown()
     let menu = opened(ui)
-    expect(menu.items.map { $0.label } == ["About This Computer", "System Settings…", "App Store…", "Recent Items", "Force Quit…", "Sleep", "Restart…", "Shut Down…", "Lock Screen", "Log Out…"], "\(menu.items.map { $0.label })")
+    expect(menu.items.map { $0.label } == ["About This Computer", "System Settings…", "App Store…", "Recent Items", "Force Quit…", "Sleep", "Restart…", "Shut Down…", "Lock Screen", "Switch User", "Log Out…"], "\(menu.items.map { $0.label })")
     // What there is nothing behind says so.
     expect(menu.items.filter { !$0.isDisabled }.map { $0.label } == ["About This Computer", "Restart…", "Shut Down…"], "\(menu.items.filter { !$0.isDisabled }.map { $0.label })")
 }
@@ -48,6 +48,30 @@ fn aRestartIsAskedAbout() {
     click(ui, button("Shut Down", ui)!)
     expect(said.lines == ["Restart", "ShutDown"], "\(said.lines)")
     expect(!top.isOpen)
+}
+
+@test
+fn oneLogsOutWhereThereIsALoginWindow() {
+    let (ui, top, said) = shown()
+    top.powered = { said.lines.append("\($0)") }
+    top.insisted = { said.lines.append("\($0) anyway") }
+    top.locked = { said.lines.append("locked") }
+    top.switched = { said.lines.append("switched") }
+    choose("Lock Screen", ui)
+    choose("Switch User", ui)
+    expect(said.lines.isEmpty, "neither without one")
+    top.canLogOut = true
+    choose("Lock Screen", ui)
+    choose("Switch User", ui)
+    expect(said.lines == ["locked", "switched"], "\(said.lines)")
+    said.lines = []
+    choose("Log Out…", ui)
+    ui.pressKey(.Enter)
+    expect(said.lines == ["LogOut"], "\(said.lines)")
+    top.show(interrupted: .LogOut, by: ["io.jinx.TextEdit"])
+    ui.run(.Layout)
+    click(ui, button("Log Out Anyway", ui)!)
+    expect(said.lines == ["LogOut", "LogOut anyway"], "\(said.lines)")
 }
 
 @test

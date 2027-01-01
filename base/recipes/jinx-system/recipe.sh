@@ -121,6 +121,7 @@ messagebus:x:18:18:D-Bus Message Bus:/nonexistent:/usr/bin/false
 jinx-system-info:x:30:30:JinX system information:/nonexistent:/usr/bin/false
 systemd-coredump:x:31:31:systemd Core Dumper:/nonexistent:/usr/bin/false
 jinx-crash-reports:x:32:32:JinX crash reports:/nonexistent:/usr/bin/false
+jinx-login-window:x:34:34:JinX login window:/var/lib/jinx-shell/34:/usr/bin/false
 $JINX_USER:x:$JINX_USER_UID:$JINX_USER_UID:JinX User:/home/$JINX_USER:/usr/bin/zsh
 nobody:x:65534:65534:Nobody:/:/usr/bin/false
 EOF
@@ -132,7 +133,9 @@ EOF
     # _seatd is the entire authorization model for the display: seatd runs as
     # root, owns the DRM device and every input device, and hands them out to
     # whoever can talk to its socket — which is this group and nothing else.
-    # The compositor is in it, and that is why the compositor is not root.
+    # The compositor's unit is in it, and that is why the compositor is not root;
+    # no account is, or any program of theirs could watch what is typed. In the
+    # same way only the shell's unit is in jinx-power, which restarts and shuts down.
     cat > "$DESTDIR/etc/group" <<EOF
 root:x:0:
 daemon:x:1:
@@ -156,10 +159,12 @@ messagebus:x:18:
 kvm:x:19:
 sgx:x:20:
 systemd-journal:x:21:$JINX_USER
-_seatd:x:22:$JINX_USER
+_seatd:x:22:
 jinx-system-info:x:30:
 systemd-coredump:x:31:
 jinx-crash-reports:x:32:
+jinx-power:x:33:
+jinx-login-window:x:34:
 users:x:100:
 $JINX_USER:x:$JINX_USER_UID:
 nogroup:x:65534:
@@ -188,6 +193,7 @@ EOF
         printf 'jinx-system-info:!*:20000::::::\n'
         printf 'systemd-coredump:!*:20000::::::\n'
         printf 'jinx-crash-reports:!*:20000::::::\n'
+        printf 'jinx-login-window:!*:20000::::::\n'
         printf '%s:%s:20000:0:99999:7:::\n' "$JINX_USER" "$user_hash"
         printf 'nobody:!*:20000::::::\n'
     } > "$DESTDIR/etc/shadow"
@@ -431,17 +437,16 @@ _units() {
     # `systemctl preset-all` would produce, written by hand because there is no
     # point at which the image is writable and running.
     ln -sfn /usr/lib/systemd/system/graphical.target "$DESTDIR/etc/systemd/system/default.target"
-    ln -sfn /usr/lib/systemd/system/jinx-compositor.service \
-            "$DESTDIR/etc/systemd/system/graphical.target.wants/jinx-compositor.service"
-    ln -sfn /usr/lib/systemd/system/jinx-shell.service \
-            "$DESTDIR/etc/systemd/system/graphical.target.wants/jinx-shell.service"
+    # The login window, and from it everyone's desktop.
+    ln -sfn /usr/lib/systemd/system/jinx-login.service \
+            "$DESTDIR/etc/systemd/system/graphical.target.wants/jinx-login.service"
     # The user's own systemd, which has the session's bus and its services. A
-    # login starts it, and the desktop comes without one until there is a greeter
-    # (#25).
+    # login starts it.
     install -D -m 644 "$RECIPE_DIR/user@.service.conf" \
                       "$DESTDIR/usr/lib/systemd/system/user@.service.d/jinx.conf"
-    ln -sfn /usr/lib/systemd/system/user@.service \
-            "$DESTDIR/etc/systemd/system/graphical.target.wants/user@$JINX_USER_UID.service"
+    # logind puts a login on each console that comes to the front and is empty. Those
+    # are for desktops here, and the one for text is below.
+    install -D -m 644 "$RECIPE_DIR/logind.conf" "$DESTDIR/usr/lib/systemd/logind.conf.d/jinx.conf"
     install -d "$DESTDIR/etc/systemd/user/default.target.wants"
     for unit in jinx-settings jinx-beacon; do
         ln -sfn "/usr/lib/systemd/user/$unit.service" \
@@ -558,11 +563,6 @@ d /data/settings     0755 root root -
 # onto the partition that does not exist until first boot — so tmpfiles creates
 # it, which is also what would happen for any later account.
 d /data/home/$JINX_USER 0700 $JINX_USER $JINX_USER -
-
-# The desktop is no login (#25), and with the last of those, on another console,
-# logind would end all that is the user's, and the desktop with it.
-d /var/lib/systemd/linger            0755 root root -
-f /var/lib/systemd/linger/$JINX_USER 0644 root root -
 EOF
 }
 
@@ -599,9 +599,7 @@ jinx_check() {
                     etc/systemd/system/getty.target.wants/getty@tty2.service \
                     etc/systemd/system/multi-user.target.wants/seatd.service \
                     etc/systemd/system/sysinit.target.wants/jinx-splash.service \
-                    etc/systemd/system/graphical.target.wants/jinx-compositor.service \
-                    etc/systemd/system/graphical.target.wants/jinx-shell.service \
-                    etc/systemd/system/graphical.target.wants/user@1000.service \
+                    etc/systemd/system/graphical.target.wants/jinx-login.service \
                     etc/systemd/user/default.target.wants/jinx-{settings,beacon}.service \
                     etc/systemd/system/graphical.target.wants/jinx-open.socket \
                     etc/systemd/system/graphical.target.wants/jinx-picker.socket \

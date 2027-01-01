@@ -1,0 +1,210 @@
+module LoginService
+
+import AccountsService
+import DBus
+import Sable.Concurrency
+import Sable.Diagnostics
+import Sable.Hosting
+import Services
+
+/// Who has a desktop, and which is in front. The login window is one as well, of an
+/// account that is nobody's.
+///
+/// One thing at a time is done to them: to log in takes a while, and another who
+/// wants the screen meanwhile waits for it.
+public actor Desks: Login {
+    /// The account of the login window.
+    public static let window: Int = 34
+
+    /// The second is for a login by text, whatever becomes of the desktops.
+    static let consoles: Int[] = [1, 3, 4, 5, 6, 7, 8, 9]
+
+    let machine: any Machine
+    let logger: Logger
+    let accounts: @Sendable () throws -> Account[]
+    let isRight: @Sendable async (String, String) -> Bool
+    let asker: @Sendable async () throws -> Asker
+
+    /// The consoles, by whose desktop is on them.
+    var open: [Int: Int] = [:]
+    let changing: AsyncMutex = AsyncMutex()
+
+    /// Whether a password is being looked at: no other is, by how many connections
+    /// it may come, so that guessing is as slow as PAM has it.
+    var isChecking = false
+
+    public init(
+        _ machine: any Machine, _ logger: Logger, accounts: @escaping @Sendable () throws -> Account[], check: @escaping @Sendable async (String, String) -> Bool,
+        asker: @escaping @Sendable async () throws -> Asker = { try await Asker.current() }) {
+        self.machine = machine
+        self.logger = logger
+        self.accounts = accounts
+        isRight = check
+        self.asker = asker
+    }
+
+    /// Takes over what an earlier run of this left, and shows the login window where
+    /// nobody is logged in.
+    public async fn begin() {
+        try? await alone {
+            for (user, console) in machine.consoles() {
+                if await machine.isRunning(user) { open[user] = console } else { await close(user) }
+            }
+
+            if open.isEmpty { await showWindow() }
+        }
+    }
+
+    public async fn people() throws -> LoginPerson[] =>
+        try persons().map { LoginPerson { name: $0.name, fullName: $0.fullName, id: $0.id, isLoggedIn: open[$0.id] != none } }
+
+    public async fn logIn(_ name: String, _ password: String) throws -> Bool {
+        guard case .User(Desks.window) = try await asker() else { throw refused("only the login window logs someone in") }
+        guard let person = try persons().first(where: { $0.name == name }) else { return false }
+        guard try await check(name, password) else { return false }
+        try await bring(person)
+        return true
+    }
+
+    public async fn unlock(_ password: String) throws -> Bool {
+        let person = try await caller()
+        return try await check(person.name, password)
+    }
+
+    public async fn logOut() throws {
+        let person = try await caller()
+        try await alone {
+            guard open[person.id] != none else { throw refused("\(person.name) has no desktop") }
+            // First what comes after it, and no console without anything between.
+            await showWindow()
+            await close(person.id)
+            logger.log(.Info, "logged out", [field("user", person.name)])
+        }
+    }
+
+    public async fn lock() throws {
+        let person = try await caller()
+        try await alone {
+            guard open[person.id] != none else { throw refused("\(person.name) has no desktop") }
+            try await machine.lock(person.id)
+        }
+    }
+
+    /// Locks the desktop that is in front, as the computer is about to sleep: who wakes
+    /// it may be another.
+    public async fn sleep() {
+        do {
+            try await alone {
+                let front = machine.front()
+                if let (user, _) = open.first(where: { $0.1 == front }), user != Desks.window { try await machine.lock(user) }
+            }
+        } catch {
+            logger.log(.Error, "asleep without being locked: \(error)", [])
+        }
+    }
+
+    public async fn switchUser() throws {
+        let person = try await caller()
+        try await alone {
+            guard open[person.id] == machine.front() else { throw refused("\(person.name) is not at the screen") }
+            // What is not locked is left to nobody else.
+            try await machine.lock(person.id)
+            await showWindow()
+        }
+    }
+
+    public async fn open(_ name: String) throws {
+        guard case .System = try await asker() else { throw refused("only root needs no password") }
+        guard let person = try persons().first(where: { $0.name == name }) else { throw ServiceError(ServiceError.invalidArguments, "nobody is called \(name)") }
+        try await bring(person)
+    }
+
+    public async fn ended(_ id: Int) throws {
+        guard case .System = try await asker() else { throw refused("only root knows") }
+        try await alone {
+            guard let console = open[id] else { return }
+            logger.log(.Error, "a desktop ended", [field("user", id)])
+            let wasInFront = console == machine.front()
+            await close(id)
+            if wasInFront { await showWindow() }
+        }
+    }
+
+    // ------------------------------------------------------------------------
+
+    fn refused(_ why: String) -> ServiceError => ServiceError(ServiceError.accessDenied, why)
+
+    /// Whoever can have a desktop: below are the system's own.
+    fn persons() throws -> Account[] => try accounts().filter { $0.id >= 1000 && $0.id != 65534 }
+
+    async fn caller() throws -> Account {
+        guard case .User(let id) = try await asker(), let person = try persons().first(where: { $0.id == id }) else { throw refused("that is nobody who logs in") }
+        return person
+    }
+
+    async fn check(_ name: String, _ password: String) throws -> Bool {
+        if isChecking { throw refused("another password is being looked at") }
+        isChecking = true
+        let isTheirs = await isRight(name, password)
+        isChecking = false
+        if !isTheirs { logger.log(.Warning, "wrong password", [field("user", name)]) }
+        return isTheirs
+    }
+
+    async fn bring(_ person: Account) throws {
+        try await alone {
+            if let console = open[person.id] {
+                try await machine.unlock(person.id)
+                try await machine.show(console)
+            } else {
+                try await start(person.id)
+                logger.log(.Info, "logged in", [field("user", person.name)])
+            }
+
+            // Its work is done, and it takes memory.
+            if open[Desks.window] != none { await close(Desks.window) }
+        }
+    }
+
+    async fn showWindow() {
+        do {
+            if let console = open[Desks.window] {
+                try await machine.show(console)
+            } else {
+                try await start(Desks.window)
+            }
+        } catch {
+            logger.log(.Error, "no login window: \(error)", [])
+        }
+    }
+
+    /// On the first console that is free. If it does not start, what was in front
+    /// is again.
+    async fn start(_ user: Int) throws {
+        guard let console = Desks.consoles.first(where: { one in !open.values.contains(one) }) else { throw ServiceError(ServiceError.failed, "too many are logged in") }
+        let before = machine.front()
+        open[user] = console
+        do {
+            try machine.write(console: console, of: user)
+            try await machine.show(console)
+            try await machine.start(user)
+        } catch {
+            await close(user)
+            try? await machine.show(before)
+            throw ServiceError(ServiceError.failed, "the desktop did not start: \(error)")
+        }
+    }
+
+    async fn close(_ user: Int) {
+        await machine.stop(user)
+        try? machine.write(console: none, of: user)
+        open[user] = none
+    }
+
+    /// An actor answers others while it waits; what is done here does not. It is
+    /// finished once begun, though who asked may be gone by then, as the login window
+    /// is.
+    async fn alone<T>(_ work: async () throws -> T) throws -> T {
+        return try await withTaskCancellationShield { try await changing.withLock { try await work() } }
+    }
+}

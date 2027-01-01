@@ -1,4 +1,5 @@
-# What draws all that is not an application.
+# What draws all that is not an application, for the user whose number is the
+# instance's.
 #
 # The compositor lets only this unit's process be the shell, by its control
 # group. So the name must stay, and an application that the shell starts needs a
@@ -6,34 +7,37 @@
 # system: in the user's own systemd, whoever is the user could start one by its name.
 
 [Unit]
-Description=JinX shell
+Description=JinX shell of user %i
 Documentation=https://github.com/Rikarin/JinX
-After=jinx-compositor.service
+After=jinx-compositor@%i.service
 # The session's bus, by which it asks whether the desktop is dark.
-After=user@1000.service
-Wants=user@1000.service
-Requires=jinx-compositor.service
+After=user@%i.service
+Wants=user@%i.service
+Requires=jinx-compositor@%i.service
 # Where it is told to ask for a password.
-Requires=jinx-shell-approval.socket
-After=jinx-shell-approval.socket
-PartOf=jinx-compositor.service
+Requires=jinx-shell-approval@%i.socket
+After=jinx-shell-approval@%i.socket
+PartOf=jinx-compositor@%i.service
 # A desktop without its shell is no use: it is tried for as long as it takes.
 StartLimitIntervalSec=0
 
 [Service]
+# By this path the compositor knows it.
+Slice=system.slice
 # Ready once it is connected.
 Type=notify
 NotifyAccess=main
 ExecStart=/usr/bin/jinx-shell
-Sockets=jinx-shell-approval.socket
+Sockets=jinx-shell-approval@%i.socket
 
-User=jinx
-Group=jinx
-Environment=XDG_RUNTIME_DIR=/run/user/1000
+User=%i
+# What restarts, shuts down and sleeps (jinx-power@.socket).
+SupplementaryGroups=jinx-power
+Environment=XDG_RUNTIME_DIR=/run/user/%i
 Environment=WAYLAND_DISPLAY=wayland-0
 
 # What is kept in the dock, in what order.
-StateDirectory=jinx-shell
+StateDirectory=jinx-shell/%i
 
 NoNewPrivileges=yes
 MemoryDenyWriteExecute=yes
@@ -45,6 +49,3 @@ RestrictSUIDSGID=yes
 
 Restart=always
 RestartSec=1
-
-[Install]
-WantedBy=graphical.target

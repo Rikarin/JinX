@@ -1,10 +1,11 @@
 [
-  {"name": "runs", "promise": "The shell runs, and not as root", "unit": "jinx-shell.service", "has": {"ActiveState": "active", "User": "jinx", "NoNewPrivileges": "yes"}},
+  {"name": "runs", "promise": "The shell runs, and not as root", "unit": "jinx-shell@1000.service", "has": {"ActiveState": "active", "User": "1000", "NoNewPrivileges": "yes"}},
   {"name": "reboot", "promise": "Restarting is asked for at a socket", "unit": "jinx-power@reboot.socket"},
-  {"name": "reboot-socket", "promise": "Only the desktop's user asks for it", "file": "/run/jinx/power/reboot", "is": "socket", "mode": "0600", "owner": "jinx:jinx"},
+  {"name": "reboot-socket", "promise": "Only a shell asks for it", "file": "/run/jinx/power/reboot", "is": "socket", "mode": "0660", "owner": "root:jinx-power"},
   {"name": "poweroff", "promise": "Shutting down is asked for at a socket", "unit": "jinx-power@poweroff.socket"},
-  {"name": "poweroff-socket", "promise": "Only the desktop's user asks for it", "file": "/run/jinx/power/poweroff", "is": "socket", "mode": "0600", "owner": "jinx:jinx"},
+  {"name": "poweroff-socket", "promise": "Only a shell asks for it", "file": "/run/jinx/power/poweroff", "is": "socket", "mode": "0660", "owner": "root:jinx-power"},
   {"name": "suspend", "promise": "Sleeping is asked for at a socket", "unit": "jinx-power@suspend.socket"},
-  {"name": "suspend-socket", "promise": "Only the desktop's user asks for it", "file": "/run/jinx/power/suspend", "is": "socket", "mode": "0600", "owner": "jinx:jinx"},
-  {"name": "approval-socket", "promise": "Only the system has the shell ask for a password", "file": "/run/jinx/approval", "is": "socket", "mode": "0600", "owner": "root:root"}
+  {"name": "suspend-socket", "promise": "Only a shell asks for it", "file": "/run/jinx/power/suspend", "is": "socket", "mode": "0660", "owner": "root:jinx-power"},
+  {"name": "approval-socket", "promise": "Only the system has the shell ask for a password", "file": "/run/jinx/approval/1000", "is": "socket", "mode": "0600", "owner": "root:root"},
+  {"name": "power-group", "promise": "Nobody's programs are in the group that restarts and shuts down", "run": ["/usr/bin/bash", "-c", "while IFS=: read -r name _ _ members; do [ \"$name\" != jinx-power ] || echo \"members: $members.\"; done < /etc/group"], "says": "members: ."}
 ]

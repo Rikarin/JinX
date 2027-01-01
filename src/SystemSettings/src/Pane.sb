@@ -10,22 +10,24 @@ public enum Pane {
     Appearance
     Dock
     Notifications
+    Lock
     Users
     About
     Storage
 
     /// Those beside each other in the sidebar, a group each.
-    static let groups: Pane[][] = [[.General, .Appearance, .Dock, .Notifications], [.Users]]
+    static let groups: Pane[][] = [[.General, .Appearance, .Dock, .Notifications], [.Lock, .Users]]
 
     /// Those that General leads to.
     static let general: Pane[] = [.About, .Storage]
-    static let all: Pane[] = [.General, .Appearance, .Dock, .Notifications, .Users, .About, .Storage]
+    static let all: Pane[] = [.General, .Appearance, .Dock, .Notifications, .Lock, .Users, .About, .Storage]
 
     var title: String => match self {
         case .General       => "General"
         case .Appearance    => "Appearance"
         case .Dock          => "Desktop & Dock"
         case .Notifications => "Notifications"
+        case .Lock          => "Lock Screen"
         case .Users         => "Users"
         case .About         => "About"
         case .Storage       => "Storage"
@@ -35,13 +37,14 @@ public enum Pane {
     public var parent: Pane? => Pane.general.contains(self) ? .General : none
 
     /// What a link calls it: `--pane=users`.
-    var word: String => self == .Dock ? "dock" : title.lowercased()
+    var word: String => self == .Dock ? "dock" : self == .Lock ? "lock" : title.lowercased()
 
     var icon: String => match self {
         case .General       => "mdi-cog"
         case .Appearance    => "mdi-theme-light-dark"
         case .Dock          => "mdi-dock-bottom"
         case .Notifications => "mdi-bell-badge"
+        case .Lock          => "mdi-lock"
         case .Users         => "mdi-account-multiple"
         case .About         => "mdi-information-outline"
         case .Storage       => "mdi-harddisk"

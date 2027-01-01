@@ -1,0 +1,21 @@
+import Sable.Build
+
+// Who is logged in: `jinx-login` shows the login window, and starts and ends the
+// desktop of each.
+
+let manifest = Package {
+    name: "login",
+    version: "0.1.0",
+    publish: false,
+    targets: [
+        .library(path: "src/Login.sb"),
+        .executable("jinx-login", path: "src/bin/jinx-login.sb"),
+    ],
+    dependencies: [
+        .path("accounts", "../Accounts"),
+        .path("dbus", "../DBus"),
+        .path("service-host", "../ServiceHost"),
+        .path("services", "../Services"),
+    ],
+    devDependencies: [.path("dbus-testing", "../DBusTesting")],
+}

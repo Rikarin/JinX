@@ -1,0 +1,35 @@
+module JinX
+
+import Sable.IO
+public import Services.{ LockSettings }
+import Services
+
+/// When the screen is dimmed and locked by itself.
+public enum SystemLock {
+    /// Tells it, and again each time it is changed by whoever, on a thread of its
+    /// own; nothing where there is no such desktop.
+    ///
+    /// ```sable ignore
+    /// SystemLock.follow { settings in heard.trySend(settings) }
+    /// ```
+    public static fn follow(_ told: @escaping @Sendable (LockSettings) -> ()) {
+        _ = Task.detached {
+            do {
+                try await LockSettings.follow(try await Connection.session(), told)
+            } catch {
+                Console.writeErrorLine("when the screen is to be locked is not known: \(error)")
+            }
+        }
+    }
+
+    /// Has it be otherwise. What is the same in both is not written.
+    public static async fn change(_ now: LockSettings, to next: LockSettings) throws {
+        let connection = try await Connection.session()
+        defer {
+            connection.close()
+        }
+
+        let values = next.values(besides: now)
+        if !values.isEmpty { try await SettingsClient(connection).write(ShellSettings.domain, values) }
+    }
+}

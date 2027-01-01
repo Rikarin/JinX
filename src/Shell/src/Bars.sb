@@ -49,6 +49,8 @@ final class Bars {
     let trash: TrashWatch
     let folders: DockFolders
     let computer: Computer
+    let login: LoginLink
+    var canLogOut: Bool = false
     let backdrops: Backdrops
 
     /// How the user arranged all this, and that as it was taken over last.
@@ -80,6 +82,7 @@ final class Bars {
         self.backdrops = backdrops
         self.applications = applications
         let waker = platform.waker
+        login = LoginLink(wake: { waker.wake() })
         trash = TrashWatch(.ofUser()) { waker.wake() }
         folders = DockFolders { waker.wake() }
         dockLink = DockLink(wake: { waker.wake() }, said: { say($0) })
@@ -224,6 +227,9 @@ final class Bars {
 
                 bar.top.powered = [weak self] { request in self?.leave(request) }
                 bar.top.insisted = [weak self] { request in self?.ask(request) }
+                bar.top.locked = [weak self] { self?.login.lock() }
+                bar.top.switched = [weak self] { self?.login.switchUser() }
+                bar.top.canLogOut = canLogOut
                 bar.top.launched = [weak self] { application in _ = self?.applications.open(application) }
                 bar.top.settings = [weak self] { pane in self?.openSettings(pane) }
                 bar.top.cleared = [weak self] {
@@ -288,9 +294,18 @@ final class Bars {
         arrange()
     }
 
+    /// What the compositor was told of when to dim and lock.
+    var idleTold: LockSettings? = none
+
     /// Has everything as the settings arrange it, where that is otherwise by now.
     fn arrange() {
         let (next, before) = (arrangement.settings, arranged)
+        if let link, idleTold != next.lock {
+            idleTold = next.lock
+            link.desktop.setIdle(dim: U32(next.lock.dimsAfter * 60_000), lock: U32(next.lock.locksAfter * 60_000))
+            link.flush()
+        }
+
         if next == before { return }
         arranged = next
         backdrops.chosen = next.wallpaper.isEmpty ? none : next.wallpaper
@@ -376,6 +391,7 @@ final class Bars {
     /// Restarts or shuts down once every window has closed, which are asked to.
     fn leave(_ request: PowerRequest) {
         if request == .Sleep {
+            // The login service locks it first.
             ask(request)
             return
         }
@@ -392,6 +408,11 @@ final class Bars {
 
     fn ask(_ request: PowerRequest) {
         departure = none
+        if request == .LogOut {
+            login.logOut()
+            return
+        }
+
         if !computer.ask(request) {
             first?.top.show(refused: request)
         }
@@ -785,6 +806,12 @@ final class Bars {
                 first?.top.showForceQuit()
             }
 
+            if case .LogOutAsked = heard, canLogOut {
+                say("asks whether to log out")
+                first?.top.askLogOut()
+            }
+
+            if case .LockAsked = heard, canLogOut { login.lock() }
             if case .SearchAsked(let output) = heard { search(on: output) }
             if case .MenusAsked(let output) = heard {
                 all.values.first { $0.name == output }?.top.goToMenus()
@@ -807,6 +834,19 @@ final class Bars {
             }
 
             say("menus of \(next.isDesktop ? "the desktop" : next.application.isEmpty ? "nothing" : next.application): \(next.entries.count)")
+        }
+
+        while let heard = login.heard.tryReceive() {
+            match heard {
+                case .There => {
+                    say("one can log out and lock the screen")
+                    canLogOut = true
+                    for bar in all.values {
+                        bar.top.canLogOut = true
+                    }
+                }
+                case .LogOutFailed => first?.top.show(refused: .LogOut)
+            }
         }
 
         if let departure {

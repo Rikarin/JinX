@@ -45,15 +45,15 @@ public actor Authority {
     let logger: Logger
     let clock: HostClock
 
-    /// Who sits at the desktop.
-    let desktopUser: Int
+    /// Whether a user sits at the desktop now.
+    let isAtDesktop: @Sendable async (Int) -> Bool
 
     let accounts: @Sendable () throws -> Account[]
     let isRight: @Sendable async (Reply) -> Bool
     let subject: @Sendable async (String) throws -> Subject
     let parent: @Sendable (Int) -> Int?
     let program: @Sendable (Int) -> String
-    let desktop: @Sendable () -> any Prompt
+    let desktop: @Sendable (Int) -> any Prompt
     let terminal: @Sendable (String) -> any Prompt
 
     var open: [Int: Open] = [:]
@@ -66,14 +66,14 @@ public actor Authority {
     var terminals: [Int: Subject] = [:]
 
     public init(
-        _ actions: Actions, _ logger: Logger, desktopUser: Int, accounts: @escaping @Sendable () throws -> Account[],
+        _ actions: Actions, _ logger: Logger, isAtDesktop: @escaping @Sendable async (Int) -> Bool, accounts: @escaping @Sendable () throws -> Account[],
         check: @escaping @Sendable async (Reply) -> Bool, subject: @escaping @Sendable async (String) throws -> Subject,
-        desktop: @escaping @Sendable () -> any Prompt, terminal: @escaping @Sendable (String) -> any Prompt,
+        desktop: @escaping @Sendable (Int) -> any Prompt, terminal: @escaping @Sendable (String) -> any Prompt,
         parent: @escaping @Sendable (Int) -> Int? = { ApprovalService.parent(of: $0) },
         program: @escaping @Sendable (Int) -> String = { ApprovalService.program(of: $0) }, clock: HostClock = .system) {
         self.actions = actions
         self.logger = logger
-        self.desktopUser = desktopUser
+        self.isAtDesktop = isAtDesktop
         self.accounts = accounts
         isRight = check
         self.subject = subject
@@ -98,7 +98,7 @@ public actor Authority {
         }
 
         if unlocked[name]?.contains(action) ?? false { return .Yes }
-        let rule = subject.user == desktopUser ? its.atDesktop : its.elsewhere
+        let rule = await isAtDesktop(subject.user) ? its.atDesktop : its.elsewhere
         if rule == .Yes { return .Yes }
         if rule == .No { return .No }
         if !mayAsk { return .WouldAsk }
@@ -113,7 +113,8 @@ public actor Authority {
         let its = wanted.compactMap { $0.hasPrefix("io.jinx.") ? actions[$0] : none }
         guard !wanted.isEmpty && its.count == wanted.count else { throw ServiceError(ServiceError.invalidArguments, "that cannot be unlocked") }
         if subject.user != 0 {
-            let rules = its.map { subject.user == desktopUser ? $0.atDesktop : $0.elsewhere }
+            let isThere = await isAtDesktop(subject.user)
+            let rules = its.map { isThere ? $0.atDesktop : $0.elsewhere }
             if rules.contains(.No) { return false }
             let message = "Unlock these settings until they are locked again: \(its.map { $0.message }.joined(separator: " "))"
             let rule = rules.contains(.Administrator) ? Rule.Administrator : .Own
@@ -166,7 +167,9 @@ public actor Authority {
         // One attended by another user's process is not theirs.
         let attending = terminals[subject.process].flatMap { $0.user == subject.user ? $0 : none }
         let place = attending?.name ?? ""
-        if who.isEmpty || (attending == none && subject.user != desktopUser) {
+        var canAsk = attending != none
+        if !canAsk { canAsk = await isAtDesktop(subject.user) }
+        if who.isEmpty || !canAsk {
             logger.log(.Warning, "nobody to ask", [field("action", action), field("user", subject.user)])
             return false
         }
@@ -177,7 +180,7 @@ public actor Authority {
             return false
         }
 
-        let prompt = attending.map { terminal($0.name) } ?? desktop()
+        let prompt = attending.map { terminal($0.name) } ?? desktop(subject.user)
         count += 1
         let id = count
         open[id] = Open { subject: subject, prompt: prompt, cancellation: cancellation, place: place }

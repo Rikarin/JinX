@@ -9,6 +9,7 @@ class Out:
         if kind in 'so': self.pad(4); v = v.encode(); self.b += struct.pack('<I', len(v)) + v + b'\0'
         elif kind == 'g': self.b += bytes([len(v)]) + v.encode() + b'\0'
         elif kind in 'ub': self.pad(4); self.b += struct.pack('<I', v)
+        elif kind == 'x': self.pad(8); self.b += struct.pack('<q', v)
         elif kind == 'y': self.b += bytes([v])
         elif kind == 'v': self.put('g', v[0]); self.put(v[0], v[1])
         elif kind[0] == '(':

@@ -76,15 +76,16 @@ refuses 'was not opened' -a notes
 rm -f /run/jinx/open
 python3 -c '
 import socket, subprocess, sys, threading
-def serve(name, option):
+def serve(name, *program):
     server = socket.socket(socket.AF_UNIX)
     server.bind("/run/jinx/" + name)
     server.listen()
     while True:
         asked = server.accept()[0]
-        subprocess.Popen([sys.argv[1], option], stdin=asked)
+        subprocess.Popen([*program, sys.argv[1]] if name == "crashed" else [sys.argv[1], *program], stdin=asked)
         asked.close()
-threading.Thread(target=serve, args=("crashed", "--crashed")).start()
+# As jinx-as-caller: whose it was is the first line, and the rest is for open.
+threading.Thread(target=serve, args=("crashed", "sh", "-c", "read -r user; [ $user = 1000 ] && exec \"$0\" --crashed")).start()
 threading.Thread(target=serve, args=("open", "--serve")).start()
 ' "$open" > listens 2> journal &
 server=$!
@@ -192,10 +193,10 @@ chmod +x bin/journalctl
 PATH=$work/bin:$PATH "${open%/*}/jinx-crash-reports" &
 reports=$!
 # <program> <unit> <signal>
-crash() { printf '{"COREDUMP_EXE": "%s", "COREDUMP_UNIT": "%s", "COREDUMP_SIGNAL_NAME": "%s"}\n' "$@" >> entries; }
+crash() { printf '{"COREDUMP_EXE": "%s", "COREDUMP_UNIT": "%s", "COREDUMP_SIGNAL_NAME": "%s", "COREDUMP_UID": "1000"}\n' "$@" >> entries; }
 rm -f asked
 touch agrees
-crash /usr/bin/jinx-shell jinx-shell.service SIGSEGV
+crash /usr/bin/jinx-shell jinx-shell@1000.service SIGSEGV
 crash "$work/home/Applications/Notes.app/Contents/Bin/it" jinx-open@7.service SIGQUIT
 crash "$work/home/Applications/Notes.app/Contents/Bin/it" jinx-open@7.service SIGSEGV
 all+=('Notes.app ')

@@ -1,0 +1,29 @@
+module LoginService
+
+import DBus
+
+/// Holds up each sleep of the computer, by whomever it was asked for, a closed lid
+/// too, until something was done. logind waits for it, though not for ever
+/// (`InhibitDelayMaxSec` in the jinx-system recipe).
+public enum Sleep {
+    static let logind: String = "org.freedesktop.login1"
+    static let path: String = "/org/freedesktop/login1"
+
+    /// For as long as the connection is there. `from` is who sleeps, for a test.
+    public static async fn attend(_ connection: Connection, from service: String = Sleep.logind, before: @Sendable async () -> ()) throws {
+        let changes = try await connection.signals(from: service, path, "\(logind).Manager", "PrepareForSleep")
+        // It is held for as long as this file is open.
+        var hold: BusFile? = try await take(connection, service)
+        while let change = await changes.receive() {
+            if try change.value(Bool.self) {
+                await before()
+                hold = none
+            } else if hold == none {
+                hold = try await take(connection, service)
+            }
+        }
+    }
+
+    static async fn take(_ connection: Connection, _ service: String) throws -> BusFile =>
+        try (await connection.ask(Message.call(service, path, "\(logind).Manager", "Inhibit").with("sleep").with("jinx-login").with("The screen is locked first").with("delay"))).value(BusFile.self)
+}

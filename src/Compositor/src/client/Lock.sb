@@ -1,0 +1,76 @@
+module Main
+
+import Wire
+
+/// Locks the screen with one color, and says each size it is given, when it is
+/// locked, when it has the keyboard and what is typed. Unlocks as u is typed
+/// (evdev's 22). Arguments: color as RRGGBB.
+async fn lock(_ arguments: String[]) throws {
+    let client = try await Connection.open()
+    let manager = ExtSessionLockManagerV1 { connection: client, object: try await client.bind(ExtSessionLockManagerV1.name) }
+    let color = try U32.parse(arguments.first ?? "", radix: 16)
+    let output = try await client.bind("wl_output")
+    let compositor = try await client.bind("wl_compositor")
+    let viewports = try await client.bind("wp_viewporter")
+    let pixels = try await client.bind("wp_single_pixel_buffer_manager_v1")
+    let seat = try await client.bind("wl_seat")
+    let surface = client.newId()
+    client.send(compositor, 0, Arguments().number(surface))
+    let viewport = client.newId()
+    client.send(viewports, 1, Arguments().number(viewport).number(surface))
+    let buffer = client.newId()
+    var filled = Arguments().number(buffer)
+    for shift in [16 as U32, 8, 0] {
+        filled = filled.number((color >> shift & 0xff) * 0x0101_0101)
+    }
+
+    client.send(pixels, 1, filled.number(0xffff_ffff))
+    let keyboard = client.newId()
+    client.send(seat, 1, Arguments().number(keyboard))
+
+    let lock = manager.lock()
+    let cover = lock.getLockSurface(surface: surface, output: output)
+    while true {
+        let event = try await client.next()
+        match cover.heard(event) {
+            case .Configure(let serial, let width, let height) => {
+                cover.ackConfigure(serial: serial)
+                client.send(viewport, 2, Arguments().signed(I32(width)).signed(I32(height)))
+                client.send(surface, 1, Arguments().number(buffer).signed(0).signed(0))
+                client.send(surface, 6)
+                tell("size \(width)x\(height)")
+            }
+            case _ => ()
+        }
+
+        match lock.heard(event) {
+            case .Locked => tell("locked")
+            case .Finished => {
+                tell("refused")
+                return
+            }
+            case _ => ()
+        }
+
+        if event.object == keyboard && event.opcode == 1 { tell("keyboard") }
+        if event.object == keyboard && event.opcode == 3 && event.number(3) == 1 {
+            tell("key \(event.number(2))")
+            if event.number(2) == 22 {
+                lock.unlockAndDestroy()
+                try await client.sync()
+                return
+            }
+        }
+    }
+}
+
+/// As the shell does, has the screen dimmed and locked after so many milliseconds in
+/// which nothing was done, and says when it is asked to lock.
+async fn waiting(dims: U32, locks: U32) throws {
+    let client = try await Connection.open()
+    let desktop = JinxDesktopV1 { connection: client, object: try await client.bind(JinxDesktopV1.name) }
+    desktop.setIdle(dim: dims, lock: locks)
+    while true {
+        if case .LockAsked = desktop.heard(try await client.next()) { tell("lock asked") }
+    }
+}

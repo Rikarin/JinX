@@ -1,0 +1,120 @@
+module LoginPanelTests
+
+import Anbu
+import Anbu.Controls
+import Anbu.Input
+import Anbu.Testing
+import LoginPanel
+import Sable.Testing
+import Services
+import Theme
+
+final class Said {
+    var given: String[] = []
+    var wishes: LoginWish[] = []
+}
+
+fn person(_ name: String, _ fullName: String, _ isLoggedIn: Bool = false) -> LoginPerson => LoginPerson { name: name, fullName: fullName, id: 1000, isLoggedIn: isLoggedIn }
+
+fn shown(_ people: LoginPerson[], _ wishes: LoginWish[] = [.Restart, .ShutDown]) -> (TestDocument, LoginPanel, Said) {
+    let ui = TestDocument(width: 1200, height: 800)
+    ControlTheme.install(in: ui.document)
+    for sheet in Look.sheets(with: LoginPanel.sheet) {
+        ui.load(sheet)
+    }
+
+    let (panel, said) = (LoginPanel(in: ui.document, wishes: wishes), Said())
+    panel.given = { name, password in said.given.append("\(name) \(password)") }
+    panel.wished = { said.wishes.append($0) }
+    panel.show(people)
+    ui.run(.Layout)
+    return (ui, panel, said)
+}
+
+fn press(_ ui: TestDocument, _ element: Element) {
+    ui.run(.Layout)
+    let its = element.bounds
+    ui.click(x: its.x + its.width / 2, y: its.y + its.height / 2)
+}
+
+@test
+fn whoIsAloneOnlyTypes() {
+    let (ui, panel, said) = shown([person("ada", "Ada Lovelace")])
+    expect(ui.query("login-name").single().text == "Ada Lovelace" && ui.query("login-initials").single().text == "AL")
+    // Nothing is no password.
+    ui.pressKey(.Enter)
+    ui.type("secret")
+    ui.pressKey(.Enter)
+    expect(said.given == ["ada secret"])
+    // Not twice, while it is looked at.
+    ui.type("more")
+    ui.pressKey(.Enter)
+    expect(said.given.count == 1)
+    panel.again()
+    expect(ui.query("login-word").single().text == "That is not the right password.")
+    ui.type("right")
+    ui.pressKey(.Enter)
+    expect(said.given == ["ada secret", "ada right"] && ui.query("login-word").single().text == "")
+}
+
+@test
+fn oneIsChosenAmongSeveral() {
+    let (ui, panel, said) = shown([person("ada", "Ada Lovelace"), person("bob", ""), person("cy", "Cy", true)])
+    let faces = ui.query(".login-face").elements
+    expect(ui.query("login-initials").elements.map { $0.text }.toArray() == ["AL", "B", "C"])
+    expect(ui.query("login-here").elements.count == 1)
+    press(ui, faces[1])
+    expect(ui.query("login-name").single().text == "bob")
+    ui.type("x")
+    // What is typed is for whom it was typed.
+    press(ui, faces[2])
+    ui.type("y")
+    ui.pressKey(.Enter)
+    expect(said.given == ["cy y"])
+    panel.clear()
+    ui.pressKey(.Left)
+    expect(ui.query("login-name").single().text == "bob")
+    ui.pressKey(.Left)
+    ui.pressKey(.Left)
+    expect(ui.query("login-name").single().text == "Ada Lovelace")
+    // They stay chosen when someone is added.
+    panel.show([person("aaron", "Aaron"), person("ada", "Ada Lovelace")])
+    expect(ui.query("login-name").single().text == "Ada Lovelace")
+}
+
+@test
+fn thePasswordIsNotKept() {
+    let (ui, panel, _) = shown([person("ada", "Ada")])
+    ui.type("secret")
+    ui.pressKey(.Escape)
+    let field = ui.query("secure-textbox").single() as! SecureTextBox
+    expect(field.value == "")
+    ui.type("secret")
+    press(ui, ui.query("login-field > icon-button").single())
+    expect(field.value == "")
+    panel.fail("The desktop did not start.")
+    expect(field.value == "" && ui.query("login-word").single().text == "The desktop did not start.")
+}
+
+@test
+fn theMachineIsTurnedOffWithoutAPassword() {
+    let (ui, panel, said) = shown([person("ada", "Ada")])
+    expect(ui.query("login-wishes > button").elements.count == 2)
+    for button in ui.query("login-wishes > button").elements {
+        press(ui, button)
+    }
+
+    expect(said.wishes == [.Restart, .ShutDown] && said.given.isEmpty)
+    panel.clear()
+}
+
+@test
+fn allOfItIsOnTheScreen() {
+    let people = (0..<6).map { person("p\($0)", "Person \($0)") }.toArray()
+    let (ui, panel, _) = shown(people)
+    let bottom = ui.query("login-wishes").single().bounds
+    expect(bottom.y + bottom.height <= 800, "\(bottom)")
+    let clock = ui.query("login-clock").single().bounds
+    expect(clock.y + clock.height < ui.query("login-people").single().bounds.y)
+    expect(!panel.glass().isEmpty)
+}

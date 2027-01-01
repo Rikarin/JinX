@@ -1,0 +1,76 @@
+module Main
+
+import AccountsService
+import DBus
+import LoginService
+import Sable.Concurrency
+import Sable.Process
+import ServiceHost
+import Services
+
+// Who is at the screen (`Desks`).
+//
+//   jinx-login                 shows the login window, and answers on the bus
+//   jinx-login open <name>     opens someone's desktop, as root, without asking
+//   jinx-login ended <number>  says that a desktop is over, for systemd
+
+async fn main() -> Int {
+    let arguments = Environment.arguments()
+    if !arguments.isEmpty { return await ask(arguments) }
+    await ServiceHost(.System).run { service in
+        let records = Records()
+        let desks = Desks(LinuxMachine(), service.logger("login"), accounts: { try records.all() }, check: { await isRight($0, $1) })
+        service.serve(LoginServer(desks))
+        // Not before: who is told that someone logged in may ask.
+        service.onServed {
+            await desks.begin()
+            _ = Task.detached {
+                while true {
+                    do {
+                        let connection = try await Connection.system()
+                        defer {
+                            connection.close()
+                        }
+
+                        try await Sleep.attend(connection) { await desks.sleep() }
+                    } catch {
+                        service.logger("login").log(.Error, "a sleep is not noticed: \(error)", [])
+                    }
+
+                    // logind is started again where it ended.
+                    try? await Task.sleep(for: .seconds(1))
+                }
+            }
+        }
+    }
+}
+
+/// Asks PAM, as `jinx-approval` does, by the same program.
+async fn isRight(_ name: String, _ password: String) -> Bool {
+    return (try? await Command("/usr/lib/jinx/jinx-check-password").argument(name).output(input: password))?.succeeded ?? false
+}
+
+async fn ask(_ arguments: String[]) -> Int {
+    let number = arguments.count == 2 && arguments[0] == "ended" ? try? Int.parse(arguments[1]) : none
+    guard number != none || (arguments.count == 2 && arguments[0] == "open") else {
+        Console.writeErrorLine("usage: jinx-login [open <name> | ended <number>]")
+        return 2
+    }
+
+    do {
+        let connection = try await Connection.system()
+        defer {
+            connection.close()
+        }
+
+        let login = LoginClient(connection)
+        if let number { try await login.ended(number) } else { try await login.open(arguments[1]) }
+        return 0
+    } catch let error as ServiceError {
+        Console.writeErrorLine("jinx-login: \(error.message)")
+    } catch {
+        Console.writeErrorLine("jinx-login: \(error)")
+    }
+
+    return 1
+}

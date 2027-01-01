@@ -16,5 +16,9 @@ for name in jinx-shell-v1 jinx-menu-v1 jinx-desktop-v1 ext-background-effect-v1;
         ../ProtocolScanner/target/dev/protocol-scanner "$side" "$protocols/$name.xml" "src/$side/Generated/$name.sb"
     done
 done
-# The compositor's side of this one is wlroots'.
+# The compositor's side of these is wlroots'.
+published=$(pkg-config --variable=pkgdatadir wayland-protocols)
+# Under the sysroot, where the package does not say so.
+case $published in "${PKG_CONFIG_SYSROOT_DIR:-}"/*) ;; *) published=$PKG_CONFIG_SYSROOT_DIR$published ;; esac
+../ProtocolScanner/target/dev/protocol-scanner client "$published/staging/ext-session-lock/ext-session-lock-v1.xml" src/client/Generated/ext-session-lock-v1.sb
 ../ProtocolScanner/target/dev/protocol-scanner client "$protocols/wlr-layer-shell-unstable-v1.xml" src/client/Generated/wlr-layer-shell-unstable-v1.sb

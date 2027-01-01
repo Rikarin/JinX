@@ -184,8 +184,10 @@ for essential in usr/lib/libwlroots-0.19.so \
                  usr/lib/libwayland-cursor.so.0 \
                  usr/lib/libxkbcommon.so.0 \
                  usr/bin/seatd \
+                 usr/lib/jinx/jinx-as-caller \
+                 usr/lib/systemd/system/jinx-session@.service \
                  usr/bin/jinx-compositor \
-                 usr/lib/systemd/system/jinx-compositor.service \
+                 usr/lib/systemd/system/jinx-compositor@.service \
                  usr/bin/jinx-wl-demo \
                  usr/bin/open \
                  usr/lib/jinx/jinx-open-dialog \
@@ -210,7 +212,7 @@ for essential in usr/lib/libwlroots-0.19.so \
                  usr/bin/jinx-shell \
                  usr/lib/systemd/system/jinx-power@.socket \
                  usr/lib/systemd/system/jinx-power@.service \
-                 usr/lib/systemd/system/jinx-shell.service \
+                 usr/lib/systemd/system/jinx-shell@.service \
                  usr/share/jinx/wallpapers/harbor.svg \
                  usr/lib/systemd/system/seatd.service; do
     [ -e "$ROOTFS/$essential" ] && pass "$essential" || fail "$essential is missing"

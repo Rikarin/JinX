@@ -57,6 +57,7 @@ PowerShell. JinX keeps its build system and its base, and does the rest again.
 | `src/NoticeCenter/` | The same as they are seen, in the corner and behind the clock |
 | `src/ShellLink/` | How the user arranged the desktop, as the settings service keeps it |
 | `src/Players/` | What plays: the programs on the session's bus that speak MPRIS |
+| `src/LoginPanel/` | Who is there, and their password: what the login window and the lock screen show |
 | `src/ControlCenter/` | What is changed often, behind a sign beside the clock |
 | `src/Folders/` | What is in a folder and what can be chosen there, without a window |
 | `src/Picker/` | The window in which files and folders are chosen, for every application |
@@ -67,6 +68,8 @@ PowerShell. JinX keeps its build system and its base, and does the rest again.
 | `src/Services/` | The contracts of the services, which the SDK asks for an application |
 | `src/SystemInfo/` | `jinx-system-info`, the first of them: what system this is |
 | `src/Accounts/` | `jinx-accounts`, which adds, changes and removes the people who can log in |
+| `src/AsCaller/` | `jinx-as-caller`, by which a unit of the system does something as whoever asked for it |
+| `src/Login/` | `jinx-login`, which shows the login window and starts and ends the desktop of each user |
 | `src/Approvals/` | `jinx-approval`, by which an administrator says yes with their password, under polkit's name on the bus, and `sudo` |
 | `src/Approval/`, `src/ApprovalDialog/` | What it and the shell say to each other, and the shell's dialog |
 | `src/SystemSettings/` | The settings of the computer: how it looks, who uses it, and what it is |

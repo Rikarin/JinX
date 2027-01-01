@@ -18,7 +18,7 @@ public protocol Prompt: Sendable {
 }
 
 /// The shell's dialog. Nobody but the shell is behind the socket: systemd made
-/// it, where only root can, and handed it to that unit.
+/// it, where only root can, and handed it to that user's unit.
 @immutable
 public final class DesktopPrompt: Prompt {
     struct State {
@@ -29,7 +29,7 @@ public final class DesktopPrompt: Prompt {
     let socket: String
     let state: Mutex<State> = Mutex(State())
 
-    public init(_ socket: String = Question.socket) {
+    public init(_ socket: String) {
         self.socket = socket
     }
 

@@ -18,12 +18,16 @@ final class PanelWindow {
     /// Those that are among the pictures by now.
     var shown: Set<String> = Set()
 
-    init(on whole: WaylandPlatform, _ display: Int, _ title: String, _ size: Int2, _ layer: WaylandLayer, sheet: String) throws {
-        platform = ScreenPlatform(whole)
+    convenience init(on whole: WaylandPlatform, _ display: Int, _ title: String, _ size: Int2, _ layer: WaylandLayer, sheet: String) throws {
         var place = WindowOptions(title: title)
         place.displayIndex = display
         place.size = size
-        window = try whole.create(place, layer: layer)
+        try self.init(on: whole, try whole.create(place, layer: layer), title, sheet: sheet)
+    }
+
+    init(on whole: WaylandPlatform, _ window: WaylandWindow, _ title: String, sheet: String) throws {
+        platform = ScreenPlatform(whole)
+        self.window = window
         var options = UiApplicationOptions()
         options.title = title
         options.renderer = .Software

@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# seatd — the display and the input devices, for a compositor without a login.
+# seatd — the display and the input devices, for the compositor.
 #
 # A compositor needs privileges it should not keep: open the DRM device, become
 # DRM master, open every /dev/input/event*, and hand them all back when the
@@ -7,15 +7,16 @@
 # this, and the compositor reaches it because pam_systemd registered a session
 # at login.
 #
-# A login on a console has such a session. The compositor starts without a login
-# until there is a greeter (#25), so logind has none for it. seatd is the daemon written for exactly this
-# case: it owns the devices, and libseat's seatd backend talks to it over a
-# socket. Membership of the `_seatd` group is the whole authorization model,
-# which is honest about what it is.
+# logind gives them to a process of the session. Ours is a unit of the system, as
+# the shell is, so that no program of the user's can pass for it, and logind only
+# knows that someone is logged in (jinx-session@.service). seatd is the daemon
+# written for a compositor by itself: it owns the devices, and libseat's seatd
+# backend talks to it over a socket. Membership of the `_seatd` group is the whole
+# authorization model, which is honest about what it is: only the unit of the
+# compositor is in it, and nobody's account.
 #
-# Both backends are built. The logind one is dead code today and becomes live
-# when the greeter starts the compositor in a session, and
-# libseat picks between them at runtime.
+# seatd gives each console its own client, so that several people have a desktop at
+# a time and the one in front has the screen.
 
 RECIPE_SOURCE="seatd"
 RECIPE_DEPENDS="glibc-runtime systemd"
@@ -27,7 +28,7 @@ jinx_build() {
         --buildtype=release \
         -Dserver=enabled \
         -Dlibseat-seatd=enabled \
-        -Dlibseat-logind=systemd \
+        -Dlibseat-logind=disabled \
         `# The built-in backend runs the seat logic inside the compositor and` \
         `# needs it to be root. The entire point of running a daemon is not` \
         `# doing that.` \

@@ -14,6 +14,9 @@ final class SystemMenu {
         Sleep
         Restart
         ShutDown
+        LogOut
+        Lock
+        SwitchUser
     }
 
     let menu: Menu
@@ -21,6 +24,9 @@ final class SystemMenu {
     let sleep: MenuItem
     let settings: MenuItem
     let forceQuit: MenuItem
+    let logOut: MenuItem
+    let lock: MenuItem
+    let switchUser: MenuItem
     var chosen: (Choice) -> () = { _ in }
     var names: [String: String] = [:]
     var launched: (String) -> () = { _ in }
@@ -53,13 +59,16 @@ final class SystemMenu {
         let restart = menu.addItem("Restart…")
         let shutDown = menu.addItem("Shut Down…")
         menu.addSeparator()
-        for (label, modifiers) in [("Lock Screen", KeyModifiers.Meta | KeyModifiers.Control), ("Log Out…", KeyModifiers.Shift | KeyModifiers.Control)] {
-            let item = menu.addItem(label)
-            item.isDisabled = true
-            item.chord = KeyChord(.Q, modifiers)
-        }
+        lock = menu.addItem("Lock Screen")
+        lock.isDisabled = true
+        lock.chord = KeyChord(.Q, KeyModifiers.Meta | KeyModifiers.Control)
+        switchUser = menu.addItem("Switch User")
+        switchUser.isDisabled = true
+        logOut = menu.addItem("Log Out…")
+        logOut.isDisabled = true
+        logOut.chord = KeyChord(.Q, KeyModifiers.Shift | KeyModifiers.Control)
 
-        for (item, choice) in [(about, Choice.About), (settings, .Settings), (forceQuit, .ForceQuit), (sleep, .Sleep), (restart, .Restart), (shutDown, .ShutDown)] {
+        for (item, choice) in [(about, Choice.About), (settings, .Settings), (forceQuit, .ForceQuit), (sleep, .Sleep), (restart, .Restart), (shutDown, .ShutDown), (logOut, .LogOut), (lock, .Lock), (switchUser, .SwitchUser)] {
             EventRouter.addHandler(ClickEvent.self, on: item, [weak self] { _, _ in self?.chosen?(choice) })
         }
     }

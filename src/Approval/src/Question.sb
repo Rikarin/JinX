@@ -20,7 +20,8 @@ public struct Person: Sendable {
 /// What someone is asked to say yes to.
 @derive(Equatable)
 public struct Question: Sendable {
-    public static let socket: String = "/run/jinx/approval"
+    /// Where the shell of a user is asked.
+    public static fn socket(of user: Int) -> String => "/run/jinx/approval/\(user)"
 
     /// What the service says when a reply was not right.
     public static let again: String = "again"

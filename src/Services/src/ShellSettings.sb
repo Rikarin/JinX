@@ -29,6 +29,9 @@ public struct ShellSettings: Sendable {
     /// Whether those are in a grid.
     public var snaps: Bool = true
 
+    /// When the screen is dimmed and locked.
+    public var lock: LockSettings = LockSettings()
+
     public init() { }
 
     /// Of what the store lists. What is not among it is the standard one.
@@ -41,7 +44,7 @@ public struct ShellSettings: Sendable {
                 case ShellSettings.statusName    => status = ShellSettings.texts(value)
                 case ShellSettings.orderName     => order = value.text ?? ""
                 case ShellSettings.snapsName     => snaps = value.isTrue
-                case _                           => ()
+                case _                           => lock = lock.with([state.declaration.name: value])
             }
         }
     }
@@ -54,6 +57,10 @@ public struct ShellSettings: Sendable {
         if status != others.status { values[ShellSettings.statusName] = ShellSettings.list(status) }
         if order != others.order { values[ShellSettings.orderName] = .Text(order) }
         if snaps != others.snaps { values[ShellSettings.snapsName] = .Flag(snaps) }
+        for (name, value) in lock.values(besides: others.lock) {
+            values[name] = value
+        }
+
         return values
     }
 
@@ -70,11 +77,11 @@ public struct ShellSettings: Sendable {
     public static let orders: String[] = ["name", "kind", "modified", "created", "size"]
 
     /// For the settings service, which declares them.
-    public static let declarations: SettingDeclaration[] = [
+    public static let declarations: SettingDeclaration[] = [[
         SettingDeclaration { name: wallpaperName, standard: .Text(""), limits: [], choices: [], summary: "The wallpaper by its name, or nothing for another each day" },
         SettingDeclaration { name: dockName, standard: list([]), limits: [], choices: [], summary: "The applications in the dock, by identifier; all of them until it is set" },
         SettingDeclaration { name: statusName, standard: list([]), limits: [], choices: [], summary: "The status items of the menu bar, in their order" },
         SettingDeclaration { name: orderName, standard: .Text(""), limits: [], choices: [[""], orders].flatMap { $0 }.toArray(), summary: "By what the icons of the desktop are sorted, or nothing" },
         SettingDeclaration { name: snapsName, standard: .Flag(true), limits: [], choices: [], summary: "Whether the icons of the desktop are in a grid" },
-    ]
+    ], LockSettings.declarations].flatMap { $0 }.toArray()
 }

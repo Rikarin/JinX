@@ -175,14 +175,52 @@ that by itself.
 password, for both kinds of account, and `pam_systemd` gives a session in logind
 and the user's own systemd. The second is optional, so root can log in to repair
 a system without logind. A program without a file there lets nobody in. PAM and
-what systemd has for both are 2.1 MB in the image. The desktop starts without a
-login until there is a greeter (#25), as the account `jinx`, which the image has
-until there is a setup assistant (#84).
+what systemd has for both are 2.1 MB in the image. The image has the account
+`jinx` until there is a setup assistant (#84).
+
+**Everyone has a desktop of their own,** made of units of the system whose
+instance is the user's number: `jinx-session@` is the login that logind knows, on
+a console of its own, `jinx-compositor@` and `jinx-shell@` need it, and end with
+it. Several are there at a time, and seatd gives the screen to the one whose
+console is in front. Only the compositor's unit is in seatd's group, and only the
+shell's in the one that restarts and shuts down. No account is in either, or any
+program of theirs could read the keyboard.
+
+**`jinx-login` decides who is at the screen** (`io.jinx.Login` on the system's
+bus). It asks `jinx-check-password` whether a password is right, one at a time by
+however many connections it comes, and starts and ends the units above. The
+login window is a desktop as well, of the account `jinx-login-window`, which is
+nobody's: the same compositor, and the shell with `--login`. Only that account may
+log someone in, only root may open a desktop without a password, and each user may
+lock, unlock, end and leave only their own. A desktop that fails gives way to the
+login window.
+
+**Logging out is a question to each application,** which may say no by staying open:
+after a minute nothing was ended, and it is said by whom. So it is for a restart.
+
+**The lock screen is a process of its own,** `jinx-lock@<user>.service`, over the
+protocol `ext-session-lock`, which the compositor shows to that unit alone. While it
+is locked the whole desktop is out of the scene, and no key, press or gesture reaches
+it. What is said to be locked is so: the word comes once each screen has drawn a
+picture without the desktop. If the lock screen ends without unlocking, the screen
+stays black and locked until the unit is there again; and if the compositor does, a
+note beside its socket has the next one begin locked. Only who the login service says
+gave the right password unlocks: the lock screen itself, or logind's word for who
+came back by the login window.
+
+After some minutes without input the compositor dims the screen, and then asks the
+shell to lock it; the minutes are settings of the shell's. What keeps the computer
+awake, such as a film, keeps it from both. Before the computer sleeps it is locked:
+`jinx-login` holds up each sleep for that, whoever asked for it, a closed lid among
+them.
+
+**Switching users** locks first and then shows the login window. The desktop stays as
+it was on its console, and its user's password brings it back unlocked.
 
 **The user has a systemd of their own,** which has the session's bus and its
-services, so a call on that bus starts one as well. A login starts it, and for
-the desktop it is started at boot. Units and the bus's files come from the system alone. What a program leaves
-in the user's folder starts nothing, and takes no service's place.
+services, so a call on that bus starts one as well. A login starts it, and the
+last one to end stops it. Units and the bus's files come from the system alone. What
+a program leaves in the user's folder starts nothing, and takes no service's place.
 
 The shell, the compositor, the file picker and each application stay units of the
 system. The compositor knows the shell by its control group, and in the user's
@@ -194,7 +232,7 @@ reach the shell through the compositor, by `jinx-desktop-v1`, and the shell says
 back which menu opens, what is chosen and when all are closed. An application
 has no business with that, so a client does not find that protocol, nor the one
 for surfaces that are not windows, unless systemd started its process as
-`jinx-shell.service`: the compositor looks up the control group of the process
+`jinx-shell@<user>.service`: the compositor looks up the control group of the process
 at the other end of the socket. A name or a path would not do, as anyone can
 start a program with either, and everything of a user's runs as the same user. An
 application that the shell starts must therefore get a unit of its own.
@@ -607,8 +645,10 @@ by an authority of that image alone whose keys are forgotten right after, unless
 systemd starts `open --serve` for each connection, in a unit of its own, and that
 starts the application if it is in one of those folders. So each has a control
 group of its own, none can pass for the shell, and the shell needs no right to
-start anything. `open` in a terminal and the dock do the same. What the user keeps in the dock
-is in the shell's state directory until there are settings.
+start anything. `open` in a terminal and the dock do the same. The socket is one for
+everyone: a small program, `jinx-as-caller` (`src/AsCaller`), has the kernel say who
+connected, becomes them for good, and only then starts what the unit is for. The
+file picker's socket is the same.
 
 **An application is closed in, and nothing of that is root**
 ([#57](https://github.com/Rikarin/JinX/issues/57)). `open` starts it by two small

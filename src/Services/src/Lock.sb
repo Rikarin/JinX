@@ -1,0 +1,65 @@
+module Services
+
+import DBus
+
+/// What becomes of the screen when nothing is done: after how many minutes it is
+/// dimmed and after how many it is locked, 0 for never. Settings of the shell, which no
+/// application that is closed in can read or change.
+@derive(Equatable)
+public struct LockSettings: Sendable {
+    public var dimsAfter: Int = 5
+    public var locksAfter: Int = 10
+
+    public init() { }
+
+    /// Of values of the shell's settings. What is not among them is as `self` has it.
+    public fn with(_ values: [String: Variant]) -> LockSettings {
+        var its = self
+        if let minutes = values[LockSettings.dimsName]?.number { its.dimsAfter = LockSettings.held(minutes) }
+        if let minutes = values[LockSettings.locksName]?.number { its.locksAfter = LockSettings.held(minutes) }
+        return its
+    }
+
+    /// What of them is another than in others, as the settings have it.
+    public fn values(besides others: LockSettings) -> [String: Variant] {
+        var values: [String: Variant] = [:]
+        if dimsAfter != others.dimsAfter { values[LockSettings.dimsName] = .Long(dimsAfter) }
+        if locksAfter != others.locksAfter { values[LockSettings.locksName] = .Long(locksAfter) }
+        return values
+    }
+
+    /// Tells how they are, and again each time that is other, for as long as the
+    /// connection is there.
+    public static async fn follow(_ connection: Connection, _ told: @escaping @Sendable (LockSettings) -> ()) throws {
+        let store = SettingsClient(connection)
+        // Before it is read, or a change in between is missed.
+        let changes = try await store.changed.values()
+        var values: [String: Variant] = [:]
+        for state in try await store.list(ShellSettings.domain) {
+            values[state.declaration.name] = state.value
+        }
+
+        var now = LockSettings().with(values)
+        told(now)
+        for await change in changes where change.domain == ShellSettings.domain {
+            let next = now.with(change.values)
+            if next != now {
+                now = next
+                told(next)
+            }
+        }
+    }
+
+    static fn held(_ minutes: Int) -> Int => minutes < 0 ? 0 : minutes > longest ? longest : minutes
+
+    /// Half a day.
+    static let longest: Int = 720
+    static let dimsName = "lock.dims-after"
+    static let locksName = "lock.locks-after"
+
+    /// For the settings service, which declares them.
+    static let declarations: SettingDeclaration[] = [
+        SettingDeclaration { name: dimsName, standard: .Long(5), limits: [0, F64(longest)], choices: [], summary: "After how many minutes without doing anything the screen is dimmed, or 0" },
+        SettingDeclaration { name: locksName, standard: .Long(10), limits: [0, F64(longest)], choices: [], summary: "After how many minutes without doing anything the screen is locked, or 0" },
+    ]
+}

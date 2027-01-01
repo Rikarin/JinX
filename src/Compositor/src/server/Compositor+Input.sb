@@ -94,7 +94,7 @@ extension Compositor {
                 Listener(keyboard.pointer(to: \.events.modifiers), [weak self] { _ in
                     guard let self else { return }
                     unsafe {
-                        wlr_seat_set_keyboard(self.seat, keyboard)
+                        self.use(keyboard)
                         wlr_seat_keyboard_notify_modifiers(self.seat, keyboard.pointer(to: \.modifiers))
                     }
 
@@ -121,6 +121,16 @@ extension Compositor {
         }
     }
 
+    /// The keyboard that is typed on. Where the last one was taken away, what became
+    /// active since has not been given any: a lock screen could not be typed into.
+    fn use(_ keyboard: RawPtr<wlr_keyboard>) {
+        unsafe {
+            let hadNone = wlr_seat_get_keyboard(seat).isNull
+            wlr_seat_set_keyboard(seat, keyboard)
+            if hadNone { giveKeyboard() }
+        }
+    }
+
     fn key(_ event: wlr_keyboard_key_event, of keyboard: RawPtr<wlr_keyboard>) {
         wake()
         unsafe {
@@ -135,7 +145,7 @@ extension Compositor {
                 return
             }
 
-            wlr_seat_set_keyboard(seat, keyboard)
+            use(keyboard)
             if let focused { ask(focused) }
             wlr_seat_keyboard_notify_key(seat, event.time_msec, event.keycode, U32(event.state.rawValue))
         }
@@ -156,6 +166,8 @@ extension Compositor {
             return true
         }
 
+        // All others are the lock screen's.
+        if isScreenLocked { return false }
         if switching != none {
             switchKey(symbol, modifiers)
             return true
@@ -203,6 +215,23 @@ extension Compositor {
         if symbol == Key.escape, modifiers == (logo | alt) {
             for shell in desktop.shells {
                 shell.sendEndAsked()
+            }
+
+            return true
+        }
+
+        // Nor are these, though an application has Command-Q.
+        if symbol == 0x71, modifiers == (logo | ctrl) { // q
+            for shell in desktop.shells {
+                shell.sendLockAsked()
+            }
+
+            return true
+        }
+
+        if symbol == 0x71 || symbol == 0x51, modifiers == (logo | shift) { // q, Q
+            for shell in desktop.shells {
+                shell.sendLogOutAsked()
             }
 
             return true

@@ -1,0 +1,133 @@
+module LoginService
+
+import Sable.Concurrency
+import Sable.IO
+import Sable.Process
+import Sable.Time
+
+/// What the desktops are made of: units of systemd's, and consoles.
+public protocol Machine: Sendable {
+    /// The consoles that were given to desktops, by user: what a service that is
+    /// started again finds.
+    fn consoles() -> [Int: Int]
+
+    /// Gives one to a user, or takes it back.
+    fn write(console: Int?, of user: Int) throws
+
+    /// Which one is in front.
+    fn front() -> Int
+
+    /// Brings one to the front, and waits until it is.
+    fn show(_ console: Int) async throws
+
+    /// Starts a desktop on the console that is in front, and waits until the shell
+    /// is there.
+    fn start(_ user: Int) async throws
+
+    /// Ends one, with every application of it.
+    fn stop(_ user: Int) async
+    fn isRunning(_ user: Int) async -> Bool
+
+    /// Has the lock screen of a desktop shown, and waits until it is locked.
+    fn lock(_ user: Int) async throws
+
+    /// Unlocks it for who has given the password.
+    fn unlock(_ user: Int) async throws
+}
+
+public struct NotDone: Error {
+    let text: String
+
+    public fn description() -> String => text
+}
+
+@immutable
+public final class LinuxMachine: Machine {
+    /// What a session of each is told (`jinx-session@.service`).
+    static let folder: String = "/run/jinx/session"
+
+    public init() { }
+
+    public fn consoles() -> [Int: Int] {
+        var found: [Int: Int] = [:]
+        for name in (try? Directory.list(LinuxMachine.folder)) ?? [] {
+            guard let user = try? Int.parse("\(name)"), let text = try? File.read("\(LinuxMachine.folder)/\(name)") else { continue }
+            for line in text.split("\n") where line.hasPrefix("XDG_VTNR=") {
+                if let console = try? Int.parse(String(line.dropFirst(9))) { found[user] = console }
+            }
+        }
+
+        return found
+    }
+
+    public fn write(console: Int?, of user: Int) throws {
+        let path = "\(LinuxMachine.folder)/\(user)"
+        guard let console else {
+            try? File.remove(path)
+            return
+        }
+
+        try Directory.create(LinuxMachine.folder, recursive: true)
+        try File.replaceContents(path, "XDG_VTNR=\(console)\n")
+    }
+
+    public fn front() -> Int {
+        let name = ((try? File.read("/sys/class/tty/tty0/active")) ?? "").trimmed()
+        return (try? Int.parse(String(name.dropFirst(3)))) ?? 1
+    }
+
+    public async fn show(_ console: Int) throws {
+        if front() == console { return }
+        // logind has the kernel do it, which asks the compositor in front to let go
+        // of the screen first.
+        try await run(["busctl", "call", "org.freedesktop.login1", "/org/freedesktop/login1/seat/seat0", "org.freedesktop.login1.Seat", "SwitchTo", "u", "\(console)"])
+        for _ in 0..<200 {
+            if front() == console { return }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+
+        throw NotDone(text: "console \(console) did not come to the front")
+    }
+
+    public async fn lock(_ user: Int) throws {
+        try await run(["systemctl", "start", "jinx-lock@\(user).service"])
+    }
+
+    public async fn unlock(_ user: Int) throws {
+        // By way of logind, whose word the lock screen takes.
+        let session = (try await Command("loginctl").arguments(["show-user", "\(user)", "--property=Display", "--value"]).output()).output.trimmed()
+        if session.isEmpty { throw NotDone(text: "\(user) has no session") }
+        try await run(["loginctl", "unlock-session", session])
+    }
+
+    public async fn start(_ user: Int) throws {
+        // A desktop that crashed while it was locked is no longer that one.
+        try? File.remove("/run/user/\(user)/jinx-locked")
+        // One that failed too often is tried again.
+        _ = try? await Command("systemctl").arguments(["reset-failed", "jinx-compositor@\(user).service", "jinx-shell@\(user).service"]).stderr(.Null).output()
+        try await run(["systemctl", "start", "jinx-shell@\(user).service"])
+    }
+
+    public async fn stop(_ user: Int) {
+        // What one socket starts for everyone is named after who asked, last. The
+        // window that tells of a crash is not, and goes with the compositor.
+        let others = ["jinx-open", "jinx-picker"].map { "\($0)@*-\(user).service" }
+        for units in [others, ["jinx-lock@\(user).service", "jinx-shell@\(user).service", "jinx-shell-approval@\(user).socket", "jinx-compositor@\(user).service", "jinx-session@\(user).service"]] {
+            do {
+                var words = ["systemctl", "stop"]
+                words.append(contentsOf: units)
+                try await run(words)
+            } catch {
+                print("\(error)")
+            }
+        }
+    }
+
+    public async fn isRunning(_ user: Int) -> Bool =>
+        (try? await Command("systemctl").arguments(["is-active", "--quiet", "jinx-compositor@\(user).service"]).output())?.succeeded ?? false
+
+    async fn run(_ words: String[]) throws {
+        let output = try await Command(words[0]).arguments(words.dropFirst(1).toArray()).stdin(.Null).output()
+        if !output.succeeded { throw NotDone(text: "\(words.joined(separator: " ")): \(output.errors.trimmed())") }
+    }
+}

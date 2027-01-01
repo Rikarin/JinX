@@ -1,5 +1,5 @@
 [
   {"name": "runs", "promise": "The screen and the input devices are handed out by seatd", "unit": "seatd.service"},
   {"name": "socket", "promise": "Only the group _seatd is given them", "file": "/run/seatd.sock", "is": "socket", "mode": "0770", "owner": "root:_seatd"},
-  {"name": "group", "promise": "The desktop's user is in that group", "user": "jinx", "groups": ["_seatd"]}
+  {"name": "group", "promise": "Only the compositor is in that group, and no program of a user", "run": ["/usr/bin/bash", "-c", "while IFS=: read -r name _ _ members; do [ \"$name\" != _seatd ] || echo \"members: $members.\"; done < /etc/group"], "says": "members: ."}
 ]

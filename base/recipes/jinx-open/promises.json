@@ -1,6 +1,6 @@
 [
   {"name": "listens", "promise": "An application is opened by asking at one socket", "unit": "jinx-open.socket"},
-  {"name": "socket", "promise": "Only the desktop's user asks there", "file": "/run/jinx/open", "is": "socket", "mode": "0600", "owner": "jinx:jinx"},
+  {"name": "socket", "promise": "Everyone asks at the same one", "file": "/run/jinx/open", "is": "socket", "mode": "0666", "owner": "root:root"},
   {"name": "crashes", "promise": "Only what reads the journal says that an application crashed", "file": "/run/jinx/crashed", "is": "socket", "mode": "0600", "owner": "jinx-crash-reports:jinx-crash-reports"},
   {"name": "crash-reports", "promise": "What reads the journal can do no more, and is not the user", "unit": "jinx-crash-reports.service", "has": {"User": "jinx-crash-reports", "NoNewPrivileges": "yes"}},
   {"name": "applications", "promise": "Nothing can change the system's applications", "refuses": "/usr/lib/jinx/applications"},

@@ -1,0 +1,41 @@
+# Who is at the screen: io.jinx.Login on the system's D-Bus. It shows the login
+# window, and has systemd start and end the desktop of each.
+
+[Unit]
+Description=JinX login
+Documentation=https://github.com/Rikarin/JinX
+Requires=dbus.socket seatd.service
+After=dbus.socket seatd.service systemd-logind.service systemd-user-sessions.service jinx-accounts.service
+# It is tried for as long as it takes: without it nobody gets in.
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+NotifyAccess=main
+ExecStart=/usr/bin/jinx-login
+
+# root, for the passwords and for systemd, which does what there is to do. It
+# keeps none of root's rights over files and devices.
+CapabilityBoundingSet=
+# Which console each is on, for their sessions. It stays when this is started again,
+# and the desktops with it.
+ReadWritePaths=/run/jinx
+RuntimeDirectory=jinx/session
+RuntimeDirectoryPreserve=yes
+
+NoNewPrivileges=yes
+MemoryDenyWriteExecute=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+
+Restart=always
+RestartSec=1

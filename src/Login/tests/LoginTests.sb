@@ -1,0 +1,331 @@
+module LoginTests
+
+import AccountsService
+import DBus
+import DBusTesting
+import LoginService
+import Sable.Collections
+import Sable.Concurrency
+import Sable.Diagnostics
+import Sable.IO
+import Sable.Testing
+import Sable.Time
+import Services
+
+let everyone: Account[] = [
+    Account { name: "root", fullName: "root", id: 0, administrator: true, fixed: true },
+    Account { name: "jinx-login-window", fullName: "", id: 34, administrator: false, fixed: true },
+    Account { name: "ada", fullName: "Ada Lovelace", id: 1000, administrator: true, fixed: false },
+    Account { name: "bob", fullName: "Bob", id: 1001, administrator: false, fixed: false },
+    Account { name: "nobody", fullName: "", id: 65534, administrator: false, fixed: true },
+]
+
+/// Consoles and desktops that are only written down.
+@immutable
+final class Paper: Machine {
+    struct State {
+        var consoles: [Int: Int] = [:]
+        var running: Set<Int> = Set()
+        var front = 1
+        var broken: Set<Int> = Set()
+        var said: String[] = []
+        var atOnce = 0
+    }
+
+    let state: Mutex<State>
+
+    init(_ state: State = State()) {
+        self.state = Mutex(state)
+    }
+
+    var said: String[] => state.withLock { its in
+        let said = its.said
+        its.said = []
+        return said
+    }
+
+    fn consoles() -> [Int: Int] => state.withLock { $0.consoles }
+    fn write(console: Int?, of user: Int) => state.withLock { $0.consoles[user] = console }
+    fn front() -> Int => state.withLock { $0.front }
+
+    async fn show(_ console: Int) {
+        await once("show \(console)") { $0.front = console }
+    }
+
+    async fn start(_ user: Int) throws {
+        let isBroken = state.withLock { $0.broken.contains(user) }
+        await once("start \(user)") { its in
+            if !isBroken { its.running.insert(user) }
+        }
+
+        if isBroken { throw ServiceError(ServiceError.failed, "broken") }
+    }
+
+    async fn stop(_ user: Int) {
+        await once("stop \(user)") { its in its.running.remove(user) }
+    }
+
+    async fn lock(_ user: Int) => await once("lock \(user)") { _ in }
+    async fn unlock(_ user: Int) => await once("unlock \(user)") { _ in }
+    async fn isRunning(_ user: Int) -> Bool => state.withLock { $0.running.contains(user) }
+
+    /// Lets others in between, and sees that none of them does anything.
+    async fn once(_ what: String, _ change: (inout State) -> ()) {
+        state.withLock { its in
+            its.atOnce += 1
+            expect(its.atOnce == 1, "two at a time: \(what)")
+        }
+
+        await Task.yield()
+        state.withLock { its in
+            its.atOnce -= 1
+            its.said.append(what)
+            change(&its)
+        }
+    }
+}
+
+/// Who asks is what the test says.
+@immutable
+final class Asking: Sendable {
+    let who: Mutex<Asker> = Mutex(.System)
+
+    fn desks(_ machine: Paper) -> Desks => Desks(
+        machine, Logger("login"), accounts: { everyone }, check: { name, password in
+            await Task.yield()
+            return password == "\(name)'s"
+        }, asker: [self] { who.withLock { $0 } })
+
+    fn be(_ user: Int?) {
+        who.withLock { $0 = user.map { Asker.User($0) } ?? Asker.System }
+    }
+}
+
+fn refusal<T>(_ asked: async () throws -> T) async -> String {
+    do {
+        _ = try await asked()
+        return "it was done"
+    } catch {
+        return (error as? ServiceError)?.name ?? "\(error)"
+    }
+}
+
+let denied: String = ServiceError.accessDenied
+
+@test
+fn theLoginWindowComesFirstAndGoesOnceSomeoneIsIn() async throws {
+    let (machine, asking) = (Paper(), Asking())
+    let desks = asking.desks(machine)
+    await desks.begin()
+    expect(machine.said == ["show 1", "start 34"])
+
+    asking.be(Desks.window)
+    expect(try await desks.people().map { "\($0.name) \($0.isLoggedIn)" } == ["ada false", "bob false"], "the system's own are not offered")
+    expect(try await !desks.logIn("ada", "bob's"))
+    expect(try await !desks.logIn("root", "root's") && !(await desks.logIn("nobody", "nobody's")))
+    expect(machine.said.isEmpty)
+    expect(try await desks.logIn("ada", "ada's"))
+    // Never on the second console, and the window goes when the desktop is there.
+    expect(machine.said == ["show 3", "start 1000", "stop 34"])
+    expect(machine.consoles() == [1000: 3])
+}
+
+@test
+fn whoLogsOutSeesTheLoginWindowAgain() async throws {
+    let (machine, asking) = (Paper(), Asking())
+    let desks = asking.desks(machine)
+    try await desks.open("ada")
+    expect(machine.said == ["show 1", "start 1000"])
+    asking.be(1000)
+    try await desks.logOut()
+    expect(machine.said == ["show 3", "start 34", "stop 1000"])
+    expect(await refusal { try await desks.logOut() } == denied)
+}
+
+@test
+fn oneDesktopWaitsBehindAnother() async throws {
+    let (machine, asking) = (Paper(), Asking())
+    let desks = asking.desks(machine)
+    try await desks.open("ada")
+    asking.be(1000)
+    try await desks.switchUser()
+    expect(machine.said == ["show 1", "start 1000", "lock 1000", "show 3", "start 34"])
+    // They are not at the screen any more, and bring nothing to it.
+    expect(await refusal { try await desks.switchUser() } == denied)
+
+    asking.be(Desks.window)
+    expect(try await desks.people().map { $0.isLoggedIn } == [true, false])
+    expect(try await desks.logIn("bob", "bob's"))
+    expect(machine.said == ["show 4", "start 1001", "stop 34"])
+    asking.be(1001)
+    try await desks.switchUser()
+    asking.be(Desks.window)
+    expect(try await desks.logIn("ada", "ada's"))
+    expect(machine.said == ["lock 1001", "show 3", "start 34", "unlock 1000", "show 1", "stop 34"], "hers is as it was")
+}
+
+@test
+fn whatIsInFrontIsLockedBeforeASleep() async throws {
+    let (machine, asking) = (Paper(), Asking())
+    let desks = asking.desks(machine)
+    await desks.begin()
+    _ = machine.said
+    await desks.sleep()
+    expect(machine.said.isEmpty, "there is nothing at the login window")
+    try await desks.open("ada")
+    _ = machine.said
+    await desks.sleep()
+    expect(machine.said == ["lock 1000"])
+}
+
+/// As much of logind as a sleep needs.
+@service("org.freedesktop.login1.Manager", name: "org.freedesktop.login1", path: "/org/freedesktop/login1", version: 1)
+protocol Night: Sendable {
+    fn inhibit(_ what: String, _ who: String, _ why: String, _ mode: String) async throws -> BusFile
+    var prepareForSleep: Signal<Bool> { get }
+}
+
+actor Nightfall: Night {
+    nonisolated let prepareForSleep: Signal<Bool> = Signal()
+    nonisolated let taken: Channel<String> = Channel()
+
+    async fn inhibit(_ what: String, _ who: String, _ why: String, _ mode: String) throws -> BusFile {
+        expect(what == "sleep" && mode == "delay")
+        let place = "\(Environment.temporaryDirectory)/jinx-night-\(U64.random(in: 0...U64.max))"
+        try File.write(place, "")
+        let hold = try BusFile.of(try File.open(place, options: .reading))
+        try File.remove(place)
+        taken.trySend(place)
+        return hold
+    }
+}
+
+/// Whether this process has open what was at a place.
+fn isHeld(_ place: String) -> Bool {
+    let all = (try? Directory.entries("/proc/self/fd").toArray()) ?? []
+    return all.contains { (try? File.readLink("/proc/self/fd/\($0.name)"))?.string?.hasPrefix(place) ?? false }
+}
+
+@test(timeout: .seconds(20))
+fn aSleepIsHeldUpUntilItIsLocked() async throws {
+    let bus = try TestBus.start()
+    let night = Nightfall()
+    let logind = try await Connection.open(bus.address)
+    logind.serve(NightServer(night))
+    try await logind.take(name: "org.freedesktop.login1")
+    let connection = try await Connection.open(bus.address)
+    let locked: Channel<Bool> = Channel()
+    let attending = Task.detached {
+        do {
+            try await Sleep.attend(connection) { locked.trySend(true) }
+        } catch {
+            // It is closed at the end, and not before.
+            night.taken.trySend("\(error)")
+        }
+    }
+
+    for _ in 0..<2 {
+        let place = await night.taken.receive()!
+        night.prepareForSleep.send(true)
+        expect(await locked.receive() == true)
+        while isHeld(place) {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+
+        night.prepareForSleep.send(false)
+    }
+
+    connection.close()
+    await attending.value
+    logind.close()
+    await bus.stop()
+}
+
+@test
+fn eachMayDoOnlyWhatIsTheirs() async throws {
+    let (machine, asking) = (Paper(), Asking())
+    let desks = asking.desks(machine)
+    try await desks.open("ada")
+    _ = machine.said
+    // Another's, somebody of the system's, and whom the bus does not know.
+    for user in [1001, 32, 0 - 1] {
+        asking.be(user)
+        expect(await refusal { try await desks.logIn("ada", "ada's") } == denied)
+        expect(await refusal { try await desks.open("bob") } == denied)
+        expect(await refusal { try await desks.ended(1000) } == denied)
+        expect(await refusal { try await desks.logOut() } == denied)
+        expect(await refusal { try await desks.switchUser() } == denied)
+        expect(await refusal { try await desks.lock() } == denied)
+    }
+
+    // A desktop does not log anyone in either, its own user's among them.
+    asking.be(1000)
+    expect(await refusal { try await desks.logIn("bob", "bob's") } == denied)
+    try await desks.lock()
+    expect(machine.said == ["lock 1000"])
+    // And the password that unlocks it is its user's.
+    expect(try await desks.unlock("ada's") && !(await desks.unlock("bob's")))
+    asking.be(Desks.window)
+    expect(await refusal { try await desks.unlock("") } == denied)
+    expect(machine.said.isEmpty)
+}
+
+@test
+fn onePasswordIsLookedAtAtATime() async throws {
+    let asking = Asking()
+    let desks = asking.desks(Paper())
+    asking.be(1000)
+    let tries = (0..<8).map { _ in
+        Task.spawn { await refusal { try await desks.unlock("wrong") } }
+    }.toArray()
+
+    var refused = 0
+    for one in tries {
+        if await one.value == denied { refused += 1 }
+    }
+
+    expect(refused > 0)
+    expect(try await desks.unlock("ada's"), "and the next is not kept out")
+}
+
+@test
+fn whatDoesNotStartLeavesWhatWasThere() async throws {
+    let machine = Paper(Paper.State { broken: Set([1001]) })
+    let asking = Asking()
+    let desks = asking.desks(machine)
+    await desks.begin()
+    _ = machine.said
+    asking.be(Desks.window)
+    expect(await refusal { try await desks.logIn("bob", "bob's") } == ServiceError.failed)
+    expect(machine.said == ["show 3", "start 1001", "stop 1001", "show 1"])
+    expect(machine.consoles() == [34: 1])
+    expect(try await desks.logIn("ada", "ada's"))
+}
+
+@test
+fn aDesktopThatFailsGivesWayToTheLoginWindow() async throws {
+    let (machine, asking) = (Paper(), Asking())
+    let desks = asking.desks(machine)
+    try await desks.open("ada")
+    _ = machine.said
+    try await desks.ended(1000)
+    expect(machine.said == ["stop 1000", "show 1", "start 34"])
+    // The window itself is tried again.
+    try await desks.ended(Desks.window)
+    expect(machine.said == ["stop 34", "show 1", "start 34"])
+    try await desks.ended(1001)
+    expect(machine.said.isEmpty)
+}
+
+@test
+fn aServiceThatIsStartedAgainEndsNobodysWork() async throws {
+    let machine = Paper(Paper.State { consoles: [1000: 3, 1001: 4], running: Set([1000]), front: 3 })
+    let asking = Asking()
+    let desks = asking.desks(machine)
+    await desks.begin()
+    // What was not running any more is cleared away.
+    expect(machine.said == ["stop 1001"])
+    asking.be(1000)
+    try await desks.logOut()
+    expect(machine.said == ["show 1", "start 34", "stop 1000"])
+}

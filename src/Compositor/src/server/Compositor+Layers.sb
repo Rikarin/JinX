@@ -10,6 +10,12 @@ struct Layers {
     let parts: RawPtr<wlr_scene_tree>[]
     let windows: RawPtr<wlr_scene_tree>
 
+    /// All of these, what covers the screens while they are locked, and what dims
+    /// either.
+    let desk: RawPtr<wlr_scene_tree>
+    let lock: RawPtr<wlr_scene_tree>
+    let shade: RawPtr<wlr_scene_tree>
+
     /// The overview, over the windows and below the bar and the dock.
     let survey: RawPtr<wlr_scene_tree>
 
@@ -20,14 +26,26 @@ struct Layers {
 
     init(in root: RawPtr<wlr_scene_tree>) {
         unsafe {
-            let background = wlr_scene_tree_create(root)
-            let bottom = wlr_scene_tree_create(root)
-            windows = wlr_scene_tree_create(root)
-            survey = wlr_scene_tree_create(root)
-            let top = wlr_scene_tree_create(root)
-            spaces = wlr_scene_tree_create(root)
-            panels = wlr_scene_tree_create(root)
-            parts = [background, bottom, top, wlr_scene_tree_create(root)]
+            desk = wlr_scene_tree_create(root)
+            lock = wlr_scene_tree_create(root)
+            shade = wlr_scene_tree_create(root)
+            wlr_scene_node_set_enabled(lock.cast(to: wlr_scene_node.self), false)
+            let black: CFloat[] = [0, 0, 0, 1]
+            let lock = lock
+            _ = black.withPointer {
+                unsafe {
+                    return wlr_scene_rect_create(lock, 16384, 16384, $0)
+                }
+            }
+
+            let background = wlr_scene_tree_create(desk)
+            let bottom = wlr_scene_tree_create(desk)
+            windows = wlr_scene_tree_create(desk)
+            survey = wlr_scene_tree_create(desk)
+            let top = wlr_scene_tree_create(desk)
+            spaces = wlr_scene_tree_create(desk)
+            panels = wlr_scene_tree_create(desk)
+            parts = [background, bottom, top, wlr_scene_tree_create(desk)]
         }
     }
 }
@@ -210,6 +228,7 @@ extension Compositor {
             screens[index] = screen
         }
 
+        placeCovers()
         rearrange()
         for window in windows where window.isShown {
             keepOnScreen(window)

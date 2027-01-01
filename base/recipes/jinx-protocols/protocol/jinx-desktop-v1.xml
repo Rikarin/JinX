@@ -248,6 +248,15 @@
       <arg name="application" type="string"/>
     </request>
 
+    <request name="set_idle">
+      <description summary="what becomes of the screen when nothing is done">
+        After so many milliseconds without a key, the pointer or a finger, 0 for
+        never. Neither comes while a window keeps the screen on.
+      </description>
+      <arg name="dim" type="uint" summary="when the screen is dimmed"/>
+      <arg name="lock" type="uint" summary="when lock_asked is sent"/>
+    </request>
+
     <event name="menu_bar">
       <description summary="a menu bar follows">
         The serial stays while the menu bar is the same, whatever changes in
@@ -322,6 +331,20 @@
       <description summary="the user wants to end an application">
         By the keys for it, Command-Option-Escape. The shell shows those there
         are, for the user to choose.
+      </description>
+    </event>
+
+    <event name="lock_asked">
+      <description summary="the screen is to be locked">
+        By the keys for it, Control-Command-Q, or since nothing was done for as
+        long as set_idle says. The shell has the lock screen started, which is a
+        program of its own and locks by ext-session-lock.
+      </description>
+    </event>
+
+    <event name="log_out_asked">
+      <description summary="the user wants to log out">
+        By the keys for it, Shift-Command-Q. The shell asks whether they mean it.
       </description>
     </event>
 

@@ -36,17 +36,20 @@ public struct CrashEntry: Sendable {
     public static let message: String = "fc2e22bc6ee647b6b90729ab34a250b1"
 
     /// The fields of one that are read here.
-    public static let fields: String = "COREDUMP_EXE,COREDUMP_UNIT,COREDUMP_SIGNAL_NAME"
+    public static let fields: String = "COREDUMP_EXE,COREDUMP_UNIT,COREDUMP_UID,COREDUMP_SIGNAL_NAME"
 
     /// The unit it was in, whose lines in the journal are its.
     public let unit: String
     public let signal: String
+
+    /// Whose it was, by number.
+    public let user: Int
     let program: String
 
     /// A line of `journalctl --output=json`.
     public static fn parse(_ line: String) -> CrashEntry? {
-        guard let json = try? JsonValue.parse(line), let program = json["COREDUMP_EXE"]?.string, let signal = json["COREDUMP_SIGNAL_NAME"]?.string else { return none }
-        return CrashEntry(unit: json["COREDUMP_UNIT"]?.string ?? "", signal: signal, program: program)
+        guard let json = try? JsonValue.parse(line), let program = json["COREDUMP_EXE"]?.string, let signal = json["COREDUMP_SIGNAL_NAME"]?.string, let user = try? Int.parse(json["COREDUMP_UID"]?.string ?? "") else { return none }
+        return CrashEntry(unit: json["COREDUMP_UNIT"]?.string ?? "", signal: signal, user: user, program: program)
     }
 
     /// The application whose program it was, by the file the kernel says it ran

@@ -256,6 +256,7 @@ extension Compositor {
     /// The window whose edge the pointer is right outside of, and which edges
     /// those are: an edge could hardly be hit from the inside alone.
     fn grab(beside under: Under?) -> (Window, U32)? {
+        if isScreenLocked { return none }
         if let under {
             unsafe {
                 let root = wlr_surface_get_root_surface(under.surface)
@@ -557,6 +558,13 @@ extension Compositor {
         }
 
         let found = under()
+        if isScreenLocked {
+            if let found { heldAt = (position.0 - found.x, position.1 - found.y) }
+            firstButton = button
+            giveKeyboard()
+            return false
+        }
+
         if found?.window == none {
             closePanels()
         }

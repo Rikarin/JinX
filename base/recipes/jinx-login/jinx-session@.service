@@ -1,0 +1,21 @@
+# That a user is logged in at the screen: the session that logind knows, with the
+# console it is on. Their desktop is made of units of the system, which need it and
+# end with it. Nothing is asked here: who starts this has asked for the password.
+
+[Unit]
+Description=Session of user %i
+Documentation=https://github.com/Rikarin/JinX
+After=systemd-logind.service systemd-user-sessions.service dbus.service seatd.service
+
+[Service]
+Type=exec
+User=%i
+PAMName=jinx-session
+Environment=XDG_SEAT=seat0
+Environment=XDG_VTNR=1
+Environment=XDG_SESSION_TYPE=wayland
+Environment=XDG_SESSION_DESKTOP=JinX
+# Another console, where it is not the first.
+EnvironmentFile=-/run/jinx/session/%i
+# PAM's session lasts as long as this does.
+ExecStart=/usr/bin/sleep infinity

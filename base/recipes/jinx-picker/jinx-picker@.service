@@ -3,18 +3,13 @@
 [Unit]
 Description=A question for a file
 Documentation=https://github.com/Rikarin/JinX
-After=jinx-compositor.service user@1000.service
-Requires=jinx-compositor.service
 CollectMode=inactive-or-failed
 
 [Service]
-User=jinx
-Group=jinx
-Environment=XDG_RUNTIME_DIR=/run/user/1000
-Environment=WAYLAND_DISPLAY=wayland-0
-WorkingDirectory=~
-ExecStart=/usr/bin/jinx-picker
+# As who asks.
+ExecStart=/usr/lib/jinx/jinx-as-caller /usr/bin/jinx-picker
 StandardInput=socket
+SyslogIdentifier=jinx-picker
 StandardOutput=journal
 StandardError=journal
 

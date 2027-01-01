@@ -36,6 +36,12 @@ union Heard: Sendable {
     /// The keys to end an application were pressed.
     EndAsked
 
+    /// To log out.
+    LogOutAsked
+
+    /// To lock the screen: by its keys, or as nothing was done for long.
+    LockAsked
+
     /// The keys to search were pressed, on this screen.
     SearchAsked(String)
 
@@ -186,6 +192,14 @@ final class DesktopLink {
                             }
                             case .EndAsked => {
                                 heard.trySend(.EndAsked)
+                                waker.wake()
+                            }
+                            case .LogOutAsked => {
+                                heard.trySend(.LogOutAsked)
+                                waker.wake()
+                            }
+                            case .LockAsked => {
+                                heard.trySend(.LockAsked)
                                 waker.wake()
                             }
                             case .SearchAsked(let output) => {

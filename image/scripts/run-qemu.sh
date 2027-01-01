@@ -555,7 +555,8 @@ if [ "$check" -eq 1 ]; then
                 # What each component promises of a running system. As root
                 # nothing is skipped, and a check that is has seen nothing.
                 # shellcheck disable=SC2016
-                type_line 'm=CONFORMANCE; jinx-conformance; echo "$m-EXIT-$?"'
+                # Some of it is of a desktop, which nobody has logged in to.
+                type_line 'm=CONFORMANCE; jinx-login open jinx; jinx-conformance; echo "$m-EXIT-$?"'
                 await 'CONFORMANCE-EXIT-0' 180 && await ' passed, 0 failed, 0 skipped' 10 || verdict="$verdict conformance"
 
                 # The login has a session, and adds someone, who logs in later.
@@ -647,8 +648,17 @@ if [ "$check" -eq 1 ]; then
         type_line 'root'
 
         if await 'Password' 120 && type_line "${JINX_ROOT_PASSWORD:-jinx}" && await 'root@jinx' 240; then
+            # The login window comes first, and nobody's desktop is there.
             # shellcheck disable=SC2016  # the variables are the guest's
-            type_line 'm=COMPOSITOR; s=$(systemctl is-system-running --wait); echo "$m-SYSTEM-$s"; echo "$m-IS-$(systemctl is-active jinx-compositor)"; journalctl -u jinx-compositor -o cat --no-pager'
+            type_line 'm=WINDOW; until [[ $(journalctl -u jinx-shell@34 -o cat --no-pager) == *"wallpaper"*" on "* ]]; do sleep 1; done; echo "$m-$(systemctl is-active jinx-compositor@34)-$(systemctl is-active jinx-compositor@1000)"'
+            await 'WINDOW-active-inactive' 300 || verdict="$verdict login-window"
+            # Who is logged in by root's word. And the screen is not dimmed meanwhile: a
+            # check on an emulated machine takes its time, and touches nothing.
+            # shellcheck disable=SC2016
+            type_line 'm=OPENED; jinx-login open jinx; echo "$m-$?-$(systemctl is-active jinx-compositor@34)"; systemd-run --uid=jinx --wait -q -E XDG_RUNTIME_DIR=/run/user/1000 jinx-settings write io.jinx.Shell lock.dims-after 0; systemd-run --uid=jinx --wait -q -E XDG_RUNTIME_DIR=/run/user/1000 jinx-settings write io.jinx.Shell lock.locks-after 0'
+            await 'OPENED-0-inactive' 180 || verdict="$verdict login-open"
+            # shellcheck disable=SC2016  # the variables are the guest's
+            type_line 'm=COMPOSITOR; s=$(systemctl is-system-running --wait); echo "$m-SYSTEM-$s"; echo "$m-IS-$(systemctl is-active jinx-compositor@1000)"; journalctl -u jinx-compositor@1000 -o cat --no-pager'
             await 'COMPOSITOR-SYSTEM-running' 300 || verdict="$verdict system-running"
             await 'COMPOSITOR-IS-active' 60       || verdict="$verdict compositor-started"
             await 'output [^ ]* [0-9]*x[0-9]*' 60 || verdict="$verdict output"
@@ -660,7 +670,7 @@ if [ "$check" -eq 1 ]; then
             await 'COMPARED-[SN]' 300 || true
             await 'COMPARED-SAME' 5 || verdict="$verdict gpu-picture"
             # shellcheck disable=SC2016
-            type_line 'drew() { [[ $(journalctl _PID=$(systemctl show -P MainPID jinx-shell) -o cat --no-pager) == *wallpaper*" on "* ]]; }; m=SHELL; until drew; do sleep 1; done; echo "$m-DREW"'
+            type_line 'drew() { [[ $(journalctl _PID=$(systemctl show -P MainPID jinx-shell@1000) -o cat --no-pager) == *wallpaper*" on "* ]]; }; m=SHELL; until drew; do sleep 1; done; echo "$m-DREW"'
             await 'SHELL-DREW' 180 || verdict="$verdict wallpaper"
 
             # It stays when its user logs out somewhere else.
@@ -691,7 +701,7 @@ if [ "$check" -eq 1 ]; then
             type_line 'systemd-run --unit=held --uid=jinx -E XDG_RUNTIME_DIR=/run/user/1000 -E WAYLAND_DISPLAY=wayland-0 jinx-wl-demo --frames 100000000'
             await 'Running as unit: held.service' 60 || verdict="$verdict second-client"
             # shellcheck disable=SC2016
-            type_line 'm=HELD; n=0; while [ $n -lt 2 ]; do sleep 1; n=0; while read -r l; do [[ $l != window*" at "* ]] || n=$((n+1)); done < <(journalctl -u jinx-compositor -o cat --no-pager); done; echo "$m-WINDOWS"; journalctl -u jinx-compositor -o cat --no-pager'
+            type_line 'm=HELD; n=0; while [ $n -lt 2 ]; do sleep 1; n=0; while read -r l; do [[ $l != window*" at "* ]] || n=$((n+1)); done < <(journalctl -u jinx-compositor@1000 -o cat --no-pager); done; echo "$m-WINDOWS"; journalctl -u jinx-compositor@1000 -o cat --no-pager'
             if await 'HELD-WINDOWS' 120; then
                 await_count '^window .* at [0-9]*' 2 60 || true
                 at="$(grep -a '^window .* at [0-9]' "$serial_log" | tail -n 1 | tr -d '\r' | sed 's/.* at //' || true)"
@@ -729,7 +739,7 @@ if [ "$check" -eq 1 ]; then
                     verdict="$verdict menu-bar"
                     # Out of the loop, for what is typed next.
                     printf '\003' >&3
-                    type_line 'journalctl -u held -u jinx-shell -o cat --no-pager'
+                    type_line 'journalctl -u held -u jinx-shell@1000 -o cat --no-pager'
                 fi
             else
                 verdict="$verdict second-window"
@@ -738,13 +748,13 @@ if [ "$check" -eq 1 ]; then
             # A client that dies takes nothing with it: the compositor is the
             # one that was started at boot, and the next client is served.
             # shellcheck disable=SC2016
-            type_line 'm=AFTER; systemctl kill -s KILL held; systemctl restart jinx-wl-demo; echo "$m-CRASH-$(systemctl show -P NRestarts jinx-compositor)-$(systemctl is-active jinx-compositor)"'
+            type_line 'm=AFTER; systemctl kill -s KILL held; systemctl restart jinx-wl-demo; echo "$m-CRASH-$(systemctl show -P NRestarts jinx-compositor@1000)-$(systemctl is-active jinx-compositor@1000)"'
             await 'AFTER-CRASH-0-active' 180    || verdict="$verdict compositor-survives"
             await_count 'JINX-WL-DEMO-OK' 2 60  || verdict="$verdict client-after-crash"
 
             # How long its frames took, for whoever reads the console: how
             # quick an emulated machine is says nothing about a real one.
-            type_line 'systemctl kill -s HUP jinx-compositor; sleep 1; journalctl -u jinx-compositor -o cat --no-pager | grep "^frames of"'
+            type_line 'systemctl kill -s HUP jinx-compositor@1000; sleep 1; journalctl -u jinx-compositor@1000 -o cat --no-pager | grep "^frames of"'
             await 'frames of [^ ]*: [1-9][0-9]* frames, half within' 60 || verdict="$verdict frame-times"
 
             # The same program in another unit is not the shell.
@@ -754,9 +764,9 @@ if [ "$check" -eq 1 ]; then
 
             # Nor is it by the shell's own name in the user's systemd, where
             # any program of theirs can start one.
-            type_line 'systemctl stop jinx-shell; systemd-run --uid=jinx -E XDG_RUNTIME_DIR=/run/user/1000 systemd-run --user --unit=jinx-shell -p StandardOutput=journal+console -E WAYLAND_DISPLAY=wayland-0 jinx-shell'
+            type_line 'systemctl stop jinx-shell@1000; systemd-run --uid=jinx -E XDG_RUNTIME_DIR=/run/user/1000 systemd-run --user --unit=jinx-shell@1000 -p StandardOutput=journal+console -E WAYLAND_DISPLAY=wayland-0 jinx-shell'
             await_count 'no wallpaper on .*no layers for this program' 2 120 || verdict="$verdict only-the-systems-shell"
-            type_line 'systemd-run --uid=jinx --wait -q -E XDG_RUNTIME_DIR=/run/user/1000 systemctl --user stop jinx-shell; systemctl start jinx-shell'
+            type_line 'systemd-run --uid=jinx --wait -q -E XDG_RUNTIME_DIR=/run/user/1000 systemctl --user stop jinx-shell@1000; systemctl start jinx-shell@1000'
 
             # What lies in the user's folders takes no service's place, neither
             # by a unit nor by a file for the bus.
@@ -771,7 +781,7 @@ if [ "$check" -eq 1 ]; then
             # The compositor says where it is in the journal alone.
             hello_window() {
                 # shellcheck disable=SC2016
-                type_line 'until w=$(journalctl -u jinx-compositor -o cat --no-pager); [[ $w == *"window io.jinx.Hello "* ]]; do sleep 1; done; read -r w <<< "${w##*window io.jinx.Hello }"; echo "window io.jinx.Hello $w"'
+                type_line 'until w=$(journalctl -u jinx-compositor@1000 -o cat --no-pager); [[ $w == *"window io.jinx.Hello "* ]]; do sleep 1; done; read -r w <<< "${w##*window io.jinx.Hello }"; echo "window io.jinx.Hello $w"'
                 await 'window io.jinx.Hello [0-9]*x[0-9]* at [0-9]' 60
             }
             size="$(grep -ao 'output [^ ]* [0-9]*x[0-9]*' "$serial_log" | tail -n 1 | sed 's/.* //')"
@@ -810,7 +820,7 @@ if [ "$check" -eq 1 ]; then
                 # compositor and the window do not notice. Of what it is told to
                 # keep in the dock, below, Hello alone is there.
                 # shellcheck disable=SC2016
-                type_line 'm=SHELL; systemd-run --uid=jinx --wait -q -E XDG_RUNTIME_DIR=/run/user/1000 jinx-settings write io.jinx.Shell dock.applications io.jinx.Hello; systemctl kill -s KILL jinx-shell; until [ "$(systemctl show -P NRestarts jinx-shell)" != 0 ] && drew; do sleep 1; done; echo "$m-AGAIN-$(systemctl show -P NRestarts jinx-shell)-$(systemctl show -P NRestarts jinx-compositor)-$(systemctl is-active jinx-hello)"'
+                type_line 'm=SHELL; systemd-run --uid=jinx --wait -q -E XDG_RUNTIME_DIR=/run/user/1000 jinx-settings write io.jinx.Shell dock.applications io.jinx.Hello; systemctl kill -s KILL jinx-shell@1000; until [ "$(systemctl show -P NRestarts jinx-shell@1000)" != 0 ] && drew; do sleep 1; done; echo "$m-AGAIN-$(systemctl show -P NRestarts jinx-shell@1000)-$(systemctl show -P NRestarts jinx-compositor@1000)-$(systemctl is-active jinx-hello)"'
                 await 'SHELL-AGAIN-1-0-active' 180 || verdict="$verdict shell-restarted"
                 click_at $((at + ${button%,*})) $((top + ${button#*,}))
                 await 'JINX-HELLO: clicked 3' 60 || verdict="$verdict app-without-shell"
@@ -818,11 +828,11 @@ if [ "$check" -eq 1 ]; then
                 # The dock has Files and Hello, the line, Downloads and the Trash.
                 # Hello, to the left of its middle, opens another in a unit of its own.
                 # shellcheck disable=SC2016
-                type_line 'systemctl stop jinx-hello; m=HELLO; until [[ $(journalctl -u jinx-compositor -o cat --no-pager) == *"window io.jinx.Hello "*"window closed"* ]]; do sleep 1; done; echo "$m-STOPPED"'
+                type_line 'systemctl stop jinx-hello; m=HELLO; until [[ $(journalctl -u jinx-compositor@1000 -o cat --no-pager) == *"window io.jinx.Hello "*"window closed"* ]]; do sleep 1; done; echo "$m-STOPPED"'
                 await 'HELLO-STOPPED' 60 || true
                 click_at $((screen_width / 2 - 35)) $((screen_height - 38))
                 # shellcheck disable=SC2016
-                type_line 'm=DOCK; until [[ $(systemctl list-units --plain --no-legend --state=running "jinx-open@*") == jinx-open@* && $(journalctl -u jinx-compositor -o cat --no-pager) == *"window closed"*"window io.jinx.Hello "* ]]; do sleep 1; done; echo "$m-OPENED"'
+                type_line 'm=DOCK; until [[ $(systemctl list-units --plain --no-legend --state=running "jinx-open@*") == jinx-open@* && $(journalctl -u jinx-compositor@1000 -o cat --no-pager) == *"window closed"*"window io.jinx.Hello "* ]]; do sleep 1; done; echo "$m-OPENED"'
                 if await 'DOCK-OPENED' 90; then
                     # `open` does the same, and what is no application does not
                     # start: one that is not where applications are.
@@ -839,17 +849,17 @@ if [ "$check" -eq 1 ]; then
                     # One that crashes is said to have, by a window. The dump of it
                     # is written first, which takes a while in here.
                     # shellcheck disable=SC2016
-                    type_line 'm=CRASH; systemctl kill -s SEGV "jinx-open@*"; until [[ $(journalctl -u jinx-compositor -o cat --no-pager) == *"window io.jinx.Open "* ]]; do sleep 1; done; echo "$m-TOLD"; systemctl stop "jinx-crashed@*"'
+                    type_line 'm=CRASH; systemctl kill -s SEGV "jinx-open@*"; until [[ $(journalctl -u jinx-compositor@1000 -o cat --no-pager) == *"window io.jinx.Open "* ]]; do sleep 1; done; echo "$m-TOLD"; systemctl stop "jinx-crashed@*"'
                     await 'CRASH-TOLD' 120 || { verdict="$verdict crash-report"; printf '\003' >&3; type_line 'coredumpctl --no-pager; journalctl -u "jinx-crash*" -u "systemd-coredump*" -o cat --no-pager'; sleep 5; }
                     # Calculator is closed in: it draws, and has neither the
                     # network of the machine, nor its users' files, nor systemd.
                     # shellcheck disable=SC2016
-                    type_line 'm=CLOSED; open -a Calculator && until [[ $(journalctl -u jinx-compositor -o cat --no-pager) == *"window io.jinx.Calculator "* ]]; do sleep 1; done; for p in /proc/[0-9]*; do [[ $(readlink $p/exe) != */Calculator.app/* ]] || { r=$p/root; [ "$(readlink $p/ns/net)" != "$(readlink /proc/self/ns/net)" ] && [ -d $r/usr ] && [ ! -e $r/run/systemd ] && [ ! -e $r/data/home/jinx/Documents ] && [ ! -e $r/home/jinx/Documents ] && echo "$m-IN"; }; done'
+                    type_line 'm=CLOSED; systemd-run --uid=jinx --wait -q open -a Calculator && until [[ $(journalctl -u jinx-compositor@1000 -o cat --no-pager) == *"window io.jinx.Calculator "* ]]; do sleep 1; done; for p in /proc/[0-9]*; do [[ $(readlink $p/exe) != */Calculator.app/* ]] || { r=$p/root; [ "$(readlink $p/ns/net)" != "$(readlink /proc/self/ns/net)" ] && [ -d $r/usr ] && [ ! -e $r/run/systemd ] && [ ! -e $r/data/home/jinx/Documents ] && [ ! -e $r/home/jinx/Documents ] && echo "$m-IN"; }; done'
                     await 'CLOSED-IN' 60 || { verdict="$verdict closed-in"; printf '\003' >&3; type_line 'journalctl -u "jinx-open@*" -o cat --no-pager'; sleep 5; }
                 else
                     verdict="$verdict dock"
                     printf '\003' >&3
-                    type_line 'journalctl -u jinx-shell -u "jinx-open*" -o cat --no-pager; systemctl status jinx-open.socket --no-pager'
+                    type_line 'journalctl -u jinx-shell@1000 -u "jinx-open*" -o cat --no-pager; systemctl status jinx-open.socket --no-pager'
                     sleep 5
                 fi
             else

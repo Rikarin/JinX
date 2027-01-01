@@ -1,0 +1,61 @@
+module Main
+
+import DBus
+import Sable.Concurrency
+import Services
+
+/// What the desktop asks of the login service.
+final class LoginLink {
+    enum Heard {
+        /// That there is one, so that one can log out.
+        There
+        LogOutFailed
+    }
+
+    let heard: Channel<Heard> = Channel()
+    let wake: @Sendable () -> ()
+
+    init(wake: @escaping @Sendable () -> ()) {
+        self.wake = wake
+        ask(.There, failed: none) { login in _ = try await login.people() }
+    }
+
+    /// Ends this desktop. Nothing comes of it here but when it fails.
+    fn logOut() {
+        ask(none, failed: .LogOutFailed) { login in try await login.logOut() }
+    }
+
+    /// Locks the screen.
+    fn lock() {
+        ask(none, failed: none) { login in try await login.lock() }
+    }
+
+    /// Locks the screen and goes to the login window.
+    fn switchUser() {
+        ask(none, failed: none) { login in try await login.switchUser() }
+    }
+
+    fn ask(_ done: Heard?, failed: Heard?, _ question: @escaping @Sendable async (LoginClient) throws -> ()) {
+        let heard = heard
+        let wake = wake
+        _ = Task.detached {
+            var what = done
+            do {
+                let connection = try await Connection.system()
+                defer {
+                    connection.close()
+                }
+
+                try await question(LoginClient(connection))
+            } catch {
+                say("the login service: \(error)")
+                what = failed
+            }
+
+            if let said = what {
+                heard.trySend(said)
+                wake()
+            }
+        }
+    }
+}

@@ -108,6 +108,9 @@ RUN jinx-try Services 'sable fmt --check' && jinx-try SystemInfo 'sable fmt --ch
 RUN jinx-try Accounts 'sable fmt --check' 'sable test --locked --offline'
 RUN jinx-try Approval 'sable fmt --check' && jinx-try Approvals 'sable fmt --check' 'sable test --locked --offline' 'sable build --locked --offline'
 RUN jinx-try ApprovalDialog 'sable fmt --check' 'sable test --locked --offline'
+RUN jinx-try AsCaller 'sable fmt --check' 'sable build --locked --offline && tests/caller.sh target/dev/jinx-as-caller'
+RUN jinx-try Login 'sable fmt --check' 'sable test --locked --offline' 'sable build --locked --offline'
+RUN jinx-try LoginPanel 'sable fmt --check' 'sable test --locked --offline'
 RUN jinx-try SettingsStore 'sable fmt --check' 'sable test --locked --offline'
 RUN jinx-try Settings 'sable fmt --check' 'sable build --release --locked --offline && tests/settings.sh target/release/jinx-settings && tests/pick.sh target/release/jinx-settings'
 RUN jinx-try DockLink 'sable fmt --check' 'sable test --locked --offline'
@@ -117,7 +120,7 @@ RUN jinx-try NoticeCenter 'sable fmt --check' 'sable test --locked --offline'
 RUN jinx-try Players 'sable fmt --check' 'sable test --locked --offline'
 RUN jinx-try ControlCenter 'sable fmt --check' 'sable test --locked --offline'
 RUN jinx-try Shell './generate.sh /protocol && sable build --release --locked --offline' 'sable fmt --check package.sb src/*.sb' \
- && for test in shell menus desktop dock application switch system status approval search overview; do \
+ && for test in shell menus desktop dock application switch system status approval search overview login; do \
       jinx-try Shell "for _ in 1 2 3; do tests/$test.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Compositor/target/release/compositor-test-client /work/Settings/target/release/jinx-settings; done"; done \
  && jinx-try Shell 'tests/dark.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Settings/target/release/jinx-settings' \
       'for _ in 1 2 3; do tests/dock-settings.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Settings/target/release/jinx-settings /work/Compositor/target/release/compositor-test-client; done' \

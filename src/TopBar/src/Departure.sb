@@ -8,26 +8,32 @@ public enum PowerRequest: U8, Sendable {
     ShutDown
     Sleep
 
+    /// Only the desktop ends, and the login window comes.
+    LogOut
+
     var verb: String => match self {
         case .Restart  => "Restart"
         case .ShutDown => "Shut Down"
         case .Sleep    => "Sleep"
+        case .LogOut   => "Log Out"
     }
 
     var question: String => match self {
         case .Restart  => "Restart the computer now?"
         case .ShutDown => "Shut down the computer now?"
         case .Sleep    => "Let the computer sleep now?"
+        case .LogOut   => "Log out now?"
     }
 
     var interrupted: String => match self {
         case .Restart  => "The computer was not restarted"
         case .ShutDown => "The computer was not shut down"
         case .Sleep    => "The computer does not sleep"
+        case .LogOut   => "You were not logged out"
     }
 }
 
-/// A restart or a shutdown that waits for every window to close: each
+/// A restart, a shutdown or a log out that waits for every window to close: each
 /// application is asked first, and may have something to save. One that stays
 /// open for long calls it off, as what is closed much later was not closed for
 /// this.

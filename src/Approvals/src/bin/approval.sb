@@ -11,18 +11,13 @@ import Services
 
 // Who may change the system (`Authority`), for polkit's name on the bus and our
 // own. The bus starts it for a call.
-//
-// The desktop's user is the one in JINX_DESKTOP_USER, as the desktop starts
-// without a login (Rikarin/JinX#25).
 async fn main() -> Never {
     await ServiceHost(.System, stopsAfter: .seconds(30)).run { service in
         let connection = service.connection
         let records = Records()
-        let atDesktop = Environment.variable("JINX_DESKTOP_USER") ?? ""
-        let desktopUser = try records.all().first { $0.name == atDesktop }?.id ?? -1
         let authority = Authority(
-            .read(), service.logger("approval"), desktopUser: desktopUser, accounts: { try records.all() }, check: { await isRight($0) },
-            subject: { try await Subject.of($0, on: connection) }, desktop: { DesktopPrompt() }, terminal: { TerminalPrompt($0, on: connection) })
+            .read(), service.logger("approval"), isAtDesktop: { await Seat.user(on: connection) == $0 }, accounts: { try records.all() }, check: { await isRight($0) },
+            subject: { try await Subject.of($0, on: connection) }, desktop: { DesktopPrompt(Question.socket(of: $0)) }, terminal: { TerminalPrompt($0, on: connection) })
         service.serve(PolicyKit(authority) { try await Subject.of($0, on: connection) })
         service.serve(ApprovalServer(Locks(authority)))
         try await service.onLeft { await authority.left($0) }

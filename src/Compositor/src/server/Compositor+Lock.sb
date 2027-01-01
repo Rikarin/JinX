@@ -1,0 +1,214 @@
+module Main
+
+import Sable.Interop
+import Sable.IO
+import Sable.Math
+import Sable.Process
+import Wlroots
+
+/// What is shown while the screen is locked, and by whom.
+struct ScreenLock {
+    /// Nothing is unlocked but by who locked it: none once that client has gone
+    /// without a word, as one that crashes does.
+    var object: RawPtr<wlr_session_lock_v1> = .null
+    var covers: RawPtr<wlr_session_lock_surface_v1>[] = []
+
+    /// The screens that still show the desktop, by address: who locks is told once
+    /// there is none.
+    var showing: Int[] = []
+    var isTold = false
+}
+
+// A locked screen (ext-session-lock). What lies on the desktop is taken out of the
+// scene as a whole, so that no part of it is drawn, pointed at or typed into; and it
+// comes back only when the lock screen says so, whatever becomes of that.
+extension Compositor {
+    var isScreenLocked: Bool => screenLock != none
+
+    /// Says over a crash of this program that the screen was locked: started again, it
+    /// is so from the first picture on. The login service removes it for a new
+    /// desktop.
+    var lockNote: String? => Environment.variables()["XDG_RUNTIME_DIR"].map { "\($0)/jinx-locked" }
+
+    fn offerLock() {
+        unsafe {
+            let manager = wlr_session_lock_manager_v1_create(display)
+            keep(manager.load().global, for: lockCgroup)
+            listen(manager.pointer(to: \.events.new_lock), [weak self] { self?.lock(by: $0.cast(to: wlr_session_lock_v1.self)) })
+        }
+
+        if let lockNote, File.exists(lockNote) {
+            say("locked since before")
+            shut()
+        }
+    }
+
+    fn lock(by object: RawPtr<wlr_session_lock_v1>) {
+        if let screenLock, !screenLock.object.isNull {
+            say("locked already")
+            unsafe {
+                wlr_session_lock_v1_destroy(object)
+            }
+
+            return
+        }
+
+        shut()
+        screenLock!.object = object
+        unsafe {
+            let watch = Watch()
+            watches[object.address] = watch
+            watch.listeners = [
+                Listener(object.pointer(to: \.events.new_surface), [weak self] { self?.add(cover: $0.cast(to: wlr_session_lock_surface_v1.self)) }),
+                Listener(object.pointer(to: \.events.unlock), [weak self] { _ in self?.unlock() }),
+                Listener(object.pointer(to: \.events.destroy), [weak self] { _ in
+                    // It may have been unlocked just before.
+                    guard let self, self.screenLock != none else { return }
+                    say("the lock screen has gone, and the screen stays locked")
+                    self.screenLock!.object = .null
+                    self.screenLock!.covers = []
+                    self.screenLock!.isTold = false
+                    // Not before it has been told of by all: this is one of them.
+                    self.watches[object.address] = none
+                    self.changed()
+                }),
+            ]
+        }
+
+        tellLocked()
+        drawAnew()
+    }
+
+    /// Takes the desktop off the screens. What it was doing with the keyboard and the
+    /// pointer is over.
+    fn shut() {
+        if isScreenLocked { return }
+        endSwitching(isMeant: false)
+        dropSurvey()
+        pointer = .Free
+        hidePreview()
+        screenLock = ScreenLock()
+        screenLock!.showing = screens.map { $0.output.address }.toArray()
+        unsafe {
+            // A menu that is open would keep the keys, and what is dragged the pointer.
+            wlr_seat_pointer_end_grab(seat)
+            wlr_seat_keyboard_end_grab(seat)
+            wlr_seat_touch_end_grab(seat)
+            wlr_scene_node_set_enabled(layers.desk.cast(to: wlr_scene_node.self), false)
+            wlr_scene_node_set_enabled(layers.lock.cast(to: wlr_scene_node.self), true)
+            wlr_seat_pointer_notify_clear_focus(seat)
+        }
+
+        if let lockNote {
+            do {
+                try File.replaceContents(lockNote, "")
+            } catch {
+                say("locked, but not over a crash: \(error)")
+            }
+        }
+
+        changed()
+        say("locked")
+    }
+
+    fn unlock() {
+        if let screenLock { watches[screenLock.object.address] = none }
+        screenLock = none
+        if let lockNote { try? File.remove(lockNote) }
+        unsafe {
+            wlr_scene_node_set_enabled(layers.lock.cast(to: wlr_scene_node.self), false)
+            wlr_scene_node_set_enabled(layers.desk.cast(to: wlr_scene_node.self), true)
+        }
+
+        wake()
+        changed()
+        say("unlocked")
+    }
+
+    fn add(cover: RawPtr<wlr_session_lock_surface_v1>) {
+        unsafe {
+            let tree = wlr_scene_subsurface_tree_create(layers.lock, cover.load().surface)
+            screenLock?.covers.append(cover)
+            let watch = Watch()
+            watches[cover.address] = watch
+            watch.listeners = [
+                Listener(cover.load().surface.pointer(to: \.events.map), [weak self] { _ in
+                    self?.changed()
+                }),
+                Listener(cover.pointer(to: \.events.destroy), [weak self] { _ in
+                    self?.screenLock?.covers.removeAll { $0 == cover }
+                    self?.watches[cover.address] = none
+                    self?.changed()
+                }),
+            ]
+
+            coverTrees[cover.address] = tree
+        }
+
+        placeCovers()
+    }
+
+    /// Each over its screen, whatever size that is now.
+    fn placeCovers() {
+        for cover in screenLock?.covers ?? [] {
+            unsafe {
+                guard let screen = screens.first(where: { $0.output == cover.load().output }), let tree = coverTrees[cover.address] else { continue }
+                wlr_scene_node_set_position(tree.cast(to: wlr_scene_node.self), screen.area.x, screen.area.y)
+                let (width, height) = (U32(max(screen.area.width, 1)), U32(max(screen.area.height, 1)))
+                if cover.load().pending.width != width || cover.load().pending.height != height {
+                    _ = wlr_session_lock_surface_v1_configure_(cover, width, height)
+                }
+            }
+        }
+    }
+
+    /// The one that is typed into: that under the pointer, else the first.
+    var typedCover: RawPtr<wlr_surface>? {
+        get {
+            unsafe {
+                let shown = (screenLock?.covers ?? []).filter { cover in
+                    unsafe {
+                        return cover.load().surface.load().mapped
+                    }
+                }
+
+                let (x, y) = position
+                let on = wlr_output_layout_output_at(layout, x, y)
+                let chosen = shown.first { cover in
+                    unsafe {
+                        return cover.load().output == on
+                    }
+                } ?? shown.first
+
+                return chosen.map { cover in
+                    unsafe {
+                        return cover.load().surface
+                    }
+                }
+            }
+        }
+    }
+
+    /// A screen was drawn, without the desktop.
+    fn drew(on output: RawPtr<wlr_output>) {
+        if screenLock?.showing.contains(output.address) ?? false {
+            screenLock!.showing.removeAll { $0 == output.address }
+            tellLocked()
+        }
+    }
+
+    /// Who locks hears that nothing of the desktop is seen any more, once that is so.
+    /// Where another has the screens, nothing is drawn and nothing is seen.
+    fn tellLocked() {
+        guard let screenLock, !screenLock.isTold, !screenLock.object.isNull else { return }
+        unsafe {
+            let isAway = !session.isNull && !session.load().active
+            if !isAway && !screenLock.showing.isEmpty { return }
+        }
+
+        self.screenLock!.isTold = true
+        unsafe {
+            wlr_session_lock_v1_send_locked(screenLock.object)
+        }
+    }
+}

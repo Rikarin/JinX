@@ -496,7 +496,7 @@ extension Compositor {
     /// to the active window, else to the wallpaper: the desktop has keys too.
     fn giveKeyboard() {
         unsafe {
-            guard let surface = keyboardPart?.surface.load().surface ?? focused?.surface ?? wallpaper?.surface.load().surface else {
+            guard let surface = isScreenLocked ? typedCover : keyboardPart?.surface.load().surface ?? focused?.surface ?? wallpaper?.surface.load().surface else {
                 wlr_seat_keyboard_notify_clear_focus(seat)
                 return
             }

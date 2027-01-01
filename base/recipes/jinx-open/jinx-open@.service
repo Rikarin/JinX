@@ -3,23 +3,15 @@
 [Unit]
 Description=An application
 Documentation=https://github.com/Rikarin/JinX
-After=jinx-compositor.service
-# The session's bus, by which it asks whether the desktop is dark.
-After=user@1000.service
-Requires=jinx-compositor.service
 CollectMode=inactive-or-failed
 
 [Service]
 # Each window has a process, and one opens the next: the others go on when the
 # first is closed.
 ExitType=cgroup
-User=jinx
-Group=jinx
-# What a session would give it.
-Environment=XDG_RUNTIME_DIR=/run/user/1000
-Environment=WAYLAND_DISPLAY=wayland-0
-WorkingDirectory=~
-ExecStart=/usr/bin/open --serve
+# As who asks, and with what a session gives them. Until then it is root.
+ExecStart=/usr/lib/jinx/jinx-as-caller /usr/bin/open --serve
 StandardInput=socket
+SyslogIdentifier=open
 StandardOutput=journal
 StandardError=journal

@@ -69,7 +69,8 @@ final class Teller: Sendable {
                 stream.close()
             }
 
-            try await stream.write("\(CrashReport(application, "\(entry.signal)\n\(last)").text())\n".utf8.toArray())
+            // First whose it was: as them the window is opened (jinx-as-caller).
+            try await stream.write("\(entry.user)\n\(CrashReport(application, "\(entry.signal)\n\(last)").text())\n".utf8.toArray())
             // Until they answered.
             while !(try await stream.read(upTo: 64)).isEmpty { }
         } catch {

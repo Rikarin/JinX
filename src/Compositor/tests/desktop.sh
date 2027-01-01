@@ -37,7 +37,7 @@ menu bar of :
 EOF
 
 # To one that is not the shell none of it is there, and guessing does not help.
-for flags in "--shell-cgroup $here/other" "--shell-cgroup /system.slice/jinx-shell.service"; do
+for flags in "--shell-cgroup $here/other" "--shell-cgroup /system.slice/jinx-shell@1000.service" ""; do
     name=wayland-$RANDOM
     # shellcheck disable=SC2086
     "$1" --socket "$name" $flags > "$work/log-$name" 2>&1 & other=$!

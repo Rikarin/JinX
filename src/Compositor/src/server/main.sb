@@ -15,7 +15,10 @@ fn main() -> Int {
     var socket: String? = none
     var testing = false
     var mayUseGpu = true
-    var shellCgroup = "/system.slice/jinx-shell.service"
+    // Whose process may be the shell: without one, nobody's.
+    var shellCgroup = ""
+    // And whose may lock the screen.
+    var lockCgroup = ""
     var size: (I32, I32)? = none
     var scale: F64? = none
     var arguments = Environment.arguments()
@@ -29,6 +32,7 @@ fn main() -> Int {
             // Has the processor draw, whatever there is.
             case "--no-gpu"                                => mayUseGpu = false
             case "--shell-cgroup" where !arguments.isEmpty => shellCgroup = arguments.remove(at: 0)
+            case "--lock-cgroup" where !arguments.isEmpty  => lockCgroup = arguments.remove(at: 0)
             // A virtual screen prefers what its window is, which changes.
             case "--size" where !arguments.isEmpty => {
                 let parts = arguments.remove(at: 0).split(separator: 'x').map { try? I32.parse("\($0)") }.toArray()
@@ -61,7 +65,7 @@ fn main() -> Int {
             // And whether a GPU draws what the processor does.
             case "--compare" => return Compare.run()
             case _ => {
-                say("usage: jinx-compositor [--socket <name>] [--shell-cgroup <path>] [--size <width>x<height>] [--scale <number>] [--no-gpu] [--testing | --layout | --keypad | --compare]")
+                say("usage: jinx-compositor [--socket <name>] [--shell-cgroup <path>] [--lock-cgroup <path>] [--size <width>x<height>] [--scale <number>] [--no-gpu] [--testing | --layout | --keypad | --compare]")
                 return 2
             }
         }
@@ -72,7 +76,7 @@ fn main() -> Int {
     }
 
     do {
-        let compositor = try Compositor(testing: testing, shellCgroup: shellCgroup, size: size, scale: scale, mayUseGpu: mayUseGpu)
+        let compositor = try Compositor(testing: testing, shellCgroup: shellCgroup, lockCgroup: lockCgroup, size: size, scale: scale, mayUseGpu: mayUseGpu)
         let name = try compositor.start(socket)
         say("socket \(name)")
         Systemd.notify("READY=1\nSTATUS=on \(name)")

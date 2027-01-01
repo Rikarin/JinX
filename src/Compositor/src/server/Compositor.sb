@@ -108,6 +108,13 @@ final class Compositor {
     /// What the shell is told of the menu bar, and which clients are the shell.
     var desktop = Desktop()
     let shellCgroup: String
+
+    /// Who may lock the screen, and whether it is locked; and what of it covers
+    /// which screen, by the address of the surface.
+    let lockCgroup: String
+    var screenLock: ScreenLock? = none
+    var coverTrees: [Int: RawPtr<wlr_scene_tree>] = [:]
+    var idle = Idle()
     var opened = 0
     weak var focused: Window? = none
 
@@ -166,12 +173,13 @@ final class Compositor {
     /// How many pixels they have to a unit, where that was said.
     let wantedScale: F64?
 
-    init(testing: Bool, shellCgroup: String, size: (I32, I32)?, scale: F64?, mayUseGpu: Bool) throws(StartError) {
+    init(testing: Bool, shellCgroup: String, lockCgroup: String, size: (I32, I32)?, scale: F64?, mayUseGpu: Bool) throws(StartError) {
         self.size = size
         wantedScale = scale
         self.mayUseGpu = mayUseGpu
         self.testing = testing
         self.shellCgroup = shellCgroup
+        self.lockCgroup = lockCgroup
         hasTouch = testing
         unsafe {
             display = wl_display_create()
@@ -243,6 +251,7 @@ final class Compositor {
             watchInput()
             offerExtensions()
             offerRequests()
+            offerLock()
 
             let shell = wlr_xdg_shell_create(display, 3)
             shell.pointer(to: \.ping_timeout).store(Sails.patience)
@@ -298,6 +307,9 @@ final class Compositor {
             globals = []
             // The spaces go with the scene, and the screens come after it.
             isEnding = true
+            // The session is over, and the next one is another.
+            if let lockNote { try? File.remove(lockNote) }
+            screenLock = none
             rounding.survey = none
             survey = none
             spaces = []

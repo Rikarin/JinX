@@ -63,12 +63,12 @@ let people = [
 let users: [String: Int] = [":1.0": 0, ":1.10": 1000, ":1.11": 1000, ":1.20": 1001, ":1.21": 1001, ":1.30": 1002]
 
 fn authority(_ dialog: Dialog, desktopUser: Int = 1000, terminal: Dialog? = none, clock: HostClock = .system) -> Authority => Authority(
-    actions, Logger("approval"), desktopUser: desktopUser, accounts: { people }, check: { $0.password == "\($0.name)'s" },
+    actions, Logger("approval"), isAtDesktop: { $0 == desktopUser }, accounts: { people }, check: { $0.password == "\($0.name)'s" },
     subject: { name in
         guard let user = users[name] else { throw ServiceError(ServiceError.failed, "who?") }
         return Subject(name, user: user, process: try! Int.parse(String(name.dropFirst(3))))
     },
-    desktop: { dialog }, terminal: { _ in terminal ?? dialog },
+    desktop: { _ in dialog }, terminal: { _ in terminal ?? dialog },
     // 11 was started by 10, and 21 by 20.
     parent: { $0 == 11 ? 10 : ($0 == 21 ? 20 : 1) }, program: { _ in "Files" }, clock: clock)
 

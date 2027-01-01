@@ -1,0 +1,31 @@
+@component LockPane
+@tag lock-pane
+@param settings: Settings
+<!-- When the screen is dimmed and locked. -->
+<style>
+    :host { @apply flex flex-col grow min-h-0 px-5 gap-2; }
+    lock-row { @apply flex items-center gap-3 py-2 border-b border-line; min-height: 44px; }
+    lock-row.last { border-width: 0px; }
+    lock-name { @apply grow; }
+</style>
+<settings-card>
+    <lock-row>
+        <lock-name>Dim the screen when inactive</lock-name>
+        <Select class="w-44" use:name="Dim the screen when inactive" items="@LockWords.texts(with: settings.lock.value.dimsAfter)" value="@LockWords.text(settings.lock.value.dimsAfter)" change:value="@dim"/>
+    </lock-row>
+    <lock-row class="last">
+        <lock-name>Lock the screen when inactive</lock-name>
+        <Select class="w-44" use:name="Lock the screen when inactive" items="@LockWords.texts(with: settings.lock.value.locksAfter)" value="@LockWords.text(settings.lock.value.locksAfter)" change:value="@lock"/>
+    </lock-row>
+</settings-card>
+<pane-problem>@settings.lockProblem.value</pane-problem>
+
+@code {
+    fn dim(_ word: String) {
+        if let minutes = LockWords.minutes(word, with: settings.lock.peek().dimsAfter) { settings.changeLock { $0.dimsAfter = minutes } }
+    }
+
+    fn lock(_ word: String) {
+        if let minutes = LockWords.minutes(word, with: settings.lock.peek().locksAfter) { settings.changeLock { $0.locksAfter = minutes } }
+    }
+}
