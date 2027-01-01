@@ -78,11 +78,12 @@ final class Trial {
     let settings: Settings
     let dark: Mutex<Bool[]> = Mutex([])
     let docks: Mutex<DockSettings[]> = Mutex([])
+    let notices: Mutex<NoticeSettings[]> = Mutex([])
 
     init(isGiven: Bool = true) {
         let house = Household([jinx, ada, grace], isGiven: isGiven)
         self.house = house
-        let (dark, docks) = (dark, docks)
+        let (dark, docks, notices) = (dark, docks, notices)
         var made: Settings? = none
         base = AppTrial(.InsetWindow(Int2(760, 540)), views: views()) { app in
             let waker = app.platform.waker
@@ -91,6 +92,9 @@ final class Trial {
             }, setDock: { now, next in
                 if next.size == 96 { throw SystemError("the disk is full") }
                 docks.withLock { $0.append(next) }
+            }, setNotices: { _, next in
+                if next.from == 0 { throw SystemError("the disk is full") }
+                notices.withLock { $0.append(next) }
             })
         }
 
@@ -143,7 +147,7 @@ final class Trial {
 @test
 fn aPaneIsFoundByWhatIsInIt() {
     let trial = Trial()
-    expect(trial.all("settings-row").count == 4)
+    expect(trial.all("settings-row").count == 5)
     trial.base.type("passw", into: trial.base.first("search-box"))
     expect(trial.settings.found.map { $0.0 } == [.Users] && trial.settings.found[0].1 == ["Change password"], "\(trial.settings.found)")
     trial.base.press(.Enter, .None)
@@ -176,7 +180,7 @@ fn generalLeadsToOthersAndBack() {
     trial.base.choose("View", "General")
     trial.base.turn()
     let links = trial.all("link-row")
-    expect(links.count == 2 && trial.all("settings-row").count == 4)
+    expect(links.count == 2 && trial.all("settings-row").count == 5)
     trial.base.click("Storage")
     expect(trial.settings.pane.peek() == .Storage)
     trial.base.choose("View", "Back")
@@ -205,6 +209,36 @@ fn theLookIsAskedForAndShownAsTheDesktopHasIt() {
 
 // Text that markup puts in is in an element of its own.
 fn words(in element: Element) -> String => element.children.reduce(element.text) { $0 + words(in: $1) }
+
+@test
+fn whoMayNotifyIsSaidHere() {
+    let trial = Trial()
+    trial.base.choose("View", "Notifications")
+    expect(trial.settings.pane.peek() == .Notifications && trial.all("notice-setting").isEmpty)
+    var known = NoticeSettings()
+    known.set("io.jinx.Chess", allowed: true, name: "Chess")
+    known.set("org.example.Mail", allowed: false, name: "Mail")
+    trial.settings.notices.value = known
+    trial.base.turn()
+    expect(trial.all("setting-name").map { words(in: $0) }.toArray() == ["Chess", "Mail"])
+    // How it is shown is of no use where it may not.
+    expect(trial.all("select").count == 1)
+    trial.settings.changeNotices({ $0.set("org.example.Mail", allowed: true) })
+    trial.settings.changeNotices({ $0.isScheduled = true })
+    trial.base.turn { trial.notices.withLock { $0.count == 2 } }
+    expect(trial.all("select").count == 4)
+    expect(trial.notices.withLock { $0.last! }.allowed == ["io.jinx.Chess", "org.example.Mail"])
+    // The last is what stays, whatever came before it.
+    for turn in 0..<40 {
+        trial.settings.changeNotices({ $0.until = turn * 30 })
+    }
+
+    trial.base.turn { trial.notices.withLock { $0.count == 42 } }
+    expect(trial.notices.withLock { $0.last! }.until == 39 * 30)
+    // What could not be written is as it was.
+    trial.settings.changeNotices({ $0.from = 0 })
+    trial.base.turn { trial.settings.notices.peek().from == 22 * 60 }
+}
 
 @test
 fn theDockIsAsItIsSaidHere() {
@@ -245,7 +279,7 @@ fn whatIsUnlockedIsLockedWithTheWindow() {
     var made: Settings? = none
     let base = AppTrial(.InsetWindow(Int2(760, 540)), views: views()) { app in
         let waker = app.platform.waker
-        made = build(app, wake: { waker.wake() }, people: { Household([ada], isGiven: true, gone: gone) }, setDark: { _ in }, setDock: { _, _ in })
+        made = build(app, wake: { waker.wake() }, people: { Household([ada], isGiven: true, gone: gone) }, setDark: { _ in }, setDock: { _, _ in }, setNotices: { _, _ in })
     }
 
     let settings = made!

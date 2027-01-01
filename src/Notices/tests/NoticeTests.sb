@@ -1,0 +1,299 @@
+module NoticesTests
+
+import DBus
+import DBusTesting
+import Notices
+import Sable.Concurrency
+import Sable.Drawing
+import Sable.IO
+import Sable.Testing
+import Services
+
+/// The settings of the notifications, in memory.
+actor Store: Settings {
+    nonisolated let changed: Signal<SettingsChange> = Signal()
+    var values: [String: Variant] = [:]
+
+    init(_ settings: NoticeSettings) {
+        values = settings.values(besides: NoticeSettings())
+    }
+
+    async fn domains() throws -> String[] => [NoticeSettings.domain]
+    async fn declare(_ domain: String, _ settings: SettingDeclaration[]) throws { }
+    async fn reset(_ domain: String, _ names: String[]) throws { }
+    async fn list(_ domain: String) throws -> SettingState[] => NoticeSettings.declarations.map { SettingState { declaration: $0, value: self.values[$0.name] ?? $0.standard, layer: .User } }.toArray()
+
+    async fn write(_ domain: String, _ values: [String: Variant]) throws {
+        for (name, value) in values {
+            self.values[name] = value
+        }
+
+        changed.send(SettingsChange { domain: domain, values: values })
+    }
+}
+
+fn notify(_ application: String, _ title: String, _ body: String = "", replacing: U32 = 0, actions: String[] = [], hints: [String: Variant] = [:], icon: String = "", stay: I32 = -1) -> Message {
+    var all = hints
+    if !application.isEmpty { all["desktop-entry"] = .Text(application) }
+    return Message.call(NoticeServer.bus, NoticeServer.path.text, NoticeServer.bus, "Notify")
+        .with("program").with(replacing).with(icon).with(title).with(body).with(actions).with(all).with(stay)
+}
+
+/// A bus with the service on it, and a program.
+final class Trial {
+    let bus: TestBus
+    let link: NoticeLink
+    let program: Connection
+    let served: Connection
+    let task: Task<()>
+    let store: Store
+
+    init(_ bus: TestBus, _ link: NoticeLink, _ program: Connection, _ served: Connection, _ task: Task<()>, _ store: Store) {
+        self.bus = bus
+        self.link = link
+        self.program = program
+        self.served = served
+        self.task = task
+        self.store = store
+    }
+
+    static async fn start(_ settings: NoticeSettings = NoticeSettings(), in folder: NoticeFolder? = none) throws -> Trial {
+        let bus = try TestBus.start()
+        let store = Store(settings)
+        let other = try await Connection.open(bus.address)
+        other.serve(SettingsServer(store))
+        try await other.take(name: SettingsServer.bus)
+        let ready = Channel<Bool>()
+        let link = NoticeLink(in: folder, wake: { }, said: { said in
+            if said == "notifications are answered for" { ready.trySend(true) }
+        })
+
+        link.board.know(["org.example.Mail": Sender("Mail", isOfSystem: false), "io.jinx.Chess": Sender("Chess", isOfSystem: true)])
+        let served = try await Connection.open(bus.address)
+        let task = Task.detached { _ = try? await link.attend(served) }
+        _ = await ready.receive()
+        return Trial(bus, link, try await Connection.open(bus.address), served, task, store)
+    }
+
+    async fn post(_ message: Message) throws -> U32 => try (try await program.ask(message)).value(U32.self)
+
+    async fn signals(_ member: String, to connection: Connection? = none) throws -> Channel<Message> =>
+        try await (connection ?? program).signals(from: NoticeServer.bus, NoticeServer.path.text, NoticeServer.bus, member)
+
+    async fn end() {
+        program.close()
+        served.close()
+        await task.value
+        await bus.stop()
+    }
+}
+
+fn titles(_ board: NoticeBoard) -> String[] => board.notices.map { $0.title }.toArray()
+
+@test(timeout: .seconds(20))
+async fn itIsShownAndKeptAndItsProgramHearsWhatWasDone() throws {
+    let trial = try await Trial.start()
+    let board = trial.link.board
+    let other = try await Connection.open(trial.bus.address)
+    let (chosen, replied, closed) = (try await trial.signals("ActionInvoked"), try await trial.signals("NotificationReplied"), try await trial.signals("NotificationClosed"))
+    let overheard = try await trial.signals("NotificationReplied", to: other)
+    let first = try await trial.post(notify("io.jinx.Chess", "Your turn", "Ada moved.", actions: ["default", "Open", "resign", "Resign", "inline-reply", "Say"], hints: ["x-kde-reply-placeholder-text": .Text("Say something")]))
+    guard case .Show(let notice, let isLasting) = board.take()[0] else {
+        expect(false)
+        return
+    }
+
+    expect(notice.id == first && notice.application == "io.jinx.Chess" && notice.title == "Your turn" && notice.body == "Ada moved." && !isLasting)
+    expect(notice.isPressable && notice.actions == [NoticeAction("resign", "Resign")] && notice.reply == "Say something" && notice.time > 0)
+
+    expect(board.choose("resign", of: first))
+    let choice = try (await chosen.receive())!.values()
+    expect(choice[0].number == Int(first) && choice[1].text == "resign")
+    expect(try (await closed.receive())!.values()[1].number == 2)
+    expect(board.notices.isEmpty)
+
+    let second = try await trial.post(notify("io.jinx.Chess", "Again"))
+    expect(second != first && board.reply("Well played", to: second))
+    expect(try (await replied.receive())!.values()[1].text == "Well played")
+    // Nobody else on the bus reads it. What is asked after it would come after it.
+    _ = try await other.ask(.call(NoticeServer.bus, NoticeServer.path.text, NoticeServer.bus, "GetCapabilities"))
+    expect(overheard.tryReceive() == none)
+    other.close()
+    await trial.end()
+}
+
+@test(timeout: .seconds(20))
+async fn oneTakesThePlaceOfItsOwnAndOfNoOther() throws {
+    let trial = try await Trial.start()
+    let board = trial.link.board
+    let first = try await trial.post(notify("io.jinx.Chess", "One"))
+    expect(try await trial.post(notify("io.jinx.Chess", "Two", replacing: first)) == first)
+    expect(titles(board) == ["Two"])
+
+    // Another program neither takes its place nor takes it away.
+    let other = try await Connection.open(trial.bus.address)
+    let given = try (try await other.ask(notify("io.jinx.Chess", "Three", replacing: first))).value(U32.self)
+    expect(given != first && titles(board) == ["Two", "Three"])
+    _ = try await other.ask(Message.call(NoticeServer.bus, NoticeServer.path.text, NoticeServer.bus, "CloseNotification").with(first))
+    expect(titles(board) == ["Two", "Three"])
+    _ = try await trial.program.ask(Message.call(NoticeServer.bus, NoticeServer.path.text, NoticeServer.bus, "CloseNotification").with(first))
+    expect(titles(board) == ["Three"])
+    other.close()
+    await trial.end()
+}
+
+@test(timeout: .seconds(20))
+async fn whoIsNotOfTheSystemIsAskedAboutAndARefusalHolds() throws {
+    let trial = try await Trial.start()
+    let board = trial.link.board
+    _ = try await trial.post(notify("org.example.Mail", "One"))
+    _ = try await trial.post(notify("org.example.Mail", "Two"))
+    expect(board.take() == [.Ask(application: "org.example.Mail", name: "Mail")] && board.notices.isEmpty)
+    trial.link.change { $0.set("org.example.Mail", allowed: true, name: "Mail") }
+    expect(titles(board) == ["One", "Two"] && board.take().count == 2)
+
+    trial.link.change { $0.set("org.example.Mail", allowed: false) }
+    expect((try? await trial.post(notify("org.example.Mail", "Three"))) == none)
+    expect(titles(board) == ["One", "Two"])
+    // The settings have it, for the next start and for their page.
+    let changes = try await trial.store.changed.values()
+    // However often the user went back and forth, the last is what stays.
+    for turn in 0..<40 {
+        trial.link.change { $0.set("org.example.Mail", allowed: turn % 2 == 0) }
+    }
+
+    trial.link.change { $0.set("org.example.Mail", .Alert) }
+    while let change = await changes.receive() {
+        if change.values["alerts"] != none { break }
+    }
+
+    let kept = NoticeSettings().with(await trial.store.values)
+    expect(kept.refused == ["org.example.Mail"] && kept.allowed.isEmpty && kept.name(of: "org.example.Mail") == "Mail" && kept.style(of: "org.example.Mail") == .Alert)
+    await trial.end()
+}
+
+@test(timeout: .seconds(20))
+async fn whomTheUserRefusedBeforeIsNeverLetIn() throws {
+    var settings = NoticeSettings()
+    settings.set("io.jinx.Chess", allowed: false)
+    let trial = try await Trial.start(settings)
+    expect((try? await trial.post(notify("io.jinx.Chess", "One"))) == none)
+    expect(trial.link.board.notices.isEmpty && trial.link.board.take().isEmpty)
+    await trial.end()
+}
+
+@test(timeout: .seconds(20))
+async fn onlyWhatIsUrgentDisturbs() throws {
+    let trial = try await Trial.start()
+    let board = trial.link.board
+    fn shown() -> Bool => board.take().contains { step in
+        if case .Show(_, _) = step { return true }
+        return false
+    }
+
+    trial.link.change { $0.isQuiet = true }
+    _ = try await trial.post(notify("io.jinx.Chess", "One"))
+    expect(!shown() && titles(board) == ["One"])
+    _ = try await trial.post(notify("io.jinx.Chess", "Fire", hints: ["urgency": .Byte(2)]))
+    expect(shown())
+    trial.link.change { $0.isQuiet = false }
+    _ = try await trial.post(notify("io.jinx.Chess", "By the way", hints: ["urgency": .Byte(0)]))
+    expect(!shown() && titles(board) == ["One", "Fire", "By the way"])
+    trial.link.change { $0.set("io.jinx.Chess", .Quiet) }
+    _ = try await trial.post(notify("io.jinx.Chess", "Two"))
+    expect(!shown())
+    // What is transient is on the screen and nowhere else.
+    trial.link.change { $0.set("io.jinx.Chess", .Alert) }
+    let id = try await trial.post(notify("io.jinx.Chess", "Louder", hints: ["transient": .Flag(true)]))
+    guard case .Show(let notice, let isLasting) = board.take().last! else {
+        expect(false)
+        return
+    }
+
+    expect(notice.id == id && isLasting && !titles(board).contains("Louder"))
+    await trial.end()
+}
+
+@test(timeout: .seconds(20))
+async fn whatIsKeptIsThereAfterARestart() throws {
+    let made = try Temp.directory()
+    let folder = NoticeFolder(made.path.appending("notifications"))
+    let trial = try await Trial.start(in: folder)
+    // Two red pixels of a row that is longer than they are.
+    let pixels: U8[] = [255, 0, 0, 255, 0, 0, 9, 9]
+    let data: Variant = .Structure([.Integer(2), .Integer(1), .Integer(8), .Flag(false), .Integer(8), .Integer(3), .List("y", pixels.map { Variant.Byte($0) }.toArray())])
+    let id = try await trial.post(notify("io.jinx.Chess", "With a picture", "Of a board", actions: ["resign", "Resign"], hints: ["image-data": data]))
+    _ = try await trial.post(notify("io.jinx.Chess", "Without"))
+    _ = try await trial.post(notify("io.jinx.Chess", "Gone at once", hints: ["transient": .Flag(true)]))
+    let before = trial.link.board.notices
+    await trial.end()
+
+    let board = NoticeBoard(in: folder)
+    expect(board.notices == before && board.notices.count == 2 && board.notices[0].hasPicture)
+    let picture = try Png.decode(folder.bytes(of: id)![0...]) as Image<Rgba8>
+    expect(picture.width == 2 && picture.height == 1 && picture[1, 0] == Rgba8(r: 255, g: 0, b: 0, a: 255))
+    expect(((try File.metadata(made.path.appending("notifications"))).permissions.mode & 0o077) == 0)
+
+    // Its program is not there any more, and its picture goes with it.
+    expect(!board.choose("resign", of: id))
+    expect(folder.bytes(of: id) == none && NoticeBoard(in: folder).notices.count == 1)
+    try File.write(made.path.appending("notifications/history.json"), "{ not")
+    expect(NoticeBoard(in: folder).notices.isEmpty)
+}
+
+@test(timeout: .seconds(20))
+async fn aPictureThatIsNotAsItSaysIsNone() throws {
+    let made = try Temp.directory()
+    let trial = try await Trial.start(in: NoticeFolder(made.path))
+    fn sent(_ width: I32, _ height: I32, _ stride: I32, _ bytes: Int) -> Variant =>
+        .Structure([.Integer(width), .Integer(height), .Integer(stride), .Flag(false), .Integer(8), .Integer(3), .List("y", (0..<bytes).map { _ in Variant.Byte(1) }.toArray())])
+    for wrong in [sent(100, 100, 300, 10), sent(-1, 1, 3, 3), sent(2, 2, 1, 12), sent(1 << 30, 1 << 30, 1 << 30, 12), .Text("none")] as Variant[] {
+        _ = try await trial.post(notify("io.jinx.Chess", "Wrong", hints: ["image-data": wrong]))
+        expect(!trial.link.board.notices.last!.hasPicture)
+    }
+
+    // A device is no picture, and is not waited for.
+    _ = try await trial.post(notify("io.jinx.Chess", "Endless", hints: ["image-path": .Text("/dev/zero")], icon: "mail-unread"))
+    expect(!trial.link.board.notices.last!.hasPicture)
+    await trial.end()
+}
+
+@test
+fn itTurnsOnAndOffByItself() {
+    let (night, morning, day) = (22 * 60, 7 * 60, 24 * 60)
+    fn turned(_ since: Int, _ now: Int) -> Bool? => Schedule.turned(from: night, until: morning, since: since, now: now)
+    expect(turned(21 * 60, 21 * 60 + 59) == none)
+    expect(turned(21 * 60 + 59, night) == true)
+    expect(turned(night, night + 1) == none)
+    expect(turned(night, day + morning) == false)
+    // Of several that were slept through the last counts.
+    expect(turned(20 * 60, 2 * day + 12 * 60) == false)
+    expect(Schedule.turned(from: 60, until: 60, since: 0, now: 100) == none)
+
+    let board = NoticeBoard(in: none)
+    var settings = NoticeSettings()
+    settings.isScheduled = true
+    board.apply(settings)
+    expect(board.look(at: 21 * 60) == none && board.look(at: night) == true)
+    settings.isQuiet = true
+    board.apply(settings)
+    // What the user chose meanwhile stays until the next.
+    settings.isQuiet = false
+    board.apply(settings)
+    expect(board.look(at: night + 5) == none && board.look(at: day + morning) == none && board.look(at: day + night) == true)
+}
+
+@test
+fn theSettingsAreWhatTheyWere() {
+    var settings = NoticeSettings()
+    settings.set("io.jinx.Chess", allowed: true, name: "Chess")
+    settings.set("org.example.Mail", allowed: false, name: "A\tb")
+    settings.set("org.example.Mail", .Quiet)
+    settings.isScheduled = true
+    settings.from = 5
+    expect(NoticeSettings().with(settings.values(besides: NoticeSettings())) == settings)
+    expect(settings.applications == ["org.example.Mail", "io.jinx.Chess"])
+    for (name, value) in settings.values(besides: NoticeSettings()) {
+        expect(NoticeSettings.declarations.first { $0.name == name }!.takes(value), name)
+    }
+}

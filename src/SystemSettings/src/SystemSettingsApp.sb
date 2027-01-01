@@ -30,10 +30,16 @@ public fn views() -> AppViews {
 /// The window on this computer.
 public fn start(_ app: App) {
     let wake = app.platform.waker
-    let settings = build(app, wake: { wake.wake() }, people: { try await SystemPeople.open() }, setDark: { try await SystemAppearance.setDark($0) }, setDock: { try await SystemDock.change($0, to: $1) })
+    let settings = build(app, wake: { wake.wake() }, people: { try await SystemPeople.open() }, setDark: { try await SystemAppearance.setDark($0) }, setDock: { try await SystemDock.change($0, to: $1) }, setNotices: { try await SystemNotices.change($0, to: $1) })
     let docks = settings.heardDock
     SystemDock.follow { next in
         docks.trySend(next)
+        wake.wake()
+    }
+
+    let notices = settings.heardNotices
+    SystemNotices.follow { change in
+        notices.trySend(change)
         wake.wake()
     }
 
@@ -57,13 +63,16 @@ public fn start(_ app: App) {
 @discardable
 public fn build(
     _ app: App, wake: @escaping @Sendable () -> (), people: @escaping @Sendable async () throws -> any People,
-    setDark: @escaping @Sendable async (Bool) throws -> (), setDock: @escaping @Sendable async (DockSettings, DockSettings) throws -> ()) -> Settings {
+    setDark: @escaping @Sendable async (Bool) throws -> (), setDock: @escaping @Sendable async (DockSettings, DockSettings) throws -> (),
+    setNotices: @escaping @Sendable async (NoticeSettings, NoticeSettings) throws -> ()) -> Settings {
     let errands = Errands(wake)
     let users = Users(errands, open: people)
     let settings = Settings(users, setDark: { isDark, then in
-        errands.run({ try await setDark(isDark) }, then: then)
+        errands.runInOrder({ try await setDark(isDark) }, then: then)
     }, setDock: { now, next, then in
-        errands.run({ try await setDock(now, next) }, then: then)
+        errands.runInOrder({ try await setDock(now, next) }, then: then)
+    }, setNotices: { now, next, then in
+        errands.runInOrder({ try await setNotices(now, next) }, then: then)
     })
 
     users.asks = { person, then in ask(app, person, then) }
@@ -82,6 +91,10 @@ public fn build(
             settings.dock.value = next
         }
 
+        while let change = settings.heardNotices.tryReceive() {
+            settings.notices.value = change.made(in: settings.notices.peek())
+        }
+
         if settings.pane.peek() == .About {
             let displays = Settings.facts(of: app.platform.displays.displays)
             if displays != settings.displays.peek() { settings.displays.value = displays }
@@ -95,7 +108,7 @@ fn addCommands(_ app: App, _ settings: Settings) {
     for (at, pane) in Pane.all.enumerated() {
         let command = EditorCommand("view.\(pane.word)", title: pane.title, run: { settings.open(pane) })
         command.checked = { settings.pane.peek() == pane }
-        app.add(command, KeyChord([KeyCode.Number1, .Number2, .Number3, .Number4, .Number5, .Number6][at], .Control), to: "View")
+        app.add(command, KeyChord([KeyCode.Number1, .Number2, .Number3, .Number4, .Number5, .Number6, .Number7][at], .Control), to: "View")
     }
 
     let back = EditorCommand("view.back", title: "Back", run: { settings.back() })

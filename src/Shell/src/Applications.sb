@@ -107,6 +107,9 @@ final class Applications {
         return its.filter { icons[$0] != none }
     }
 
+    /// Whether one came with the system, where nobody else can put any.
+    fn isOfSystem(_ bundle: Bundle) -> Bool => (places[bundle.info.identifier] ?? "").hasPrefix("/usr/")
+
     /// The one that a program belongs to, by the path of that.
     fn application(of program: String) -> String? => places.first { program.hasPrefix($0.1) }?.0
 

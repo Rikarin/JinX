@@ -23,6 +23,7 @@ JinX/App/arguments	public internal(set) var arguments: String[]
 JinX/App/closesFirst	public var closesFirst: () -> Bool
 JinX/App/commands	public let commands: CommandRegistry
 JinX/App/dialogs	public var dialogs: DialogService { get }
+JinX/App/dock	public let dock: AppDock
 JinX/App/document	public var document: Document { get }
 JinX/App/ended	public var ended: () -> Void
 JinX/App/event	public var event: (PlatformEvent) -> Void
@@ -49,6 +50,12 @@ JinX/App/showStatusItems	public fn showStatusItems(_ next: StatusItem[])
 JinX/App/started	public var started: (UiApplication) -> Void
 JinX/App/themes	public var themes: (light: Theme, dark: Theme)
 JinX/App/viewProblems	public var viewProblems: String[] { get }
+JinX/AppDock	public final class AppDock
+JinX/AppDock/add	public fn add(_ command: EditorCommand)
+JinX/AppDock/badge	public var badge: String
+JinX/AppDock/progress	public var progress: F64?
+JinX/AppDock/separate	public fn separate()
+JinX/AppDock/state	public var state: DockState { get }
 JinX/AppKind	public union AppKind
 JinX/AppKind/FixedWindow	case FixedWindow(Int2)
 JinX/AppKind/InsetWindow	case InsetWindow(Int2)
@@ -139,11 +146,17 @@ JinX/StatusItem/shownPage	public var shownPage: Element? { get }
 JinX/StatusItem/width	public let width: Int
 JinX/SystemAppearance	public enum SystemAppearance
 JinX/SystemAppearance/setDark	public static fn setDark(_ isDark: Bool) async throws
+JinX/SystemDock	public enum SystemDock
+JinX/SystemDock/change	public static fn change(_ now: DockSettings, to next: DockSettings) async throws
+JinX/SystemDock/follow	public static fn follow(_ told: @escaping @Sendable (DockSettings) -> Void)
 JinX/SystemError	public struct SystemError: Error, Equatable
 JinX/SystemError/==	public operator == (lhs: SystemError, rhs: SystemError) -> Bool
 JinX/SystemError/init	public init(_ message: String, isRefused: Bool = false)
 JinX/SystemError/isRefused	public let isRefused: Bool
 JinX/SystemError/message	public let message: String
+JinX/SystemNotices	public enum SystemNotices
+JinX/SystemNotices/change	public static fn change(_ now: NoticeSettings, to next: NoticeSettings) async throws
+JinX/SystemNotices/follow	public static fn follow(_ told: @escaping @Sendable (NoticeChange) -> Void)
 JinX/SystemPeople	public final class SystemPeople: People
 JinX/SystemPeople/add	public fn add(_ person: Person, password: String) async throws
 JinX/SystemPeople/all	public fn all() async throws -> Person[]

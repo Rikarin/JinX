@@ -1,0 +1,290 @@
+module Main
+
+import Notices
+import NoticeCenter
+import Platform
+import Platform.Ui
+import Platform.Wayland
+import Sable.Collections
+import Sable.Drawing
+import Sable.IO
+import Sable.Math.Geometry
+import Sable.Time
+import Theme
+
+/// A window of the notifications': for those that come, and for all that are kept.
+final class NoticeWindow {
+    let platform: ScreenPlatform
+    let window: WaylandWindow
+    let application: UiApplication
+    let applications: Applications
+    let folder: NoticeFolder?
+    var shade: Shade = Shade()
+
+    /// Those that are among the pictures by now.
+    var shown: Set<String> = Set()
+
+    init(on whole: WaylandPlatform, _ display: Int, _ title: String, _ size: Int2, _ layer: WaylandLayer, _ applications: Applications, _ folder: NoticeFolder?) throws {
+        self.applications = applications
+        self.folder = folder
+        platform = ScreenPlatform(whole)
+        var place = WindowOptions(title: title)
+        place.displayIndex = display
+        place.size = size
+        window = try whole.create(place, layer: layer)
+        var options = UiApplicationOptions()
+        options.title = title
+        options.renderer = .Software
+        options.clock = [platform] { platform.asked }
+        options.ground = Color(r: 0, g: 0, b: 0, a: 0)
+        options.styles = Look.sheets(with: NoticeCenter.sheet)
+        options.editingKeymap = .MacOs
+        application = UiApplication(options, platform: platform, window: window)
+        _ = try application.document.images.add(encoded: Applications.plain, named: "art-application")
+        application.begin()
+        shade.follow(application.document)
+    }
+
+    /// What a notification is shown with.
+    fn looks(_ names: @escaping (String) -> String) -> NoticeLooks {
+        var looks = NoticeLooks()
+        looks.name = names
+        looks.icon = [weak self] { application in
+            guard let self, let bytes = self.applications.icons[application] else { return "art-application" }
+            return self.picture("application:\(application)", bytes) ?? "art-application"
+        }
+
+        looks.picture = [weak self] { notice in
+            guard let self, notice.hasPicture, let bytes = self.folder?.bytes(of: notice.id) else { return none }
+            return self.picture("notice:\(notice.id):\(notice.time)", bytes)
+        }
+
+        return looks
+    }
+
+    fn picture(_ name: String, _ bytes: U8[]) -> String? {
+        if shown.contains(name) { return name }
+        if (try? application.document.images.add(encoded: bytes, named: name)) == none { return none }
+        shown.insert(name)
+        return name
+    }
+
+    /// Whether the compositor closes it.
+    fn take(_ event: PlatformEvent) -> Bool {
+        if event.kind == .WindowCloseRequested && event.windowId == window.id { return true }
+        if event.windowId == window.id || event.windowId == 0 { platform.waiting.append(event) }
+        return false
+    }
+
+    fn blur(_ parts: Rect[]) {
+        let isFrosted = window.blur(behind: parts)
+        let root = application.document.root
+        if isFrosted != root.hasClass("frosted") {
+            if isFrosted { root.addClass("frosted") } else { root.removeClass("frosted") }
+        }
+    }
+
+    fn end() {
+        _ = application.end()
+        window.dispose()
+    }
+}
+
+/// The notifications on the screens: those that come are on the first, and the center
+/// is where the clock was pressed.
+final class NoticePart {
+    let whole: WaylandPlatform
+    let link: NoticeLink
+    let applications: Applications
+
+    /// What is done with a notification that its program does not hear: where it is
+    /// from is opened.
+    var opens: (String) -> () = { _ in }
+    var opensSettings: () -> () = { }
+
+    var corner: (window: NoticeWindow, banners: NoticeBanners)? = none
+    var side: (window: NoticeWindow, center: NoticeCenter, display: U32)? = none
+    var isClosing: Bool = false
+    var hasKeys: Bool = false
+
+    init(on whole: WaylandPlatform, _ applications: Applications, home: String?) {
+        self.whole = whole
+        self.applications = applications
+        let waker = whole.waker
+        link = NoticeLink(in: home.map { NoticeFolder.ofUser(home: $0) }, wake: { waker.wake() }, said: { say($0) })
+        know()
+        link.begin()
+    }
+
+    /// The applications are others now.
+    fn know() {
+        var senders: [String: Sender] = [:]
+        for bundle in applications.all {
+            senders[bundle.info.identifier] = Sender(bundle.info.name, isOfSystem: applications.isOfSystem(bundle))
+        }
+
+        link.board.know(senders)
+    }
+
+    static let edges: WaylandLayer.Edges = .Top | .Right | .Bottom
+    static fn layer(hasKeys: Bool) -> WaylandLayer => WaylandLayer(level: .Overlay, edges: edges, reserved: 0, keyboard: hasKeys ? .Always : .Never, isTransparent: true)
+
+    fn does(_ deed: NoticeDeed) {
+        let board = link.board
+        match deed {
+            case .Dismiss(let ids)        => board.dismiss(ids)
+            case .Reply(let id, let text) => _ = board.reply(text, to: id)
+            case .Choose(let id, let key) => {
+                let its = board.notices.first { $0.id == id } ?? corner?.banners.notice(id)
+                let isHeard = board.choose(key, of: id)
+                isClosing = side != none
+                // Its window comes to the front, which no application may do by itself.
+                if let its, key == NoticeServer.pressed || !isHeard { opens(its.application) }
+            }
+            case _ => ()
+        }
+    }
+
+    /// Opens the center on a screen, or closes it.
+    fn toggle(on display: DisplayInfo) {
+        if side != none {
+            isClosing = true
+            return
+        }
+
+        do {
+            let window = try NoticeWindow(on: whole, display.index, "notifications", Int2(0, 0), WaylandLayer(level: .Overlay, edges: .All, reserved: 0, keyboard: .Always, isTransparent: true), applications, link.board.folder)
+            let center = NoticeCenter(in: window.application.document)
+            center.looks = window.looks([link] { link.board.name(of: $0) })
+            center.does = [weak self] { deed in self?.does(deed) }
+            center.left = [weak self] { self?.isClosing = true }
+            center.turned = [weak self] { self?.link.change { $0.isQuiet = !$0.isQuiet } }
+            center.opensSettings = [weak self] {
+                self?.isClosing = true
+                self?.opensSettings?()
+            }
+
+            center.show(link.board.notices)
+            side = (window, center, display.id)
+            // What has just come is in it too.
+            corner?.banners.clear()
+            window.window.show()
+            say("notification center on \(display.name)")
+        } catch {
+            say("no notification center: \(error)")
+        }
+    }
+
+    fn close() {
+        if side != none { isClosing = true }
+    }
+
+    fn ask(at now: Instant) {
+        corner?.window.platform.asked = now
+        side?.window.platform.asked = now
+    }
+
+    fn take(_ event: PlatformEvent) {
+        if corner?.window.take(event) ?? false { endCorner() }
+        if side?.window.take(event) ?? false { isClosing = true }
+    }
+
+    fn endCorner() {
+        corner?.window.end()
+        corner = none
+        hasKeys = false
+    }
+
+    fn begin() -> NoticeBanners? {
+        if let corner { return corner.banners }
+        guard let display = whole.displays.displays.first else { return none }
+        do {
+            let window = try NoticeWindow(on: whole, display.index, "notification", Int2(I32(NoticeBanners.width), 0), NoticePart.layer(hasKeys: false), applications, link.board.folder)
+            let banners = NoticeBanners(in: window.application.document)
+            banners.looks = window.looks([link] { link.board.name(of: $0) })
+            banners.does = [weak self] { deed in self?.does(deed) }
+            banners.expired = [link] { id in link.board.expire(id) }
+            banners.decided = [link] { application, isAllowed in
+                link.change { $0.set(application, allowed: isAllowed, name: link.board.name(of: application)) }
+            }
+
+            window.window.pointerArea = []
+            window.window.show()
+            corner = (window, banners)
+            return banners
+        } catch {
+            say("no window for the notifications: \(error)")
+            return none
+        }
+    }
+
+    /// Whether it wants another frame.
+    fn turn(_ now: ZonedDateTime) -> Bool {
+        let board = link.board
+        let minute = now.date.daysSinceEpoch * 24 * 60 + now.hour * 60 + now.minute
+        if let isQuiet = board.look(at: minute) {
+            link.change { $0.isQuiet = isQuiet }
+            say("do not disturb turned \(isQuiet ? "on" : "off") by itself")
+        }
+
+        for step in board.take() {
+            match step {
+                case .Show(let notice, let isLasting) => {
+                    say("notification \(notice.id) of \(notice.application)")
+                    if side == none { begin()?.show(notice, isLasting: isLasting) } else if notice.isTransient { board.expire(notice.id) }
+                }
+                case .Ask(let application, let name) => {
+                    say("whether \(application) may notify is asked")
+                    begin()?.ask(application, name: name)
+                }
+                case .Hide(let id) => corner?.banners.hide(id)
+                case _             => ()
+            }
+        }
+
+        // For the user to find them in the settings.
+        let others = board.unlisted()
+        if !others.isEmpty {
+            link.change { settings in
+                for (application, name) in others {
+                    settings.set(application, allowed: true, name: name)
+                }
+            }
+        }
+
+        var wantsFrames = false
+        if let (window, banners) = corner {
+            banners.turn(at: window.platform.asked)
+            if banners.isWriting != hasKeys {
+                hasKeys = banners.isWriting
+                window.window.layer = NoticePart.layer(hasKeys: hasKeys)
+            }
+
+            window.shade.follow(window.application.document)
+            window.application.turnFrame()
+            window.window.pointerArea = banners.areas()
+            window.blur(banners.glass())
+            wantsFrames = window.application.document.wantsFrames
+            if banners.isEmpty { endCorner() }
+        }
+
+        if isClosing {
+            side?.window.end()
+            side = none
+            isClosing = false
+            say("notification center closed")
+        }
+
+        if let (window, center, _) = side {
+            center.show(board.notices)
+            center.show(isQuiet: board.settings.isQuiet)
+            center.show(at: now.instant.secondsSinceEpoch)
+            window.shade.follow(window.application.document)
+            window.application.turnFrame()
+            window.blur(center.glass())
+            wantsFrames = window.application.document.wantsFrames || wantsFrames
+        }
+
+        return wantsFrames
+    }
+}

@@ -42,6 +42,13 @@ public final class Settings {
     let dockProblem: Signal<String> = Signal("")
     let setDock: (DockSettings, DockSettings, @escaping (SystemError?) -> ()) -> ()
 
+    /// What applications may notify of, whoever changed it, and why it did not become
+    /// otherwise.
+    public let notices: Signal<NoticeSettings> = Signal(NoticeSettings())
+    let heardNotices: Channel<NoticeChange> = Channel()
+    let noticeProblem: Signal<String> = Signal("")
+    let setNotices: (NoticeSettings, NoticeSettings, @escaping (SystemError?) -> ()) -> ()
+
     /// What is known of the machine, of the system and of the displays, a line
     /// for each thing.
     let machine: Signal<Fact[]> = Signal([])
@@ -52,9 +59,11 @@ public final class Settings {
     /// Has the desktop become dark or light, and says why it did not.
     let setDark: (Bool, @escaping (SystemError?) -> ()) -> ()
 
-    init(_ users: Users, setDark: @escaping (Bool, @escaping (SystemError?) -> ()) -> (), setDock: @escaping (DockSettings, DockSettings, @escaping (SystemError?) -> ()) -> ()) {
+    init(_ users: Users, setDark: @escaping (Bool, @escaping (SystemError?) -> ()) -> (), setDock: @escaping (DockSettings, DockSettings, @escaping (SystemError?) -> ()) -> (),
+        setNotices: @escaping (NoticeSettings, NoticeSettings, @escaping (SystemError?) -> ()) -> ()) {
         self.users = users
         self.setDock = setDock
+        self.setNotices = setNotices
         self.setDark = setDark
     }
 
@@ -102,6 +111,21 @@ public final class Settings {
             guard let self, let problem else { return }
             self.dock.value = now
             self.dockProblem.value = Users.sentence(problem)
+        })
+    }
+
+    /// Has the notifications be otherwise, which is shown at once.
+    public fn changeNotices(_ how: (inout NoticeSettings) -> ()) {
+        let now = notices.peek()
+        var next = now
+        how(&next)
+        if next == now { return }
+        notices.value = next
+        noticeProblem.value = ""
+        setNotices(now, next, [weak self] { problem in
+            guard let self, let problem else { return }
+            self.notices.value = now
+            self.noticeProblem.value = Users.sentence(problem)
         })
     }
 

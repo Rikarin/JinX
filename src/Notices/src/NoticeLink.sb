@@ -1,0 +1,129 @@
+module Notices
+
+import DBus
+import Sable.Concurrency
+public import Sable.Time
+public import Services
+
+/// Answers for the notifications on the session's bus and follows their settings, on
+/// threads of its own.
+@immutable
+public final class NoticeLink {
+    public let board: NoticeBoard
+    let said: @Sendable (String) -> ()
+
+    /// The bus, while there is one.
+    let bus: Mutex<Connection?>
+
+    /// What became otherwise, to be written in this order: the last has to be what stays.
+    let changes: Channel<[String: Variant]> = Channel()
+
+    /// `wake` has the desktop take another turn, and `said` is for its log.
+    public init(in folder: NoticeFolder?, wake: @escaping @Sendable () -> (), said: @escaping @Sendable (String) -> ()) {
+        self.said = said
+        let bus: Mutex<Connection?> = Mutex(none)
+        self.bus = bus
+        board = NoticeBoard(in: folder, changed: wake, told: { word, owner in
+            guard let connection = bus.withLock({ $0 }) else { return }
+            // To that one alone: what someone answers is not for all on the bus.
+            var message = NoticeLink.message(of: word)
+            message.destination = owner
+            connection.post(message)
+        })
+
+        _ = Task.detached { await self.write() }
+    }
+
+    static fn message(of word: NoticeWord) -> Message {
+        fn signal(_ member: String) -> Message => .signal(NoticeServer.path.text, NoticeServer.bus, member)
+        return match word {
+            case .Chosen(let id, let key)    => signal("ActionInvoked").with(id).with(key)
+            case .Replied(let id, let text)  => signal("NotificationReplied").with(id).with(text)
+            case .Closed(let id, let reason) => signal("NotificationClosed").with(id).with(reason)
+        }
+    }
+
+    /// Stays on the bus. The session's may come after the desktop, and go: it is
+    /// asked for again after `pause`.
+    public fn begin(pause: Duration = .seconds(2)) {
+        _ = Task.detached {
+            var last = ""
+            while true {
+                do {
+                    let connection = try await Connection.session()
+                    last = ""
+                    try await self.attend(connection)
+                } catch {
+                    let why = "\(error)"
+                    if why != last { self.said("the notifications are not on the bus: \(why)") }
+                    last = why
+                }
+
+                self.bus.withLock { $0 = none }
+                try? await Task.sleep(for: pause)
+            }
+        }
+    }
+
+    /// Serves a connection for as long as it is there.
+    public async fn attend(_ connection: Connection) throws {
+        defer {
+            connection.close()
+        }
+
+        let name = "org.freedesktop.DBus"
+        let gone = try await connection.signals(from: name, "/org/freedesktop/DBus", name, "NameOwnerChanged")
+        let board = board
+        _ = Task.detached {
+            for await one in gone {
+                if let said = try? one.values(), said.count == 3, said[2].text == "", let owner = said[0].text { board.leave(owner) }
+            }
+        }
+
+        // Nobody is let in before it is known whom the user refused.
+        let known = Channel<Bool>()
+        _ = Task.detached {
+            do {
+                try await NoticeSettings.follow(connection) { values in
+                    board.apply(values)
+                    known.trySend(true)
+                }
+            } catch {
+                self.said("what may be notified of is not known: \(error)")
+            }
+
+            known.trySend(true)
+        }
+
+        _ = await known.receive()
+        connection.serve(NoticeServer(board), at: NoticeServer.path)
+        try await connection.take(name: NoticeServer.bus)
+        bus.withLock { $0 = connection }
+        said("notifications are answered for")
+        await connection.untilClosed()
+    }
+
+    /// The user wants it otherwise. It is so at once, and without the settings until
+    /// the desktop is started again.
+    public fn change(_ how: (inout NoticeSettings) -> ()) {
+        let now = board.settings
+        var next = now
+        how(&next)
+        let values = next.values(besides: now)
+        if values.isEmpty { return }
+        board.apply(next)
+        changes.trySend(values)
+    }
+
+    /// Writes them one after another, for as long as there is this.
+    async fn write() {
+        while let values = await changes.receive() {
+            guard let connection = bus.withLock({ $0 }) else { continue }
+            do {
+                try await SettingsClient(connection).write(NoticeSettings.domain, values)
+            } catch {
+                said("what may be notified of is not kept: \(error)")
+            }
+        }
+    }
+}

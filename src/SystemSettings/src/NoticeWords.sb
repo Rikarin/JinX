@@ -1,0 +1,30 @@
+module SystemSettingsApp
+
+import JinX
+
+/// What the page of the notifications has to choose from.
+enum NoticeWords {
+    /// In the order of the styles.
+    static let styles: String[] = ["Banners", "Alerts", "Notification Center"]
+
+    static fn style(_ style: NoticeStyle) -> String => styles[NoticeStyle.all.firstIndex(of: style) ?? 0]
+    static fn style(_ word: String) -> NoticeStyle? => styles.firstIndex(of: word).map { NoticeStyle.all[$0] }
+
+    /// A minute of the day.
+    static fn time(_ minute: Int) -> String {
+        let (hour, rest) = (minute / 60, minute % 60)
+        return "\(hour < 10 ? "0" : "")\(hour):\(rest < 10 ? "0" : "")\(rest)"
+    }
+
+    /// Every half hour, and the one that it is where that is another.
+    static fn times(with now: Int) -> String[] {
+        var all = (0..<48).map { $0 * 30 }.toArray()
+        if !all.contains(now) { all.append(now) }
+        return all.sorted().map { time($0) }
+    }
+
+    static fn minute(_ text: String) -> Int? {
+        let parts = text.split(separator: ':').compactMap { try? Int.parse(String($0)) }.toArray()
+        return parts.count == 2 ? parts[0] * 60 + parts[1] : none
+    }
+}

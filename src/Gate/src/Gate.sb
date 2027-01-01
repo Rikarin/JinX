@@ -25,6 +25,7 @@ public struct GateRules: Sendable {
     static let glances = "io.jinx.Glances"
     static let search = "io.jinx.Search"
     static let dock = "io.jinx.Dock"
+    static let notices = "org.freedesktop.Notifications"
 
     /// Answered at the gate.
     static let documents = "io.jinx.Documents"
@@ -50,17 +51,22 @@ public struct GateRules: Sendable {
     /// that reads them itself.
     public let hasAllFiles: Bool
 
-    public init(_ application: String, isSystem: Bool = false, changesSystem: Bool = false, hasAllFiles: Bool = false) {
+    /// Whether what it has to say may be urgent, which is shown whatever the user
+    /// does.
+    public let isUrgent: Bool
+
+    public init(_ application: String, isSystem: Bool = false, changesSystem: Bool = false, hasAllFiles: Bool = false, isUrgent: Bool = false) {
         self.application = application
         self.isSystem = isSystem
         self.changesSystem = changesSystem
         self.hasAllFiles = hasAllFiles
+        self.isUrgent = isUrgent
     }
 
     var services: String[] {
         get {
             if !isSystem {
-                return [[GateRules.bus, GateRules.settings, GateRules.portal, GateRules.search, GateRules.dock], hasAllFiles ? [GateRules.glances] : []].flatMap { $0 }.toArray()
+                return [[GateRules.bus, GateRules.settings, GateRules.portal, GateRules.search, GateRules.dock, GateRules.notices], hasAllFiles ? [GateRules.glances] : []].flatMap { $0 }.toArray()
             }
 
             return changesSystem ? [GateRules.bus, GateRules.about, GateRules.accounts, GateRules.approval] : [GateRules.bus, GateRules.about]
@@ -79,11 +85,40 @@ public struct GateRules: Sendable {
             case "org.freedesktop.portal.Desktop" => return toPortal(message)
             case "io.jinx.Search"                 => return message.path == "/io/jinx/Search" && message.interface == GateRules.search ? toSearch(message) : what
             // Its own tile, and no other's.
-            case "io.jinx.Dock"                      => return message.path == "/io/jinx/Dock" && message.interface == GateRules.dock && message.member == "Show" && first(message) == application ? .Passes : what
+            case "io.jinx.Dock" => return message.path == "/io/jinx/Dock" && message.interface == GateRules.dock && message.member == "Show" && first(message) == application ? .Passes : what
+            case "org.freedesktop.Notifications" => {
+                let isKnown = ["Notify", "CloseNotification", "GetCapabilities", "GetServerInformation"].contains(message.member)
+                return message.path == "/org/freedesktop/Notifications" && message.interface == GateRules.notices && isKnown && sealed(message) != none ? .Passes : what
+            }
             case "io.jinx.Glances" where hasAllFiles => return message.path == "/io/jinx/Glances" && message.interface == GateRules.glances && message.member == "Look" ? .Passes : what
             case _                                   => return what
         }
     }
+
+    /// What goes on in place of a message that passes. A notification is given the
+    /// name of who it is from, whatever it says itself, is not urgent where that was not
+    /// declared, and names no file: who shows it would open one that the application
+    /// does not see. None where it is not as it should be.
+    public fn sealed(_ message: Message) -> Message? {
+        if isSystem || message.destination != GateRules.notices || message.member != "Notify" { return message }
+        guard let said = try? message.values(), said.map({ $0.type }).joined() == "susssasa{sv}i", let replaced = said[1].number, let stay = said[7].number else { return none }
+        var hints: [String: Variant] = [:]
+        for entry in said[6].held {
+            guard let key = entry.held.first?.text, let value = said[6][key] else { continue }
+            let isUrgency = key == "urgency"
+            if !GateRules.hints.contains(key) || isUrgency && !isUrgent && (value.number ?? 2) > 1 { continue }
+            hints[key] = value
+        }
+
+        hints["desktop-entry"] = .Text(application)
+        var made = Message.call(message.destination, message.path, message.interface, message.member)
+        made.serial = message.serial
+        made.isOneWay = message.isOneWay
+        return made.with(application).with(U32(replaced)).with("").with(said[3].text ?? "").with(said[4].text ?? "").with(said[5].held.map { $0.text ?? "" }.toArray()).with(hints).with(I32(stay))
+    }
+
+    /// What a notification may say of itself.
+    static let hints = ["urgency", "transient", "resident", "image-data", "image_data", "category", "x-kde-reply-placeholder-text"]
 
     fn toBus(_ message: Message) -> Verdict {
         match message.member {
@@ -117,10 +152,10 @@ public struct GateRules: Sendable {
         let domain = first(message) ?? ""
         match message.member {
             // How the desktop looks is for all to know.
-            case "List" where isHeard(domain)                                             => return .Passes
-            case "Declare", "Write", "Reset" where domain == application                  => return .Passes
-            case "Write", "Reset" where changesSystem && domain == DesktopSettings.domain => return .Passes
-            case _                                                                        => return .Refused("\(message.member) of the settings\(domain.isEmpty ? "" : " of \(domain)")")
+            case "List" where isHeard(domain)                            => return .Passes
+            case "Declare", "Write", "Reset" where domain == application => return .Passes
+            case "Write", "Reset" where changesSystem && isHeard(domain) => return .Passes
+            case _                                                       => return .Refused("\(message.member) of the settings\(domain.isEmpty ? "" : " of \(domain)")")
         }
     }
 
@@ -175,13 +210,13 @@ public struct GateRules: Sendable {
             }
             case "org.freedesktop.portal.Settings" => return .Passes
             // What the user chose of one, which nobody else has to know.
-            case "io.jinx.Dock"                   => return message.destination == name ? .Passes : .Dropped
-            case "org.freedesktop.portal.Request" => return message.destination == name ? .Passes : .Dropped
-            case _                                => return .Dropped
+            case "io.jinx.Dock", "org.freedesktop.Notifications" => return message.destination == name ? .Passes : .Dropped
+            case "org.freedesktop.portal.Request"                => return message.destination == name ? .Passes : .Dropped
+            case _                                               => return .Dropped
         }
     }
 
-    fn isHeard(_ domain: String) -> Bool => domain == application || domain == DesktopSettings.domain
+    fn isHeard(_ domain: String) -> Bool => domain == application || domain == DesktopSettings.domain || changesSystem && domain == NoticeSettings.domain
 
     fn first(_ message: Message) -> String? => (try? message.values())?.first?.text
 }

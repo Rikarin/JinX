@@ -1,0 +1,197 @@
+module NoticeCenterTests
+
+import Anbu
+import Anbu.Controls
+import Anbu.Input
+import Anbu.Testing
+import NoticeCenter
+import Notices
+import Sable.Testing
+import Sable.Time
+import Theme
+
+final class Said {
+    var deeds: NoticeDeed[] = []
+    var words: String[] = []
+
+    var held: NoticeBanners? = none // sable:allow unused_internal: its handlers do not keep it, and it has to last as long as the test
+}
+
+fn page(width: F32) -> TestDocument {
+    let ui = TestDocument(width: width, height: 700)
+    ControlTheme.install(in: ui.document)
+    for sheet in Look.sheets(with: NoticeCenter.sheet) {
+        ui.load(sheet)
+    }
+
+    return ui
+}
+
+fn banners() -> (TestDocument, NoticeBanners, Said) {
+    let ui = page(width: F32(NoticeBanners.width))
+    let (banners, said) = (NoticeBanners(in: ui.document), Said())
+    said.held = banners
+    banners.does = { said.deeds.append($0) }
+    banners.expired = { said.words.append("expired \($0)") }
+    banners.decided = { said.words.append("\($0) \($1)") }
+    return (ui, banners, said)
+}
+
+fn notice(_ id: U32, _ title: String, of application: String = "io.jinx.Chess", _ body: String = "Something happened.") -> Notice {
+    var its = Notice(id, application, title)
+    its.body = body
+    its.time = 1000
+    return its
+}
+
+fn titles(_ ui: TestDocument) -> String[] => ui.query("notice-title").elements.map { $0.text }
+
+fn press(_ ui: TestDocument, _ element: Element) {
+    let its = element.bounds
+    ui.click(x: its.x + its.width / 2, y: its.y + its.height / 2)
+}
+
+fn button(_ ui: TestDocument, _ text: String) -> Element => ui.query("button").elements.first { ($0 as? Button)?.label == text }!
+
+fn settle(_ ui: TestDocument) {
+    ui.advance(frames: 60, every: 0.016)
+}
+
+@test
+fn eachComesInAndGoesAfterAWhile() {
+    let (ui, banners, said) = banners()
+    banners.show(notice(1, "One"), isLasting: false)
+    ui.advance(frames: 3, every: 0.016)
+    // On its way it has no glass where it is not.
+    expect(banners.areas()[0].width < 352)
+    settle(ui)
+    banners.show(notice(2, "Two"), isLasting: true)
+    settle(ui)
+    let areas = banners.areas()
+    expect(areas.count == 2 && areas[0].width == 352 && areas[1].y == areas[0].y + areas[0].height + 10)
+    let start = Instant.now()
+    banners.turn(at: start)
+    banners.turn(at: start + .seconds(4))
+    expect(said.words.isEmpty)
+    banners.turn(at: start + .seconds(6))
+    expect(said.words == ["expired 1"])
+    settle(ui)
+    expect(titles(ui) == ["Two"] && banners.areas()[0].y == areas[0].y)
+    banners.turn(at: start + .seconds(600))
+    expect(!banners.isEmpty)
+    banners.hide(2)
+    settle(ui)
+    expect(banners.isEmpty && banners.areas().isEmpty && banners.glass().isEmpty)
+}
+
+@test
+fn oneUnderThePointerStays() {
+    let (ui, banners, said) = banners()
+    banners.show(notice(1, "One"), isLasting: false)
+    settle(ui)
+    let start = Instant.now()
+    banners.turn(at: start)
+    let its = banners.areas()[0]
+    ui.movePointer(x: F32(its.x + 20), y: F32(its.y + 20))
+    banners.turn(at: start + .seconds(60))
+    expect(said.words.isEmpty)
+    ui.pointerLeaves()
+    banners.turn(at: start + .seconds(64))
+    expect(said.words.isEmpty)
+    banners.turn(at: start + .seconds(66))
+    expect(said.words == ["expired 1"])
+}
+
+@test
+fn moreThanFitWait() {
+    let (ui, banners, _) = banners()
+    for id in 1...6 {
+        banners.show(notice(U32(id), "\(id)"), isLasting: true)
+    }
+
+    settle(ui)
+    expect(titles(ui) == ["1", "2", "3", "4"])
+    banners.hide(6)
+    banners.hide(2)
+    settle(ui)
+    expect(titles(ui) == ["1", "3", "4", "5"])
+    // One that says something else stays where it is.
+    banners.show(notice(3, "Three"), isLasting: true)
+    settle(ui)
+    expect(banners.areas().count == 4 && titles(ui).contains("Three") && !titles(ui).contains("3"))
+}
+
+@test
+fn whatIsDoneWithOneIsTold() {
+    let (ui, banners, said) = banners()
+    var one = notice(7, "Your turn")
+    one.actions = [NoticeAction("resign", "Resign")]
+    one.reply = "Say something"
+    banners.show(one, isLasting: true)
+    settle(ui)
+    press(ui, button(ui, "Resign"))
+    press(ui, ui.query("notice-body").single())
+    press(ui, ui.query("notice-close").single())
+    expect(said.deeds == [.Choose(7, key: "resign"), .Choose(7, key: "default"), .Dismiss([7])])
+
+    said.deeds = []
+    press(ui, button(ui, "Reply"))
+    settle(ui)
+    expect(banners.isWriting)
+    ui.pressKey(.Enter)
+    expect(said.deeds.isEmpty)
+    ui.type("Well played")
+    ui.pressKey(.Enter)
+    expect(said.deeds == [.Reply(7, text: "Well played")] && !banners.isWriting)
+}
+
+@test
+fn anApplicationIsAskedAbout() {
+    let (ui, banners, said) = banners()
+    banners.ask("org.example.Mail", name: "Mail")
+    settle(ui)
+    banners.turn(at: Instant.now() + .seconds(600))
+    expect(titles(ui) == ["“Mail” Notifications"])
+    press(ui, button(ui, "Allow"))
+    settle(ui)
+    expect(said.words == ["org.example.Mail true"] && banners.isEmpty)
+}
+
+@test
+fn thoseOfAnApplicationAreTogether() {
+    let ui = page(width: 900)
+    let center = NoticeCenter(in: ui.document)
+    let said = Said()
+    center.does = { said.deeds.append($0) }
+    center.left = { said.words.append("left") }
+    center.turned = { said.words.append("turned") }
+    settle(ui)
+    expect(ui.query("notice-none").single().bounds.height > 0)
+    center.show([notice(1, "One"), notice(2, "Mail", of: "org.example.Mail"), notice(3, "Three"), notice(4, "Four")])
+    center.show(at: 1000 + 7200)
+    settle(ui)
+    expect(titles(ui) == ["Four", "Mail"] && ui.query("notice-more").single().text == "2 more")
+    expect(ui.query("notice-time").elements[0].text == "2h ago")
+    press(ui, ui.query("notice-more").single())
+    settle(ui)
+    expect(titles(ui) == ["Four", "Three", "One", "Mail"])
+    press(ui, button(ui, "Clear"))
+    press(ui, button(ui, "Clear All"))
+    expect(said.deeds == [.Dismiss([4, 3, 1]), .Dismiss([1, 2, 3, 4])])
+    press(ui, button(ui, "Show Less"))
+    settle(ui)
+    expect(titles(ui) == ["Four", "Mail"])
+    press(ui, button(ui, "Do Not Disturb"))
+    ui.click(x: 100, y: 300)
+    expect(said.words == ["turned", "left"])
+}
+
+@test
+fn aLongListIsWithinTheScreen() {
+    let ui = page(width: 900)
+    let center = NoticeCenter(in: ui.document)
+    center.show((1...40).map { notice(U32($0), "\($0)", of: "app \($0)") }.toArray())
+    settle(ui)
+    let panel = ui.query("notice-panel").single().bounds
+    expect(panel.maxY <= 700 && panel.maxX <= 900 && button(ui, "Do Not Disturb").bounds.maxY <= panel.maxY)
+}

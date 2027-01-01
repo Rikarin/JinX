@@ -1,0 +1,17 @@
+import Sable.Build
+
+// The notifications as they are seen: in the corner of a screen as they come, and
+// all that are kept in a panel at its side. Nothing here knows of a screen, a
+// compositor or the bus.
+
+let manifest = Package {
+    name: "notice-center",
+    version: "0.1.0",
+    publish: false,
+    targets: [.library(path: "src/NoticeCenter.sb")],
+    dependencies: [
+        .path("notices", "../Notices"),
+        .path("theme", "../Theme"),
+        .git("anbu", "https://github.com/SableLang/Anbu", rev: "36a0f0d666687f18330882df87947d1a476167ce"),
+    ],
+}

@@ -1,0 +1,209 @@
+/// The notifications on a screen.
+module NoticeCenter
+
+import Anbu
+import Anbu.Controls
+import Anbu.Input
+public import Notices
+import Sable.Drawing
+import Sable.Time
+import Theme
+
+/// All that are kept, those of an application together, in a panel at the side of the
+/// screen.
+public final class NoticeCenter {
+    /// The look of it and of the banners, for a document that has those of 'Look'.
+    public static let sheet: String = #embed("NoticeCenter.css")
+    static let corner: Int = 18
+    static let wide: F32 = 360
+
+    public var does: (NoticeDeed) -> () = { _ in }
+
+    /// The user is done with it.
+    public var left: () -> () = { }
+
+    /// Do Not Disturb, turned the other way.
+    public var turned: () -> () = { }
+    public var opensSettings: () -> () = { }
+    public var looks: NoticeLooks = NoticeLooks()
+
+    let shade: Moving = Moving("notice-shade")
+    let panel: Element = Element("notice-panel")
+    let quiet: Button
+    let clear: Button
+    let scroll: ScrollView = ScrollView()
+    let list: Element = Element("notice-list")
+    let nothing: Element = Element("notice-none")
+    var notices: Notice[] = []
+    var cards: NoticeCard[] = []
+
+    /// The applications whose notifications are all seen.
+    var open: String[] = []
+    var share: F64 = 0
+    var before: Duration? = none
+
+    public init(in document: Document) {
+        quiet = Button("Do Not Disturb")
+        clear = Button("Clear All")
+        let settings = Button("Settings…")
+        nothing.text = "No Notifications"
+        let (head, title, tail) = (Element("notice-top"), Element("notice-name"), Element("notice-tail"))
+        title.text = "Notifications"
+        head.append(title)
+        head.append(clear)
+        tail.append(quiet)
+        tail.append(settings)
+        scroll.content.append(list)
+        for part in [head, nothing, scroll, tail] as Element[] {
+            panel.append(part)
+        }
+
+        shade.append(panel)
+        document.root.append(shade)
+        shade.frame = [weak self] { now in self?.move(now) ?? false }
+        EventRouter.addHandler(ClickEvent.self, on: quiet, [weak self] { _, _ in self?.turned?() })
+        EventRouter.addHandler(ClickEvent.self, on: settings, [weak self] { _, _ in self?.opensSettings?() })
+        EventRouter.addHandler(ClickEvent.self, on: clear, [weak self] { _, _ in
+            if let self {
+                self.does(.Dismiss(self.notices.map { $0.id }.toArray()))
+            }
+        })
+
+        EventRouter.addHandler(PointerEvent.self, on: shade, [weak self] { _, event in
+            guard let self, event.args.phase == .Down, event.source === self.shade else { return }
+            event.handled = true
+            self.left()
+        })
+
+        EventRouter.addHandler(KeyEvent.self, on: document.root, [weak self] { _, event in
+            if event.args.phase == .Down && event.args.key == .Escape {
+                event.handled = true
+                self?.left?()
+            }
+        })
+
+        document.requestFrames(for: shade)
+        place()
+        fill()
+    }
+
+    /// Those that are kept, the newest last.
+    public fn show(_ notices: Notice[]) {
+        if notices == self.notices { return }
+        self.notices = notices
+        fill()
+    }
+
+    public fn show(isQuiet: Bool) {
+        quiet.variant = isQuiet ? .Primary : .Default
+    }
+
+    /// Once for each turn: how long ago each came.
+    public fn show(at now: Int) {
+        for card in cards {
+            card.show(at: now)
+        }
+    }
+
+    // Those of an application, the newest first; the application whose is the newest
+    // comes first.
+    fn groups() -> Notice[][] {
+        var made: Notice[][] = []
+        for notice in notices.reversed() {
+            if let at = made.firstIndex(where: { $0[0].application == notice.application }) { made[at].append(notice) } else { made.append([notice]) }
+        }
+
+        return made
+    }
+
+    fn fill() {
+        for old in list.children {
+            old.removeFromParent()
+        }
+
+        cards = []
+        for group in groups() {
+            list.append(element(of: group))
+        }
+
+        nothing.setStyle("display", notices.isEmpty ? "flex" : "none")
+        scroll.setStyle("display", notices.isEmpty ? "none" : "flex")
+        clear.setStyle("display", notices.isEmpty ? "none" : "flex")
+    }
+
+    fn element(of group: Notice[]) -> Element {
+        let root = Element("notice-group")
+        let application = group[0].application
+        let isOpen = open.contains(application) && group.count > 1
+        if isOpen {
+            let (head, name, less, away) = (Element("group-head"), Element("group-name"), Button("Show Less"), Button("Clear"))
+            name.text = looks.name(application)
+            EventRouter.addHandler(ClickEvent.self, on: less, [weak self] { _, _ in self?.turn(application) })
+            EventRouter.addHandler(ClickEvent.self, on: away, [weak self] { _, _ in
+                self?.does?(.Dismiss(group.map { $0.id }.toArray()))
+            })
+
+            for part in [name, less, away] as Element[] {
+                head.append(part)
+            }
+
+            root.append(head)
+        }
+
+        for notice in isOpen ? group : [group[0]] {
+            let card = NoticeCard(notice, looks, does: [weak self] { deed in self?.does?(deed) })
+            cards.append(card)
+            root.append(card.root)
+        }
+
+        if !isOpen && group.count > 1 {
+            // The others, as the edge of a pile.
+            let more = Element("notice-more")
+            more.text = "\(group.count - 1) more"
+            EventRouter.addHandler(PointerEvent.self, on: more, [weak self] { _, event in
+                guard event.args.phase == .Down, event.args.button == .Primary else { return }
+                event.handled = true
+                self?.turn(application)
+            })
+
+            root.append(more)
+        }
+
+        return root
+    }
+
+    fn turn(_ application: String) {
+        if open.contains(application) {
+            open.removeAll { $0 == application }
+        } else {
+            open.append(application)
+        }
+
+        fill()
+    }
+
+    var away: F32 => F32((1 - share) * (1 - share)) * (NoticeCenter.wide + 20)
+
+    fn place() {
+        panel.setStyle("translate", "\(away)px 0px")
+    }
+
+    fn move(_ now: Duration) -> Bool {
+        let passed = before.map { (now - $0).inSeconds } ?? 0
+        before = now
+        share += (passed > 0.05 ? 0.05 : passed) / 0.25
+        if share > 1 { share = 1 }
+        place()
+        return share < 1
+    }
+
+    /// Where there is glass.
+    public fn glass() -> Rect[] {
+        let (bounds, away) = (panel.bounds, away)
+        let room = shade.bounds.maxX - bounds.x - away
+        if room < 1 { return [] }
+        var parts: Rect[] = []
+        Glass.round(Glass.cells(of: RectF(x: bounds.x + away, y: bounds.y, width: room < bounds.width ? room : bounds.width, height: bounds.height)), corner: NoticeCenter.corner, into: &parts)
+        return parts
+    }
+}

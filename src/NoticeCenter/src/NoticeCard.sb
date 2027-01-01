@@ -1,0 +1,154 @@
+module NoticeCenter
+
+import Anbu
+import Anbu.Controls
+import Anbu.Input
+public import Notices
+
+/// What there is to show of who sent a notification. The pictures are among those of
+/// the document, by these names.
+public struct NoticeLooks {
+    public var name: (String) -> String = { $0 }
+
+    /// The application's icon.
+    public var icon: (String) -> String = { _ in "art-application" }
+
+    /// What came with the notification.
+    public var picture: (Notice) -> String? = { _ in none }
+
+    public init() { }
+}
+
+/// What was done with one.
+@derive(Equatable)
+public union NoticeDeed {
+    Choose(U32, key: String)
+    Reply(U32, text: String)
+    Dismiss(U32[])
+}
+
+/// A notification: who sent it, what it says, and what can be done.
+final class NoticeCard {
+    let notice: Notice
+    let root: Element = Element("notice-card")
+    let time: Element = Element("notice-time")
+    let foot: Element = Element("notice-foot")
+    let close: Element = Element("notice-close")
+    let does: (NoticeDeed) -> ()
+
+    /// The user writes a reply, or is done with it.
+    var writes: (Bool) -> () = { _ in }
+
+    init(_ notice: Notice, _ looks: NoticeLooks, does: @escaping (NoticeDeed) -> ()) {
+        self.notice = notice
+        self.does = does
+        if notice.urgency == .Critical { root.addClass("urgent") }
+        let icon = Picture(source: looks.icon(notice.application))
+        icon.addClass("icon")
+        let (row, words, head, title) = (Element("notice-row"), Element("notice-words"), Element("notice-head"), Element("notice-title"))
+        title.text = notice.title.isEmpty ? looks.name(notice.application) : notice.title
+        head.append(title)
+        head.append(time)
+        words.append(head)
+        if !notice.body.isEmpty {
+            let body = Element("notice-body")
+            body.text = notice.body
+            words.append(body)
+        }
+
+        row.append(icon)
+        row.append(words)
+        if let name = looks.picture(notice) {
+            let picture = Picture(source: name)
+            picture.addClass("picture")
+            row.append(picture)
+        }
+
+        root.append(row)
+        root.append(foot)
+        showActions()
+
+        let cross = Icon()
+        cross.source = "M6.4 5 12 10.6 17.6 5 19 6.4 13.4 12 19 17.6 17.6 19 12 13.4 6.4 19 5 17.6 10.6 12 5 6.4z"
+        close.append(cross)
+        root.append(close)
+        let id = notice.id
+        EventRouter.addHandler(PointerEvent.self, on: close, { _, event in
+            guard event.args.phase == .Down, event.args.button == .Primary else { return }
+            event.handled = true
+            does(.Dismiss([id]))
+        })
+
+        EventRouter.addHandler(PointerEvent.self, on: row, { _, event in
+            guard event.args.phase == .Down, event.args.button == .Primary else { return }
+            event.handled = true
+            does(.Choose(id, key: NoticeServer.pressed))
+        })
+    }
+
+    fn showActions() {
+        for old in foot.children {
+            old.removeFromParent()
+        }
+
+        let id = notice.id
+        if notice.reply != none {
+            let reply = Button("Reply")
+            EventRouter.addHandler(ClickEvent.self, on: reply, [weak self] { _, _ in self?.write() })
+            foot.append(reply)
+        }
+
+        for action in notice.actions {
+            let button = Button(action.title)
+            EventRouter.addHandler(ClickEvent.self, on: button, [weak self] { _, _ in self?.does?(.Choose(id, key: action.key)) })
+            foot.append(button)
+        }
+
+        foot.setStyle("display", foot.children.isEmpty ? "none" : "flex")
+    }
+
+    /// A field in place of what else can be done.
+    fn write() {
+        for old in foot.children {
+            old.removeFromParent()
+        }
+
+        let id = notice.id
+        let box = TextBox(placeholder: notice.reply ?? "")
+        let send = Button("Send")
+        send.addClass("variant-primary")
+        foot.append(box)
+        foot.append(send)
+        fn finish() {
+            let text = box.value.trimmed()
+            if text.isEmpty { return }
+            writes(false)
+            does(.Reply(id, text: String(text)))
+        }
+
+        EventRouter.addHandler(ClickEvent.self, on: send, { _, _ in finish() })
+        EventRouter.addHandler(KeyEvent.self, on: box, strategy: .Tunnel, [weak self] { _, event in
+            guard event.args.phase == .Down else { return }
+            if event.args.key == .Enter {
+                event.handled = true
+                finish()
+            } else if event.args.key == .Escape, let self {
+                event.handled = true
+                self.showActions()
+                self.writes(false)
+            }
+        })
+
+        writes(true)
+        root.document?.focus(box)
+    }
+
+    /// How long ago it came.
+    fn show(at now: Int) {
+        let text = NoticeCard.age(now - notice.time)
+        if time.text != text { time.text = text }
+    }
+
+    static fn age(_ seconds: Int) -> String =>
+        seconds < 60 ? "now" : seconds < 3600 ? "\(seconds / 60)m ago" : seconds < 86400 ? "\(seconds / 3600)h ago" : seconds < 2 * 86400 ? "Yesterday" : "\(seconds / 86400) days ago"
+}

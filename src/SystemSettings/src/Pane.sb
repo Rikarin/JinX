@@ -9,24 +9,26 @@ public enum Pane {
     General
     Appearance
     Dock
+    Notifications
     Users
     About
     Storage
 
     /// Those beside each other in the sidebar, a group each.
-    static let groups: Pane[][] = [[.General, .Appearance, .Dock], [.Users]]
+    static let groups: Pane[][] = [[.General, .Appearance, .Dock, .Notifications], [.Users]]
 
     /// Those that General leads to.
     static let general: Pane[] = [.About, .Storage]
-    static let all: Pane[] = [.General, .Appearance, .Dock, .Users, .About, .Storage]
+    static let all: Pane[] = [.General, .Appearance, .Dock, .Notifications, .Users, .About, .Storage]
 
     var title: String => match self {
-        case .General    => "General"
-        case .Appearance => "Appearance"
-        case .Dock       => "Desktop & Dock"
-        case .Users      => "Users"
-        case .About      => "About"
-        case .Storage    => "Storage"
+        case .General       => "General"
+        case .Appearance    => "Appearance"
+        case .Dock          => "Desktop & Dock"
+        case .Notifications => "Notifications"
+        case .Users         => "Users"
+        case .About         => "About"
+        case .Storage       => "Storage"
     }
 
     /// The one that leads to it, which its back button goes to.
@@ -36,12 +38,13 @@ public enum Pane {
     var word: String => self == .Dock ? "dock" : title.lowercased()
 
     var icon: String => match self {
-        case .General    => "mdi-cog"
-        case .Appearance => "mdi-theme-light-dark"
-        case .Dock       => "mdi-dock-bottom"
-        case .Users      => "mdi-account-multiple"
-        case .About      => "mdi-information-outline"
-        case .Storage    => "mdi-harddisk"
+        case .General       => "mdi-cog"
+        case .Appearance    => "mdi-theme-light-dark"
+        case .Dock          => "mdi-dock-bottom"
+        case .Notifications => "mdi-bell-badge"
+        case .Users         => "mdi-account-multiple"
+        case .About         => "mdi-information-outline"
+        case .Storage       => "mdi-harddisk"
     }
 
     /// What is in it, by the words that someone may look for.

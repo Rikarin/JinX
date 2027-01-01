@@ -1,0 +1,71 @@
+/* With the colors of src/Theme. */
+root { font-size: 13px; }
+notice-banners { position: absolute; top: 0px; left: 0px; width: 100%; height: 100%; overflow: hidden; }
+notice-banners > notice-card {
+    position: absolute;
+    left: 12px;
+    width: 352px;
+    border-radius: 16px;
+    background-color: var(--glass);
+    box-shadow: inset 0px 0px 0px 0.5px var(--glass-edge), inset 0px 1px 0px var(--glass-highlight), 0px 4px 12px rgba(0, 0, 0, 0.25);
+}
+notice-card { position: relative; display: flex; flex-direction: column; flex-shrink: 0; color: var(--glass-text); }
+notice-row { display: flex; align-items: flex-start; padding: 12px; }
+notice-row > image.icon { width: 38px; height: 38px; flex-shrink: 0; align-self: center; margin-right: 10px; object-fit: contain; }
+notice-row > image.picture { width: 38px; height: 38px; flex-shrink: 0; align-self: center; margin-left: 10px; border-radius: 6px; object-fit: cover; }
+notice-words { display: flex; flex-direction: column; flex-grow: 1; flex-shrink: 1; min-width: 0; }
+notice-head { display: flex; align-items: baseline; }
+notice-title { flex-grow: 1; flex-shrink: 1; min-width: 0; font-weight: 600; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+notice-time { flex-shrink: 0; margin-left: 8px; font-size: 11px; color: var(--glass-muted); }
+notice-body { margin-top: 2px; line-height: 17px; max-height: 68px; overflow: hidden; overflow-wrap: anywhere; }
+notice-foot { display: flex; column-gap: 8px; row-gap: 8px; flex-wrap: wrap; justify-content: flex-end; padding: 0px 12px 12px 12px; }
+notice-foot > button { height: 26px; }
+notice-foot > button:not(.variant-primary), notice-panel button:not(.variant-primary) { color: var(--glass-text); }
+notice-foot > textbox { flex-grow: 1; flex-shrink: 1; min-width: 0; height: 26px; color: var(--glass-text); caret-color: var(--glass-text); }
+notice-foot field-placeholder { color: var(--glass-muted); }
+/* Seen with the pointer on the card. */
+notice-close {
+    position: absolute;
+    top: 4px;
+    left: 4px;
+    width: 18px;
+    height: 18px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 9px;
+    background-color: var(--surface-raised, #808086);
+    color: var(--glass-text);
+    box-shadow: 0px 0px 0px 0.5px var(--glass-edge), 0px 1px 3px rgba(0, 0, 0, 0.3);
+    opacity: 0;
+}
+notice-close > icon { width: 10px; height: 10px; }
+notice-card:hover > notice-close { opacity: 1; }
+
+notice-shade { position: absolute; top: 0px; left: 0px; width: 100%; height: 100%; display: flex; flex-direction: column; align-items: flex-end; overflow: hidden; }
+notice-panel {
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 1;
+    min-height: 0;
+    width: 360px;
+    margin: 8px;
+    border-radius: 18px;
+    background-color: var(--glass);
+    color: var(--glass-text);
+    box-shadow: inset 0px 0px 0px 0.5px var(--glass-edge), inset 0px 1px 0px var(--glass-highlight), 0px 8px 24px rgba(0, 0, 0, 0.3);
+}
+notice-top { display: flex; align-items: center; flex-shrink: 0; min-height: 26px; padding: 10px 12px 10px 16px; }
+notice-name { flex-grow: 1; font-size: 15px; font-weight: 600; }
+notice-none { align-items: center; justify-content: center; flex-shrink: 0; height: 120px; color: var(--glass-muted); }
+notice-top > button, notice-tail > button { height: 26px; }
+notice-panel > scroll-view { flex-direction: column; flex-shrink: 1; min-height: 0; }
+notice-list { display: flex; flex-direction: column; row-gap: 10px; padding: 2px 12px 4px 12px; }
+notice-group { display: flex; flex-direction: column; row-gap: 6px; flex-shrink: 0; }
+notice-group > notice-card { border-radius: 12px; background-color: var(--fill); }
+group-head { display: flex; align-items: center; column-gap: 6px; padding: 4px 0px 0px 4px; }
+group-name { flex-grow: 1; font-weight: 600; }
+group-head > button { height: 22px; font-size: 11px; }
+notice-more { align-self: stretch; margin: -6px 10px 0px 10px; padding: 3px 10px 4px 10px; border-radius: 0px 0px 10px 10px; background-color: var(--fill); font-size: 11px; color: var(--glass-muted); }
+notice-more:hover { color: var(--glass-text); }
+notice-tail { display: flex; flex-shrink: 0; justify-content: space-between; padding: 8px 12px 12px 12px; }

@@ -1,0 +1,238 @@
+module NoticeCenter
+
+import Anbu
+import Anbu.Controls
+import Anbu.Input
+public import Notices
+import Sable.Drawing
+public import Sable.Time
+import Theme
+
+/// Those that have just come, one below the other in the upper right corner. Each
+/// slides in from the side, and out again after a while unless the pointer is on it.
+public final class NoticeBanners {
+    /// The width of the window that they are in.
+    public static let width: Int = 376
+    static let corner: Int = 16
+    static let gap: F32 = 10
+
+    /// How many are there at a time; others wait.
+    static let most: Int = 4
+    static let usual: Duration = .seconds(5)
+
+    public var does: (NoticeDeed) -> () = { _ in }
+
+    /// One was there long enough.
+    public var expired: (U32) -> () = { _ in }
+
+    /// Whether an application may send any.
+    public var decided: (String, Bool) -> () = { _, _ in }
+    public var looks: NoticeLooks = NoticeLooks()
+
+    final class Banner {
+        /// None of a question.
+        let card: NoticeCard?
+        let application: String
+        let root: Element
+        let isLasting: Bool
+        let stay: Duration
+        var until: Instant? = none
+
+        /// How much of it has come in.
+        var share: F64 = 0
+        var isLeaving: Bool = false
+        var y: F32? = none
+        var isWriting: Bool = false
+
+        init(_ card: NoticeCard?, _ application: String, _ root: Element, isLasting: Bool, stay: Duration) {
+            self.card = card
+            self.application = application
+            self.root = root
+            self.isLasting = isLasting
+            self.stay = stay
+        }
+
+        /// How far to the right of its place it is.
+        var away: F32 => F32((1 - share) * (1 - share)) * F32(NoticeBanners.width)
+    }
+
+    let document: Document
+    let layer: Moving = Moving("notice-banners")
+    var all: Banner[] = []
+    var before: Duration? = none
+
+    public init(in document: Document) {
+        self.document = document
+        document.root.append(layer)
+        layer.frame = [weak self] { now in self?.move(now) ?? false }
+    }
+
+    public var isEmpty: Bool => all.isEmpty
+
+    /// One that is there, which what is transient is nowhere else.
+    public fn notice(_ id: U32) -> Notice? => all.first { $0.card?.notice.id == id }?.card?.notice
+
+    /// Whether the user types in one, for which it needs the keyboard.
+    public var isWriting: Bool => all.contains { $0.isWriting }
+
+    /// Shows one, in place of that of the same number.
+    public fn show(_ notice: Notice, isLasting: Bool) {
+        let card = NoticeCard(notice, looks, does: [weak self] { deed in self?.does?(deed) })
+        let stay = notice.stay > 0 ? .milliseconds(notice.stay < 2000 ? 2000 : notice.stay > 30000 ? 30000 : notice.stay) : NoticeBanners.usual
+        let made = Banner(card, notice.application, card.root, isLasting: isLasting, stay: stay)
+        card.writes = [weak made] { isWriting in made?.isWriting = isWriting }
+        card.show(at: notice.time)
+        put(made, at: all.firstIndex { $0.card?.notice.id == notice.id && !$0.isLeaving })
+    }
+
+    /// Asks whether an application may send any.
+    public fn ask(_ application: String, name: String) {
+        let root = Element("notice-card")
+        let (row, words, title, body, foot) = (Element("notice-row"), Element("notice-words"), Element("notice-title"), Element("notice-body"), Element("notice-foot"))
+        let icon = Picture(source: looks.icon(application))
+        icon.addClass("icon")
+        title.text = "“\(name)” Notifications"
+        body.text = "“\(name)” would like to send you notifications."
+        words.append(title)
+        words.append(body)
+        row.append(icon)
+        row.append(words)
+        for (text, isAllowed) in [("Don't Allow", false), ("Allow", true)] {
+            let button = Button(text)
+            if isAllowed { button.addClass("variant-primary") }
+            EventRouter.addHandler(ClickEvent.self, on: button, [weak self] { _, _ in
+                guard let self else { return }
+                for one in self.all where one.root === root {
+                    self.leave(one)
+                }
+
+                self.decided(application, isAllowed)
+            })
+
+            foot.append(button)
+        }
+
+        root.append(row)
+        root.append(foot)
+        put(Banner(none, application, root, isLasting: true, stay: .zero), at: all.firstIndex { $0.card == none && $0.application == application })
+    }
+
+    fn put(_ made: Banner, at: Int?) {
+        if let at {
+            let old = all[at]
+            // It is there already, and only says something else.
+            made.share = old.share
+            made.y = old.y
+            old.root.removeFromParent()
+            all[at] = made
+        } else {
+            all.append(made)
+        }
+
+        begin()
+    }
+
+    /// Off the screen with it.
+    public fn hide(_ id: U32) {
+        for one in all where one.card?.notice.id == id {
+            leave(one)
+        }
+    }
+
+    public fn clear() {
+        for one in all where one.card != none {
+            leave(one)
+        }
+    }
+
+    fn leave(_ one: Banner) {
+        if one.isLeaving { return }
+        one.isLeaving = true
+        one.isWriting = false
+        // One that still waited was never seen.
+        if one.root.parent == none {
+            all.removeAll { $0 === one }
+        }
+
+        begin()
+    }
+
+    fn begin() {
+        for one in all.prefix(NoticeBanners.most) where one.root.parent == none {
+            layer.append(one.root)
+        }
+
+        document.requestFrames(for: layer)
+    }
+
+    /// Once for each turn: those that were there long enough go.
+    public fn turn(at now: Instant) {
+        for one in all where one.root.parent != none && !one.isLasting && !one.isLeaving {
+            if one.until == none || one.isWriting || one.root.state.contains(.Hover) {
+                one.until = now + one.stay
+            } else if now >= one.until! {
+                if let id = one.card?.notice.id { expired(id) }
+                leave(one)
+            }
+        }
+    }
+
+    // To where each belongs by now.
+    fn move(_ now: Duration) -> Bool {
+        let passed = before.map { (now - $0).inSeconds } ?? 0
+        before = now
+        let step = passed > 0.05 ? 0.05 : passed
+        var isMoving = false
+        var top = NoticeBanners.gap
+        for one in all where one.root.parent != none {
+            one.share += (one.isLeaving ? -1 : 1) * step / 0.3
+            one.share = one.share < 0 ? 0 : one.share > 1 ? 1 : one.share
+            let goal = top
+            let y = one.y ?? goal
+            let isNear = (goal - y).abs() < 0.5
+            let next = isNear ? goal : y + (goal - y) * F32(step * 14 > 1 ? 1 : step * 14)
+            one.y = next
+            one.root.setStyle("top", "\(next)px")
+            one.root.setStyle("translate", "\(one.away)px 0px")
+            if !one.isLeaving { top += one.root.bounds.height + NoticeBanners.gap }
+            isMoving = isMoving || !isNear || (one.isLeaving ? true : one.share < 1)
+        }
+
+        for one in all where one.isLeaving && one.share == 0 {
+            one.root.removeFromParent()
+            all.removeAll { $0 === one }
+            begin()
+            isMoving = true
+        }
+
+        if !isMoving { before = none }
+        return isMoving
+    }
+
+    /// Where the pointer is for them, and not for what is below.
+    public fn areas() -> Rect[] => places().map { Glass.cells(of: $0) }
+
+    /// Where there is glass.
+    public fn glass() -> Rect[] {
+        var parts: Rect[] = []
+        for place in places() where place.width >= 1 {
+            Glass.round(Glass.cells(of: place), corner: NoticeBanners.corner, into: &parts)
+        }
+
+        return parts
+    }
+
+    // They are moved as they are drawn, of which their bounds do not know.
+    fn places() -> RectF[] => all.filter { $0.root.parent != none }.map { one in
+        let (bounds, away) = (one.root.bounds, one.away)
+        let room = F32(NoticeBanners.width) - bounds.x - away
+        return RectF(x: bounds.x + away, y: bounds.y, width: room < 0 ? 0 : room < bounds.width ? room : bounds.width, height: bounds.height)
+    }.toArray()
+}
+
+/// What moves by itself, and is told of each frame that it asks for.
+final class Moving: Element {
+    var frame: (Duration) -> Bool = { _ in false }
+
+    override fn onFrame(_ now: Duration) -> Bool => frame(now)
+}

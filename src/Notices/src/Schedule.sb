@@ -1,0 +1,22 @@
+module Notices
+
+/// When Do Not Disturb turns on and off by itself. Minutes are those of a clock on
+/// the wall, counted on from day to day.
+public enum Schedule {
+    static let day: Int = 24 * 60
+
+    /// What the last of its turns after `since` was, up to now: on, off, or none.
+    /// What the user chose in between holds until the next.
+    public static fn turned(from: Int, until: Int, since: Int, now: Int) -> Bool? {
+        if from == until { return none }
+        let (on, off) = (last(from, now), last(until, now))
+        let latest = on > off ? on : off
+        return latest > since ? on > off : none
+    }
+
+    // The last time that it was this minute of a day.
+    static fn last(_ minute: Int, _ now: Int) -> Int {
+        let today = now - now % day + minute
+        return today <= now ? today : today - day
+    }
+}

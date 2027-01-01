@@ -444,6 +444,25 @@ at `io.jinx.Dock` on the session's bus. What was said is gone with the connectio
 said it, an entry that is chosen is told to that one alone, and the gate lets an
 application speak for its own tile and no other.
 
+**Notifications are the freedesktop service,** which every program knows, and the
+shell answers for it on the session's bus (`src/Notices`). One comes in the upper
+right corner (`src/NoticeCenter`), goes after a few seconds, and is then behind the
+clock with all others, those of an application together. It can have actions, a
+reply and a picture; what was chosen is told to the connection that sent it and to
+no other. What is kept is in `~/.local/state/jinx/notifications`, for the user alone:
+50 of an application and 300 of all. One that no program hears any more opens its
+application.
+
+**The gate says who sent a notification,** whatever that says itself, and takes out
+what would have the shell open a file. It is urgent, and then seen though nothing is
+to disturb, only where the application declared `system.notifications.critical`. An
+application that did not come with the system is asked about when it sends its first,
+which waits for the answer. A program that somebody runs in a terminal has the user's
+rights and calls itself what it likes. Who may, how each is shown (a banner, an alert
+that stays, or in the center alone) and Do Not Disturb with its hours are settings of
+the domain `io.jinx.Notifications`. What the user says of Do Not Disturb holds until
+the schedule turns it the next time.
+
 **Files are let go over the dock:** an application that opens them opens them, a
 folder takes them as Files would, and the Trash throws them away. What would take
 them is lit. The desktop's own icons are dragged within the shell, which knows at

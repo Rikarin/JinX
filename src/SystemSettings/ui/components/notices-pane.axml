@@ -1,0 +1,61 @@
+@component NoticesPane
+@tag notices-pane
+@param settings: Settings
+<!-- When nothing is to disturb, and which applications may notify. -->
+<style>
+    :host { @apply flex flex-col grow min-h-0 px-5 gap-2; }
+    quiet-row { @apply flex items-center gap-3 py-2 border-b border-line; min-height: 44px; }
+    quiet-row.last { border-width: 0px; }
+    notice-name { @apply grow; min-width: 0px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    notice-title { @apply pt-4 pb-2 px-1 font-semibold; }
+    notice-hint { @apply pt-2 px-1 text-[12px] text-muted; }
+</style>
+<ScrollView class="grow min-h-0">
+    <settings-card>
+        <quiet-row>
+            <notice-name>Do Not Disturb</notice-name>
+            <Switch use:name="Do Not Disturb" isChecked="@now.isQuiet" change:isChecked="@quiet"/>
+        </quiet-row>
+        <quiet-row class="last">
+            <notice-name>Turn on and off by itself</notice-name>
+            @if (now.isScheduled) {
+                <Select class="w-24" use:name="From" items="@NoticeWords.times(with: now.from)" value="@NoticeWords.time(now.from)" change:value="@from"/>
+                <notice-to>to</notice-to>
+                <Select class="w-24" use:name="Until" items="@NoticeWords.times(with: now.until)" value="@NoticeWords.time(now.until)" change:value="@until"/>
+            }
+            <Switch use:name="Turn on and off by itself" isChecked="@now.isScheduled" change:isChecked="@schedule"/>
+        </quiet-row>
+    </settings-card>
+    <notice-hint>Notifications still go to the notification center. Urgent ones are always shown.</notice-hint>
+    <notice-title>Applications</notice-title>
+    @if (now.applications.isEmpty) {
+        <notice-hint>An application is listed here once it has sent a notification.</notice-hint>
+    } else {
+        <settings-card class="applications">
+            @for (var application in now.applications) {
+                <NoticeRow key="@application" settings="@settings" application="@application"/>
+            }
+        </settings-card>
+    }
+    <pane-problem>@settings.noticeProblem.value</pane-problem>
+</ScrollView>
+
+@code {
+    var now: NoticeSettings => settings.notices.value
+
+    fn quiet(_ isOn: Bool) {
+        settings.changeNotices({ $0.isQuiet = isOn })
+    }
+
+    fn schedule(_ isOn: Bool) {
+        settings.changeNotices({ $0.isScheduled = isOn })
+    }
+
+    fn from(_ text: String) {
+        if let minute = NoticeWords.minute(text) { settings.changeNotices({ $0.from = minute }) }
+    }
+
+    fn until(_ text: String) {
+        if let minute = NoticeWords.minute(text) { settings.changeNotices({ $0.until = minute }) }
+    }
+}

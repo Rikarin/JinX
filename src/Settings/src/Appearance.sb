@@ -33,6 +33,7 @@ actor Appearance: ServedInterface {
     /// Declares it, and tells of each change from then on.
     async fn begin() throws {
         try await store.declare(DesktopSettings.domain, [[Appearance.declaration], DockSettings.declarations].flatMap { $0 }.toArray())
+        try await store.declare(NoticeSettings.domain, NoticeSettings.declarations)
         let changes = try await store.changed.values()
         _ = Task.detached {
             for await change in changes where change.domain == DesktopSettings.domain && change.values[DesktopSettings.appearance] != none {

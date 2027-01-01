@@ -65,6 +65,9 @@ public final class TopBar {
     /// A status item was pressed that has no menu, or one for the second button only; how far from the left it is.
     public var pressedStatus: (U32, Int) -> () = { _, _ in }
 
+    /// The clock was pressed, behind which the notifications are.
+    public var pressedClock: () -> () = { }
+
     /// Something was chosen in the menu that 'open(_:at:)' opened.
     public var choseContext: (U32) -> () = { _ in }
 
@@ -86,6 +89,10 @@ public final class TopBar {
     var status: StatusPart[] = []
     var drag: StatusDrag? = none
     let clock: Element
+    let clockText: Element = Element("clock-text")
+
+    /// Beside the time while nothing is to disturb.
+    let moon: Icon = Icon()
     let system: SystemMenu
     let own: ApplicationMenu
     let search = HelpSearch()
@@ -152,6 +159,17 @@ public final class TopBar {
         helpItem.removeFromParent()
         search.attach(to: help)
         strip.append(bar)
+        moon.source = "M12 3a9 9 0 1 0 9 9c0-.46-.04-.92-.1-1.36a5.39 5.39 0 0 1-4.4 2.26 5.4 5.4 0 0 1-3.14-9.8C12.92 3.04 12.46 3 12 3z"
+        moon.setStyle("display", "none")
+        clock.append(moon)
+        clock.append(clockText)
+        EventRouter.addHandler(PointerEvent.self, on: clock, [weak self] { _, event in
+            guard event.args.phase == .Down, event.args.button == .Primary else { return }
+            event.handled = true
+            self?.close()
+            self?.pressedClock?()
+        })
+
         strip.append(clock)
         document.root.append(strip)
         document.root.append(about)
@@ -375,9 +393,15 @@ public final class TopBar {
 
     /// Shows the time.
     public fn show(time: String) {
-        if clock.text != time {
-            clock.text = time
+        if clockText.text != time {
+            clockText.text = time
         }
+    }
+
+    /// Whether nothing is to disturb, and whether the notifications are open.
+    public fn show(isQuiet: Bool, isOpen: Bool) {
+        moon.setStyle("display", isQuiet ? "flex" : "none")
+        if isOpen { clock.addClass("open") } else { clock.removeClass("open") }
     }
 
     /// Shows an application's name and menus. Those of the same menu bar as

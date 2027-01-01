@@ -1,0 +1,154 @@
+module Services
+
+import DBus
+
+/// How the notifications of an application are shown.
+@derive(Equatable)
+public enum NoticeStyle: Sendable {
+    /// In a corner for a few seconds.
+    Banner
+
+    /// There until the user has done something with it.
+    Alert
+
+    /// In the notification center alone.
+    Quiet
+
+    public static let all: NoticeStyle[] = [.Banner, .Alert, .Quiet]
+}
+
+/// What became otherwise of the notifications' settings, whoever did it. What it says
+/// nothing of may be newer where it is heard.
+public struct NoticeChange: Sendable {
+    let values: [String: Variant]
+
+    public init(_ values: [String: Variant]) {
+        self.values = values
+    }
+
+    public fn made(in settings: NoticeSettings) -> NoticeSettings => settings.with(values)
+}
+
+/// What the user lets applications notify them of, and when.
+///
+/// An application is called by its identifier, and a program that is none by the
+/// name that it gives.
+@derive(Equatable)
+public struct NoticeSettings: Sendable {
+    public static let domain: String = "io.jinx.Notifications"
+
+    /// Those that may, and those that may not. One in neither was not decided on.
+    public var allowed: String[] = []
+    public var refused: String[] = []
+    public var alerts: String[] = []
+    public var quiet: String[] = []
+
+    /// What they are called where a person reads it.
+    public var names: [String: String] = [:]
+
+    /// Do Not Disturb: nothing is shown but what is urgent.
+    public var isQuiet: Bool = false
+
+    /// Whether that turns on and off by itself, and when, in minutes of the day.
+    public var isScheduled: Bool = false
+    public var from: Int = 22 * 60
+    public var until: Int = 7 * 60
+
+    public init() { }
+
+    /// All that are known, by what they are called.
+    public var applications: String[] => [allowed, refused].flatMap { $0 }.toArray().sorted { name(of: $0).lowercased() < name(of: $1).lowercased() }
+
+    public fn name(of application: String) -> String => names[application] ?? application
+
+    public fn style(of application: String) -> NoticeStyle => alerts.contains(application) ? .Alert : quiet.contains(application) ? .Quiet : .Banner
+
+    public mutating fn set(_ application: String, allowed isAllowed: Bool, name: String? = none) {
+        allowed.removeAll { $0 == application }
+        refused.removeAll { $0 == application }
+        if isAllowed { allowed.append(application) } else { refused.append(application) }
+        if let name { names[application] = name }
+    }
+
+    public mutating fn set(_ application: String, _ style: NoticeStyle) {
+        alerts.removeAll { $0 == application }
+        quiet.removeAll { $0 == application }
+        match style {
+            case .Alert  => alerts.append(application)
+            case .Quiet  => quiet.append(application)
+            case .Banner => ()
+        }
+    }
+
+    /// Of the settings' values. What is not among them is as `self` has it.
+    public fn with(_ values: [String: Variant]) -> NoticeSettings {
+        fn list(_ name: String, _ now: String[]) -> String[] => values[name].map { $0.held.compactMap { $0.text } } ?? now
+        var its = self
+        its.allowed = list("allowed", allowed)
+        its.refused = list("refused", refused)
+        // Whoever wrote both: what was refused is not let in.
+        its.allowed.removeAll { its.refused.contains($0) }
+        its.alerts = list("alerts", alerts)
+        its.quiet = list("quiet", quiet)
+        if let named = values["names"] {
+            its.names = [:]
+            for line in named.held.compactMap({ $0.text }) {
+                if let at = line.firstIndex(of: '\t') { its.names[String(line[..<at])] = String(line[at...].dropFirst(1)) }
+            }
+        }
+
+        if let isQuiet = values["do-not-disturb"]?.isTrue { its.isQuiet = isQuiet }
+        if let isScheduled = values["schedule"]?.isTrue { its.isScheduled = isScheduled }
+        if let from = values["schedule.from"]?.number { its.from = from }
+        if let until = values["schedule.until"]?.number { its.until = until }
+        return its
+    }
+
+    /// What of them is another than in others, as the settings have it.
+    public fn values(besides others: NoticeSettings) -> [String: Variant] {
+        fn list(_ texts: String[]) -> Variant => .List("s", texts.map { Variant.Text($0) }.toArray())
+        fn lines(_ names: [String: String]) -> String[] => names.map { "\($0.0)\t\($0.1)" }.toArray().sorted()
+        var values: [String: Variant] = [:]
+        if allowed != others.allowed { values["allowed"] = list(allowed) }
+        if refused != others.refused { values["refused"] = list(refused) }
+        if alerts != others.alerts { values["alerts"] = list(alerts) }
+        if quiet != others.quiet { values["quiet"] = list(quiet) }
+        if names != others.names { values["names"] = list(lines(names)) }
+        if isQuiet != others.isQuiet { values["do-not-disturb"] = .Flag(isQuiet) }
+        if isScheduled != others.isScheduled { values["schedule"] = .Flag(isScheduled) }
+        if from != others.from { values["schedule.from"] = .Long(from) }
+        if until != others.until { values["schedule.until"] = .Long(until) }
+        return values
+    }
+
+    /// Tells the values that there are, and then those that became otherwise, for as
+    /// long as the connection is there. They are for 'with': what is said of one setting
+    /// is then not about another, which may be newer where it is heard.
+    public static async fn follow(_ connection: Connection, _ told: @escaping @Sendable ([String: Variant]) -> ()) throws {
+        let store = SettingsClient(connection)
+        // Before it is read, or a change in between is missed.
+        let changes = try await store.changed.values()
+        var values: [String: Variant] = [:]
+        for state in try await store.list(domain) {
+            values[state.declaration.name] = state.value
+        }
+
+        told(values)
+        for await change in changes where change.domain == domain {
+            told(change.values)
+        }
+    }
+
+    /// For the settings service, which declares them.
+    public static let declarations: SettingDeclaration[] = [
+        SettingDeclaration { name: "allowed", standard: .List("s", []), limits: [], choices: [], summary: "The applications that may send notifications" },
+        SettingDeclaration { name: "refused", standard: .List("s", []), limits: [], choices: [], summary: "The applications that may not send notifications" },
+        SettingDeclaration { name: "alerts", standard: .List("s", []), limits: [], choices: [], summary: "Those whose notifications stay until something was done with them" },
+        SettingDeclaration { name: "quiet", standard: .List("s", []), limits: [], choices: [], summary: "Those whose notifications are in the notification center alone" },
+        SettingDeclaration { name: "names", standard: .List("s", []), limits: [], choices: [], summary: "What those applications are called, after a tab" },
+        SettingDeclaration { name: "do-not-disturb", standard: .Flag(false), limits: [], choices: [], summary: "Whether only urgent notifications are shown" },
+        SettingDeclaration { name: "schedule", standard: .Flag(false), limits: [], choices: [], summary: "Whether Do Not Disturb turns on and off by itself" },
+        SettingDeclaration { name: "schedule.from", standard: .Long(1320), limits: [0, 1439], choices: [], summary: "When it turns on, in minutes of the day" },
+        SettingDeclaration { name: "schedule.until", standard: .Long(420), limits: [0, 1439], choices: [], summary: "When it turns off, in minutes of the day" },
+    ]
+}

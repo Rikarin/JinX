@@ -1,0 +1,17 @@
+import Sable.Build
+
+// The notifications that programs send, `org.freedesktop.Notifications` on the
+// session's bus: who may, what is kept of them, and when none is to disturb. Nothing
+// is drawn here; src/NoticeCenter does.
+
+let manifest = Package {
+    name: "notices",
+    version: "0.1.0",
+    publish: false,
+    targets: [.library(path: "src/Notices.sb")],
+    dependencies: [
+        .path("dbus", "../DBus"),
+        .path("services", "../Services"),
+    ],
+    devDependencies: [.path("dbus-testing", "../DBusTesting")],
+}

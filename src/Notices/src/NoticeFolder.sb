@@ -1,0 +1,92 @@
+module Notices
+
+import DBus
+import Sable.Drawing
+import Sable.IO
+import Sable.Math
+import Sable.Serialize.Json
+
+/// Where the notifications are kept, for nobody but the user: a file, and a picture
+/// beside it for each that has one.
+public struct NoticeFolder: Sendable {
+    static let schema: String = "jinx.notifications/1"
+
+    /// How large a side of a picture is at most, and a file of one.
+    static let side: Int = 192
+    static let most: Int = 8 << 20
+
+    let path: FilePath
+
+    public init(_ path: FilePath) {
+        self.path = path
+    }
+
+    /// Of the user whose home that is.
+    public static fn ofUser(home: String) -> NoticeFolder => NoticeFolder(FilePath(home).appending(".local/state/jinx/notifications"))
+
+    var list: FilePath => path.appending("history.json")
+    fn picture(_ id: U32) -> FilePath => path.appending("\(id).picture")
+
+    fn prepare() throws {
+        try Directory.create(path, recursive: true)
+        try File.setPermissions(path, FilePermissions(mode: 0o700))
+    }
+
+    /// What was kept, and up to when it was looked whether none is to disturb.
+    /// A file that is not as it should be is as none.
+    fn read() -> (notices: Notice[], checked: Int?) {
+        guard let text = try? File.read(list), let json = try? JsonValue.parse(text), json["schema"]?.string == NoticeFolder.schema else { return ([], none) }
+        return ((json["notices"]?.items ?? []).compactMap { Notice.of($0) }, json["checked"]?.int)
+    }
+
+    fn write(_ notices: Notice[], checked: Int?) throws {
+        try prepare()
+        var members = [Member("schema", .Text(value: NoticeFolder.schema)), Member("notices", .Array(items: notices.map { $0.json }))]
+        if let checked { members.append(Member("checked", .integer(checked))) }
+        try File.replaceContents(list, JsonValue.Object(members: members).text())
+    }
+
+    fn keep(_ bytes: U8[], of id: U32) throws {
+        try prepare()
+        try File.writeBytes(picture(id), bytes[0...])
+    }
+
+    fn forget(_ id: U32) {
+        try? File.remove(picture(id))
+    }
+
+    /// The picture of a notification, as a file of one.
+    public fn bytes(of id: U32) -> U8[]? => try? File.readBytes(picture(id))
+
+    /// The pixels that a program sent (`image-data`), as a file; none where they are
+    /// not as it says.
+    static fn encoded(_ sent: Variant) -> U8[]? {
+        let parts = sent.held
+        guard parts.count == 7, let width = parts[0].number, let height = parts[1].number, let stride = parts[2].number, let bits = parts[4].number, let channels = parts[5].number else { return none }
+        let data = parts[6].held
+        guard (1...2048).contains(width), (1...2048).contains(height), bits == 8, channels == (parts[3].isTrue ? 4 : 3), stride >= width * channels, stride <= 1 << 16,
+            data.count >= stride * (height - 1) + width * channels else { return none }
+        fn byte(_ at: Int) -> U8 {
+            if case .Byte(let value) = data[at] { return value }
+            return 0
+        }
+
+        let whole = Image(width: width, height: height) { x, y in
+            let at = y * stride + x * channels
+            return Rgba8(r: byte(at), g: byte(at + 1), b: byte(at + 2), a: channels == 4 ? byte(at + 3) : 255)
+        }
+
+        let longest = width > height ? width : height
+        if longest <= side { return Png.encode(whole) }
+        let fitted = Size(width: max(1, width * side / longest), height: max(1, height * side / longest))
+        return Png.encode(whole.resized(to: fitted, filter: .Bilinear))
+    }
+
+    /// The picture at a path or a link to one.
+    static fn read(_ link: String) -> U8[]? {
+        let path = link.hasPrefix("file://") ? String(link.dropFirst(7)) : link
+        // A pipe would never end, and a name of an icon is no file.
+        guard path.hasPrefix("/"), let about = try? File.metadata(path), about.isFile, about.size <= most else { return none }
+        return try? File.readBytes(path)
+    }
+}

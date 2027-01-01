@@ -25,6 +25,9 @@ public struct Gatekeeper: Sendable {
     public var hasLogs: Bool = false
     public var changesSystem: Bool = false
 
+    /// Whether its notifications may be urgent.
+    public var isUrgent: Bool = false
+
     /// What it may ask of the machine, if anything.
     public var machine: MachineRules? = none
 
@@ -37,7 +40,7 @@ public struct Gatekeeper: Sendable {
 
     public init() { }
 
-    ///     jinx-gate --app <identifier> [--network] [--all-files] [--logs] [--settings] [--readings] [--processes] [--files <folder>]... [--see <folder>]... -- <program> <argument>...
+    ///     jinx-gate --app <identifier> [--network] [--all-files] [--logs] [--settings] [--urgent] [--readings] [--processes] [--files <folder>]... [--see <folder>]... -- <program> <argument>...
     public static fn parse(_ arguments: String[]) -> Gatekeeper? {
         var made = Gatekeeper()
         var at = 0
@@ -50,6 +53,7 @@ public struct Gatekeeper: Sendable {
                 case "--readings"  => made.machine = made.machine ?? .Readings
                 case "--processes" => made.machine = .Processes
                 case "--settings"  => made.changesSystem = true
+                case "--urgent"    => made.isUrgent = true
                 case _             => isFlag = false
             }
 
@@ -161,7 +165,7 @@ public struct Gatekeeper: Sendable {
         }
 
         try await input.write("\n")
-        let (rules, bus) = (GateRules(application, changesSystem: changesSystem, hasAllFiles: hasAllFiles), try Address.session())
+        let (rules, bus) = (GateRules(application, changesSystem: changesSystem, hasAllFiles: hasAllFiles, isUrgent: isUrgent), try Address.session())
         let onSystem = GateRules(application, isSystem: true, changesSystem: changesSystem)
         let serving = Task.detached { await Gatekeeper.serve(listener, rules, files, refusals, bus) }
         let servingSystem = Task.detached { await Gatekeeper.serve(systems, onSystem, files, refusals, Address.system()) }

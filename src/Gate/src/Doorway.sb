@@ -64,7 +64,8 @@ final class Doorway {
                 continue
             }
 
-            try await outside.write(message.encoded())
+            guard let sealed = rules.sealed(message) else { continue }
+            try await outside.write(sealed.encoded())
         }
     }
 

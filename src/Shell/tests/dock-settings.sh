@@ -61,10 +61,11 @@ says files '^shown'
 wait_for 'grep -q "^window files 300x200 at" "$log"'
 at=$(sed -n 's/^window files 300x200 at \([0-9]*\)$/\1/p' "$log")
 # The window has a tile too, so that the others are further to the left. Let go
-# once the first is lit, which says that it takes them.
+# once the first is lit, which says that it takes them. Not across the desktop, which
+# refuses them and would end the drag: https://github.com/SableLang/Platform/issues/2182
 is 543 682 0000ff
 mkfifo "$work/hold"
-"$client" pointer "$((at + 100)),$((at + 100))" down "$((at + 120)),$((at + 120))" 543,600 543,682 wait up < "$work/hold" &
+"$client" pointer "$((at + 100)),$((at + 100))" down "$((at + 120)),$((at + 120))" 543,682 wait up < "$work/hold" &
 exec 9> "$work/hold"
 isnt 543 682 0000ff
 echo >&9

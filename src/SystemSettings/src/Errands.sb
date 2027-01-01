@@ -11,6 +11,9 @@ final class Errands {
     var waiting: [Int: (SystemError?) -> ()] = [:]
     var count = 0
 
+    /// The last of those that wait for each other.
+    var last: Task<()>? = none
+
     init(_ wake: @escaping @Sendable () -> ()) {
         self.wake = wake
     }
@@ -35,6 +38,21 @@ final class Errands {
             done.trySend((id, problem))
             wake()
         }
+    }
+
+    /// The same, after what was given to this before: of two values of one setting the
+    /// last has to be what stays.
+    fn runInOrder(_ work: @escaping @Sendable async () throws -> (), then: @escaping (SystemError?) -> ()) {
+        let (before, ended) = (last, Channel<Bool>())
+        last = Task.detached { _ = await ended.receive() }
+        run({
+            await before?.value
+            defer {
+                ended.trySend(true)
+            }
+
+            try await work()
+        }, then: then)
     }
 
     /// Called in each frame.

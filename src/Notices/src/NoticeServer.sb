@@ -1,0 +1,116 @@
+module Notices
+
+import DBus
+import Sable.Text
+import Sable.Time
+
+/// The freedesktop specification's service, which every program knows. A body is
+/// text and no markup: that is not among what it says it can do.
+@immutable
+public final class NoticeServer: ServedInterface {
+    public static let bus: String = "org.freedesktop.Notifications"
+    public static let path: ObjectPath = ObjectPath.from("/org/freedesktop/Notifications")!
+
+    /// More of them, or longer, is for no one to read.
+    static let longestTitle: Int = 200
+    static let longestBody: Int = 2000
+    static let mostActions: Int = 6
+
+    /// The action that is a press on the notification, and the one that is a reply,
+    /// as KDE has it.
+    public static let pressed: String = "default"
+    static let reply: String = "inline-reply"
+
+    let board: NoticeBoard
+
+    /// Seconds since 1970.
+    let clock: @Sendable () -> Int
+
+    public init(_ board: NoticeBoard, clock: @escaping @Sendable () -> Int = { UtcDateTime.now().secondsSinceEpoch }) {
+        self.board = board
+        self.clock = clock
+    }
+
+    public var name: String => NoticeServer.bus
+    public var properties: String[] => []
+    public var description: String => """
+          <interface name="org.freedesktop.Notifications">
+            <method name="Notify"><arg name="app_name" type="s" direction="in"/><arg name="replaces_id" type="u" direction="in"/><arg name="app_icon" type="s" direction="in"/><arg name="summary" type="s" direction="in"/><arg name="body" type="s" direction="in"/><arg name="actions" type="as" direction="in"/><arg name="hints" type="a{sv}" direction="in"/><arg name="expire_timeout" type="i" direction="in"/><arg name="id" type="u" direction="out"/></method>
+            <method name="CloseNotification"><arg name="id" type="u" direction="in"/></method>
+            <method name="GetCapabilities"><arg name="capabilities" type="as" direction="out"/></method>
+            <method name="GetServerInformation"><arg name="name" type="s" direction="out"/><arg name="vendor" type="s" direction="out"/><arg name="version" type="s" direction="out"/><arg name="spec_version" type="s" direction="out"/></method>
+            <signal name="NotificationClosed"><arg name="id" type="u"/><arg name="reason" type="u"/></signal>
+            <signal name="ActionInvoked"><arg name="id" type="u"/><arg name="action_key" type="s"/></signal>
+            <signal name="NotificationReplied"><arg name="id" type="u"/><arg name="text" type="s"/></signal>
+          </interface>
+
+        """
+
+    public async fn property(_ name: String) throws -> Variant? => none
+
+    public async fn answer(_ call: Message) throws -> Message {
+        match call.member {
+            case "GetCapabilities"      => return call.answer().with(["actions", "body", "icon-static", "inline-reply", "persistence"])
+            case "GetServerInformation" => return call.answer().with("JinX").with("JinX").with("1").with("1.2")
+            case "CloseNotification" => {
+                board.withdraw(try call.value(U32.self), by: call.sender)
+                return call.answer()
+            }
+            case "Notify" => {
+                // That the types are these.
+                _ = try call.reader(of: "susssasa{sv}i")
+                let given = try call.values()
+                let picture = NoticeServer.picture(given[6], icon: given[2].text ?? "")
+                guard let id = board.post(NoticeServer.notice(of: given, at: clock()), replacing: U32(given[1].number ?? 0), from: call.sender, picture: picture) else {
+                    throw ServiceError(ServiceError.accessDenied, "the user does not want notifications of this application")
+                }
+
+                return call.answer().with(id)
+            }
+            case _ => throw ServiceError(ServiceError.unknownMethod, "there is no \(call.member) here")
+        }
+    }
+
+    /// What `Notify` was given, without a number yet.
+    static fn notice(of given: Variant[], at time: Int) -> Notice {
+        fn text(_ at: Int) -> String => given[at].text ?? ""
+        let hints = given[6]
+        let named = (hints["desktop-entry"]?.text ?? "").trimmed()
+        let called = text(0).trimmed()
+        var its = Notice(0, String((named.isEmpty ? called.isEmpty ? "Program" : called : String(named)).prefix(longestTitle)), String(text(3).trimmed().prefix(longestTitle)))
+        its.body = String(text(4).trimmed().prefix(longestBody))
+        its.time = time
+        its.stay = given[7].number ?? -1
+        its.isTransient = hints["transient"]?.isTrue ?? false
+        its.isResident = hints["resident"]?.isTrue ?? false
+        let urgency = hints["urgency"]?.number ?? 1
+        its.urgency = urgency <= 0 ? .Low : urgency == 1 ? .Normal : .Critical
+        // A key, and what it is called, one after the other.
+        let words = given[5].held.map { $0.text ?? "" }.toArray()
+        var at = 0
+        while at + 1 < words.count {
+            let (key, title) = (words[at], words[at + 1])
+            at += 2
+            if key == pressed {
+                its.isPressable = true
+            } else if key == reply {
+                its.reply = hints["x-kde-reply-placeholder-text"]?.text ?? title
+            } else if its.actions.count < mostActions && !title.isEmpty {
+                its.actions.append(NoticeAction(key, String(title.prefix(60))))
+            }
+        }
+
+        return its
+    }
+
+    /// Its picture, by the specification's order. An icon that is named and no file is
+    /// of a theme, of which there is none here: the application's own is beside it.
+    static fn picture(_ hints: Variant, icon: String) -> U8[]? {
+        if let sent = hints["image-data"] ?? hints["image_data"], let bytes = NoticeFolder.encoded(sent) { return bytes }
+        for link in [hints["image-path"]?.text, hints["image_path"]?.text, icon] as String?[] {
+            if let link, let bytes = NoticeFolder.read(link) { return bytes }
+        }
+
+        return none
+    }
+}

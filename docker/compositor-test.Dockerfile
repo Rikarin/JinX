@@ -111,11 +111,14 @@ RUN jinx-try ApprovalDialog 'sable fmt --check' 'sable test --locked --offline'
 RUN jinx-try SettingsStore 'sable fmt --check' 'sable test --locked --offline'
 RUN jinx-try Settings 'sable fmt --check' 'sable build --release --locked --offline && tests/settings.sh target/release/jinx-settings && tests/pick.sh target/release/jinx-settings'
 RUN jinx-try DockLink 'sable fmt --check' 'sable test --locked --offline'
+RUN jinx-try Notices 'sable fmt --check' 'sable test --locked --offline'
+RUN jinx-try NoticeCenter 'sable fmt --check' 'sable test --locked --offline'
 RUN jinx-try Shell './generate.sh /protocol && sable build --release --locked --offline' 'sable fmt --check package.sb src/*.sb' \
  && for test in shell menus desktop dock application switch system status approval search overview; do \
       jinx-try Shell "for _ in 1 2 3; do tests/$test.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Compositor/target/release/compositor-test-client; done"; done \
  && jinx-try Shell 'tests/dark.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Settings/target/release/jinx-settings' \
-      'for _ in 1 2 3; do tests/dock-settings.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Settings/target/release/jinx-settings /work/Compositor/target/release/compositor-test-client; done'
+      'for _ in 1 2 3; do tests/dock-settings.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Settings/target/release/jinx-settings /work/Compositor/target/release/compositor-test-client; done' \
+      'for _ in 1 2 3; do tests/notices.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Settings/target/release/jinx-settings /work/Compositor/target/release/compositor-test-client; done'
 # After all that has a window: with a driver for Vulkan those would draw by it.
 RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends libvulkan1 mesa-vulkan-drivers && rm -rf /var/lib/apt/lists/* \
  && jinx-try VulkanProbe 'sable fmt --check' \

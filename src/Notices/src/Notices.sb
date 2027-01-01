@@ -1,0 +1,99 @@
+/// The notifications of the desktop.
+module Notices
+
+import Sable.Serialize.Json
+
+/// Something the user can do from a notification.
+@derive(Equatable)
+public struct NoticeAction: Sendable {
+    public let key: String
+    public let title: String
+
+    public init(_ key: String, _ title: String) {
+        self.key = key
+        self.title = title
+    }
+}
+
+@derive(Equatable)
+public enum NoticeUrgency: Sendable {
+    /// Never comes on the screen by itself.
+    Low
+    Normal
+
+    /// Comes though nothing is to disturb, and stays.
+    Critical
+}
+
+/// A notification.
+@derive(Equatable)
+public struct Notice: Sendable {
+    public var id: U32
+
+    /// Who sent it: an identifier, or the name that a program gave.
+    public var application: String
+    public var title: String
+    public var body: String = ""
+    public var actions: NoticeAction[] = []
+
+    /// Whether a press on it means something to its application.
+    public var isPressable: Bool = false
+
+    /// What is in the empty field of a reply; none where there is no reply.
+    public var reply: String? = none
+    public var urgency: NoticeUrgency = .Normal
+    public var hasPicture: Bool = false
+
+    /// Seconds since 1970.
+    public var time: Int = 0
+
+    /// How long it wants to be on the screen, in milliseconds: less than 0 for as
+    /// long as is usual, 0 for until something was done.
+    public var stay: Int = -1
+
+    /// Whether it is nothing any more once it has left the screen.
+    public var isTransient: Bool = false
+
+    /// Whether it stays as something was done with it.
+    public var isResident: Bool = false
+
+    public init(_ id: U32, _ application: String, _ title: String) {
+        self.id = id
+        self.application = application
+        self.title = title
+    }
+
+    /// For the file that they are kept in. What is transient is not.
+    var json: JsonValue {
+        get {
+            var members = [
+                Member("id", .integer(Int(id))), Member("application", .Text(value: application)), Member("title", .Text(value: title)), Member("body", .Text(value: body)),
+                Member("time", .integer(time)), Member("isPressable", .Bool(value: isPressable)), Member("hasPicture", .Bool(value: hasPicture)), Member("isResident", .Bool(value: isResident)),
+                Member("urgency", .integer(urgency == .Low ? 0 : urgency == .Normal ? 1 : 2)),
+                Member("actions", .Array(items: actions.map { JsonValue.Array(items: [.Text(value: $0.key), .Text(value: $0.title)]) })),
+            ]
+            if let reply { members.append(Member("reply", .Text(value: reply))) }
+            return .Object(members: members)
+        }
+    }
+
+    /// One of the file; none where that is not as it should be.
+    static fn of(_ json: JsonValue) -> Notice? {
+        guard let number = json["id"]?.int, let id = U32.exactly(number), id > 0, let application = json["application"]?.string, let title = json["title"]?.string else { return none }
+        var its = Notice(id, application, title)
+        its.body = json["body"]?.string ?? ""
+        its.time = json["time"]?.int ?? 0
+        its.isPressable = json["isPressable"]?.bool ?? false
+        its.hasPicture = json["hasPicture"]?.bool ?? false
+        its.isResident = json["isResident"]?.bool ?? false
+        its.reply = json["reply"]?.string
+        let urgency = json["urgency"]?.int ?? 1
+        its.urgency = urgency <= 0 ? .Low : urgency == 1 ? .Normal : .Critical
+        its.actions = (json["actions"]?.items ?? []).compactMap { one in
+            guard let pair = one.items, pair.count == 2, let key = pair[0].string, let title = pair[1].string else { return none }
+            return NoticeAction(key, title)
+        }
+
+        return its
+    }
+}

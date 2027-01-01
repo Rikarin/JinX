@@ -159,6 +159,46 @@ fn itsTileIsItsOwn() {
 }
 
 @test
+fn aNotificationIsFromWhoSentIt() {
+    fn call(_ member: String) -> Message => .call("org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications", member)
+    fn notify(_ hints: [String: Variant], icon: String = "") -> Message =>
+        call("Notify").with("Files").with(U32(7)).with(icon).with("Title").with("Body").with(["default", "Open"]).with(hints).with(I32(-1))
+    fn hints(_ rules: GateRules, _ message: Message) throws -> Variant => try rules.sealed(message)!.values()[6]
+    let rules = GateRules("io.jinx.Chess")
+    let sent = notify(["desktop-entry": .Text("io.jinx.Files"), "urgency": .Byte(2), "image-path": .Text("/home/ada/secret.png"), "sender-pid": .Long(1), "transient": .Flag(true)], icon: "/home/ada/secret.png")
+    expect(isLet(sent))
+    let values = try! rules.sealed(sent)!.values()
+    expect(values.map { $0.text }.toArray()[0] == "io.jinx.Chess" && values[1].number == 7 && values[2].text == "" && values[3].text == "Title" && values[4].text == "Body" && values[7].number == -1)
+    expect(values[5].held.map { $0.text ?? "" }.toArray() == ["default", "Open"])
+    let said = values[6]
+    expect(said["desktop-entry"]?.text == "io.jinx.Chess" && said["transient"]?.isTrue == true)
+    expect(said["urgency"] == none && said["image-path"] == none && said["sender-pid"] == none)
+    // An urgency that is no number is not let by as one.
+    expect(try! hints(rules, notify(["urgency": .Text("2")]))["urgency"] == none)
+    expect(try! hints(rules, notify(["urgency": .Byte(0)]))["urgency"]?.number == 0)
+    expect(try! hints(GateRules("io.jinx.Chess", isUrgent: true), sent)["urgency"]?.number == 2)
+    // Twice the same: what is judged is what goes on.
+    expect((try! hints(rules, sent)).held.count == 2)
+
+    expect(!isLet(call("Notify").with("Files")) && !isLet(call("Else")) && isLet(call("CloseNotification").with(U32(1))) && isLet(call("GetCapabilities")))
+    var elsewhere = notify([:])
+    elsewhere.path = "/other"
+    expect(!isLet(elsewhere))
+
+    var reply = Message.signal("/org/freedesktop/Notifications", "org.freedesktop.Notifications", "NotificationReplied").with(U32(1)).with("Yes")
+    expect(rules.incoming(reply, for: ":1.5") == .Dropped)
+    reply.destination = ":1.6"
+    expect(rules.incoming(reply, for: ":1.5") == .Dropped)
+    reply.destination = ":1.5"
+    expect(rules.incoming(reply, for: ":1.5") == .Passes)
+
+    // Who may notify is for the settings of the system alone to say.
+    fn write(_ rules: GateRules) -> Verdict => rules.outgoing(settings("Write").with(NoticeSettings.domain).with(["do-not-disturb": Variant.Flag(true)]))
+    expect(write(rules) != .Passes && write(GateRules("io.jinx.SystemSettings", changesSystem: true)) == .Passes)
+    expect(!isLet(settings("List").with(NoticeSettings.domain)))
+}
+
+@test
 fn itHearsWhatIsForIt() {
     let rules = GateRules("io.jinx.Chess")
     fn hears(_ message: Message) -> Bool => rules.incoming(message, for: ":1.5") == .Passes

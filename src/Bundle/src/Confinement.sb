@@ -19,6 +19,7 @@ public enum Confinement {
             made.append(contentsOf: [gate, "--app", info.identifier])
             if info.permissions.contains(Permission.NetworkClient.name) || info.permissions.contains(Permission.NetworkServer.name) { made.append("--network") }
             if info.permissions.contains(Permission.FilesHome.name) { made.append(contentsOf: ["--files", home]) }
+            if info.permissions.contains(Permission.SystemNotificationsCritical.name) { made.append("--urgent") }
             if isSystem {
                 let options: (Permission, String)[] = [
                     (.FilesAll, "--all-files"), (.SystemLogs, "--logs"), (.SystemReadings, "--readings"), (.SystemProcesses, "--processes"), (.SystemSettings, "--settings"),

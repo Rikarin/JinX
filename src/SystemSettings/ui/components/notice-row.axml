@@ -1,0 +1,29 @@
+@component NoticeRow
+@tag notice-setting
+@param settings: Settings
+@param application: String
+<!-- An application, whether it may notify, and how that is shown. -->
+<style>
+    :host { @apply flex items-center gap-3 py-2 border-b border-line; min-height: 44px; }
+    :host:last-child { border-width: 0px; }
+    setting-name { @apply grow; min-width: 0px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+</style>
+<setting-name>@name</setting-name>
+@if (isAllowed) {
+    <Select class="w-44" use:name="@("How " + name + " notifies")" items="@NoticeWords.styles" value="@word" change:value="@show"/>
+}
+<Switch use:name="@("Allow " + name + " to notify")" isChecked="@isAllowed" change:isChecked="@allow"/>
+
+@code {
+    var name: String => settings.notices.value.name(of: application)
+    var isAllowed: Bool => settings.notices.value.allowed.contains(application)
+    var word: String => NoticeWords.style(settings.notices.value.style(of: application))
+
+    fn allow(_ isOn: Bool) {
+        settings.changeNotices({ $0.set(application, allowed: isOn) })
+    }
+
+    fn show(_ word: String) {
+        if let style = NoticeWords.style(word) { settings.changeNotices({ $0.set(application, style) }) }
+    }
+}

@@ -95,7 +95,25 @@ public fn build(_ app: App) {
 
     app.add(EditorCommand("view.charts", title: "Every Chart", run: { app.openWindow("Charts", width: 900, "ui/charts.axml", "hello", hello) }), KeyChord(.R, .Control), to: "View")
 
+    let send = EditorCommand("notice.send", title: "Send a Notification", run: {
+        guard let notifications = hello.notifications else { return }
+        hello.sent += 1
+        let notice = Notification(id: hello.sent, title: "Hello", body: "This is notification \(hello.sent).")
+        _ = Task.detached {
+            do {
+                try await notifications.post(notice)
+                say("notification sent")
+            } catch {
+                say("notification not sent: \(error)")
+            }
+        }
+    })
+
+    send.enablement = { hello.notifications != none }
+    app.add(send, to: "View")
+
     app.started = { running in
+        hello.notifications = running.platform.notifications
         say("menus in the \(running.menuBar == none ? "window" : "desktop")")
         say("window \(running.window.size.x)x\(running.window.size.y) on \(running.platform.name), drawn by \(running.renderer == .Gpu ? "the GPU" : "software")")
     }

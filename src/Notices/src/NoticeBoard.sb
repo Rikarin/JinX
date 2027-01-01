@@ -1,0 +1,305 @@
+module Notices
+
+public import DBus.{ Variant }
+import Sable.Concurrency
+import Sable.IO
+public import Services
+
+/// What is to be seen of the notifications, in the order that it came to be so.
+@derive(Equatable)
+public union NoticeStep: Sendable {
+    /// On the screen, in place of the one of the same id. What is lasting stays there
+    /// until something is done with it.
+    Show(Notice, isLasting: Bool)
+
+    /// Whether an application may send any.
+    Ask(application: String, name: String)
+
+    /// Off the screen.
+    Hide(U32)
+}
+
+/// What a program is told of a notification that it sent.
+@derive(Equatable)
+public union NoticeWord: Sendable {
+    Chosen(U32, key: String)
+    Replied(U32, text: String)
+    Closed(U32, reason: U32)
+}
+
+/// An application that is installed.
+@derive(Equatable)
+public struct Sender: Sendable {
+    public let name: String
+
+    /// Whether it came with the system, which nobody has to be asked about.
+    public let isOfSystem: Bool
+
+    public init(_ name: String, isOfSystem: Bool) {
+        self.name = name
+        self.isOfSystem = isOfSystem
+    }
+}
+
+/// All notifications there are: those that wait to be seen and those that are kept.
+/// The bus and the desktop use it each on a thread of its own.
+@immutable
+public final class NoticeBoard {
+    /// More than that are not kept, of one application and of all.
+    static let mostOfOne: Int = 50
+    static let most: Int = 300
+
+    /// By the specification.
+    static let expired: U32 = 1
+    static let dismissed: U32 = 2
+    static let withdrawn: U32 = 3
+
+    struct State {
+        var notices: Notice[] = []
+
+        /// Those of applications that the user is still asked about.
+        var held: Notice[] = []
+
+        /// The connection that each came from, by the name the bus gives.
+        var owners: [U32: String] = [:]
+        var steps: NoticeStep[] = []
+        var settings: NoticeSettings = NoticeSettings()
+        var senders: [String: Sender] = [:]
+        var last: U32 = 0
+
+        /// Up to when the schedule was looked at.
+        var checked: Int? = none
+        var isChanged: Bool = false
+    }
+
+    let state: Mutex<State>
+    public let folder: NoticeFolder?
+    let changed: @Sendable () -> ()
+    let told: @Sendable (NoticeWord, String) -> ()
+
+    /// `changed` is called on whatever thread something became otherwise, and `told`
+    /// with what a connection is to hear.
+    public init(in folder: NoticeFolder?, changed: @escaping @Sendable () -> () = { }, told: @escaping @Sendable (NoticeWord, String) -> () = { _, _ in }) {
+        self.folder = folder
+        self.changed = changed
+        self.told = told
+        var first = State()
+        if let (notices, checked) = folder?.read() {
+            first.notices = notices
+            first.checked = checked
+            first.last = notices.map { $0.id }.max() ?? 0
+        }
+
+        state = Mutex(first)
+    }
+
+    /// Those that are kept, the newest last.
+    public var notices: Notice[] => state.withLock { $0.notices }
+    public var settings: NoticeSettings => state.withLock { $0.settings }
+
+    /// What is to be done on the screen since the last time.
+    public fn take() -> NoticeStep[] => state.withLock { state in
+        let steps = state.steps
+        state.steps = []
+        return steps
+    }
+
+    /// The applications there are.
+    public fn know(_ senders: [String: Sender]) {
+        state.withLock { $0.senders = senders }
+    }
+
+    /// What an application is called.
+    public fn name(of application: String) -> String => state.withLock { $0.senders[application]?.name ?? $0.settings.name(of: application) }
+
+    // Programs
+
+    /// Takes a notification of a program: its number, or none where that may not
+    /// send any. `replacing` is the number of an earlier one of its own.
+    fn post(_ given: Notice, replacing: U32, from owner: String, picture: U8[]?) -> U32? {
+        let id = state.withLock { state -> U32? in
+            let application = given.application
+            if state.settings.refused.contains(application) { return none }
+            let known = state.senders[application]
+            let isAsked = !state.settings.allowed.contains(application) && !(known?.isOfSystem ?? true)
+            var its = given
+            let isOwn = replacing != 0 && state.owners[replacing] == owner
+            if isOwn {
+                its.id = replacing
+            } else {
+                // It comes to its end after years.
+                state.last = state.last == .max ? 1 : state.last + 1
+                its.id = state.last
+            }
+
+            state.owners[its.id] = owner
+            if let picture, let folder { its.hasPicture = (try? folder.keep(picture, of: its.id)) != none }
+            if isAsked {
+                if !state.held.contains(where: { $0.application == application }) { state.steps.append(.Ask(application: application, name: known?.name ?? application)) }
+                state.held.removeAll { $0.id == its.id }
+                state.held.append(its)
+                // The first ones say what it is about.
+                if state.held.count > NoticeBoard.mostOfOne { state.held.remove(at: state.held.count - 2) }
+            } else {
+                admit(its, &state)
+            }
+
+            return its.id
+        }
+
+        finish()
+        return id
+    }
+
+    fn admit(_ its: Notice, _ state: inout State) {
+        state.notices.removeAll { $0.id == its.id }
+        let isLasting = its.urgency == .Critical || its.stay == 0 || state.settings.style(of: its.application) == .Alert
+        let isShown = its.urgency == .Critical || its.urgency == .Normal && !state.settings.isQuiet && state.settings.style(of: its.application) != .Quiet
+        if isShown { state.steps.append(.Show(its, isLasting: isLasting)) } else { state.steps.append(.Hide(its.id)) }
+        if its.isTransient {
+            if !isShown { close(its.id, NoticeBoard.expired, &state) }
+            return
+        }
+
+        state.notices.append(its)
+        state.isChanged = true
+        let same = state.notices.filter { $0.application == its.application }.toArray()
+        if same.count > NoticeBoard.mostOfOne { close(same[0].id, NoticeBoard.expired, &state) }
+        if state.notices.count > NoticeBoard.most { close(state.notices[0].id, NoticeBoard.expired, &state) }
+    }
+
+    /// A program takes back what it sent. Another's it cannot.
+    fn withdraw(_ id: U32, by owner: String) {
+        state.withLock { state in
+            if state.owners[id] == owner { close(id, NoticeBoard.withdrawn, &state) }
+        }
+
+        finish()
+    }
+
+    /// A connection has left the bus: nobody hears of its notifications any more.
+    public fn leave(_ owner: String) {
+        state.withLock { state in
+            for (id, its) in state.owners where its == owner {
+                state.owners[id] = none
+            }
+        }
+    }
+
+    // The user
+
+    /// Something was chosen: an action, or "default" for the notification itself.
+    /// Whether its program is there to hear it.
+    public fn choose(_ key: String, of id: U32) -> Bool => answer(id) { .Chosen(id, key: key) }
+
+    public fn reply(_ text: String, to id: U32) -> Bool => answer(id) { .Replied(id, text: text) }
+
+    fn answer(_ id: U32, _ word: () -> NoticeWord) -> Bool {
+        let isHeard = state.withLock { state in
+            let owner = state.owners[id]
+            if let owner { told(word(), owner) }
+            if !(state.notices.first { $0.id == id }?.isResident ?? false) { close(id, NoticeBoard.dismissed, &state) }
+            return owner != none
+        }
+
+        finish()
+        return isHeard
+    }
+
+    /// Away with them.
+    public fn dismiss(_ ids: U32[]) {
+        state.withLock { state in
+            for id in ids {
+                close(id, NoticeBoard.dismissed, &state)
+            }
+        }
+
+        finish()
+    }
+
+    /// It was on the screen long enough. Only what is not kept is over with that.
+    public fn expire(_ id: U32) {
+        state.withLock { state in
+            if !state.notices.contains(where: { $0.id == id }) { close(id, NoticeBoard.expired, &state) }
+        }
+    }
+
+    fn close(_ id: U32, _ reason: U32, _ state: inout State) {
+        if state.notices.contains(where: { $0.id == id }) { state.isChanged = true }
+        state.notices.removeAll { $0.id == id }
+        state.held.removeAll { $0.id == id }
+        folder?.forget(id)
+        state.steps.append(.Hide(id))
+        if let owner = state.owners.remove(id) { told(.Closed(id, reason: reason), owner) }
+    }
+
+    // Settings
+
+    /// How the user wants it now. Those that waited for a yes are there with it, and
+    /// gone with a no.
+    public fn apply(_ next: NoticeSettings) {
+        apply { _ in next }
+    }
+
+    /// What was said of some of them.
+    public fn apply(_ values: [String: Variant]) {
+        apply { $0.with(values) }
+    }
+
+    fn apply(_ how: (NoticeSettings) -> NoticeSettings) {
+        state.withLock { state in
+            let next = how(state.settings)
+            if next.isQuiet != state.settings.isQuiet { state.isChanged = true }
+            state.settings = next
+            for its in state.held {
+                if next.allowed.contains(its.application) {
+                    state.held.removeAll { $0.id == its.id }
+                    admit(its, &state)
+                } else if next.refused.contains(its.application) {
+                    close(its.id, NoticeBoard.dismissed, &state)
+                }
+            }
+        }
+
+        finish()
+    }
+
+    /// Of those that have sent one and may, whoever is not in the settings yet: for
+    /// the user to find them there.
+    public fn unlisted() -> [String: String] => state.withLock { state in
+        var found: [String: String] = [:]
+        for its in state.notices where !state.settings.allowed.contains(its.application) && !state.settings.refused.contains(its.application) {
+            found[its.application] = state.senders[its.application]?.name ?? its.application
+        }
+
+        return found
+    }
+
+    /// Whether Do Not Disturb turns on or off by itself, now that it is this minute.
+    public fn look(at now: Int) -> Bool? => state.withLock { state in
+        let since = state.checked ?? now
+        state.checked = now
+        let settings = state.settings
+        if !settings.isScheduled { return none }
+        // The clock was put back.
+        guard let isOn = Schedule.turned(from: settings.from, until: settings.until, since: since < now ? since : now, now: now), isOn != settings.isQuiet else { return none }
+        return isOn
+    }
+
+    // Writes what is other, and has the desktop look.
+    fn finish() {
+        let problem = state.withLock { state -> String? in
+            if !state.isChanged { return none }
+            state.isChanged = false
+            do {
+                try folder?.write(state.notices, checked: state.checked)
+                return none
+            } catch {
+                return "\(error)"
+            }
+        }
+
+        if let problem { Console.writeErrorLine("the notifications are not kept: \(problem)") }
+        changed()
+    }
+}

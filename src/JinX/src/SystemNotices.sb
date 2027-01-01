@@ -1,0 +1,38 @@
+module JinX
+
+import Sable.IO
+public import Services.{ NoticeChange, NoticeSettings, NoticeStyle }
+import Services
+
+/// What the user lets applications notify them of. An application sends a notification
+/// by its platform's `notifications`.
+public enum SystemNotices {
+    /// Tells it, and again each time it is changed by whoever, on a thread of its
+    /// own. Nothing where there is no such desktop.
+    ///
+    /// ```sable ignore
+    /// SystemNotices.follow { change in heard.trySend(change) }
+    /// ```
+    public static fn follow(_ told: @escaping @Sendable (NoticeChange) -> ()) {
+        _ = Task.detached {
+            do {
+                try await NoticeSettings.follow(try await Connection.session()) { values in
+                    told(NoticeChange(values))
+                }
+            } catch {
+                Console.writeErrorLine("what may be notified of is not known: \(error)")
+            }
+        }
+    }
+
+    /// Has it be otherwise. What is the same in both is not written.
+    public static async fn change(_ now: NoticeSettings, to next: NoticeSettings) throws {
+        let connection = try await Connection.session()
+        defer {
+            connection.close()
+        }
+
+        let values = next.values(besides: now)
+        if !values.isEmpty { try await SettingsClient(connection).write(NoticeSettings.domain, values) }
+    }
+}
