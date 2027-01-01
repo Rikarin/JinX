@@ -319,8 +319,14 @@ if [ "$check" -eq 1 ]; then
         input '"device":"screen",' "$(printf '{"type":"abs","data":{"axis":"x","value":%d}},{"type":"abs","data":{"axis":"y","value":%d}}' \
             "$(across "$1")" "$(down "$2")")"
     }
+    # Let go of at once in a click: who holds an icon of the dock gets its menu.
     left_button() { input '"device":"screen",' '{"type":"btn","data":{"button":"left","down":'"$1"'}}'; }
-    click_at() { point_at "$1" "$2"; left_button true; left_button false; }
+    click_at() {
+        point_at "$1" "$2"
+        printf '{"execute":"input-send-event","arguments":{"device":"screen","events":[{"type":"btn","data":{"button":"left","down":%s}}]}}\n' true >&7
+        sleep 0.1
+        left_button false
+    }
     touch_at() {
         local finger='"slot":0,"tracking-id":1'
         input '' "$(printf '{"type":"mtt","data":{"type":"begin",%s,"axis":"x","value":0}},{"type":"mtt","data":{"type":"data",%s,"axis":"x","value":%d}},{"type":"mtt","data":{"type":"data",%s,"axis":"y","value":%d}},{"type":"btn","data":{"button":"touch","down":true}}' \
