@@ -18,6 +18,7 @@ public union Variant {
     Text(String)
     Path(String)
     Signature(String)
+    File(BusFile)
 
     /// A list, and what is in it, as D-Bus writes types: it may be empty.
     List(String, Variant[])
@@ -43,6 +44,7 @@ public union Variant {
         case .Text(_)             => "s"
         case .Path(_)             => "o"
         case .Signature(_)        => "g"
+        case .File(_)             => "h"
         case .List(let of, _)     => "a" + of
         case .Structure(let held) => "(" + held.map { $0.type }.joined() + ")"
         case .Entry(let held)     => "{" + held.map { $0.type }.joined() + "}"
@@ -109,6 +111,7 @@ public union Variant {
             case .Text(let text)           => body.text(text)
             case .Path(let text)           => body.text(text)
             case .Signature(let text)      => body.signature(text)
+            case .File(let file)           => file.write(into: &body)
             case .List(let of, let held) => {
                 let start = body.beginArray(of: of)
                 for value in held {
@@ -142,6 +145,7 @@ public union Variant {
             case 's' => return .Text(try body.text())
             case 'o' => return .Path((try ObjectPath.read(from: &body)).text)
             case 'g' => return .Signature(try body.signature())
+            case 'h' => return .File(try BusFile.read(from: &body))
             case 'v' => return .Within([try Variant.read(from: &body)])
             case 'a' => {
                 let of = type.dropFirst(1).toString()

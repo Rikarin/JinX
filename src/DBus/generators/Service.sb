@@ -71,6 +71,8 @@ fn service(_ declaration: Declaration, into output: inout Output) {
             problems.append(("'\(contract).\(member.name)' is a signal, so it is not static and only '{ get }'", member.location))
         } else if let why = problem(of: type.arguments[0]) {
             problems.append(("'\(contract).\(member.name)': \(why)", member.location))
+        } else if isFile(type.arguments[0]) {
+            problems.append(("'\(contract).\(member.name)' tells all who listen, and a file is given to one: have them ask for it", member.location))
         } else {
             told.append(Told { member: member, name: capitalized(member.name), payload: type.arguments[0] })
         }
@@ -128,6 +130,10 @@ fn problem(ofMethod method: Member) -> String? {
     if let result, result.text != "Void", let why = problem(of: result) { return "gives what it cannot: \(why)" }
     if method.attribute(named: "property") != none && (!method.parameters.isEmpty || result == none) {
         return "is a property, which takes nothing and gives a value"
+    }
+
+    if method.attribute(named: "property") != none, let result, isFile(result) {
+        return "is a property, which is read along with all others, and would open a file each time: make it a method"
     }
 
     return none

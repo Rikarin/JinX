@@ -27,14 +27,18 @@ fn problem(of type: TypeRef) -> String? {
             // What this library gives its own is not told of the library's.
             if numbers.contains(type.name) || ["Bool", "F64", "String", "Duration"].contains(type.name) { return none }
         }
-        case "enum", "union" => {
+        case "enum", "union", "class" => {
             if type.has(attribute: "record") || type.conforms(to: "BusValue") { return none }
         }
         case _ => ()
     }
 
-    return "'\(type.text)' cannot cross the bus: that can a number, a flag, text, a 'Duration', an 'ObjectPath', a 'Variant', a '@record' struct or enum, and lists and tables of those"
+    return "'\(type.text)' cannot cross the bus: that can a number, a flag, text, a 'Duration', an 'ObjectPath', a 'Variant', a 'BusFile', a '@record' struct or enum, and lists and tables of those"
 }
+
+/// Whether it is a file or holds one, as far as its name says: not of what is in
+/// a record, which the connection looks at as it goes out.
+fn isFile(_ type: TypeRef) -> Bool => type.name == "BusFile" || type.arguments.contains { isFile($0) }
 
 /// 'colorScheme' is 'ColorScheme' on the bus.
 fn capitalized(_ name: String) -> String {

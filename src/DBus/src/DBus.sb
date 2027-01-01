@@ -14,6 +14,9 @@ public union BusError: Error {
     /// Nobody answered in time.
     TimedOut
 
+    /// What was to be sent cannot be, and why.
+    Unsendable(String)
+
     /// The name on the bus is another's.
     Taken(String)
 
@@ -22,6 +25,7 @@ public union BusError: Error {
         case .Closed               => "the connection to the bus has ended"
         case .Malformed(let what)  => what
         case .TimedOut             => "it did not answer in time"
+        case .Unsendable(let why)  => why
         case .Taken(let name)      => "\(name) is taken"
     }
 }
@@ -31,4 +35,8 @@ struct Limit {
     static let message: Int = 1 << 27
     static let array: Int = 1 << 26
     static let depth = 64
+
+    /// As many files as the bus lets through with one message, if it is not told
+    /// otherwise. It hangs up on who sends more.
+    static let files = 16
 }

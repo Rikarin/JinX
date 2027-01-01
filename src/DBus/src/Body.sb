@@ -6,6 +6,9 @@ import Sable.Text
 public struct BodyWriter {
     var bytes: U8[] = []
 
+    /// Those that go beside the bytes.
+    var files: BusFile[] = []
+
     public init() { }
 
     public var written: U8[] => bytes
@@ -67,8 +70,21 @@ public struct BodyReader {
     let isBigEndian: Bool
     var depth = 0
 
+    /// Those that came beside the bytes.
+    let files: BusFile[]
+
     public init(_ bytes: U8[], isBigEndian: Bool = false) {
+        self.init(bytes, isBigEndian: isBigEndian, files: [])
+    }
+
+    /// Of what was written here.
+    init(_ written: BodyWriter) {
+        self.init(written.bytes, isBigEndian: false, files: written.files)
+    }
+
+    init(_ bytes: U8[], isBigEndian: Bool, files: BusFile[]) {
         self.bytes = bytes
+        self.files = files
         self.isBigEndian = isBigEndian
     }
 

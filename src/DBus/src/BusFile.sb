@@ -1,0 +1,49 @@
+module DBus
+
+import Sable.Interop
+import Sable.IO
+
+/// An open file, handed from one process to another: who gets it may use it as it
+/// was opened, and needs no right to the place it is at. It is D-Bus's type `h`.
+///
+///     fn open(_ name: String) async throws -> BusFile       // in the contract
+///     return try BusFile.of(try File.open(path, options: .reading))
+///     let text = try (try await service.open("a")).open().readText()
+///
+/// It is closed when nobody has it any more, here and there each for themself.
+/// What comes from another may be anything that can be open, a pipe that never
+/// ends among it: a service that is not to wait for its caller looks first.
+@immutable
+public final class BusFile: BusValue {
+    let descriptor: OwnedFd
+
+    public init(_ descriptor: consuming OwnedFd) {
+        self.descriptor = descriptor
+    }
+
+    /// The file's own, which is taken from it.
+    public static fn of(_ file: FileHandle) throws(IoError) -> BusFile => BusFile(try file.takeDescriptor())
+
+    /// To read and write it. All that are opened of one have one position, as it
+    /// is one open file, in the process that gave it too.
+    public fn open() throws(IoError) -> FileHandle => .owning(try descriptor.duplicate(), path: "a file handed over")
+
+    public static fn signature() -> String => "h"
+
+    // In the message is only which of those beside it is meant.
+    public fn write(into body: inout BodyWriter) {
+        body.number(U32(body.files.count))
+        body.files.append(self)
+    }
+
+    public static fn read(from body: inout BodyReader) throws(BusError) -> BusFile {
+        let at = Int(try body.u32())
+        if at >= body.files.count { throw .Malformed("file \(at) of \(body.files.count)") }
+        return body.files[at]
+    }
+}
+
+/// Whether both are the same one, not whether as much is in them.
+extension BusFile: Equatable {
+    public operator == (lhs: BusFile, rhs: BusFile) -> Bool => lhs === rhs
+}

@@ -25,9 +25,18 @@ public struct Shape {
     public var look: Look
 }
 
+@record
+public struct Part {
+    public var type: String
+    public var file: BusFile
+}
+
 @service("io.jinx.Sample", name: "io.jinx.Test", path: "/io/jinx/Sample", version: 3)
 public protocol Sample: Sendable {
     fn describe(_ name: String, at point: Point) async throws -> Shape
+
+    fn keep(_ parts: Part[]) async throws
+    fn open(_ name: String) async throws -> BusFile
 
     @method("Clear")
     fn reset() async throws

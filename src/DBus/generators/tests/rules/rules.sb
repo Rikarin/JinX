@@ -57,7 +57,13 @@ protocol Broken: Sendable {
     @property
     fn asks(_ one: Int) async throws -> Int
 
+    @property
+    fn open() async throws -> BusFile
+
+    fn lent(_ one: BusFile?) async throws
+
     var plain: Int { get }
+    var file: Signal<BusFile[]> { get }
     var told: Signal<Unmarked> { get }
     var settable: Signal<Fine> { get set }
 }

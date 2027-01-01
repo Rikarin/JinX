@@ -31,6 +31,15 @@ public final class SampleClient: Sample {
         return try answer.value(Shape.self)
     }
 
+    public async fn keep(_ parts: Part[]) throws {
+        _ = try await self.connection.ask(Message.call(self.service, self.path, "io.jinx.Sample", "Keep").with(parts), within: self.patience)
+    }
+
+    public async fn open(_ name: String) throws -> DBus.BusFile {
+        let answer = try await self.connection.ask(Message.call(self.service, self.path, "io.jinx.Sample", "Open").with(name), within: self.patience)
+        return try answer.value(DBus.BusFile.self)
+    }
+
     public async fn reset() throws {
         _ = try await self.connection.ask(Message.call(self.service, self.path, "io.jinx.Sample", "Clear"), within: self.patience)
     }
@@ -62,6 +71,13 @@ public final class SampleServer: ServedContract {
               <arg name="point" type="\(busType(Point.self))" direction="in"/>
               <arg type="\(busType(Shape.self))" direction="out"/>
             </method>
+            <method name="Keep">
+              <arg name="parts" type="\(busType(Part[].self))" direction="in"/>
+            </method>
+            <method name="Open">
+              <arg name="name" type="\(busType(String.self))" direction="in"/>
+              <arg type="\(busType(DBus.BusFile.self))" direction="out"/>
+            </method>
             <method name="Clear">
             </method>
             <property name="Look" type="\(busType(Look.self))" access="read"/>
@@ -78,6 +94,19 @@ public final class SampleServer: ServedContract {
                 let value1 = try body.read(Point.self)
                 try body.finish()
                 return call.answer().with(try await service.describe(value0, at: value1))
+            }
+            case "Keep" => {
+                var body = try call.reader(of: busType(Part[].self))
+                let value0 = try body.read(Part[].self)
+                try body.finish()
+                try await service.keep(value0)
+                return call.answer()
+            }
+            case "Open" => {
+                var body = try call.reader(of: busType(String.self))
+                let value0 = try body.read(String.self)
+                try body.finish()
+                return call.answer().with(try await service.open(value0))
             }
             case "Clear" => {
                 let body = try call.reader(of: "")

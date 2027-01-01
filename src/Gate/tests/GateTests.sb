@@ -253,6 +253,41 @@ async fn theGateIsBetween() throws {
 }
 
 @test
+async fn noFileGoesThroughIt() throws {
+    let trial = try await trial()
+    let place = "\(trial.folder)/secret"
+    try File.write(place, "x")
+    let file = try BusFile.of(try File.open(place, options: .reading))
+    let call = settings("List").with("io.jinx.Chess").with(file)
+    let polite = try await Connection.open(trial.address)
+    expect(!polite.passesFiles)
+    do {
+        _ = try await polite.ask(call)
+        expect(false, "it was sent")
+    } catch let error as BusError { }
+
+    // One that has not agreed and sends it all the same is hung up on.
+    let stream = try await UnixStream.connect("\(trial.folder)/gate")
+    try await stream.write("\u{0}AUTH EXTERNAL 31303030\r\nBEGIN\r\n".utf8Bytes())
+    while (try await stream.read(upTo: 1)) != [0x0A] { }
+    var rude = call
+    rude.serial = 1
+    try await Wire.write(rude, to: stream)
+    expect(((try? await stream.read(upTo: 1)) ?? []).isEmpty)
+    stream.close()
+    // And the other goes on, as far as the bus.
+    do {
+        _ = try await polite.ask(settings("List").with("io.jinx.Chess"))
+        expect(false, "nobody is there")
+    } catch let error as ServiceError {
+        expect(error.name == ServiceError.nobody)
+    }
+
+    polite.close()
+    try await trial.end()
+}
+
+@test
 async fn whoeverSpeaksToABusGetsIn() throws {
     let trial = try await trial()
     // The two ways of the libraries: their number at once, and all in one go,

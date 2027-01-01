@@ -44,7 +44,7 @@ extension Variant {
     public static fn of<T: BusValue>(_ value: T) throws(BusError) -> Variant {
         var writer = BodyWriter()
         value.write(into: &writer)
-        var reader = BodyReader(writer.written)
+        var reader = BodyReader(writer)
         return try .read(T.signature(), from: &reader)
     }
 }

@@ -3,7 +3,7 @@
 # system's D-Bus, from src/Accounts. As jinx-system-info, it is started by a call.
 
 RECIPE_SOURCE=""
-RECIPE_SABLE="Accounts Services DBus ServiceHost DBusTesting"
+RECIPE_SABLE="Accounts Services DBus ServiceHost Bundle DBusTesting"
 RECIPE_DEPENDS="glibc-runtime llvm-runtime libxcrypt jinx-libraries dbus"
 
 jinx_build() {

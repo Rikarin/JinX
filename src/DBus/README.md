@@ -68,10 +68,13 @@ for await scheme in try await look.changed.values() { ... }
 Throw a `ServiceError`, whose name and text reach the caller as they are:
 
 ```sable
-throw ServiceError.denied("notify.critical", "it pierces Focus")
+throw ServiceError("io.jinx.Error.NoSuch", "there is no \(name)")
 ```
 
-The caller finds the permission in `error.permission`.
+Where the caller lacks a permission, [`ServiceHost`](../ServiceHost/README.md) has
+`ServiceError.denied(.DevicesCamera, "a video call")`: one of the permissions there
+are, since an application could ask for no other. The caller finds it in
+`error.permission`.
 
 Anything else that is thrown was not meant: the caller is told only that it
 failed, and `connection.onFailure` has the rest for the log.
@@ -81,6 +84,28 @@ failed, and `connection.onFailure` has the rest for the log.
 that says who calls proves nothing. Nor is there a contract that asks whether
 something is allowed: do it, and have the service refuse.
 
+## Handing over a file
+
+A `BusFile` is an open file (D-Bus's type `h`). Who gets one uses it as it was
+opened, and needs no right to the place it is at:
+
+```sable
+fn open(_ name: String) async throws -> BusFile                    // in the contract
+
+return try BusFile.of(try File.open(path, options: .reading))      // in the service
+
+let file = try (try await service.open("notes")).open()            // who asked
+```
+
+- Each side has its own, which is closed when nothing holds it any more.
+- It can be in a record or a list, and not in a signal, which is for all who listen,
+  nor a property, which is read along with all others.
+- At most 16 go with one call or answer, as many as the bus lets through.
+- What another hands over may be a pipe that never ends, or a file that it still
+  writes to. A service looks at what it got before it waits for it.
+- An application's gate passes none (`connection.passesFiles` is false there): a call
+  with one throws `BusError.Unsendable`.
+
 ## An interface that is another's
 
 One that is not ours, such as the desktop portal's, is a `ServedInterface`
@@ -89,7 +114,4 @@ through `Connection.ask`.
 
 ## What it does not do
 
-- Files are not handed over (D-Bus's type `h`). Sable's sockets can, since
-  0.30.0; nothing here has needed it yet.
-- A permission is only its name: there is no list of them yet.
 - Properties are read, not set, and do not tell of a change: a signal does.

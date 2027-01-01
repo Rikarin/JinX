@@ -1,0 +1,12 @@
+module ServiceHost
+
+public import Bundle
+public import DBus
+
+extension ServiceError {
+    /// That the caller lacks a permission, and what for: "devices.camera: a video
+    /// call". It is named, so that the user can be told which. One of those there
+    /// are, and not text: no application could ask for a name that is none.
+    public static fn denied(_ permission: Permission, _ why: String) -> ServiceError =>
+        ServiceError(permissionDenied, "\(permission.name): \(why)")
+}

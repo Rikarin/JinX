@@ -4,7 +4,7 @@
 # password, what asks for it in a terminal, and sudo.
 
 RECIPE_SOURCE=""
-RECIPE_SABLE="Approvals Approval Accounts Services DBus ServiceHost DBusTesting"
+RECIPE_SABLE="Approvals Approval Accounts Services DBus ServiceHost Bundle DBusTesting"
 RECIPE_DEPENDS="glibc-runtime llvm-runtime libxcrypt linux-pam jinx-libraries dbus systemd"
 
 jinx_build() {

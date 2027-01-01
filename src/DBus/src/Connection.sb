@@ -36,6 +36,7 @@ public final class Connection {
         var name = ""
         var serial: U32 = 0
         var isClosed = false
+        var passesFiles = false
         var waiting: [U32: Asked] = [:]
         var listeners: Listener[] = []
         var nextListener = 0
@@ -60,7 +61,7 @@ public final class Connection {
 
     let stream: UnixStream
     let state: Mutex<State>
-    let outgoing = Channel<U8[]>()
+    let outgoing = Channel<Message>()
 
     /// Completed as the connection ends.
     let ended = Promise<Bool, Never>()
@@ -92,11 +93,23 @@ public final class Connection {
         throw BusError.Unreachable(why)
     }
 
+    /// Whether the bus passes files. The gate of an application does not.
+    public var passesFiles: Bool => state.withLock { $0.passesFiles }
+
+    /// Why a message may not go out; none if it may.
+    fn problem(of message: Message) -> String? {
+        if message.fileCount == 0 { return none }
+        if !passesFiles { return "no file can be handed over here" }
+        if message.kind == .Signal { return "a signal is for all who listen, and a file is given to one" }
+        return message.fileCount > Limit.files ? "\(message.fileCount) files at once, where \(Limit.files) may go" : none
+    }
+
     /// The bus's name for it.
     public var name: String => state.withLock { $0.name }
 
     async fn greet() throws {
-        try await Wire.greet(stream)
+        let passes = try await Wire.greet(stream, passingFiles: true)
+        state.withLock { $0.passesFiles = passes }
         let me = self
         _ = Task.detached { await me.writeAll() }
         _ = Task.detached { await me.readAll() }
@@ -106,8 +119,8 @@ public final class Connection {
 
     // One writes, so that messages stay whole and in their order.
     async fn writeAll() {
-        for await bytes in outgoing {
-            guard (try? await stream.write(bytes)) != none else { break }
+        for await message in outgoing {
+            guard (try? await Wire.write(message, to: stream)) != none else { break }
         }
 
         // The bus hangs up at that, which ends the reading.
@@ -116,11 +129,11 @@ public final class Connection {
     }
 
     async fn readAll() {
-        var wire = Wire(stream)
+        var wire = Wire(stream, passingFiles: passesFiles)
         // What follows what is no message can not be found.
         do {
-            while let bytes = try await wire.next() {
-                if let message = try Message.decoded(bytes) { take(message) }
+            while let message = try await wire.nextMessage() {
+                take(message)
             }
         } catch { }
 
@@ -164,19 +177,26 @@ public final class Connection {
             var numbered = message
             numbered.serial = state.serial
             noted(&state, state.serial)
-            outgoing.trySend(numbered.encoded())
+            outgoing.trySend(numbered)
             return state.serial
         }
     }
 
-    /// Sends what no answer is waited for.
+    /// Sends what no answer is waited for. What may not go out is for the log.
     public fn post(_ message: Message) {
+        if let why = problem(of: message) {
+            let told = state.withLock { $0.onFailure }
+            told("\(message.interface).\(message.member)", BusError.Unsendable(why))
+            return
+        }
+
         _ = queue(message) { _, _ in () }
     }
 
     /// Calls, and waits for the answer: a refusal is thrown, as the
     /// `ServiceError` that it was.
     public async fn ask(_ call: Message, within limit: Duration = Connection.patience) throws -> Message {
+        if let why = problem(of: call) { throw BusError.Unsendable(why) }
         let promise = Promise<Message, BusError>()
         let serial = queue(call) { state, serial in state.waiting[serial] = Asked { promise: promise, of: call.destination } }
         if serial == 0 { throw BusError.Closed }
@@ -206,7 +226,7 @@ public final class Connection {
         if value.type != T.signature() { throw BusError.Malformed("\(name) is '\(value.type)' where '\(T.signature())' is wanted") }
         var writer = BodyWriter()
         value.write(plain: &writer)
-        var reader = BodyReader(writer.written)
+        var reader = BodyReader(writer)
         return try T.read(from: &reader)
     }
 
@@ -380,7 +400,9 @@ public final class Connection {
 
     async fn answered(_ call: Message) -> Message {
         do {
-            return try await found(call)
+            let answer = try await found(call)
+            if let why = problem(of: answer) { throw BusError.Unsendable(why) }
+            return answer
         } catch let error as ServiceError {
             return call.refusal(error)
         } catch let error as BusError {

@@ -80,7 +80,9 @@ service's refusal. The contracts that applications use are in `src/Services`,
 apart from what answers them. The SDK asks by them and hands out values of its
 own, such as `SystemRelease`: D-Bus is no part of its API. Who calls is told by the bus, never by an argument. The
 library is Sable down to the socket, without libdbus, and stays in this
-repository.
+repository. An open file can be handed over in a call or an answer, so that a service
+opens one for a program that may not. A refusal for the lack of a permission names one
+of those an application can ask for, which is no text but an entry of the list.
 
 **A service runs only while it is asked.** Each is a unit of its own with an
 account of its own, which no unit enables: the system's bus has systemd start it
@@ -526,7 +528,8 @@ programs of ours, which have the user's rights and no others:
 - `jinx-gate` (`src/Gate`) is what it finds where the session's D-Bus is. Every
   message is read, judged and written anew. It may ask for its own settings, for how
   the desktop looks and for a file; systemd, which would start anything, is not
-  there. Each application has a gate of its own, since on one bus for all of them
+  there. No open file goes through it, either way: what the user chose is shown to the
+  application as below, and not handed to it. Each application has a gate of its own, since on one bus for all of them
   nothing would tell one from another: all are the same user.
 
 A file that the user opens with it or chooses in the dialog is shown to it at the

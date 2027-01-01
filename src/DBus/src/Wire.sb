@@ -1,5 +1,6 @@
 module DBus
 
+import Sable.Interop
 import Sable.Net
 import Sable.Text
 
@@ -13,9 +14,27 @@ public struct Wire {
     var held: U8[] = []
     var at: Int = 0
 
-    public init(_ stream: UnixStream, most: Int = 1 << 27) {
+    /// Whether both sides agreed that files may come. Otherwise the system closes
+    /// those that do.
+    let passesFiles: Bool
+
+    /// Those that came, of messages that have not been read yet.
+    var files: BusFile[] = []
+
+    public init(_ stream: UnixStream, most: Int = 1 << 27, passingFiles: Bool = false) {
         self.stream = stream
         self.most = most
+        passesFiles = passingFiles
+    }
+
+    /// The next message that is of a kind known here, with its files; none at the
+    /// end.
+    public mutating async fn nextMessage() throws -> Message? {
+        while let bytes = try await next() {
+            if let message = try Message.decoded(bytes, takingFrom: &files) { return message }
+        }
+
+        return none
     }
 
     /// The next message; none at the end.
@@ -35,10 +54,46 @@ public struct Wire {
 
             held = held[at...].toArray()
             at = 0
-            let more = try await stream.read(upTo: 65536)
+            // They come with the first byte of their message, so these belong to
+            // none, and who sends such is not to have this process hold them.
+            if held.isEmpty && !files.isEmpty { throw BusError.Malformed("files of no message") }
+            let more = try await more()
             if more.isEmpty { return none }
             held.append(contentsOf: more)
         }
+    }
+
+    mutating async fn more() throws -> U8[] {
+        if !passesFiles { return try await stream.read(upTo: 65536) }
+        var came: OwnedFd[] = []
+        let bytes = try await stream.read(upTo: 65536, descriptors: &came)
+        let end = files.count
+        while let one = came.popLast() {
+            files.insert(BusFile(one), at: end)
+        }
+
+        // Those of the message that is being read, and of one after it.
+        if files.count > 2 * UnixStream.mostDescriptors { throw BusError.Malformed("files of no message") }
+        return bytes
+    }
+
+    /// Writes one, with its files. One at a time may.
+    public static async fn write(_ message: Message, to stream: UnixStream) throws {
+        // Only lent: they stay the message's to close.
+        var lent: OwnedFd[] = []
+        for file in message.files {
+            unsafe {
+                lent.append(.taking(file.descriptor.descriptor))
+            }
+        }
+
+        defer {
+            for at in 0..<lent.count {
+                _ = lent[at].release()
+            }
+        }
+
+        try await stream.write(message.encoded(), descriptors: lent)
     }
 
     /// To a bus, at the first of an address's sockets that takes it, up to where
@@ -59,24 +114,42 @@ public struct Wire {
     }
 
     /// EXTERNAL: the user's number, which the bus holds against what the kernel
-    /// says of the socket.
-    static async fn greet(_ stream: UnixStream) throws {
+    /// says of the socket. Gives whether files may be passed: a bus that cannot says
+    /// so.
+    @discardable
+    static async fn greet(_ stream: UnixStream, passingFiles: Bool = false) throws -> Bool {
         let user = "\(PeerCredentials.currentUserId ?? 0)".utf8Bytes().flatMap { digit in [U8(0x33), digit] }
         var hello = "\u{0}AUTH EXTERNAL ".utf8Bytes()
         hello.append(contentsOf: user)
         hello.append(contentsOf: "\r\n".utf8Bytes())
         try await stream.write(hello)
         if !(try await line(stream)).hasPrefix("OK ") { throw BusError.Unreachable("it would not have this user") }
+        var passes = false
+        if passingFiles {
+            try await stream.write("NEGOTIATE_UNIX_FD\r\n".utf8Bytes())
+            passes = try await line(stream) == "AGREE_UNIX_FD"
+        }
+
         try await stream.write("BEGIN\r\n".utf8Bytes())
+        return passes
     }
 
     /// The bus's side of the same, for who stands in its place. Whoever reaches the
-    /// socket is let in: it is for the socket to be out of others' reach.
-    public static async fn welcome(_ stream: UnixStream) throws {
+    /// socket is let in: it is for the socket to be out of others' reach. Gives
+    /// whether files are to be passed, which the client asks for.
+    @discardable
+    public static async fn welcome(_ stream: UnixStream, passingFiles: Bool = false) throws -> Bool {
+        var passes = false
         if try await stream.read(upTo: 1) != [0] { throw BusError.Malformed("this is no client of a bus") }
         for _ in 0..<16 {
             let said = try await line(stream)
-            if said == "BEGIN" { return }
+            if said == "BEGIN" { return passes }
+            if said == "NEGOTIATE_UNIX_FD" && passingFiles {
+                passes = true
+                try await stream.write("AGREE_UNIX_FD\r\n".utf8Bytes())
+                continue
+            }
+
             try await stream.write("\(Wire.answer(to: said))\r\n".utf8Bytes())
         }
 

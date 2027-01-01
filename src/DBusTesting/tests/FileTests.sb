@@ -1,0 +1,285 @@
+module FileTests
+
+import DBus
+import DBusTesting
+import Sable.Concurrency
+import Sable.Interop
+import Sable.IO
+import Sable.Net
+import Sable.Testing
+import Sable.Text
+
+/// What the clipboard has of one thing: each way that it can be had.
+@record
+struct Part {
+    let type: String
+    let file: BusFile
+}
+
+/// The same as it is in a message, where a file is its number.
+@record
+struct Listed {
+    let type: String
+    let at: U32
+}
+
+@service("io.jinx.Clips", name: "io.jinx.Test", path: "/io/jinx/Clips")
+protocol Clips: Sendable {
+    fn keep(_ parts: Part[]) async throws -> String
+    fn open(_ type: String) async throws -> BusFile
+    fn many(_ count: Int) async throws -> BusFile[]
+    fn count(_ words: String) async throws -> Int
+
+    var told: Signal<Part> { get }
+}
+
+@immutable
+final class FakeClips: Clips {
+    let parts: Mutex<Part[]> = Mutex([])
+    let told = Signal<Part>()
+
+    async fn keep(_ parts: Part[]) throws -> String {
+        self.parts.withLock { $0 = parts }
+        return try parts.map { "\($0.type)=\(try text($0.file))" }.joined(separator: " ")
+    }
+
+    async fn open(_ type: String) throws -> BusFile {
+        guard let part = parts.withLock({ $0.first { $0.type == type } }) else { throw ServiceError("io.jinx.Error.NoSuch", type) }
+        return part.file
+    }
+
+    async fn many(_ count: Int) throws -> BusFile[] => repeated(try await open("a"), count)
+    async fn count(_ words: String) throws -> Int => words.count
+}
+
+fn repeated<T>(_ one: T, _ count: Int) -> T[] => (0..<count).map { _ in one }.toArray()
+
+/// A file with this in it, that is at no place any more; and the place it was at.
+fn file(_ text: String) throws -> (BusFile, String) {
+    let place = "\(Environment.temporaryDirectory)/jinx-file-\(U64.random(in: 0...U64.max))"
+    try File.write(place, text)
+    let made = try BusFile.of(try File.open(place, options: .reading))
+    try File.remove(place)
+    return (made, place)
+}
+
+fn text(_ file: BusFile) throws -> String {
+    let its = try file.open()
+    try its.seek(0, from: .Start)
+    return .fromUtf8Lossy(try its.read(upTo: 1000))
+}
+
+/// How many times this process has open what was at a place.
+fn held(_ place: String) -> Int {
+    let all = (try? Directory.entries("/proc/self/fd").toArray()) ?? []
+    return all.filter { (try? File.readLink("/proc/self/fd/\($0.name)"))?.string?.hasPrefix(place) ?? false }.count
+}
+
+async fn party(passingFiles: Bool = true, _ body: async (TestBus, Connection, FakeClips, ClipsClient) throws -> ()) throws {
+    let bus = try TestBus.start(passingFiles: passingFiles)
+    let host = try await Connection.open(bus.address)
+    let service = FakeClips()
+    host.serve(ClipsServer(service))
+    try await host.take(name: "io.jinx.Test")
+    let guest = try await Connection.open(bus.address)
+    try await body(bus, guest, service, ClipsClient(guest))
+    guest.close()
+    host.close()
+    await bus.stop()
+}
+
+async fn refusal(_ body: async () throws -> ()) -> String {
+    do {
+        try await body()
+        return "it was let"
+    } catch let error as ServiceError {
+        return error.name
+    } catch let error as BusError {
+        return match error {
+            case .Unsendable(_) => "unsendable"
+            case _              => "\(error)"
+        }
+    } catch {
+        return "\(error)"
+    }
+}
+
+@test
+fn aFileIsHandedOverAndBack() async throws {
+    try await party { _, _, _, clips in
+        let (one, _) = try file("first")
+        let (two, _) = try file("second")
+        // In their order, whichever list or record they are in.
+        expect(try await clips.keep([Part { type: "a", file: one }, Part { type: "b", file: two }]) == "a=first b=second")
+        expect(try text(try await clips.open("b")) == "second")
+        expect(try text(try await clips.open("a")) == "first")
+        expect(await refusal { _ = try await clips.open("c") } == "io.jinx.Error.NoSuch")
+    }
+}
+
+@test
+fn aContractSaysThatItIsAFile() {
+    expect(busType(Part[].self) == "a(sh)")
+    expect(ClipsServer(FakeClips()).description.contains("<arg type=\"h\" direction=\"out\"/>"))
+}
+
+@test
+fn aVariantMayHoldOne() throws {
+    let (one, _) = try file("held")
+    let message = Message.call("a.b", "/", "a.b", "C").with(Variant.File(one)).with("after")
+    let values = try message.values()
+    expect(values == [.Within([.File(one)]), .Text("after")])
+    expect(message.fileCount == 1 && values[0].type == "v")
+}
+
+@test
+fn nobodyKeepsWhatNobodyHas() async throws {
+    try await party { _, guest, service, clips in
+        let (one, place) = try file("x")
+        expect(held(place) == 1)
+        _ = try await clips.keep([Part { type: "a", file: one }])
+        service.parts.withLock { $0 = [] }
+        // To a method that takes none, one that there is not, and to nobody.
+        for (member, name) in [("Count", "io.jinx.Test"), ("Nothing", "io.jinx.Test"), ("Count", "io.jinx.Nobody")] {
+            let call = Message.call(name, "/io/jinx/Clips", "io.jinx.Clips", member).with(one)
+            expect(await refusal { _ = try await guest.ask(call) } != "it was let", member)
+        }
+
+        // The test's own is left, once the last message is gone.
+        while held(place) > 1 {
+            await Task.yield()
+        }
+
+        expect(try text(one) == "x")
+    }
+}
+
+@test
+fn aNumberThatIsNoFileIsRefused() async throws {
+    try await party { _, guest, _, clips in
+        let (one, _) = try file("x")
+        // One where none came, one past those that did, and as far as it goes.
+        for (index, isWithFile) in [(0 as U32, false), (1, true), (.max, true)] {
+            var forged = Message.call("io.jinx.Test", "/io/jinx/Clips", "io.jinx.Clips", "Keep")
+            if isWithFile { forged.append(one) }
+            forged.append(index)
+            forged.signature = isWithFile ? "hh" : "h"
+            expect((try? forged.values()) == none, "\(index)")
+            expect(await refusal { _ = try await guest.ask(forged) } == ServiceError.invalidArguments, "\(index)")
+        }
+
+        // Where the contract has its file, too.
+        var list = BodyWriter()
+        [Listed { type: "a", at: 1 }].write(into: &list)
+        var reader = BodyReader(list.written)
+        expect((try? (Part[]).read(from: &reader)) == none)
+        // And it goes on.
+        expect(try await clips.count("four") == 4)
+    }
+}
+
+@test
+fn moreThanTheBusLetsThroughIsNotSent() async throws {
+    try await party { _, _, _, clips in
+        let (one, _) = try file("x")
+        let part = Part { type: "a", file: one }
+        expect(await refusal { _ = try await clips.keep(repeated(part, 17)) } == "unsendable")
+        _ = try await clips.keep(repeated(part, 16))
+        expect(try await clips.many(16).count == 16)
+        // The bus would hang up on a service that gave as many as it is asked for.
+        expect(await refusal { _ = try await clips.many(17) } == ServiceError.failed)
+        expect(try await clips.count("on") == 2)
+    }
+}
+
+@test
+fn aSignalCarriesNone() async throws {
+    try await party { _, _, service, clips in
+        let heard = try await clips.told.values()
+        let (one, place) = try file("x")
+        service.told.send(Part { type: "a", file: one })
+        expect(try await clips.count("on") == 2)
+        expect(heard.tryReceive() == none && held(place) == 1)
+    }
+}
+
+@test
+fn whereNoneMayPassItIsSaid() async throws {
+    try await party(passingFiles: false) { _, guest, service, clips in
+        let (one, _) = try file("x")
+        expect(!guest.passesFiles)
+        expect(await refusal { _ = try await clips.keep([Part { type: "a", file: one }]) } == "unsendable")
+        // Nor does a service answer with one.
+        service.parts.withLock { $0 = [Part { type: "a", file: one }] }
+        expect(await refusal { _ = try await clips.open("a") } == ServiceError.failed)
+        expect(try await clips.count("on") == 2)
+    }
+}
+
+/// A connection to a bus that is this test, which says it passes files or not.
+async fn withForgedBus(_ passingFiles: Bool, _ body: async (Connection, UnixStream) throws -> ()) throws {
+    let place = "\(Environment.temporaryDirectory)/jinx-bus-\(U64.random(in: 0...U64.max))"
+    let listener = try UnixListener.bind(place)
+    async let opening = Connection.open("unix:path=\(place)")
+    let stream = try await listener.accept()
+    try await Wire.welcome(stream, passingFiles: passingFiles)
+    var wire = Wire(stream)
+    let hello = try await wire.nextMessage()!
+    var answer = hello.answer().with(":1.1")
+    answer.serial = 1
+    answer.sender = "org.freedesktop.DBus"
+    try await Wire.write(answer, to: stream)
+    let made = try await opening
+    try await body(made, stream)
+    made.close()
+    stream.close()
+    listener.close()
+}
+
+fn ping(_ file: BusFile) -> Message {
+    var ping = Message.call(":1.1", "/", "org.freedesktop.DBus.Peer", "Ping").with(file)
+    ping.sender = ":1.2"
+    ping.serial = 2
+    return ping
+}
+
+@test(arguments: [true, false])
+fn aMessageThatSaysItHasMoreThanCameEndsIt(_ passingFiles: Bool) async throws {
+    try await withForgedBus(passingFiles) { connection, stream in
+        let (one, _) = try file("x")
+        try await stream.write(ping(one).encoded())
+        await connection.untilClosed()
+    }
+}
+
+@test
+fn filesThatNoMessageSpeaksOfEndIt() async throws {
+    try await withForgedBus(true) { connection, stream in
+        let (one, place) = try file("x")
+        // Two go with a message that says one.
+        let two = [try one.open().takeDescriptor(), try one.open().takeDescriptor()]
+        try await stream.write(ping(one).encoded(), descriptors: two)
+        await connection.untilClosed()
+        // The test's two and the one they are of.
+        while held(place) > 3 {
+            await Task.yield()
+        }
+    }
+}
+
+@test
+fn whoDidNotAgreeIsGivenNone() async throws {
+    try await withForgedBus(false) { connection, stream in
+        let (one, place) = try file("x")
+        var wire = Wire(stream)
+        var plain = Message.call(":1.1", "/", "org.freedesktop.DBus.Peer", "Ping")
+        plain.sender = ":1.2"
+        plain.serial = 2
+        try await stream.write(plain.encoded(), descriptors: [try one.open().takeDescriptor()])
+        // The system closed it on the way, and the message was as good as any.
+        expect(try await wire.nextMessage()?.kind == .Answer)
+        while held(place) > 1 {
+            await Task.yield()
+        }
+    }
+}

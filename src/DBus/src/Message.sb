@@ -31,6 +31,10 @@ public struct Message {
     public var isOneWay: Bool = false
     var body: U8[] = []
     var isBigEndian: Bool = false
+    var files: BusFile[] = []
+
+    /// How many open files go with it.
+    public var fileCount: Int => files.count
 
     public init(_ kind: Kind) {
         self.kind = kind
@@ -78,15 +82,17 @@ public struct Message {
     public mutating fn append<T: BusValue>(_ value: T) {
         var writer = BodyWriter()
         writer.bytes = body
+        writer.files = files
         value.write(into: &writer)
         body = writer.bytes
+        files = writer.files
         signature += T.signature()
     }
 
     /// Reads its values, if they are of these types.
     public fn reader(of types: String) throws(BusError) -> BodyReader {
         if signature != types { throw .Malformed("'\(signature)' where '\(types)' is wanted") }
-        return BodyReader(body, isBigEndian: isBigEndian)
+        return BodyReader(body, isBigEndian: isBigEndian, files: files)
     }
 
     /// Its one value.
@@ -99,7 +105,7 @@ public struct Message {
 
     /// All of its values, whatever they are.
     public fn values() throws(BusError) -> Variant[] {
-        var body = BodyReader(self.body, isBigEndian: isBigEndian)
+        var body = BodyReader(self.body, isBigEndian: isBigEndian, files: files)
         var made: Variant[] = []
         for type in DBus.Signature.split(signature) {
             made.append(try Variant.read(type, from: &body))
@@ -137,6 +143,13 @@ public struct Message {
             made.signature(signature)
         }
 
+        if !files.isEmpty {
+            made.align(8)
+            made.byte(9)
+            made.signature("u")
+            made.number(U32(files.count))
+        }
+
         made.endArray(fields)
         made.align(8)
         made.bytes.append(contentsOf: body)
@@ -157,8 +170,14 @@ public struct Message {
     }
 
     /// Of one whole message; none of a kind nobody knows yet, which is to be
-    /// passed over.
+    /// passed over. One that says that files go with it is refused, as none do.
     public static fn decoded(_ bytes: U8[]) throws(BusError) -> Message? {
+        var none_: BusFile[] = []
+        return try decoded(bytes, takingFrom: &none_)
+    }
+
+    /// With its files, which are the first of those that came.
+    static fn decoded(_ bytes: U8[], takingFrom files: inout BusFile[]) throws(BusError) -> Message? {
         if try length(bytes) != bytes.count { throw .Malformed("a message cut short") }
         var reader = BodyReader(bytes, isBigEndian: bytes[0] == 0x42)
         reader.at = 4
@@ -167,6 +186,7 @@ public struct Message {
         made.isOneWay = (bytes[2] & 1) != 0
         made.isBigEndian = reader.isBigEndian
         made.serial = try reader.u32()
+        var fileCount = 0
         let end = try reader.beginArray(of: "(")
         while try reader.hasMore(until: end) {
             try reader.align(8)
@@ -181,12 +201,16 @@ public struct Message {
                 case (6, .Text(let text))      => made.destination = text
                 case (7, .Text(let text))      => made.sender = text
                 case (8, .Signature(let text)) => made.signature = text
-                case (1...8, _)                => throw .Malformed("a message whose field \(code) is '\(value.type)'")
+                case (9, .Number(let number))  => fileCount = Int(number)
+                case (1...9, _)                => throw .Malformed("a message whose field \(code) is '\(value.type)'")
                 // The specification has those that are not known passed over.
                 case _ => ()
             }
         }
 
+        if fileCount > files.count { throw .Malformed("\(fileCount) files, of which \(files.count) came") }
+        made.files = files[..<fileCount].toArray()
+        files = files[fileCount...].toArray()
         try reader.align(8)
         made.body = bytes[reader.at...].toArray()
         guard made.body.count == bodyCount, made.serial != 0 else { throw .Malformed("this is no message") }

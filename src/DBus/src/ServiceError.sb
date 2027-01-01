@@ -12,12 +12,9 @@ public struct ServiceError: Error {
         self.message = message
     }
 
-    /// That the caller lacks a permission, and what for: "devices.camera: a video
-    /// call". It is named, so that the user can be told which.
-    public static fn denied(_ permission: String, _ why: String) -> ServiceError => ServiceError(permissionDenied, "\(permission): \(why)")
-
     /// The permission that was lacking; none if it is another error, or does not
-    /// say. One that this program does not know is given as it is.
+    /// say. One that this program does not know is given as it is. A service refuses
+    /// so by `ServiceError.denied` of src/ServiceHost, which has the list of them.
     public var permission: String? {
         get {
             guard name == ServiceError.permissionDenied, let end = message.firstIndex(of: ':') else { return none }
@@ -26,6 +23,7 @@ public struct ServiceError: Error {
         }
     }
 
+    /// Its text begins with the permission: "devices.camera: a video call".
     public static let permissionDenied = "io.jinx.Error.PermissionDenied"
     public static let failed = "org.freedesktop.DBus.Error.Failed"
     public static let invalidArguments = "org.freedesktop.DBus.Error.InvalidArgs"

@@ -55,6 +55,10 @@ Look at everything again after the answer: others were served meanwhile. The
 client of such a call takes `patience: .minutes(2)`, or it gives up while someone
 types.
 
+What an application may is in the permissions it declared. A service that refuses for
+the lack of one says which, `throw ServiceError.denied(.DevicesCamera, "a video call")`,
+and the application reads it in `error.permission`.
+
 ## The log
 
 `service.logger("name")` writes to the journal, or to standard error where systemd

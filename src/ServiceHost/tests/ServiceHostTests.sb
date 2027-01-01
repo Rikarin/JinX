@@ -1,5 +1,6 @@
 module ServiceHostTests
 
+import Bundle
 import DBus
 import DBusTesting
 import Sable.Concurrency
@@ -290,5 +291,15 @@ fn itAsksWhetherACallerMay() async throws {
         // Outside of an answer there is nobody to ask for.
         expect(try await !it.parrot.asks())
         judge.close()
+    }
+}
+
+@test
+fn aRefusalNamesAPermissionThereIs() {
+    for one in Permission.cases() {
+        let refusal = ServiceError.denied(one, "it has not got it")
+        // As an application reads it, which has the text alone.
+        let heard = ServiceError(refusal.name, refusal.message)
+        expect(heard.name == ServiceError.permissionDenied && Permission.known(of: [heard.permission ?? ""]) == [one], "\(one)")
     }
 }

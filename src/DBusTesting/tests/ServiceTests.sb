@@ -72,7 +72,7 @@ final class FakeNotes: Notes {
     let entered = Promise<Bool, Never>()
 
     async fn post(_ request: Request) throws -> Place {
-        if request.urgency == .Critical { throw ServiceError.denied("notify.critical", "it pierces Focus: always") }
+        if request.urgency == .Critical { throw ServiceError(ServiceError.permissionDenied, "notify.critical: it pierces Focus: always") }
         let place = Place { app: "io.jinx.notes", number: 7 }
         last.withLock { $0 = (place, request) }
         return place
