@@ -84,6 +84,15 @@ for path in pathlib.Path("src").glob("*/package.sb"):
     entry = next((part for part in lock.read_text().split("[[package]]") if f'name = "{own}"' in part), "") if needs else ""
     problems += [f"{lock} does not have {name}, which the package takes: check it once without --locked"
                  for name in needs if not re.search(rf'"{re.escape(name)} [^"]*"', entry)]
+    # So is what these take, which changes without the package that has the lock.
+    for part in lock.read_text().split("[[package]]") if needs else []:
+        source = re.search(r'source = "path\+([^"]*)"', part)
+        other = path.parent / source.group(1) / "package.sb" if source else path
+        if other == path or not other.is_file(): continue
+        taken = re.search(r'^    dependencies: \[.*?\]', other.read_text(), re.S | re.M)
+        problems += [f"{lock} does not have that {other.parent.name} takes {name}: check {path.parent} once without --locked"
+                     for name in re.findall(r'\.(?:path|git)\("([^"]*)"', taken.group(0) if taken else "")
+                     if f'"{name} ' not in part]
 
 # A recipe is given the folders it names and no others, so all that its packages
 # take by path are among them. What a package has for its tests alone is asked for

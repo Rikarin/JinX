@@ -292,7 +292,10 @@ fn whatWasChosenInSearchIsToldOnceTheWindowIsThere() {
     var chosen: String[] = []
     let trial = AppTrial { app in
         app.found = App.found(in: ["--other", "--found=note 7"])
-        app.foundItem = { key in chosen.append("\(key) \(app.root.children.contains { $0.tag == "note" })") }
+        app.foundItem = { key in
+            chosen.append("\(key) \(app.root.children.contains { $0.tag == "note" })")
+        }
+
         app.root.append(Element("note"))
     }
 
