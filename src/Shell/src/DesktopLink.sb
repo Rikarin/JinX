@@ -36,6 +36,9 @@ union Heard: Sendable {
     /// The keys to end an application were pressed.
     EndAsked
 
+    /// The keys to search were pressed, on this screen.
+    SearchAsked(String)
+
     /// The applications to go to are to be shown on a screen, and which is
     /// chosen; and no longer.
     Switching(String[], String, Int)
@@ -156,6 +159,10 @@ final class DesktopLink {
                             }
                             case .EndAsked => {
                                 heard.trySend(.EndAsked)
+                                waker.wake()
+                            }
+                            case .SearchAsked(let output) => {
+                                heard.trySend(.SearchAsked(output))
                                 waker.wake()
                             }
                             case .Nothing => ()

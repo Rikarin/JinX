@@ -682,8 +682,25 @@ PDF, a picture and a sound there is the name.
 An application adds what is its own (`SearchItems` in the SDK), under its identifier and
 no other: the gate looks at it. It goes with the application. To search is for
 applications that reach every file, as with Glance. What is there only while it is asked
-for, such as a sum, is the search window's
-([#65](https://github.com/Rikarin/JinX/issues/65)), and not in the index.
+for, such as a sum, is the search window's, and not in the index.
+
+**Command-Space opens the search window,** whatever is active, and the same keys,
+Escape and a press beside it close it. The compositor has the shortcut and tells the
+shell, which draws the window over all else (`src/SearchPanel`). While it is open no key
+is an application's, not even one that is in its menu.
+
+The index is asked beside the drawing, for the last that was typed and not for what was
+typed meanwhile; what was found before stays until the answer is there. The best is on
+top and chosen, and the rest is under it by what it is. Return opens, and Return pressed
+before the answer waits for it. Command-Return shows a file in Files, and Command-Y looks
+into it in the same window. Space types one, so it is not that key as it is in Files.
+
+The window itself works out sums and conversions, by the Calculator's engine, and Return
+copies what they come to. It knows the pages of System Settings (`SettingsPages` in
+`src/Services`) by what is in them. An application hears in `App.foundItem` which of its
+items was chosen. Without the index those three still work. There is no dictionary,
+for want of one to ship, and no search of the web before there is a browser. Money is
+not converted: the rates would be asked of somebody on the network.
 
 **A document saves itself,** where its application says so
 (`FileDocument.savesItself`): once nothing was changed for two seconds, in the

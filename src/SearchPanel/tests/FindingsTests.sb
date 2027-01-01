@@ -1,0 +1,46 @@
+module SearchPanelTests
+
+import SearchPanel
+import Sable.Testing
+import Services
+
+let findings = Findings(home: "/home/ada", names: ["io.jinx.SystemSettings": "System Settings", "io.jinx.Notes": "Notes"])
+
+fn found(_ kind: String, _ name: String, _ key: String, source: String = "files") -> SearchResult => SearchResult { source: source, key: key, kind: kind, name: name, modified: 0 }
+
+fn shown(_ text: String, _ found: SearchResult[] = []) -> String => findings.sections(of: text, found).map { "\($0.title): \($0.hits.map { $0.detail.isEmpty ? $0.title : "\($0.title) (\($0.detail))" }.joined(separator: ", "))" }.joined(separator: "; ")
+
+@test
+fn theBestIsFirstAndTheRestIsByItsKind() {
+    let all = [
+        found("application", "Chess", "/Applications/Chess.app", source: "applications"),
+        found("file", "chess.txt", "/home/ada/Documents/Games/chess.txt"),
+        found("item", "Chess club", "7", source: "io.jinx.Notes"),
+        found("folder", "Chess", "/home/ada/Chess"),
+    ]
+
+    expect(shown("che", all) == "Top Hit: Chess; Documents: chess.txt (Documents › Games); Folders: Chess (Home); Notes: Chess club (Notes)", shown("che", all))
+    expect(findings.sections(of: "  ", all).isEmpty)
+}
+
+@test
+fn aSumAndAConversionAreAnsweredFirst() {
+    let file = found("file", "12 notes.txt", "/srv/12 notes.txt")
+    expect(shown("12 * 4", [file]) == "Top Hit: 48 (12 * 4); Documents: 12 notes.txt (/srv)", shown("12 * 4", [file]))
+    expect(shown("5 km in m").hasPrefix("Top Hit: 5,000 m"), shown("5 km in m"))
+    expect(shown("12", [file]) == "Top Hit: 12 notes.txt (/srv)")
+}
+
+@test
+fn aPageOfTheSettingsIsFoundByItsTopics() {
+    expect(shown("dark") == "Top Hit: Dark mode (Appearance)", shown("dark"))
+    expect(shown("storage") == "Top Hit: Storage")
+    // Two letters begin too many topics.
+    expect(shown("da") == "", shown("da"))
+    // Before a file that only has the word in it, and after one that is called so.
+    let (inside, named) = (found("file", "novel.txt", "/home/ada/novel.txt"), found("file", "Dark.txt", "/home/ada/Dark.txt"))
+    expect(shown("dark", [inside]) == "Top Hit: Dark mode (Appearance); Documents: novel.txt (Home)", shown("dark", [inside]))
+    expect(shown("dark", [named]) == "Top Hit: Dark.txt (Home); System Settings: Dark mode (Appearance)", shown("dark", [named]))
+    // Nor is there one that could not be opened.
+    expect(Findings(home: "", names: [:]).sections(of: "dark", []).isEmpty)
+}

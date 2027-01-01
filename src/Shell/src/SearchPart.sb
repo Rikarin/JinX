@@ -1,0 +1,111 @@
+module Main
+
+import Anbu
+import Dock
+import Folders
+import GlancePanel
+import Platform
+import Platform.Ui
+import Platform.Wayland
+import SearchPanel
+import Sable.Collections
+import Sable.Drawing
+import Sable.IO
+import Sable.Math.Geometry
+import Sable.Time
+import Theme
+
+/// The search window over all of one screen, which has the keyboard while it is open.
+/// There is none else: it is made as it is asked for.
+final class SearchPart {
+    let platform: ScreenPlatform
+    let window: WaylandWindow
+    let application: UiApplication
+    let panel: SearchPanel
+    let applications: Applications
+    let formats: FormatArt
+
+    // Those that are among the pictures by now.
+    var shown: Set<String> = Set()
+    var isClosing: Bool = false
+    var shade: Shade = Shade()
+
+    init(on whole: WaylandPlatform, _ display: Int, _ applications: Applications) throws {
+        self.applications = applications
+        platform = ScreenPlatform(whole)
+        var place = WindowOptions(title: "search")
+        place.displayIndex = display
+        place.size = Int2(0, 0)
+        window = try whole.create(place, layer: WaylandLayer(level: .Overlay, edges: .All, reserved: -1, keyboard: .Always, isTransparent: true))
+        var options = UiApplicationOptions()
+        options.title = "search"
+        options.renderer = .Software
+        options.clock = [platform] { platform.asked }
+        options.ground = Color(r: 0, g: 0, b: 0, a: 0)
+        options.styles = Look.sheets(with: SearchPanel.sheet)
+        options.editingKeymap = .MacOs
+        application = UiApplication(options, platform: platform, window: window)
+        let images = application.document.images
+        for (path, bytes) in FileArt.pictures {
+            _ = try images.add(encoded: bytes, named: FilePath(path).stem ?? path)
+        }
+
+        formats = FormatArt(applications.all, by: applications.defaults).shown { name, bytes in (try? images.add(encoded: bytes, named: name)) != none }
+        let waker = whole.waker
+        panel = SearchPanel(in: application.document, Asking { waker.wake() }, Looks(isSmall: false) { waker.wake() })
+        panel.findings = Findings(home: Environment.variables()["HOME"] ?? "/", names: applications.names)
+        panel.art = [weak self] { self?.art(of: $0) ?? "art-document" }
+        panel.left = [weak self] { self?.isClosing = true }
+        application.begin()
+        shade.follow(application.document)
+        window.show()
+        panel.show(height: F32(whole.displays.displays[display].bounds.height))
+    }
+
+    /// The icon of an application, of what is an application's, and of a file.
+    fn art(of hit: Hit) -> String {
+        match hit.kind {
+            case .File        => return Folders.item(at: FilePath(hit.key)).map { formats.art(of: $0) } ?? "art-document"
+            case .Folder      => return Folders.item(at: FilePath(hit.key))?.art ?? "art-folder"
+            case .Answer      => return icon(of: "io.jinx.Calculator")
+            case .Application => return icon(of: applications.application(of: "\(hit.key)/") ?? "")
+            case _            => return icon(of: hit.source)
+        }
+    }
+
+    fn icon(of application: String) -> String {
+        let name = "application:\(application)"
+        if shown.contains(name) { return name }
+        guard let bytes = applications.icons[application], (try? self.application.document.images.add(encoded: bytes, named: name)) != none else { return "art-application" }
+        shown.insert(name)
+        return name
+    }
+
+    fn take(_ event: PlatformEvent) {
+        if event.kind == .WindowCloseRequested && event.windowId == window.id {
+            isClosing = true
+        } else if event.windowId == window.id || event.windowId == 0 {
+            platform.waiting.append(event)
+        }
+    }
+
+    fn turn() -> Bool {
+        shade.follow(application.document)
+        panel.turn()
+        application.document.update()
+        blur()
+        application.turnFrame()
+        blur()
+        return application.document.wantsFrames
+    }
+
+    fn blur() {
+        let isFrosted = window.blur(behind: panel.glass())
+        if isFrosted != panel.isFrosted { panel.isFrosted = isFrosted }
+    }
+
+    fn end() {
+        _ = application.end()
+        window.dispose()
+    }
+}

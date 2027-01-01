@@ -1,0 +1,12 @@
+module SystemSettingsTests
+
+import Sable.Testing
+import Services
+import SystemSettingsApp
+
+@test
+fn searchLeadsToEveryPage() {
+    for page in SettingsPages.all {
+        expect(Pane.asked(["--pane=\(page.word)"]) != none, page.word)
+    }
+}

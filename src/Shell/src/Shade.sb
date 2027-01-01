@@ -1,0 +1,17 @@
+module Main
+
+import Anbu
+import Anbu.Controls
+
+/// The colors that Anbu makes its controls with, and a surface, for a document of the
+/// shell's: dark where the desktop is.
+struct Shade {
+    var isDark: Bool? = none
+
+    mutating fn follow(_ document: Document) {
+        let now = document.media.colorScheme == .Dark
+        if now == isDark { return }
+        isDark = now
+        document.theme = now ? ControlTheme.dark : ControlTheme.light
+    }
+}

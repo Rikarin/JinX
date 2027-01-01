@@ -1,5 +1,7 @@
 module SystemSettingsApp
 
+import Services
+
 /// One page of the settings. There is one for each service that has something to
 /// set, and none before that.
 @derive(Equatable)
@@ -40,13 +42,7 @@ public enum Pane {
     }
 
     /// What is in it, by the words that someone may look for.
-    var topics: String[] => match self {
-        case .General    => []
-        case .Appearance => ["Dark mode", "Light mode", "Colors"]
-        case .Users      => ["Add a person", "Remove a person", "Change password", "Administrators", "Accounts"]
-        case .About      => ["Version", "Processor", "Memory", "Kernel", "Displays"]
-        case .Storage    => ["Disk", "Free space"]
-    }
+    var topics: String[] => SettingsPages.all.first { $0.word == word }?.topics ?? []
 
     /// The topics that a search finds: all where the title is what was looked
     /// for, and none where it is not in this pane at all.

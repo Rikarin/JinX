@@ -26,6 +26,7 @@ final class ShellWindow {
 
     /// Whether what is behind it is seen through it, blurred.
     let isGlass: Bool
+    var shade: Shade = Shade()
 
     init(on whole: WaylandPlatform, _ title: String, width: F32, height: F32, isGlass: Bool = false) throws {
         self.isGlass = isGlass
@@ -59,6 +60,7 @@ final class ShellWindow {
     fn show() {
         let document = application.document
         application.begin()
+        shade.follow(document)
         application.showTitleBar(strip)
         window.dragArea = [weak document] { place in
             var at = document?.hitTest(at: PointF(x: place.x, y: place.y))
@@ -96,6 +98,7 @@ final class ShellWindow {
             if isActive { page.removeClass("inactive") } else { page.addClass("inactive") }
         }
 
+        shade.follow(application.document)
         fit()
         application.turnFrame()
         return application.document.wantsFrames

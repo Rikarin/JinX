@@ -1,0 +1,152 @@
+module SearchPanelTests
+
+import Anbu
+import Anbu.Controls
+import Anbu.Input
+import Anbu.Testing
+import GlancePanel
+import SearchPanel
+import Sable.Concurrency
+import Sable.IO
+import Sable.Testing
+import Services
+import Theme
+
+/// An index that answers once it is let, and what was done with what it found.
+final class Trial {
+    let ui: TestDocument = TestDocument(width: 1280, height: 800)
+    let panel: SearchPanel
+    let asked: Channel<String> = Channel()
+    let answers: Channel<SearchResult[]> = Channel()
+    let woken: AsyncSemaphore = AsyncSemaphore(0)
+    var done: String[] = []
+
+    init() {
+        ControlTheme.install(in: ui.document)
+        for sheet in Look.sheets(with: SearchPanel.sheet) {
+            ui.load(sheet)
+        }
+
+        let (asked, answers, woken) = (asked, answers, woken)
+        let asking = Asking(ask: { words in
+            asked.trySend(words)
+            return await answers.receive()
+        }, wake: { woken.release() })
+
+        panel = SearchPanel(in: ui.document, asking, Looks(isSmall: false, ask: { _, _ in none }, wake: { }))
+        panel.findings = findings
+        panel.does = [weak self] { deed, hit in self?.done.append("\(deed) \(hit.title)") }
+        panel.left = [weak self] { self?.done.append("left") }
+        panel.show(height: 800)
+        ui.run(.Layout)
+    }
+
+    /// The index has found these of what it was asked last.
+    async fn finds(_ found: SearchResult[], of words: String) throws {
+        expect(await asked.receive() == words)
+        answers.trySend(found)
+        try await woken.acquire()
+        panel.turn()
+        ui.run(.Layout)
+    }
+
+    var chosen: String => ui.query("search-hit.chosen hit-title").single().text
+    var line: String => (ui.query("textbox").single() as! TextBox).value
+}
+
+let chess: SearchResult = found("application", "Chess", "/Applications/Chess.app", source: "applications")
+
+@test
+fn resultsComeWhileOneTypesAndKeysChooseThem() async throws {
+    let trial = Trial()
+    trial.ui.type("c")
+    try await trial.finds([chess, found("file", "c.txt", "/home/ada/c.txt")], of: "c")
+    expect(trial.chosen == "Chess")
+    trial.ui.pressKey(.Down)
+    expect(trial.chosen == "c.txt")
+    trial.ui.pressKey(.Down)
+    expect(trial.chosen == "c.txt")
+    // The line has the keyboard all the while.
+    trial.ui.type("h")
+    expect(trial.line == "ch")
+    try await trial.finds([chess], of: "ch")
+    expect(trial.chosen == "Chess")
+    trial.ui.pressKey(.Enter)
+    expect(trial.done == ["Open Chess"], "\(trial.done)")
+}
+
+@test
+fn enterBeforeTheAnswerIsForTheAnswer() async throws {
+    let trial = Trial()
+    trial.ui.type("a")
+    try await trial.finds([found("file", "a.txt", "/home/ada/a.txt")], of: "a")
+    trial.ui.type("b")
+    trial.ui.pressKey(.Enter)
+    expect(trial.done.isEmpty)
+    try await trial.finds([found("file", "ab.txt", "/home/ada/ab.txt")], of: "ab")
+    expect(trial.done == ["Open ab.txt"], "\(trial.done)")
+}
+
+@test
+fn onlyTheLastThatWasTypedIsAskedFor() async throws {
+    let trial = Trial()
+    trial.ui.type("a")
+    expect(await trial.asked.receive() == "a")
+    trial.ui.type("b")
+    trial.ui.type("c")
+    trial.answers.trySend([chess])
+    try await trial.woken.acquire()
+    trial.panel.turn()
+    expect(!trial.panel.sections.contains { $0.hits.contains { $0.title == "Chess" } })
+    try await trial.finds([found("file", "abc.txt", "/home/ada/abc.txt")], of: "abc")
+    expect(trial.chosen == "abc.txt")
+}
+
+@test
+fn aFileIsShownInFilesAndLookedAt() async throws {
+    let made = try Temp.directory()
+    let file = made.path.appending("one.txt")
+    try File.write(file, "one")
+    let trial = Trial()
+    trial.ui.type("one")
+    try await trial.finds([found("file", "one.txt", "\(file)"), chess], of: "one")
+    trial.ui.hold(.Meta)
+    trial.ui.pressKey(.Enter)
+    expect(trial.done == ["Reveal one.txt"], "\(trial.done)")
+    trial.ui.pressKey(.Y)
+    trial.ui.run(.Layout)
+    expect(trial.ui.query("look-strip").count == 1)
+    trial.ui.hold(.None)
+    // One step back each.
+    trial.ui.pressKey(.Escape)
+    expect(trial.ui.query("look-strip").count == 0 && trial.line == "one")
+    trial.ui.pressKey(.Escape)
+    expect(trial.line == "" && trial.panel.sections.isEmpty)
+    trial.ui.pressKey(.Escape)
+    expect(trial.done == ["Reveal one.txt", "left"], "\(trial.done)")
+}
+
+@test
+fn whatASumComesToIsCopied() async throws {
+    let trial = Trial()
+    // That is there before the index has said anything.
+    trial.ui.type("2+3")
+    trial.ui.run(.Layout)
+    expect(trial.chosen == "5")
+    trial.ui.pressKey(.Enter)
+    expect(trial.done == ["Copy 5"], "\(trial.done)")
+}
+
+@test
+fn whatComesLaterLeavesTheChoice() async throws {
+    let trial = Trial()
+    trial.ui.type("users")
+    trial.ui.run(.Layout)
+    expect(trial.chosen == "Users")
+    try await trial.finds([found("file", "a users.txt", "/home/ada/a users.txt")], of: "users")
+    trial.ui.pressKey(.Down)
+    expect(trial.chosen == "a users.txt")
+    trial.ui.type(" ")
+    try await trial.finds([found("file", "a users.txt", "/home/ada/a users.txt")], of: "users ")
+    expect(trial.chosen == "Users")
+}

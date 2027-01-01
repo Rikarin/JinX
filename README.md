@@ -50,6 +50,7 @@ PowerShell. JinX keeps its build system and its base, and does the rest again.
 | `src/Glance/`, `src/GlanceService/` | A look at what is in a file without opening it, and the service that has it made, by a program closed in with that file |
 | `src/GlancePanel/` | The window of such a look, and icons that are one, for Files and the desktop |
 | `src/Beacon/` | `jinx-beacon`, the search index: the names of the user's files and what is in them, applications, and what these add |
+| `src/SearchPanel/` | The desktop's search window, by Command-Space: what is typed, what is found, and sums |
 | `src/TextEdit/` | Plain texts in any encoding, Markdown and RTF |
 | `src/Folders/` | What is in a folder and what can be chosen there, without a window |
 | `src/Picker/` | The window in which files and folders are chosen, for every application |

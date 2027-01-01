@@ -1,0 +1,341 @@
+/// The desktop's search window.
+module SearchPanel
+
+import Anbu
+import Anbu.Controls
+import Anbu.Input
+public import Folders
+import GlancePanel
+import Sable.Drawing
+import Sable.IO
+import Sable.Math
+import Sable.Text
+import Services
+import Theme
+
+/// What is done with a hit.
+@derive(Equatable)
+public enum Choice {
+    Open
+
+    /// Shown where it is, in Files.
+    Reveal
+
+    /// Its text goes to the clipboard.
+    Copy
+}
+
+/// A line to type in, and below it what is found: the keyboard is enough for all of
+/// it.
+public final class SearchPanel {
+    public static let sheet: String = #embed("SearchPanel.css")
+    static let corner: Int = 18
+
+    // As in the style sheet.
+    static let hitHeight: F32 = 36
+    static let topHeight: F32 = 48
+    static let sectionHeight: F32 = 26
+    static let most: F32 = 440
+
+    public var does: (Choice, Hit) -> () = { _, _ in }
+
+    /// The user is done with it.
+    public var left: () -> () = { }
+
+    /// The picture of a hit, among those of the document.
+    public var art: (Hit) -> String = { _ in "art-document" }
+    public var findings: Findings = Findings(home: "", names: [:])
+
+    let document: Document
+    let asking: Asking
+    let looks: Looks
+    let shade: Element = Element("search-shade")
+    let panel: Element = Element("search-panel")
+    let field: TextBox = TextBox(placeholder: "Search")
+    let rule: Element = Element("search-rule")
+    let scroll: ScrollView = ScrollView()
+    let list: Element = Element("search-list")
+    let nothing: Element = Element("search-none")
+    let foot: Element = Element("search-foot")
+    let look: Element = Element("search-look")
+    var view: GlanceView? = none
+
+    public private(set) var isOpen: Bool = false
+
+    /// What is shown, which is for `shown`: what is typed may be more by now.
+    public private(set) var sections: Section[] = []
+    var shown: String = ""
+    var hits: Hit[] = []
+    var rows: Element[] = []
+    public private(set) var chosen: Int = 0
+
+    // Enter was pressed before there was anything to open.
+    var waiting: Choice? = none
+
+    public init(in document: Document, _ asking: Asking, _ looks: Looks) {
+        self.document = document
+        self.asking = asking
+        self.looks = looks
+        let icon = Icon()
+        icon.source = "M10.5 3a7.5 7.5 0 0 1 5.96 12.05l4.25 4.24-1.42 1.42-4.24-4.25A7.5 7.5 0 1 1 10.5 3zm0 2a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11z"
+        icon.fillRule = .EvenOdd
+        let line = Element("search-line")
+        line.append(icon)
+        line.append(field)
+        nothing.text = "No Results"
+        scroll.content.append(list)
+        for part in [line, rule, scroll, nothing, look, foot] as Element[] {
+            panel.append(part)
+        }
+
+        shade.append(panel)
+        shade.setStyle("display", "none")
+        document.root.append(shade)
+        EventRouter.addHandler(ValueChangedEvent<String>.self, on: field, [weak self] { _, _ in self?.typed() })
+        EventRouter.addHandler(Anbu.Input.KeyEvent.self, on: document.root, strategy: .Tunnel, [weak self] { _, event in
+            guard let self, self.isOpen, event.args.phase == .Down else { return }
+            if self.press(event.args.key, event.args.modifiers) { event.handled = true }
+        })
+
+        EventRouter.addHandler(PointerEvent.self, on: shade, [weak self] { _, event in
+            guard let self, event.args.phase == .Down, event.source === self.shade else { return }
+            event.handled = true
+            self.left()
+        })
+    }
+
+    /// Whether what is behind the glass is blurred, which lets more of it through.
+    public var isFrosted: Bool {
+        get => document.root.hasClass("frosted")
+        set {
+            if newValue { document.root.addClass("frosted") } else { document.root.removeClass("frosted") }
+        }
+    }
+
+    /// Opens it, empty, on a screen that is so high.
+    public fn show(height: F32) {
+        isOpen = true
+        panel.setStyle("margin-top", "\((height * 0.18).rounded())px")
+        shade.removeStyle("display")
+        field.value = ""
+        put([], of: "")
+        document.focus(field)
+    }
+
+    public fn hide() {
+        isOpen = false
+        asking.forget()
+        put([], of: "")
+        shade.setStyle("display", "none")
+    }
+
+    /// Where there is glass.
+    public fn glass() -> Rect[] {
+        var parts: Rect[] = []
+        if isOpen { Glass.round(Glass.cells(of: panel.bounds), corner: SearchPanel.corner, into: &parts) }
+        return parts
+    }
+
+    /// Once in each frame: takes what was found meanwhile.
+    public fn turn() {
+        view?.turn()
+        guard let found = asking.take(), isOpen else { return }
+        put(findings.sections(of: field.value, found), of: field.value)
+        if let deed = waiting { act(deed) }
+    }
+
+    // What was found stays until there is something else, so that the list does not go
+    // and come with each letter.
+    fn typed() {
+        if !isOpen || field.value == shown { return }
+        waiting = none
+        if field.value.trimmed().isEmpty {
+            asking.forget()
+            put([], of: field.value)
+        } else {
+            // What needs no index is there at once. Else what was found before stays.
+            let own = findings.sections(of: field.value, [])
+            if !own.isEmpty && (hits.isEmpty || own[0].hits[0].kind == .Answer) { put(own, of: field.value) }
+            asking.look(for: field.value)
+        }
+    }
+
+    fn put(_ sections: Section[], of text: String) {
+        waiting = text == field.value ? waiting : none
+        // More of the same leaves the one that the user has gone to.
+        let kept = text == shown && chosen > 0 ? hits[chosen] : none
+        shown = text
+        self.sections = sections
+        hits = sections.flatMap { $0.hits }.toArray()
+        chosen = kept.flatMap { hits.firstIndex(of: $0) } ?? 0
+        for child in list.children {
+            child.removeFromParent()
+        }
+
+        rows = []
+        var height: F32 = 12
+        for section in sections {
+            let title = Element("search-section")
+            title.text = section.title
+            list.append(title)
+            height += SearchPanel.sectionHeight
+            for hit in section.hits {
+                let isTop = rows.isEmpty
+                let row = row(of: hit, at: rows.count, isTop: isTop)
+                height += isTop ? SearchPanel.topHeight : SearchPanel.hitHeight
+                rows.append(row)
+                list.append(row)
+            }
+        }
+
+        scroll.setStyle("height", "\(min(height, SearchPanel.most))px")
+        scroll.scrollTop = 0
+        if hits.isEmpty { closeLook() }
+        settle()
+    }
+
+    fn row(of hit: Hit, at: Int, isTop: Bool) -> Element {
+        let row = Element("search-hit")
+        if isTop { row.addClass("top") }
+        row.append(Picture(source: art(hit)))
+        for (tag, text) in [("hit-title", hit.title), ("hit-detail", hit.detail)] {
+            let part = Element(tag)
+            part.text = text
+            row.append(part)
+        }
+
+        // As in Files: one press chooses it, two open it.
+        EventRouter.addHandler(PointerEvent.self, on: row, [weak self] { _, event in
+            guard let self, event.args.phase == .Down, event.args.button == .Primary else { return }
+            event.handled = true
+            self.choose(at)
+            if (event.args.clickCount ?? 1) > 1 { self.act(.Open) }
+        })
+
+        return row
+    }
+
+    // What there is to see of it now.
+    fn settle() {
+        for (at, row) in rows.enumerated() where (at == chosen) != row.hasClass("chosen") {
+            if at == chosen { row.addClass("chosen") } else { row.removeClass("chosen") }
+        }
+
+        let hasText = !shown.trimmed().isEmpty
+        let isLooking = view != none
+        show(rule, hasText)
+        show(nothing, hasText && hits.isEmpty)
+        show(scroll, !hits.isEmpty && !isLooking)
+        show(look, isLooking)
+        show(foot, !hits.isEmpty)
+        for child in foot.children {
+            child.removeFromParent()
+        }
+
+        guard hits.indices.contains(chosen) else { return }
+        for text in SearchPanel.keys(of: hits[chosen], isLooking: isLooking) {
+            let part = Element("foot-key")
+            part.text = text
+            foot.append(part)
+        }
+    }
+
+    static fn keys(of hit: Hit, isLooking: Bool) -> String[] {
+        if hit.kind == .Answer { return ["↩ Copy"] }
+        return hit.isFile ? ["⌘Y \(isLooking ? "Results" : "Preview")", "⌘↩ Show in Files", "↩ Open"] : ["↩ Open"]
+    }
+
+    fn show(_ element: Element, _ isShown: Bool) {
+        if isShown { element.removeStyle("display") } else { element.setStyle("display", "none") }
+    }
+
+    fn choose(_ at: Int) {
+        guard hits.indices.contains(at) else { return }
+        chosen = at
+        settle()
+        scroll.scrollIntoView(rows[at])
+        if view != none { showLook() }
+    }
+
+    /// Whether a key was for the list and not for the line.
+    fn press(_ key: KeyCode, _ held: Anbu.Input.KeyModifiers) -> Bool {
+        match (key, held) {
+            case (.Down, .None)                                                                                                => walk(1)
+            case (.Up, .None)                                                                                                  => walk(-1)
+            case (.Enter, .None)                                                                                               => act(.Open)
+            case (.Enter, .Meta)                                                                                               => act(.Reveal)
+            case (.Y, .Meta)                                                                                                   => toggleLook()
+            case (.Escape, _)                                                                                                  => leave()
+            case (.C, .Meta) where hits.indices.contains(chosen) && hits[chosen].kind == .Answer && field.selectedText.isEmpty => act(.Copy)
+            case _                                                                                                             => return false
+        }
+
+        return true
+    }
+
+    fn walk(_ by: Int) {
+        let to = chosen + by
+        if hits.indices.contains(to) { choose(to) }
+    }
+
+    // One step back: from a look to what was found, and from that to an empty line.
+    fn leave() {
+        if view != none {
+            closeLook()
+            settle()
+        } else if !field.value.isEmpty {
+            field.value = ""
+        } else {
+            left()
+        }
+    }
+
+    fn act(_ deed: Choice) {
+        // What is shown is of fewer letters: what was meant is on its way.
+        if shown != field.value {
+            waiting = deed
+            return
+        }
+
+        waiting = none
+        guard hits.indices.contains(chosen) else { return }
+        let hit = hits[chosen]
+        match deed {
+            case .Open => does(hit.kind == .Answer ? .Copy : .Open, hit)
+            case .Reveal => {
+                if hit.isFile { does(.Reveal, hit) }
+            }
+            case .Copy => does(.Copy, hit)
+        }
+    }
+
+    fn toggleLook() {
+        if view != none { closeLook() } else { showLook() }
+        settle()
+    }
+
+    // Of what has nothing to be seen, such as an application, there is none.
+    fn showLook() {
+        guard hits.indices.contains(chosen), hits[chosen].isFile, let item = Folders.item(at: FilePath(hits[chosen].key)) else {
+            closeLook()
+            settle()
+            return
+        }
+
+        if view == none {
+            let (strip, page) = (Element("look-strip"), Element("look-page"))
+            look.append(strip)
+            look.append(page)
+            view = GlanceView(looks, ground: look, strip: strip, page: page)
+        }
+
+        view?.show(item, art: art(hits[chosen]))
+    }
+
+    fn closeLook() {
+        view = none
+        for child in look.children {
+            child.removeFromParent()
+        }
+    }
+}

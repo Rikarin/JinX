@@ -8,14 +8,15 @@ import JinX
 
 /// A window on the folder it is given, or on the user's home; with `--info` one
 /// about each of the files it is given, and with `--open-with` the question which
-/// application they are to be opened in.
+/// application they are to be opened in. `--show` is a window on where the file is,
+/// with that selected.
 fn main() -> Int => App.run("io.jinx.Files", isAbout ? .FixedWindow(Int2(320, 640)) : isQuestion ? .FixedWindow(Int2(380, 430)) : .InsetWindow(Int2(920, 560)), views: views()) { app in
     let home = Environment.homeDirectory ?? FilePath("/")
     let given = app.arguments.first.map { FilePath($0) }
     let wake = app.platform.waker
     let chosen = FilesSettings(app.preferences)
     let files = Files(
-        given.flatMap { Files.start(at: $0, home: home) } ?? home,
+        (isShown ? given?.parent : given).flatMap { Files.start(at: $0, home: home) } ?? home,
         places: Folders.places(), trash: .ofUser(),
         look: chosen.look.peek(), showsHidden: chosen.showsHidden.peek(), favorites: .ofSide(home: home), docked: .ofDock(home: home), history: .ofUser(home: home),
         bundles: { Bundle.all(in: Bundle.folders(home: "\(home)")) },
@@ -41,10 +42,12 @@ fn main() -> Int => App.run("io.jinx.Files", isAbout ? .FixedWindow(Int2(320, 64
         return
     }
 
+    if isShown, let name = given?.fileName { files.show(files.folder.appending(name)) }
     let options = Environment.arguments()
     let command = options.contains("--find") ? "file.find" : options.contains("--go-to") ? "go.to" : options.contains("--empty-trash") ? "file.empty" : none
     build(app, files, recent: .ofUser(home: home), begins: command, looks: Looks(isSmall: false, wake: { wake.wake() }), thumbnails: Looks(isSmall: true, most: 500, wake: { wake.wake() }))
 }
 
+var isShown: Bool => Environment.arguments().contains("--show")
 var isAbout: Bool => Environment.arguments().contains("--info")
 var isQuestion: Bool => Environment.arguments().contains("--open-with")

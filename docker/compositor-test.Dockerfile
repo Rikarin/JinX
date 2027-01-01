@@ -89,6 +89,7 @@ RUN jinx-try Folders 'sable fmt --check' 'sable test --locked --offline'
 RUN jinx-try FileWork 'sable fmt --check' 'sable test --locked --offline'
 RUN jinx-try WorkProgress 'sable fmt --check' 'sable test --locked --offline'
 RUN jinx-try GlancePanel 'sable fmt --check' 'sable test --locked --offline'
+RUN jinx-try SearchPanel 'sable fmt --check' 'sable test --locked --offline'
 RUN jinx-try Files 'sable fmt --check' 'sable test --locked --offline'
 RUN jinx-try TextEdit 'sable fmt --check' 'sable test --locked --offline'
 RUN jinx-try Picker 'sable fmt --check' 'sable test --locked --offline'
@@ -107,7 +108,7 @@ RUN jinx-try ApprovalDialog 'sable fmt --check' 'sable test --locked --offline'
 RUN jinx-try SettingsStore 'sable fmt --check' 'sable test --locked --offline'
 RUN jinx-try Settings 'sable fmt --check' 'sable build --release --locked --offline && tests/settings.sh target/release/jinx-settings && tests/pick.sh target/release/jinx-settings'
 RUN jinx-try Shell './generate.sh /protocol && sable build --release --locked --offline' 'sable fmt --check package.sb src/*.sb' \
- && for test in shell menus desktop dock application switch system status approval; do \
+ && for test in shell menus desktop dock application switch system status approval search; do \
       jinx-try Shell "for _ in 1 2 3; do tests/$test.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Compositor/target/release/compositor-test-client; done"; done \
  && jinx-try Shell 'tests/dark.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Settings/target/release/jinx-settings'
 # With the checks of all recipes, which are written there. Last, since any change

@@ -15,6 +15,7 @@ import Sable.Drawing
 import Sable.IO
 import Sable.Math.Geometry
 import Sable.Time
+import Services
 import Theme
 
 /// An application: one window with what is its own in it, or its items in the
@@ -63,6 +64,10 @@ public final class App {
     /// otherwise.
     public var reopened: ((String[]) -> ())? = none
 
+    /// Run when the user chose something of the application's in the desktop's
+    /// search, with the key that it has in `SearchItems`.
+    public var foundItem: (String) -> () = { _ in }
+
     /// Run once it is quit and its windows are gone. A program stays for as long
     /// as something in it still waits, unseen, so what holds a connection or
     /// listens lets go of that here.
@@ -82,6 +87,9 @@ public final class App {
 
     /// What it was started with that is no option: files to open.
     public internal(set) var arguments: String[] = []
+
+    /// What the user chose in the desktop's search, until it is shown.
+    package var found: String? = none
 
     /// Whom it asks for the documents opened in it before; nobody, in a trial.
     package var recent: @Sendable async (RecentFiles) -> String[] = { _ in [] }
@@ -218,6 +226,7 @@ public final class App {
         app.one = one
         app.recent = { await $0.asked() }
         app.options.read(given)
+        app.found = App.found(in: given)
         app.arguments = given.filter { !$0.hasPrefix("-") }
         // It disposes the platform.
         let code = UiApplication.run(app.hooked(build)) { _ in platform }
@@ -226,6 +235,9 @@ public final class App {
         app.one?.close()
         return code
     }
+
+    /// The key of what it was started for, where that was chosen in the desktop's search.
+    package static fn found(in arguments: String[]) -> String? => arguments.first { $0.hasPrefix(SearchSettings.found) }.map { String($0.dropFirst(SearchSettings.found.count)) }
 
     /// What an application is called: the last part of its id.
     public static fn name(of id: String) -> String {
@@ -495,6 +507,10 @@ public final class App {
 
         filing?.begin()
         started(application)
+        if let key = found {
+            found = none
+            foundItem(key)
+        }
     }
 
     fn dragByContent(_ application: UiApplication) {
@@ -551,7 +567,7 @@ public final class App {
         }
 
         while let given = one?.started.tryReceive() {
-            if let reopened { reopened(given) } else if kind.isInBar { showSettings() }
+            if let key = App.found(in: given) { foundItem(key) } else if let reopened { reopened(given) } else if kind.isInBar { showSettings() }
             // Which the desktop grants for what the user has just done.
             if !kind.isInBar { application.window.focus() }
         }

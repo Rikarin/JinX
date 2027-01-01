@@ -79,7 +79,7 @@ dark, and ⌘= in the menu and by the keyboard.
 | `StatusItem` | An item in the desktop's bar, drawn by a view, with a panel |
 | `SystemRelease` | What system it runs on |
 | `SystemAppearance` | Whether the desktop is dark, for one that changes it |
-| `SearchItems` | What the desktop's search finds of the application, besides the user's files |
+| `SearchItems` | What the desktop's search finds of the application, besides the user's files; `app.foundItem` hears which the user chose |
 | `People`, `SystemPeople` | Who uses this computer, and the lock before that is changed |
 | `AppTrial` | The application without a window, for its tests |
 

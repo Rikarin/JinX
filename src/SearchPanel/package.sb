@@ -1,0 +1,19 @@
+import Sable.Build
+
+// The desktop's search window: what is typed, what is found, and a look at it.
+// Nothing here knows of a screen or how a thing is opened.
+
+let manifest = Package {
+    name: "search-panel",
+    version: "0.1.0",
+    publish: false,
+    targets: [.library(path: "src/SearchPanel.sb")],
+    dependencies: [
+        .path("calculator-engine", "../CalculatorEngine"),
+        .path("folders", "../Folders"),
+        .path("glance-panel", "../GlancePanel"),
+        .path("services", "../Services"),
+        .path("theme", "../Theme"),
+        .git("anbu", "https://github.com/SableLang/Anbu", rev: "36a0f0d666687f18330882df87947d1a476167ce"),
+    ],
+}

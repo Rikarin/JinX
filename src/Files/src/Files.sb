@@ -1002,9 +1002,17 @@ public final class Files {
 
     /// Shows a folder in the one that it is in, selected.
     fn show(_ place: Place) {
-        guard let parent = place.path.parent else { return }
-        go { $0.open(parent, asPlace: true) }
-        now.wanted = [place.path]
+        show(place.path)
+    }
+
+    /// Shows a file where it is, selected.
+    public fn show(_ file: FilePath) {
+        guard let parent = file.parent else { return }
+        if now.folder != parent {
+            go { $0.open(parent, asPlace: true) }
+        }
+
+        now.wanted = [file]
         now.settle()
         change(isOther: true)
     }

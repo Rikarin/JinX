@@ -177,6 +177,16 @@ extension Compositor {
             }
         }
 
+        if symbol == Key.space, modifiers == logo {
+            if let screen = activeScreen {
+                for shell in desktop.shells {
+                    shell.sendSearchAsked(output: name(of: screen.output))
+                }
+            }
+
+            return true
+        }
+
         // Before the menu of an application that may be the one to end.
         if symbol == Key.escape, modifiers == (logo | alt) {
             for shell in desktop.shells {
@@ -186,7 +196,10 @@ extension Compositor {
             return true
         }
 
-        if let menu = focused.flatMap({ menu(of: $0) }), let item = menu.shown.item(keysym: symbol, modifiers: modifiers) {
+        // What is typed into is the shell's: Command-A there selects nothing of an
+        // application's.
+        let isOver = keyboardPart.map { $0.layer >= 2 } ?? false
+        if !isOver, let menu = focused.flatMap({ menu(of: $0) }), let item = menu.shown.item(keysym: symbol, modifiers: modifiers) {
             menu.object.sendActivated(id: item)
             return true
         }

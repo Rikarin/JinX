@@ -1,0 +1,118 @@
+module SearchPanel
+
+import CalculatorEngine
+import Sable.Collections
+import Sable.Text
+import Services
+
+/// One thing that was found.
+@derive(Equatable, Debug)
+public struct Hit: Sendable {
+    @derive(Equatable, Debug)
+    public enum Kind: Sendable {
+        /// What a calculation or a conversion comes to.
+        Answer
+        Application
+
+        /// A page of System Settings; its key is what a link calls it.
+        Setting
+        Folder
+        File
+
+        /// Of an application's own, which is its source.
+        Item
+    }
+
+    public let kind: Kind
+    public let title: String
+    public let detail: String
+    public let source: String
+    public let key: String
+
+    /// Whether it is a file, which has a place in Files and can be looked at.
+    public var isFile: Bool => kind == .File || kind == .Folder
+}
+
+/// Hits of one kind, under what they are.
+@derive(Equatable, Debug)
+public struct Section: Sendable {
+    public let title: String
+    public let hits: Hit[]
+}
+
+/// Puts together what was found, the best first and then what there is of each kind.
+public struct Findings: Sendable {
+    let home: String
+
+    /// What applications are called, by their identifiers.
+    let names: [String: String]
+
+    public init(home: String, names: [String: String]) {
+        self.home = home
+        self.names = names
+    }
+
+    /// Of `text`, for which the index has `found`.
+    public fn sections(of text: String, _ found: SearchResult[]) -> Section[] {
+        let typed = text.trimmed().lowercased()
+        if typed.isEmpty { return [] }
+        let hits = found.map { hit(of: $0) }.toArray()
+        let settings = names[SettingsPages.application] == none ? [] : Findings.settings(of: typed)
+        let answer = Findings.answer(to: text)
+
+        // A page that is called so goes before a file that only has the word in it.
+        let isNamed = found.first.map { $0.kind == "application" || $0.name.lowercased().hasPrefix(typed) } ?? false
+        guard let best = answer ?? (isNamed ? hits.first : settings.first ?? hits.first) else { return [] }
+        var sections = [Section { title: "Top Hit", hits: [best] }]
+        fn add(_ title: String, _ all: Hit[], most: Int) {
+            let rest = all.filter { $0 != best }.prefix(most).toArray()
+            if !rest.isEmpty { sections.append(Section { title: title, hits: rest }) }
+        }
+
+        add("Applications", hits.filter { $0.kind == .Application }.toArray(), most: 4)
+        add("System Settings", settings, most: 3)
+        add("Documents", hits.filter { $0.kind == .File }.toArray(), most: 8)
+        add("Folders", hits.filter { $0.kind == .Folder }.toArray(), most: 4)
+        var sources: String[] = []
+        for hit in hits where hit.kind == .Item && !sources.contains(hit.source) {
+            sources.append(hit.source)
+        }
+
+        for source in sources {
+            add(name(of: source), hits.filter { $0.kind == .Item && $0.source == source }.toArray(), most: 4)
+        }
+
+        return sections
+    }
+
+    fn name(of source: String) -> String => names[source] ?? source
+
+    fn hit(of found: SearchResult) -> Hit {
+        match found.kind {
+            case "application" => return Hit { kind: .Application, title: String(found.name.trimmingSuffix(".app")), detail: found.source == "files" ? folder(of: found.key) : "", source: found.source, key: found.key }
+            case "folder"      => return Hit { kind: .Folder, title: found.name, detail: folder(of: found.key), source: found.source, key: found.key }
+            case "file"        => return Hit { kind: .File, title: found.name, detail: folder(of: found.key), source: found.source, key: found.key }
+            case _             => return Hit { kind: .Item, title: found.name, detail: name(of: found.source), source: found.source, key: found.key }
+        }
+    }
+
+    // As a person calls it, from the home on.
+    fn folder(of path: String) -> String {
+        let folder = path.splitLastOnce("/")?.0 ?? ""
+        let text = "\(folder)"
+        if text == home { return "Home" }
+        return text.hasPrefix("\(home)/") ? text.dropFirst(home.count + 1).split(separator: '/').map { "\($0)" }.joined(separator: " › ") : text
+    }
+
+    static fn answer(to text: String) -> Hit? => QuickAnswer.of(text).map { Hit { kind: .Answer, title: $0.text(NumberStyle(digits: $0.unit == none ? 12 : 8, group: ",")), detail: "\(text.trimmed())", source: "", key: $0.text() } }
+
+    /// Each page once, by its title or else by the first of its topics that has a word
+    /// that begins so.
+    static fn settings(of typed: String) -> Hit[] => SettingsPages.all.compactMap { page in
+        fn begins(_ text: String) -> Bool => text.lowercased().hasPrefix(typed) || text.lowercased().contains(" \(typed)")
+        if begins(page.title) { return Hit { kind: .Setting, title: page.title, detail: "", source: SettingsPages.application, key: page.word } }
+        // A letter or two begin too many of them.
+        guard typed.count > 2, let topic = page.topics.first(where: begins) else { return none }
+        return Hit { kind: .Setting, title: topic, detail: page.title, source: SettingsPages.application, key: page.word }
+    }.toArray()
+}

@@ -212,6 +212,15 @@ fn aFileIsOpenedByTwoClicks() {
 }
 
 @test
+fn aFileIsShownWhereItIs() {
+    trial(.Icons) { trial, files, folder, opened in
+        files.show(folder.appending("c.txt"))
+        trial.turn()
+        expect(files.folder == folder && names(trial) == "a.png b.txt [c.txt] d", names(trial))
+    }
+}
+
+@test
 fn whatIsDoneIsUndone() {
     trial(.Icons) { trial, files, folder, opened in
         click(trial, "a.png")

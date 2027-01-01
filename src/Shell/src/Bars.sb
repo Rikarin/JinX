@@ -10,6 +10,8 @@ import Folders
 import Platform
 import Platform.Ui
 import Platform.Wayland
+import SearchPanel
+import Services
 import Sable.Collections
 import Sable.Drawing
 import Sable.IO
@@ -48,6 +50,10 @@ final class Bars {
     let deskFiles: DeskFiles
     let workWindow: WorkWindow
     let glanceWindow: GlanceWindow
+    var search: SearchPart? = none
+
+    /// Whether the user is asked something that comes before all else.
+    var isBusy: () -> Bool = { false }
     var deskState = DeskState()
     let deskList: String?
 
@@ -215,6 +221,39 @@ final class Bars {
         }
     }
 
+    /// Opens the search window on a screen, or closes it.
+    fn search(on output: String) {
+        if search != none || isBusy() {
+            search?.isClosing = true
+            return
+        }
+
+        guard let display = platform.displays.displays.first(where: { $0.name == output }) ?? platform.displays.displays.first else { return }
+        do {
+            let its = try SearchPart(on: platform, display.index, applications)
+            its.panel.does = [weak self] { deed, hit in self?.act(deed, hit) }
+            search = its
+            say("search on \(display.name)")
+        } catch {
+            say("no window to search in: \(error)")
+        }
+    }
+
+    /// What the user chose of what was found.
+    fn act(_ deed: Choice, _ hit: Hit) {
+        search?.isClosing = true
+        Asking.used(hit)
+        match (deed, hit.kind) {
+            case (.Copy, _)        => platform.clipboard.setContents(ClipboardContents(text: hit.key))
+            case (.Reveal, _)      => _ = applications.open(DesktopMenus.application, ["--show", hit.key])
+            case (.Open, .Setting) => openSettings(hit.key)
+            case (.Open, .Item)    => _ = applications.open(hit.source, ["\(SearchSettings.found)\(hit.key)"])
+            case (.Open, _)        => open([FilePath(hit.key)])
+        }
+
+        say("search: \(deed) \(hit.kind) \(hit.title)")
+    }
+
     static let settings = "io.jinx.SystemSettings"
 
     /// Opens the settings. They run once: where they are open, another start only
@@ -287,11 +326,13 @@ final class Bars {
 
         workWindow.ask(at: now)
         glanceWindow.ask(at: now)
+        search?.platform.asked = now
     }
 
     fn take(_ event: PlatformEvent) {
         workWindow.take(event)
         glanceWindow.take(event)
+        search?.take(event)
         for (id, bar) in all {
             if event.kind == .WindowCloseRequested && event.windowId == bar.window.id {
                 // The compositor closes one as its display goes.
@@ -551,7 +592,12 @@ final class Bars {
                 first?.top.showForceQuit()
             }
 
+            if case .SearchAsked(let output) = heard { search(on: output) }
+
             guard case .Menus(let next) = heard else { continue }
+
+            // The user went elsewhere.
+            if next.application != active.application || next.isDesktop != active.isDesktop { search?.isClosing = true }
             let isSame = next.serial == active.serial
             active = next
             for bar in all.values {
@@ -585,6 +631,13 @@ final class Bars {
         deskFiles.turn()
         wantsFrames = workWindow.turn() || wantsFrames
         wantsFrames = glanceWindow.turn(its) || wantsFrames
+        if search?.isClosing ?? false {
+            search?.end()
+            search = none
+            say("search closed")
+        }
+
+        wantsFrames = (search?.turn() ?? false) || wantsFrames
         for desk in desks.values {
             wantsFrames = desk.turn() || wantsFrames
         }

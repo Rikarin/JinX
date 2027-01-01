@@ -288,6 +288,20 @@ fn withoutADesktopsDialogsNoFileIsAskedFor() {
 }
 
 @test
+fn whatWasChosenInSearchIsToldOnceTheWindowIsThere() {
+    var chosen: String[] = []
+    let trial = AppTrial { app in
+        app.found = App.found(in: ["--other", "--found=note 7"])
+        app.foundItem = { key in chosen.append("\(key) \(app.root.children.contains { $0.tag == "note" })") }
+        app.root.append(Element("note"))
+    }
+
+    trial.turn()
+    expect(chosen == ["note 7 true"], "\(chosen)")
+    trial.end()
+}
+
+@test
 fn itsInterfaceIsMarkupWithTheUtilitiesOfTheTheme() {
     let page = MarkupCompiledFile(path: "ui/page.axml", text: "<page class=\"p-4 bg-raised\"><Button label=\"Go\"/></page>")
     let sheet = MarkupCompiledFile(path: "ui/page.acss", text: "page { @apply gap-2; }")

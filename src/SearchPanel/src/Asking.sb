@@ -1,0 +1,86 @@
+module SearchPanel
+
+import DBus
+import Sable.Concurrency
+import Services
+
+/// Asks the index beside the frame loop, for the last that was typed and no other.
+public final class Asking {
+    /// Asks it for words; none where nobody answers.
+    let ask: @Sendable async (String) -> SearchResult[]?
+    let wake: @Sendable () -> ()
+    let answers: Channel<(Int, SearchResult[])> = Channel()
+
+    // One question after the other: of those typed meanwhile the last is asked.
+    var count: Int = 0
+    var isAsking: Bool = false
+    var next: String? = none
+
+    public init(ask: @escaping @Sendable async (String) -> SearchResult[]? = { await Asking.asked($0) }, wake: @escaping @Sendable () -> ()) {
+        self.ask = ask
+        self.wake = wake
+    }
+
+    /// How many are asked for: more than are shown, since there are some of each kind.
+    static let most: U32 = 60
+
+    static async fn asked(_ words: String) -> SearchResult[]? {
+        guard let connection = try? await Connection.session() else { return none }
+        defer {
+            connection.close()
+        }
+
+        return try? await SearchClient(connection, patience: .seconds(3)).find(words, "", most)
+    }
+
+    /// Tells the index that one was chosen: what is used comes first.
+    public static fn used(_ hit: Hit) {
+        if hit.source.isEmpty || hit.kind == .Setting { return }
+        _ = Task.detached {
+            guard let connection = try? await Connection.session() else { return }
+            defer {
+                connection.close()
+            }
+
+            try? await SearchClient(connection).used(hit.source, hit.key)
+        }
+    }
+
+    fn look(for words: String) {
+        next = words
+        begin()
+    }
+
+    /// What is asked is for nobody any more.
+    fn forget() {
+        next = none
+        count += 1
+    }
+
+    fn begin() {
+        guard !isAsking, let words = next else { return }
+        next = none
+        isAsking = true
+        count += 1
+        let id = count
+        let answers = answers
+        let ask = ask
+        let wake = wake
+        _ = Task.detached {
+            answers.trySend((id, await ask(words) ?? []))
+            wake()
+        }
+    }
+
+    /// The answer to what was typed last, once there is one.
+    fn take() -> SearchResult[]? {
+        guard let (id, found) = answers.tryReceive() else { return none }
+        isAsking = false
+        if next != none {
+            begin()
+            return none
+        }
+
+        return id == count ? found : none
+    }
+}

@@ -46,6 +46,8 @@ fn main() -> Int {
         let backdrops = try Backdrops(on: platform, pictures: folder, always: picture)
         let bars = Bars(on: platform, Applications(in: applications, socket: socket), Computer(folder: power), backdrops)
         let approvals = Approvals(on: platform, socket: approval)
+        // Nothing is over that question.
+        bars.isBusy = { approvals.isOpen }
         backdrops.follow()
         bars.follow()
         Systemd.notify("READY=1")
