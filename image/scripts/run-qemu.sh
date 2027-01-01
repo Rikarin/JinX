@@ -676,6 +676,14 @@ if [ "$check" -eq 1 ]; then
             await 'menu exported' 60              || verdict="$verdict menu"
             await 'JINX-WL-DEMO-OK' 120           || verdict="$verdict client"
 
+            # And by Vulkan, in an image that has a driver for it.
+            # shellcheck disable=SC2016
+            type_line 'm=VULKAN; if [ -e /usr/bin/jinx-vk-probe ]; then echo "$m-THERE"; systemctl start jinx-vk-probe; else echo "$m-NOT"; fi'
+            await 'VULKAN-[TN]' 60 || verdict="$verdict vulkan"
+            if await 'VULKAN-THERE' 1; then
+                await 'JINX-VK-PROBE-OK' 300 || verdict="$verdict vulkan-client"
+            fi
+
             # Another that stays open, to look at. A window is as far below the
             # bar, which is 28 high, as from the left. Its border is one color all
             # around, so that is the pixel at its left edge, and its corners

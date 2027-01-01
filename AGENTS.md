@@ -12,9 +12,7 @@ read [src/JinX/AGENTS.md](src/JinX/AGENTS.md) too.
 
 - **What we write is Sable.** Not C#, and not C or C++ where Sable can do it.
   Upstream projects (the kernel, systemd, wlroots, Mesa) stay in the language
-  they are in. The C from trinix2 (`jinx-wl-demo`, `jinx-vk-probe`) is waiting to
-  be replaced: do not add to it what could be Sable. Shell is for recipes and
-  build scripts.
+  they are in. Shell is for recipes and build scripts.
 - **Look for it before writing it.** Sable's library, then
   [Anbu](https://github.com/SableLang/Anbu) for UI, then
   [Platform](https://github.com/SableLang/Platform) for windows, input,

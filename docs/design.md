@@ -24,8 +24,7 @@ C#, PowerShell and Vixen; where it does, this page wins.
 **Sable is the language.** It takes the place of C# everywhere, and of C and
 C++ wherever we would otherwise write our own. Upstream projects stay in the
 language they are in: rewriting the kernel, systemd, wlroots or Mesa is not a
-goal. The C that came along from the proof of concept (`jinx-wl-demo`,
-`jinx-vk-probe`) is there until Sable replaces it.
+goal.
 
 **The compositor calls wlroots directly.** The binding is generated from
 wlroots' own headers by `sable bindgen` as the compositor is built, so struct

@@ -1,6 +1,7 @@
 module Wire
 
 import Sable.Concurrency
+import Sable.Interop
 import Sable.IO
 import Sable.Net
 import Sable.Text
@@ -109,6 +110,7 @@ public final class Connection {
     /// What is sent as something is next waited for, all at once: written one
     /// by one, the rest would find the connection closed after a mistake.
     var unsent: U8[] = []
+    var unsentFiles: OwnedFd[] = []
     var last: U32 = 2
 
     /// What there is to bind, by interface: its number, and nothing yet.
@@ -142,6 +144,12 @@ public final class Connection {
 
     public fn send(_ object: U32, _ opcode: U32, _ arguments: Arguments = Arguments()) {
         unsent.append(contentsOf: message(object, opcode, arguments))
+    }
+
+    /// One with an open file among its arguments, which goes beside the bytes.
+    public fn send(_ object: U32, _ opcode: U32, _ arguments: Arguments, file: consuming OwnedFd) {
+        send(object, opcode, arguments)
+        unsentFiles.append(file)
     }
 
     fn message(_ object: U32, _ opcode: U32, _ arguments: Arguments) -> U8[] {
@@ -197,11 +205,17 @@ public final class Connection {
         if !unsent.isEmpty {
             let bytes = unsent
             unsent = []
-            try await stream.write(bytes[0...])
+            // Closed here once they are sent: the compositor has its own.
+            var files: OwnedFd[] = []
+            while let one = unsentFiles.popLast() {
+                files.insert(one, at: 0)
+            }
+
+            if files.isEmpty { try await stream.write(bytes[0...]) } else { try await stream.write(bytes, descriptors: files) }
         }
     }
 
-    /// Sends what waits, for one that is not async.
+    /// Sends what waits, for one that is not async and sends no files.
     public fn flushNow() throws {
         if !unsent.isEmpty {
             let bytes = unsent

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # JinX's own protocols, as the compositor serves them: to a client that makes every
-# mistake there is, to one with two menus, and to jinx-wl-demo, whose tables are
-# wayland-scanner's and not ours.
+# mistake there is, to one with two menus, and to jinx-wl-demo, which the check of
+# the image goes by.
 # usage: extensions.sh <program> <client> <jinx-wl-demo>
 set -euo pipefail
 # shellcheck source=src/Compositor/tests/common.sh

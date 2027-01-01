@@ -1,0 +1,40 @@
+module Main
+
+import Sable.IO
+import Wire
+
+let usage: String = "usage: jinx-wl-demo [--frames <number>]"
+
+/// Every line that a check looks for begins with this.
+fn tell(_ line: String) {
+    print("JINX-WL-DEMO: \(line)")
+    try? Console.flush()
+}
+
+/// A window by nothing but the protocol: no library is between, and the
+/// compositor knows nothing of it. Each step says a line, so that whoever reads
+/// the console of a machine without a screen sees which one failed.
+fn main() async -> Int {
+    var frames = 10
+    let arguments = Environment.arguments()
+    if !arguments.isEmpty {
+        guard arguments.count == 2 && arguments[0] == "--frames", let wanted = try? Int.parse(arguments[1]) else {
+            Console.writeErrorLine(usage)
+            return 2
+        }
+
+        frames = wanted
+    }
+
+    var isWell = false
+    do {
+        let client = try await Connection.open()
+        tell("connected to \(Environment.variables()["WAYLAND_DISPLAY"] ?? "")")
+        isWell = try await Demo(client, frames: frames).run()
+    } catch {
+        Console.writeErrorLine("JINX-WL-DEMO: \(error)")
+    }
+
+    print("JINX-WL-DEMO-\(isWell ? "OK" : "FAILED")")
+    return isWell ? 0 : 1
+}

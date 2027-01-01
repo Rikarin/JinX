@@ -53,10 +53,9 @@ RUN archive=$(jinx-fetch inter) && dir=/usr/share/fonts/truetype/inter && mkdir 
  && unzip -qj "$archive" 'extras/ttf/Inter-Regular.ttf' 'extras/ttf/Inter-Medium.ttf' 'extras/ttf/Inter-Bold.ttf' -d "$dir" && rm "$archive"
 
 COPY base/recipes/jinx-protocols/protocol /protocol
-COPY base/recipes/jinx-wl-demo/src/demo.c /demo.c
 COPY src /work
 COPY docker/scripts/jinx-try /usr/local/bin/
-RUN jinx-try Compositor 'tests/run.sh /protocol /demo.c'
+RUN jinx-try Compositor 'tests/run.sh /protocol'
 
 # Platform, Anbu and Clients where Sable keeps what it fetched from git, as
 # jinx_sable_packages in base/scripts/build-base.sh puts them.
@@ -114,6 +113,10 @@ RUN jinx-try Shell './generate.sh /protocol && sable build --release --locked --
  && for test in shell menus desktop dock application switch system status approval search; do \
       jinx-try Shell "for _ in 1 2 3; do tests/$test.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Compositor/target/release/compositor-test-client; done"; done \
  && jinx-try Shell 'tests/dark.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Settings/target/release/jinx-settings'
+# After all that has a window: with a driver for Vulkan those would draw by it.
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends libvulkan1 mesa-vulkan-drivers && rm -rf /var/lib/apt/lists/* \
+ && jinx-try VulkanProbe 'sable fmt --check' \
+      'sable build --locked --offline && tests/probe.sh /work/Compositor/target/release/jinx-compositor target/dev/jinx-vk-probe'
 # With the checks of all recipes, which are written there. Last, since any change
 # to a recipe has it run again.
 COPY base/recipes /recipes

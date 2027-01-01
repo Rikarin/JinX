@@ -1,0 +1,46 @@
+module Main
+
+import Sable.Interop
+import Sable.IO
+
+/// A picture in memory that the compositor has as well: the file is in the
+/// session's folder, which is no disk.
+final class Picture {
+    let width: Int
+    let height: Int
+    let made: TempFile
+    var bytes: U8[]
+
+    init(_ width: Int, _ height: Int) throws {
+        self.width = width
+        self.height = height
+        made = try Temp.file(in: Environment.variables()["XDG_RUNTIME_DIR"].map { FilePath($0) })
+        bytes = U8[](repeating: 255, count: width * height * 4)
+    }
+
+    var size: Int => bytes.count
+
+    /// The file once more, to hand over.
+    fn shared() throws -> OwnedFd {
+        var options = OpenOptions()
+        options.read = true
+        options.write = true
+        return try (try File.open(made.path, options: options)).takeDescriptor()
+    }
+
+    /// A gradient with a border, so that a picture of the screen shows whether it
+    /// came whole and the right way up. Its blue changes from one to the next.
+    fn paint(_ tick: Int) throws {
+        for y in 0..<height {
+            for x in 0..<width {
+                let isBorder = x < 3 || y < 3 || x >= width - 3 || y >= height - 3
+                let at = (y * width + x) * 4
+                bytes[at] = isBorder ? 0x20 : .truncating(tick * 8)
+                bytes[at + 1] = isBorder ? 0x60 : .truncating(y * 255 / height)
+                bytes[at + 2] = isBorder ? 0xff : .truncating(x * 255 / width)
+            }
+        }
+
+        try made.file.write(at: 0, bytes[0...])
+    }
+}

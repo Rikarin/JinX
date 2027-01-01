@@ -1,0 +1,114 @@
+module Main
+
+import Platform
+import Platform.Graphics
+import Platform.Graphics.Vulkan
+import Platform.Wayland
+import Sable.IO
+import Sable.Math.Geometry
+
+let usage: String = "usage: jinx-vk-probe [--frames <number>] [--no-window]"
+
+/// A step that went well. The first that is missing is the one that failed.
+fn tell(_ line: String) {
+    print("JINX-VK-PROBE: \(line)")
+    try? Console.flush()
+}
+
+/// The loader, its driver, the device, the swapchain and what it shows, each with
+/// a line, so that "no Vulkan" has a reason. Nothing is drawn but one color over
+/// all of it: shaders of its own would only be tried besides.
+fn main() -> Int {
+    var (frames, hasWindow) = (0, true)
+    var arguments = Environment.arguments()
+    while !arguments.isEmpty {
+        let one = arguments.remove(at: 0)
+        if one == "--no-window" {
+            hasWindow = false
+        } else if one == "--frames", let wanted = arguments.first.flatMap({ try? Int.parse($0) }) {
+            frames = wanted
+            arguments.remove(at: 0)
+        } else {
+            Console.writeErrorLine(usage)
+            return 2
+        }
+    }
+
+    do {
+        if hasWindow {
+            try probeWindow(frames)
+        } else {
+            try probe(.nothing, frames: 0) { }
+        }
+    } catch {
+        Console.writeErrorLine("JINX-VK-PROBE: \(error)")
+        print("JINX-VK-PROBE-FAILED")
+        return 1
+    }
+
+    print("JINX-VK-PROBE-OK")
+    return 0
+}
+
+fn probeWindow(_ frames: Int) throws {
+    let platform = try WaylandPlatform()
+    defer {
+        platform.dispose()
+    }
+
+    let window = try platform.create(WindowOptions(title: "JinX Vulkan probe", isVisible: true))
+    _ = platform.pumpEvents()
+    tell("window of \(window.pixelSize.x)x\(window.pixelSize.y)")
+    try probe(window.surface.handle, size: window.pixelSize, frames: frames) { _ = platform.pumpEvents() }
+}
+
+/// On a surface, or with `.nothing` up to the device. `between` is run after each
+/// picture.
+fn probe(_ surface: SurfaceHandle, size: Int2 = .zero, frames: Int, _ between: () -> ()) throws {
+    if let reason = VulkanLoader.unavailableReason { throw GraphicsError.Unsupported(reason) }
+    tell("loader \(VulkanLoader.resolvedPath ?? "")")
+    var options = VulkanDeviceOptions()
+    options.surface = surface
+    options.applicationName = "jinx-vk-probe"
+    options.enableValidation = false
+    let device = try VulkanDevice.create(options)
+    defer {
+        device.dispose()
+    }
+
+    tell("device \(device.adapter.name) (\(device.adapter.kind), driver \(device.adapter.driverVersion))")
+    if frames > 0 {
+        let chain = try device.createSwapchain(SwapchainDescription(surface: surface, size: size, format: .Bgra8UNorm))
+        defer {
+            device.waitIdle()
+            chain.dispose()
+        }
+
+        tell("swapchain \(chain.size.x)x\(chain.size.y) of \(chain.imageCount)")
+        for frame in 0..<frames {
+            let (status, view) = chain.acquireNextImage()
+            if status != .Ready && status != .Suboptimal { throw GraphicsError.Invalid("no image for frame \(frame): \(status)") }
+            // Another in each, for who looks at it to see that it lives.
+            draw(device, chain, view, Vector4(0.15, 0.35 + 0.5 * F32(frame) / F32(frames), 0.65, 1))
+            let shown = chain.present()
+            if shown != .Ready && shown != .Suboptimal { throw GraphicsError.Invalid("frame \(frame) was not shown: \(shown)") }
+            // One after the other: of two at once, the first may be wrong unseen.
+            device.waitIdle()
+            between()
+        }
+    }
+
+    tell("frames=\(frames)")
+}
+
+fn draw(_ device: VulkanDevice, _ chain: any Swapchain, _ view: TextureViewHandle, _ color: Vector4) {
+    device.beginFrame()
+    let list = device.beginCommandList(.Graphics, name: "probe")
+    list.barrier(BarrierGroup(textures: [TextureBarrier(texture: chain.currentTexture, before: .Undefined, after: .ColorTarget)]))
+    list.beginRenderPass(RenderPassDescription(colorAttachments: [ColorAttachment(view: view, load: .Clear, store: .Store, clearColor: color)], name: "probe"))
+    list.endRenderPass()
+    list.barrier(BarrierGroup(textures: [TextureBarrier(texture: chain.currentTexture, before: .ColorTarget, after: .Present)]))
+    list.finish()
+    device.graphicsQueue.submit([list])
+    device.endFrame()
+}

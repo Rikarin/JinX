@@ -1,0 +1,159 @@
+module Main
+
+import Wire
+
+final class Demo {
+    let client: Connection
+    let wanted: Int
+    let width = 640
+    let height = 480
+    var frames = 0
+
+    init(_ client: Connection, frames: Int) {
+        self.client = client
+        wanted = frames
+    }
+
+    fn has(_ interface: String) -> Int => client.globals[interface] == none ? 0 : 1
+
+    /// Whether all went as it should, once it has drawn as often as is wanted or
+    /// its window is closed.
+    async fn run() throws -> Bool {
+        tell("globals compositor=\(has("wl_compositor")) shm=\(has("wl_shm")) xdg_wm_base=\(has("xdg_wm_base")) seat=\(has("wl_seat"))")
+        tell("jinx globals shell=\(has(JinxShellV1.name)) menu=\(has(JinxMenuManagerV1.name))")
+        let compositor = try await client.bind("wl_compositor", version: 4)
+        let memory = try await client.bind("wl_shm")
+        client.wmBase = try await client.bind("xdg_wm_base")
+        let surface = client.newId()
+        client.send(compositor, 0, Arguments().number(surface))
+        let window = client.newId()
+        client.send(client.wmBase, 2, Arguments().number(window).number(surface))
+        let toplevel = client.newId()
+        client.send(window, 1, Arguments().number(toplevel))
+        client.send(toplevel, 2, Arguments().text("JinX Wayland demo"))
+        client.send(toplevel, 3, Arguments().text("io.jinx.WaylandDemo"))
+
+        // Another compositor has neither of these, and the window is shown there.
+        let shell = has(JinxShellV1.name) == 1 ? JinxShellV1 { connection: client, object: try await client.bind(JinxShellV1.name) } : none
+        let decoration = shell.map { decorate($0, toplevel, compositor) }
+        let menu = has(JinxMenuManagerV1.name) == 1 ? menus(JinxMenuManagerV1 { connection: client, object: try await client.bind(JinxMenuManagerV1.name) }) : none
+
+        // With no picture: it asks for the size that has to be known before.
+        client.send(surface, 6)
+        var (capabilities, hasShadow, isClosed) = (0 as U32, false, false)
+        var picture: Picture? = none
+        var (buffer, callback) = (0 as U32, 0 as U32)
+        while !isClosed && frames < wanted {
+            let event = try await client.next()
+            if case .Capabilities(let all) = shell?.heard(event) ?? .Nothing {
+                capabilities = all
+                tell("shell capabilities shadow=\((all & JinxShellV1.Capability.shadow) == 0 ? 0 : 1) blur=\((all & JinxShellV1.Capability.blur) == 0 ? 0 : 1)")
+            }
+
+            match decoration?.heard(event) ?? .Nothing {
+                case .ControlActivated(let control) => {
+                    tell("control activated \(control)")
+                    isClosed = control == JinxShellSurfaceV1.Control.close
+                }
+                case .ControlHover(let control, let state) => tell("control hover \(control) state \(state)")
+                case .ShadowApplied(let left, let top, let right, let bottom) => {
+                    hasShadow = true
+                    tell("shadow margins \(left),\(top),\(right),\(bottom)")
+                }
+                case .Nothing => ()
+            }
+
+            match menu?.heard(event) ?? .Nothing {
+                case .Activated(let id) => tell("menu item \(id) activated")
+                // Nothing to add to it, which the shell waits to hear.
+                case .AboutToShow(let id) => {
+                    tell("menu \(id) about to show")
+                    menu?.commit()
+                }
+                case .Closed  => tell("menu closed")
+                case .Nothing => ()
+            }
+
+            match (event.object, event.opcode) {
+                case (toplevel, 1) => {
+                    tell("close requested")
+                    isClosed = true
+                }
+                case (window, 0) => {
+                    client.send(window, 4, Arguments().number(event.number(0)))
+                    if picture == none {
+                        tell("configured \(width)x\(height)")
+                        let made = try Picture(width, height)
+                        picture = made
+                        try made.paint(0)
+                        let pool = client.newId()
+                        client.send(memory, 0, Arguments().number(pool).signed(I32(made.size)), file: try made.shared())
+                        buffer = client.newId()
+                        client.send(pool, 0, Arguments().number(buffer).signed(0).signed(I32(width)).signed(I32(height)).signed(I32(width * 4)).number(0))
+                        client.send(pool, 1)
+                        callback = draw(buffer, on: surface)
+                    }
+                }
+                case (callback, 0) where callback != 0 => {
+                    frames += 1
+                    if frames < wanted, let picture {
+                        try picture.paint(frames)
+                        callback = draw(buffer, on: surface)
+                    }
+                }
+                case _ => ()
+            }
+        }
+
+        tell("frames=\(frames)")
+        if shell != none { tell("shell round trip capabilities=\(capabilities) shadow=\(hasShadow ? 1 : 0)") }
+        if menu != none { tell("menu exported") }
+        // What is there and then says nothing is worse than what is not there.
+        return frames >= wanted && (shell == none || hasShadow)
+    }
+
+    /// Shows the picture, and gives the callback that says when it was.
+    fn draw(_ buffer: U32, on surface: U32) -> U32 {
+        let callback = client.newId()
+        client.send(surface, 3, Arguments().number(callback))
+        client.send(surface, 1, Arguments().number(buffer).signed(0).signed(0))
+        client.send(surface, 9, Arguments().signed(0).signed(0).signed(I32(width)).signed(I32(height)))
+        client.send(surface, 6)
+        return callback
+    }
+
+    /// Says where a title bar and its buttons would be. None is painted: the
+    /// compositor goes by what it is told.
+    fn decorate(_ shell: JinxShellV1, _ toplevel: U32, _ compositor: U32) -> JinxShellSurfaceV1 {
+        let made = shell.getShellSurface(toplevel: toplevel)
+        made.setShadow(style: JinxShellSurfaceV1.ShadowStyle.window)
+        made.setResizeInset(inset: 4)
+        for control in 0..<3 {
+            made.setControl(control: U32(control), x: I32(12 + control * 20), y: 7, width: 14, height: 14)
+        }
+
+        let strip = client.newId()
+        client.send(compositor, 1, Arguments().number(strip))
+        client.send(strip, 1, Arguments().signed(72).signed(0).signed(I32(width - 72)).signed(28))
+        made.setDragRegion(`region`: strip)
+        client.send(strip, 0)
+        return made
+    }
+
+    /// Two menus with a line, a mark and two shortcuts.
+    fn menus(_ manager: JinxMenuManagerV1) -> JinxMenuV1 {
+        let menu = manager.getMenuBar()
+        menu.insert(id: 1, parent: 0, index: -1, kind: JinxMenuV1.Kind.submenu, label: "_File")
+        menu.insert(id: 2, parent: 1, index: -1, kind: JinxMenuV1.Kind.item, label: "_New Window")
+        // By the letter's own number, as xkbcommon has it.
+        menu.setAccelerator(id: 2, keysym: 0x6e, modifiers: JinxMenuV1.Modifier.logo)
+        menu.insert(id: 3, parent: 1, index: -1, kind: JinxMenuV1.Kind.separator, label: "")
+        menu.insert(id: 4, parent: 1, index: -1, kind: JinxMenuV1.Kind.item, label: "_Close")
+        menu.setAccelerator(id: 4, keysym: 0x77, modifiers: JinxMenuV1.Modifier.logo)
+        menu.insert(id: 5, parent: 0, index: -1, kind: JinxMenuV1.Kind.submenu, label: "_View")
+        menu.insert(id: 6, parent: 5, index: -1, kind: JinxMenuV1.Kind.checkbox, label: "_Show Grid")
+        menu.update(id: 6, label: "_Show Grid", state: JinxMenuV1.State.enabled | JinxMenuV1.State.checked)
+        menu.commit()
+        return menu
+    }
+}

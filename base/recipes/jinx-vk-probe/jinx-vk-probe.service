@@ -1,18 +1,15 @@
-# The Vulkan runtime's exit criterion, as a unit.
+# Whether Vulkan works: see src/VulkanProbe.
 #
-# Not enabled, for jinx-wl-demo.service's reason: a check that produces a
-# verdict on demand beats one that produces noise at every boot.
+# Not enabled: it would open at every boot. The check that needs it starts it.
 #
 #   systemctl start jinx-vk-probe.service
 #   journalctl -u jinx-vk-probe -o cat --no-pager
 #
-# Expect four lines naming each link of the chain, then the device — which on a
-# machine with no GPU reads "llvmpipe (LLVM 21.1.0, 128 bits)", type CPU, and
-# that is the correct answer here rather than a fallback.
+# On a machine with no GPU the device is llvmpipe, which draws on the processor.
 
 [Unit]
 Description=JinX Vulkan probe
-Documentation=https://github.com/rikarin/jinx
+Documentation=https://github.com/Rikarin/JinX
 After=jinx-compositor.service
 Requires=jinx-compositor.service
 
