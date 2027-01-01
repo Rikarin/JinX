@@ -1,0 +1,89 @@
+module Spaces
+
+import Sable.Math
+
+/// Where all is in the overview of a screen. The same windows are always in the
+/// same places, and each is near to where it was, so that one is found again.
+public enum Overview {
+    /// Between two windows, and around all of them.
+    static let gap: F64 = 32
+
+    /// The windows, each beside or below the others and all as much smaller, none
+    /// larger than it is. They come in any order, and their places in the same.
+    public static fn arrange(_ windows: Spot[], in area: Spot) -> Spot[] {
+        if windows.isEmpty { return [] }
+        let down = (0..<windows.count).sorted(by: { one, other in
+            let (a, b) = (windows[one], windows[other])
+            return a.centerY != b.centerY ? a.centerY < b.centerY : a.centerX != b.centerX ? a.centerX < b.centerX : one < other
+        })
+
+        var best: (rows: Int[][], scale: F64) = ([], 0)
+        for number in 1...windows.count {
+            let rows = (0..<number).map { row in
+                down[(row * windows.count / number)..<((row + 1) * windows.count / number)].sorted(by: { one, other in
+                    windows[one].centerX != windows[other].centerX ? windows[one].centerX < windows[other].centerX : one < other
+                })
+            }.toArray()
+
+            let scale = scale(of: rows, windows, in: area)
+            if scale > best.scale + 0.001 { best = (rows, scale) }
+        }
+
+        let (rows, scale) = best
+        var made = windows
+        let heights = rows.map { row in
+            row.map { windows[$0].height }.max()! * scale
+        }.toArray()
+
+        var y = area.centerY - (heights.reduce(0, { $0 + $1 }) + gap * F64(rows.count - 1)) / 2
+        for (row, height) in zip(rows, heights) {
+            let width = row.reduce(0.0) { $0 + windows[$1].width * scale } + gap * F64(row.count - 1)
+            var x = area.centerX - width / 2
+            for index in row {
+                let its = windows[index]
+                made[index] = Spot(x: x, y: y + (height - its.height * scale) / 2, width: its.width * scale, height: its.height * scale)
+                x += its.width * scale + gap
+            }
+
+            y += height + gap
+        }
+
+        return made
+    }
+
+    static fn scale(of rows: Int[][], _ windows: Spot[], in area: Spot) -> F64 {
+        var scale: F64 = 1
+        var height: F64 = 0
+        for row in rows {
+            let width = row.reduce(0.0) { $0 + windows[$1].width }
+            scale = min(scale, (area.width - gap * F64(row.count + 1)) / width)
+            height += row.map { windows[$0].height }.max()!
+        }
+
+        return max(0.02, min(scale, (area.height - gap * F64(rows.count + 1)) / height))
+    }
+
+    /// How high the row of spaces is, at the upper edge of a screen.
+    public static fn rowHeight(of screen: Spot) -> F64 => (screen.height * 0.12).rounded() + 52
+
+    /// The spaces in that row, small pictures of the screen beside each other in
+    /// its middle, and the button after them that makes another.
+    public static fn row(_ count: Int, on screen: Spot) -> (spaces: Spot[], add: Spot) {
+        let (between, button) = (16.0, 36.0)
+        let most = screen.width - 2 * (button + 2 * between)
+        var height = (screen.height * 0.12).rounded()
+        let wanted = F64(count) * height * screen.width / screen.height + F64(count - 1) * between
+        if wanted > most {
+            height = max(8, (most - F64(count - 1) * between) / F64(count) * screen.height / screen.width)
+        }
+
+        let width = (height * screen.width / screen.height).rounded()
+        let all = F64(count) * width + F64(count - 1) * between
+        let (left, top) = ((screen.centerX - all / 2).rounded(), screen.y + 16)
+        let spaces = (0..<count).map { Spot(x: left + F64($0) * (width + between), y: top, width: width, height: height) }.toArray()
+        return (spaces, Spot(x: screen.x + screen.width - between - button, y: top + (height - button) / 2, width: button, height: button))
+    }
+
+    /// Which place in the row one that is dragged to `x` takes.
+    public static fn index(at x: F64, in row: Spot[]) -> Int => max(0, min(row.count - 1, row.filter { $0.centerX < x }.count))
+}

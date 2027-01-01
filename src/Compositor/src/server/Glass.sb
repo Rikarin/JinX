@@ -124,6 +124,24 @@ extension Compositor: ExtBackgroundEffectManagerV1Requests {
         }
     }
 
+    /// Has a part of an output drawn again, in its pixels, in the frame that is made
+    /// next.
+    static fn redraw(_ place: wlr_box, on shown: RawPtr<wlr_scene_output>) {
+        unsafe {
+            let output = shown.load().output.load()
+            var box = shared(place, Rounding.box(0, 0, output.width, output.height))
+            if box.width == 0 || box.height == 0 { return }
+            Memory.withPointer(to: &box) { box in
+                unsafe {
+                    wlr_damage_ring_add_box(shown.pointer(to: \.damage_ring), box)
+                }
+            }
+
+            let damage = shown.pointer(to: \.WLR_PRIVATE.pending_commit_damage)
+            _ = pixman_region32_union_rect(damage, damage, box.x, box.y, U32(box.width), U32(box.height))
+        }
+    }
+
     /// Says where glass lies on an output, before it is drawn. What is blurred
     /// comes from all around it, so where any of that is drawn all of it is:
     /// else the blur would be of a picture with the glass in it already.
@@ -142,20 +160,10 @@ extension Compositor: ExtBackgroundEffectManagerV1Requests {
                 }
             }
 
-            let ring = shown.pointer(to: \.damage_ring)
             let damage = shown.pointer(to: \.WLR_PRIVATE.pending_commit_damage)
             let output = shown.load().output.load()
             fn redraw(_ box: wlr_box) {
-                var box = box
-                unsafe {
-                    Memory.withPointer(to: &box) { box in
-                        unsafe {
-                            wlr_damage_ring_add_box(ring, box)
-                        }
-                    }
-
-                    _ = pixman_region32_union_rect(damage, damage, box.x, box.y, U32(box.width), U32(box.height))
-                }
+                Compositor.redraw(box, on: shown)
             }
 
             if isNew {

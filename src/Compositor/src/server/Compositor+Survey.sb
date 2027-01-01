@@ -1,0 +1,543 @@
+module Main
+
+import Sable.Interop
+import Sable.Math
+import Spaces
+import Wlroots
+
+/// What a walk over the surfaces of a client counts.
+struct Count {
+    var drawn: U32 = 0
+    var time: timespec
+}
+
+fn count(_ surface: RawPtr<wlr_surface>, _ _x: CInt, _ _y: CInt, _ data: RawPtr<Opaque>) {
+    unsafe {
+        let walk = data.cast(to: Count.self)
+        walk.pointer(to: \.drawn).store(walk.load().drawn &+ surface.load().current.seq)
+        // What is on no screen is drawn on as well, to be seen in the row.
+        wlr_surface_send_frame_done(surface, walk.pointer(to: \.time))
+    }
+}
+
+// The overview of all windows and desktops (Control-Up, or three fingers up).
+extension Compositor {
+    /// Opens the overview, or closes it where it is open.
+    fn turnSurvey() {
+        if let survey, survey.slide.target == 1 {
+            endSurvey()
+        } else if startSurvey() {
+            survey?.slide.send(to: 1)
+        }
+    }
+
+    /// Has one that is yet to open; whether there is one.
+    fn startSurvey() -> Bool {
+        if survey != none { return true }
+        guard case .Free = pointer, !screens.isEmpty else { return false }
+        closePanels()
+        closeMenus()
+        for flight in flights {
+            let window = flight.window
+            ground(window)
+            unsafe {
+                wlr_scene_node_set_enabled(window.node, window.isOpen)
+            }
+        }
+
+        survey = Survey(screens.map { screen in
+            let made = SurveyScreen(screen.output, under: layers.survey)
+            unsafe {
+                wlr_scene_node_set_position(made.cover.cast(to: wlr_scene_node.self), screen.area.x, screen.area.y)
+                wlr_scene_rect_set_size(made.cover, screen.area.width, screen.area.height)
+            }
+
+            return made
+        }.toArray())
+
+        showLayers(false)
+        for screen in screens {
+            slides[screen.output.address] = none
+            placeSpaces(on: screen.output)
+        }
+
+        leave("default")
+        return true
+    }
+
+    /// Has the windows go back to where they are.
+    fn endSurvey() {
+        guard let survey else { return }
+        survey.hold = none
+        survey.slide.send(to: 0)
+        wakeSurvey()
+    }
+
+    /// Ends it at once: what is on the screens has changed, or it has closed.
+    fn dropSurvey() {
+        guard survey != none else { return }
+        rounding.survey = none
+        survey = none
+        showLayers(true)
+        for shell in desktop.shells {
+            shell.sendOverviewEnded()
+        }
+
+        for screen in screens {
+            placeSpaces(on: screen.output)
+        }
+
+        revealParts()
+        say("overview closed")
+        point()
+    }
+
+    /// What the overview is drawn over need not be drawn itself.
+    fn showLayers(_ isShown: Bool) {
+        for tree in [layers.parts[0], layers.parts[1], layers.windows, layers.spaces] {
+            unsafe {
+                wlr_scene_node_set_enabled(tree.cast(to: wlr_scene_node.self), isShown)
+            }
+        }
+    }
+
+    fn wakeSurvey() {
+        for its in survey?.screens ?? [] {
+            unsafe {
+                wlr_output_schedule_frame(its.output)
+            }
+        }
+    }
+
+    /// Whether it is on its way to be closed, by itself.
+    var isClosing: Bool => survey.map { $0.slide.target == 0 && !$0.slide.isHeld } ?? false
+
+    /// Whether the pointer is the overview's, and not with the bar or the dock.
+    var isSurveying: Bool => survey.map { $0.hold != none || under() == none } ?? false
+
+    /// The windows that a space shows, the one in front last.
+    fn windows(in space: Space) -> Window[] => windows.filter { $0.isOpen && !$0.isPanel && self.space(of: $0) === space }
+
+    // MARK: Drawing
+
+    /// Has the overview go on, before an output is drawn, and says what of it is to
+    /// be drawn there.
+    fn placeSurvey(on output: RawPtr<wlr_output>, _ shown: RawPtr<wlr_scene_output>) {
+        rounding.survey = none
+        guard let survey else { return }
+        let now = milliseconds()
+        let passed = min(F64(now &- survey.time) / 1000, 0.05)
+        survey.time = now
+        survey.part = min(1, passed * 16)
+        // The last of it is not to be seen, and keeps the user waiting.
+        if survey.slide.step(passed) && survey.slide.at == 0 || isClosing && survey.slide.at < 0.004 {
+            dropSurvey()
+            return
+        }
+
+        guard let screen = screens.first(where: { $0.output == output }), let its = survey.screens.first(where: { $0.output == output }) else { return }
+        let isSettled = settle(its, on: screen)
+        for box in its.take(strokes(of: its, on: screen)) {
+            Compositor.redraw(box, on: shown)
+        }
+
+        rounding.survey = (Rounding.times(Rounding.box(0, 0, screen.area.width, screen.area.height), rounding.scale), its)
+        tell(of: its, on: screen, isSettled: isSettled && survey.slide.at > 0.995 && !survey.slide.isHeld)
+        // What clients draw is looked at each time.
+        unsafe {
+            wlr_output_schedule_frame(output)
+        }
+    }
+
+    /// What of the screen the row and the windows have: all below the bar.
+    fn room(of screen: Screen) -> Spot {
+        var made = Spot(screen.area)
+        made.y = F64(screen.free.y)
+        made.height -= F64(screen.free.y - screen.area.y)
+        return made
+    }
+
+    /// Brings all a little nearer to where it belongs; whether it is there.
+    fn settle(_ its: SurveyScreen, on screen: Screen) -> Bool {
+        guard let survey, let seen = space(on: screen.output) else { return true }
+        var isSettled = true
+        fn go(_ from: Spot?, _ to: Spot) -> Spot {
+            guard let from, !from.isNear(to) else { return to }
+            isSettled = false
+            return from.toward(to, survey.part)
+        }
+
+        let room = room(of: screen)
+        var area = Spot(screen.free)
+        let row = Overview.rowHeight(of: room)
+        area.y += row
+        area.height -= row
+        let windows = windows(in: seen)
+        let isNew = its.windows.isEmpty
+        var spots: [Int: Spot] = [:]
+        for (window, spot) in zip(windows, Overview.arrange(windows.map { Spot($0.box) }.toArray(), in: area)) {
+            let key = window.toplevel.address
+            // One that comes to this desktop comes from where it is on it.
+            spots[key] = go(isNew ? none : its.windows[key] ?? Spot(window.box), spot)
+        }
+
+        let all = spaces(on: screen.output)
+        let (places, add) = Overview.row(all.count, on: room)
+        var thumbs: [U32: Spot] = [:]
+        for (space, place) in zip(all, places) {
+            thumbs[space.id] = go(its.spaces.isEmpty ? none : its.spaces[space.id] ?? its.add, place)
+        }
+
+        if let hold = survey.hold, hold.isDragged, isOn(screen) {
+            match hold.part {
+                case .Window(let window) => {
+                    if let spot = spots[window.toplevel.address] {
+                        spots[window.toplevel.address] = held(spot, hold, over: thumbs.values.toArray())
+                    }
+                }
+                case .Space(let space) => {
+                    if let spot = thumbs[space.id] {
+                        thumbs[space.id] = Spot(x: position.0 - hold.inX * spot.width, y: spot.y, width: spot.width, height: spot.height)
+                    }
+                }
+                case _ => ()
+            }
+        }
+
+        its.windows = spots
+        its.spaces = thumbs
+        its.add = add
+        return isSettled
+    }
+
+    /// Where a window is that is dragged: at the pointer, and as small as it is on a
+    /// desktop of the row once it is over that.
+    fn held(_ spot: Spot, _ hold: SurveyHold, over thumbs: Spot[]) -> Spot {
+        let (x, y) = position
+        var made = spot
+        if let thumb = thumbs.first(where: { $0.has(x, y) }) {
+            let part = min(1, thumb.width * 0.5 / spot.width)
+            made.width *= part
+            made.height *= part
+        }
+
+        made.x = x - hold.inX * made.width
+        made.y = y - hold.inY * made.height
+        return made
+    }
+
+    fn isOn(_ screen: Screen) -> Bool => screen.has(whole(position.0), whole(position.1))
+
+    fn strokes(of its: SurveyScreen, on screen: Screen) -> Stroke[] {
+        guard let survey, let seen = space(on: screen.output) else { return [] }
+        var made: Stroke[] = []
+        let scale = scale(of: screen.output)
+        let (area, room) = (screen.area, room(of: screen))
+        fn box(_ spot: Spot) -> wlr_box => spot.pixels(from: area, scale)
+        fn fill(_ spot: Spot, _ radius: F64, _ tint: Tint, soft: F64 = 0) {
+            made.append(.Fill(box(spot), radius: radius * scale, soft: soft * scale, tint))
+        }
+
+        let all = box(Spot(area))
+        look(behind: its, on: screen)
+        if let ground = its.ground {
+            made.append(.Photo(ground.picture, all, within: all, isRound: false))
+        } else {
+            fill(Spot(area), 0, Survey.bare)
+        }
+
+        let at = max(0, min(1, survey.slide.at))
+        let pointed = survey.hold == none && survey.slide.target == 1 && isSurveying ? surveyPart(on: screen) : .Nothing
+        let held = survey.hold.flatMap { $0.isDragged ? $0.part : none } ?? .Nothing
+        fn draw(_ window: Window, _ spot: Spot) {
+            guard let picture = photo(of: window, on: screen)?.picture else { return }
+            let radius = F64(Rounding.radius) * spot.width / max(1, F64(window.box.width))
+            fill(spot.grown(by: 20).moved(0, 8), radius + 30, Survey.shade, soft: 30)
+
+            if case .Window(let other) = pointed, other === window {
+                fill(spot.grown(by: 4), radius + 4, Survey.blue)
+            }
+
+            made.append(.Photo(picture, box(spot), within: all, isRound: false))
+        }
+
+        var last: (Window, Spot)? = none
+        for window in windows(in: seen) {
+            guard let spot = its.windows[window.toplevel.address] else { continue }
+            let now = Spot(window.box).toward(spot, at)
+            if case .Window(let other) = held, other === window {
+                last = (window, now)
+            } else {
+                draw(window, now)
+            }
+        }
+
+        // The row comes from above.
+        let height = Overview.rowHeight(of: room)
+        let up = -(height + room.y - F64(area.y)) * (1 - at)
+        let row = Spot(x: room.x, y: F64(area.y), width: room.width, height: height + room.y - F64(area.y)).moved(0, up)
+        if let frost = its.frost {
+            var place = all
+            place.height = CInt(frost.height)
+            made.append(.Photo(frost, place, within: box(row), isRound: false))
+        }
+
+        fill(row, 0, Survey.row)
+        let whole = Spot(area)
+        for space in spaces(on: screen.output) {
+            guard let spot = its.spaces[space.id]?.moved(0, up) else { continue }
+            let isTarget = if case .Window(_) = held { isOn(screen) && !space.isFull && spot.has(position.0, position.1) } else { space === seen }
+            if isTarget {
+                fill(spot.grown(by: 3), F64(Rounding.radius) + 3, Survey.blue)
+            }
+
+            let place = box(spot)
+            if let ground = its.ground, !space.isFull {
+                made.append(.Photo(ground.picture, place, within: place, isRound: true))
+            } else {
+                fill(spot, F64(Rounding.radius), Survey.bare)
+            }
+
+            for window in windows(in: space) {
+                if case .Window(let other) = held, other === window { continue }
+                if let picture = photo(of: window, on: screen)?.picture {
+                    made.append(.Photo(picture, box(Spot(window.box).placed(in: spot, of: whole)), within: place, isRound: true))
+                }
+            }
+        }
+
+        if let (window, spot) = last { draw(window, spot) }
+        return made
+    }
+
+    fn drawn(by surface: RawPtr<wlr_surface>) -> U32 {
+        var walk = Count { time: monotonicTime() }
+        Memory.withPointer(to: &walk) { walk in
+            unsafe {
+                wlr_surface_for_each_surface(surface, cFunction(count), walk.cast(to: Opaque.self))
+            }
+        }
+
+        return walk.drawn
+    }
+
+    /// What a window looks like, drawn anew where its client has drawn it.
+    fn photo(of window: Window, on screen: Screen) -> Photo? {
+        let key = window.toplevel.address
+        let count = drawn(by: window.surface)
+        if let known = survey?.photos[key], known.count == count { return known }
+        guard let picture = picture(of: window, on: screen) else { return none }
+        let made = Photo { picture: picture, count: count }
+        survey?.photos[key] = made
+        return made
+    }
+
+    /// What is below the windows, icons and all, and the same out of focus for behind
+    /// the row.
+    fn look(behind its: SurveyScreen, on screen: Screen) {
+        let below = parts.filter { $0.layer < 2 && $0.isShown && $0.output == screen.output }.sorted { $0.layer < $1.layer }
+        if below.isEmpty { return }
+        unsafe {
+            let count = below.reduce(0 as U32) { sum, part in
+                unsafe {
+                    return sum &+ drawn(by: part.surface.load().surface)
+                }
+            }
+
+            if let known = its.ground, known.count == count { return }
+            let all = below.map { part in
+                unsafe {
+                    let node = part.shown.load().tree.cast(to: wlr_scene_node.self).load()
+                    return (part.surface.load().surface, node.x - screen.area.x, node.y - screen.area.y)
+                }
+            }.toArray()
+
+            let scale = scale(of: screen.output)
+            var box = Rounding.box(0, 0, screen.area.width, screen.area.height)
+            guard let picture = picture(of: all, at: box, scale: scale, isRound: false) else { return }
+            picture.isOpaque = true
+            its.ground = Photo { picture: picture, count: count }
+            box.height = CInt(Overview.rowHeight(of: room(of: screen))) + screen.free.y - screen.area.y
+            its.frost = self.picture(of: all, at: box, scale: scale, isRound: false, isBlurred: true)
+            its.frost?.isOpaque = true
+        }
+    }
+
+    /// Has the shell write beside what has come to rest what it is.
+    fn tell(of its: SurveyScreen, on screen: Screen, isSettled: Bool) {
+        guard let survey else { return }
+        var labels: (U32, Spot, String)[] = []
+        if isSettled {
+            let all = spaces(on: screen.output)
+            let isHeld = survey.hold?.isDragged ?? false
+            let pointed = !isHeld && isSurveying ? surveyPart(on: screen) : .Nothing
+            for space in all {
+                guard let spot = its.spaces[space.id] else { continue }
+                labels.append((JinxDesktopV1.OverviewPart.space, spot, space.isFull ? space.window?.title ?? "" : "Desktop \(number(of: space))"))
+                let isPointed = match pointed {
+                    case .Space(let other)  => other === space
+                    case .Remove(let other) => other === space
+                    case _                  => false
+                }
+
+                if isPointed && canRemove(space) {
+                    labels.append((JinxDesktopV1.OverviewPart.remove, button(on: spot), ""))
+                }
+            }
+
+            labels.append((JinxDesktopV1.OverviewPart.add, its.add, ""))
+            if case .Window(let window) = pointed, let spot = its.windows[window.toplevel.address] {
+                labels.append((JinxDesktopV1.OverviewPart.window, spot, window.title))
+            }
+        }
+
+        let told = "\(isSettled)" + labels.map { "\($0.0) \(Int($0.1.x)) \(Int($0.1.y)) \(Int($0.1.width)) \(Int($0.1.height)) \($0.2)" }.joined(separator: "\n")
+        if told == its.told { return }
+        its.told = told
+        for shell in desktop.shells {
+            for (kind, spot, text) in labels {
+                let place = spot.moved(-F64(screen.area.x), -F64(screen.area.y))
+                shell.sendOverviewLabel(part: kind, x: I32(place.x), y: I32(place.y), width: I32(place.width), height: I32(place.height), text: text)
+            }
+
+            shell.sendOverviewShown(output: name(of: screen.output))
+        }
+
+        if isSettled && !survey.isShown {
+            survey.isShown = true
+            say("overview of \(windows(in: space(on: screen.output)!).count) windows and \(spaces(on: screen.output).count) spaces")
+        }
+    }
+
+    // MARK: What is done in it
+
+    fn canRemove(_ space: Space) -> Bool => !space.isFull && spaces(on: space.output).filter { !$0.isFull }.count > 1
+
+    /// Where the button is that takes a desktop away: on its upper left corner.
+    fn button(on spot: Spot) -> Spot => Spot(x: spot.x - Survey.button / 2 + 2, y: spot.y - Survey.button / 2 + 2, width: Survey.button, height: Survey.button)
+
+    fn surveyPart(on screen: Screen) -> SurveyPart {
+        let (x, y) = position
+        guard isOn(screen), let its = survey?.screens.first(where: { $0.output == screen.output }), let seen = space(on: screen.output) else { return .Nothing }
+        for space in spaces(on: screen.output) {
+            guard let spot = its.spaces[space.id] else { continue }
+            if canRemove(space) && button(on: spot).has(x, y) { return .Remove(space) }
+            if spot.has(x, y) { return .Space(space) }
+        }
+
+        if its.add.has(x, y) { return .Add }
+        for window in windows(in: seen).reversed() {
+            if let spot = its.windows[window.toplevel.address], spot.has(x, y) { return .Window(window) }
+        }
+
+        return .Nothing
+    }
+
+    /// Whether a button is the overview's, which then has it.
+    fn surveyPress() -> Bool {
+        guard let survey else { return false }
+        // Who goes on already does not wait for it.
+        if isClosing {
+            dropSurvey()
+            return false
+        }
+
+        if !isSurveying {
+            endSurvey()
+            return false
+        }
+
+        guard survey.slide.target == 1, let screen = screens.first(where: { isOn($0) }) else { return true }
+        let (x, y) = position
+        let part = surveyPart(on: screen)
+        let its = survey.screens.first { $0.output == screen.output }
+        let spot = match part {
+            case .Window(let window) => its?.windows[window.toplevel.address]
+            case .Space(let space)   => its?.spaces[space.id]
+            case _                   => none
+        }
+
+        survey.hold = SurveyHold { part: part, inX: spot.map { (x - $0.x) / $0.width } ?? 0, inY: spot.map { (y - $0.y) / $0.height } ?? 0, x: x, y: y }
+        return true
+    }
+
+    fn surveyMoved() {
+        guard let survey, var hold = survey.hold else { return }
+        let (x, y) = position
+        if !hold.isDragged {
+            let (byX, byY) = (x - hold.x, y - hold.y)
+            if byX * byX + byY * byY < 16 { return }
+            hold.isDragged = true
+            survey.hold = hold
+        }
+
+        if case .Space(let space) = hold.part, let screen = screens.first(where: { $0.output == space.output }) {
+            let all = spaces(on: space.output)
+            let (row, _) = Overview.row(all.count, on: room(of: screen))
+            let at = all.firstIndex { $0 === space } ?? 0
+            // Past the middle of the one beside it, of those that are left.
+            var others = row
+            others.remove(at: at)
+            let to = others.filter { $0.centerX < x }.count
+            move(space, to: to)
+        }
+    }
+
+    fn surveyRelease() {
+        guard let survey, let hold = survey.hold else { return }
+        survey.hold = none
+        guard let screen = screens.first(where: { isOn($0) }) else { return }
+        let part = surveyPart(on: screen)
+        if hold.isDragged {
+            if case .Window(let window) = hold.part {
+                match part {
+                    case .Space(let space)  => send(window, to: space)
+                    case .Remove(let space) => send(window, to: space)
+                    case .Add               => send(window, to: addDesktop(on: screen.output))
+                    case _                  => ()
+                }
+            }
+
+            return
+        }
+
+        match hold.part {
+            case .Window(let window) => {
+                focus(window)
+                endSurvey()
+            }
+            case .Space(let space) => {
+                goTo(space)
+                endSurvey()
+            }
+            case .Remove(let space) => remove(desktop: space)
+            case .Add => {
+                _ = addDesktop(on: screen.output)
+                say("desktop \(spaces(on: screen.output).filter { !$0.isFull }.count) made")
+            }
+            case .Nothing => endSurvey()
+        }
+    }
+
+    fn send(_ window: Window, to space: Space) {
+        // On another screen it is in the middle of that.
+        if let from = screen(of: window), from.output != space.output, let to = screens.first(where: { $0.output == space.output }), window.own == none {
+            letGo(window)
+            window.move(x: to.free.x + (to.free.width - window.box.width) / 2, y: to.free.y + (to.free.height - window.box.height) / 2)
+        }
+
+        move(window, to: space)
+    }
+
+    /// What a key does while the overview is open: it is no one else's.
+    fn surveyKey(_ symbol: U32, _ modifiers: U32) {
+        let isControl = modifiers == JinxMenuV1.Modifier.ctrl
+        match symbol {
+            case Key.escape, Key.overview         => endSurvey()
+            case Key.up, Key.down where isControl => endSurvey()
+            case Key.left where isControl         => _ = changeSpace(toRight: false)
+            case Key.right where isControl        => _ = changeSpace(toRight: true)
+            case _                                => ()
+        }
+    }
+}

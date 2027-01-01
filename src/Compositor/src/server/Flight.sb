@@ -129,6 +129,11 @@ fn portray(_ surface: RawPtr<wlr_surface>, _ x: CInt, _ y: CInt, _ data: RawPtr<
             return
         }
 
+        // A color that is drawn out from one pixel has no edges to fade at.
+        if options.texture.load().width == 1 && options.texture.load().height == 1 {
+            options.filter_mode = .WLR_SCALE_FILTER_NEAREST
+        }
+
         Memory.withPointer(to: &options.src_box) { source in
             unsafe {
                 wlr_surface_get_buffer_source_box(surface, source)
@@ -160,6 +165,15 @@ extension Compositor {
         var box = window.box
         box.x -= screen.area.x
         box.y -= screen.area.y
+        unsafe {
+            let inside = window.toplevel.load().base.load().geometry
+            return picture(of: [(window.surface, box.x - inside.x, box.y - inside.y)], at: box, scale: scale, isRound: window.fit != .Full)
+        }
+    }
+
+    /// What is in a place on a screen of some surfaces and what is on them, each with
+    /// where its upper left corner is there; out of focus where that is wanted.
+    fn picture(of surfaces: (RawPtr<wlr_surface>, CInt, CInt)[], at box: wlr_box, scale: F64, isRound: Bool, isBlurred: Bool = false) -> Picture? {
         let its = Rounding.times(box, scale)
         guard its.width > 0, its.height > 0 else { return none }
         unsafe {
@@ -179,15 +193,21 @@ extension Compositor {
 
             guard let canvas = canvas(on: renderer, buffer) else { return none }
             canvas.clear()
-            let inside = window.toplevel.load().base.load().geometry
-            var walk = Portrait { pass: pass, x: box.x - inside.x, y: box.y - inside.y, window: its, scale: scale }
-            Memory.withPointer(to: &walk) { walk in
-                unsafe {
-                    wlr_surface_for_each_surface(window.surface, cFunction(portray), walk.cast(to: Opaque.self))
+            for (surface, x, y) in surfaces {
+                var walk = Portrait { pass: pass, x: x, y: y, window: its, scale: scale }
+                Memory.withPointer(to: &walk) { walk in
+                    unsafe {
+                        wlr_surface_for_each_surface(surface, cFunction(portray), walk.cast(to: Opaque.self))
+                    }
                 }
             }
 
-            return canvas.picture(scale: scale)
+            if isBlurred {
+                let zone = Zone { x: 0, y: 0, width: its.width, height: its.height }
+                canvas.blur([zone], in: Rounding.bounds(of: [zone], margin: Glass.margin(scale), width: its.width, height: its.height), scale: scale)
+            }
+
+            return canvas.picture(scale: scale, isRound: isRound)
         }
     }
 
@@ -232,7 +252,7 @@ extension Compositor {
             ground(window)
             if !flight.isIntoDock {
                 unsafe {
-                    wlr_scene_node_set_enabled(window.node, window.isUp)
+                    wlr_scene_node_set_enabled(window.node, window.isOpen)
                 }
             }
 

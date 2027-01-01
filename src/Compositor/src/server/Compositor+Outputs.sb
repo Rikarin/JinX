@@ -108,7 +108,9 @@ extension Compositor {
                 return
             }
 
+            dropSurvey()
             screens.append(Screen { output: output })
+            _ = addDesktop(on: output)
             let at = wlr_output_layout_add_auto(layout, output)
             let shown = wlr_scene_output_create(scene, output)
             wlr_scene_output_layout_add_output(sceneLayout, at, shown)
@@ -120,16 +122,21 @@ extension Compositor {
                     let start = monotonicTime()
                     unsafe {
                         self?.turnSails(on: output)
+                        self?.slideSpaces(on: output)
                         self?.placeFlights(on: output)
+                        self?.placeSurvey(on: output, shown)
                         self?.placeWindows(on: output)
                         self?.placeGlass(on: shown)
                         // Where nothing has changed there is no frame to measure.
                         if wlr_scene_output_needs_frame(shown) {
+                            self?.keepSlides(from: output, false)
                             watch?.times.measure(since: start, refresh: output.load().refresh) { options in
                                 unsafe {
                                     _ = wlr_scene_output_commit(shown, options)
                                 }
                             }
+
+                            self?.keepSlides(from: output, true)
                         }
 
                         self?.keepFlying(on: output)
@@ -204,7 +211,9 @@ extension Compositor {
     /// back as the layout changes.
     fn lose(_ output: RawPtr<wlr_output>) {
         say("output \(name(of: output)) gone")
+        dropSurvey()
         screens.removeAll { $0.output == output }
+        loseSpaces(of: output)
         unsafe {
             for part in parts.filter({ $0.output == output }) {
                 wlr_layer_surface_v1_destroy(part.surface)

@@ -252,7 +252,7 @@ extension Compositor {
         for window in meant {
             window.isHidden = false
             say("window \(window.name) shown again")
-            if window.isUp {
+            if window.isOpen {
                 keepOnScreen(window)
                 unsafe {
                     wlr_scene_node_set_enabled(window.node, true)
@@ -289,6 +289,7 @@ extension Compositor {
 
         if window.isMinimized {
             window.isMinimized = false
+            comeHere(window)
             keepOnScreen(window)
             // Shown again once it has arrived.
             if !fly(window, isIntoDock: false) {
@@ -402,6 +403,8 @@ extension Compositor {
         }
 
         say("\(window.isPanel ? "panel" : "window") \(window.name) \(window.box.width)x\(window.box.height) at \(window.isPanel ? window.box.x : at)")
+        // On the desktop that is seen where it has come.
+        settleSpaces(follows: false)
         if comesByItself(window) { showQuietly(window) } else { focus(window) }
         remember(window)
         point()
@@ -426,6 +429,8 @@ extension Compositor {
         window.isHidden = false
         window.isAway = false
         window.fit = none
+        window.own = none
+        window.desk = none
         window.fitOn = none
         window.before = none
         unsafe {

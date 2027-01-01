@@ -77,9 +77,10 @@ extension Compositor {
     }
 
     fn touchDown(_ id: I32, _ place: (F64, F64), _ time: U32) {
-        guard let under = under(at: place) else { return }
+        let under = under(at: place)
+        if under == none && survey == none { return }
         unsafe {
-            if case .Content = part(under, at: place), wlr_surface_accepts_touch(under.surface, seat) {
+            if let under, case .Content = part(under, at: place), wlr_surface_accepts_touch(under.surface, seat) {
                 if let window = under.window, focused !== window {
                     focus(window)
                 }

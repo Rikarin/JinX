@@ -87,13 +87,32 @@ struct Compare {
             }
         }
 
+        overview(texture)
         for progress in [0.1, 0.4, 0.7, 0.95] {
             let (from, tile) = (Compare.box(-30, -20, wide, high), Compare.box(400, 310, 40, 40))
             // The GPU draws it more smoothly, so that it has no sharp edges here.
             both("a window on its way, \(progress)", texture, within: 4, isSoft: true) { canvas in
-                let picture = canvas.picture(scale: 1)
+                let picture = canvas.picture(scale: 1, isRound: true)
                 Compare.fill(canvas, Compare.box(0, 0, wide, high), 0xff20_3040)
                 canvas.draw(picture, in: Funnel(from: from, tile: tile, progress: progress), clip: .null)
+            }
+        }
+    }
+
+    /// What the overview is drawn with.
+    mutating fn overview(_ texture: Texture) {
+        for part in [0.9, 0.55, 0.3, 0.12] {
+            let place = Compare.box(40, 30, CInt(F64(Compare.width) * part), CInt(F64(Compare.height) * part))
+            both("a picture \(part) as large", texture, within: 3, isSoft: true) { canvas in
+                let picture = canvas.picture(scale: 1, isRound: true)
+                Compare.fill(canvas, Compare.box(0, 0, Compare.width, Compare.height), 0xff20_3040)
+                canvas.draw(picture, at: place, within: Compare.box(0, 0, 400, 300), clip: .null)
+            }
+        }
+
+        for (name, place, radius, soft) in [("a strip", Compare.box(0, 0, Compare.width, 90), 0.0, 0.0), ("a round one over an edge", Compare.box(-20, 200, 180, 120), 14.0, 0.0), ("a shadow", Compare.box(100, 100, 280, 190), 40.0, 30.0)] {
+            both(name, texture, within: 2) { canvas in
+                canvas.fill(place, radius: radius, soft: soft, Tint { red: 0.1, green: 0.4, blue: 0.9, strength: 0.6 }, clip: .null)
             }
         }
     }

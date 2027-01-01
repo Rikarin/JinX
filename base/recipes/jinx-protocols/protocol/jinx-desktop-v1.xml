@@ -325,6 +325,40 @@
       </description>
     </event>
 
+    <enum name="overview_part">
+      <entry name="space" value="1" summary="a desktop, or a window that has the whole screen"/>
+      <entry name="window" value="2" summary="the window that the pointer is on"/>
+      <entry name="add" value="3" summary="the button that makes another desktop"/>
+      <entry name="remove" value="4" summary="the button that takes the desktop away whose corner it is on"/>
+    </enum>
+
+    <event name="overview_label">
+      <description summary="something in the overview that has a name or a sign">
+        The compositor draws the overview of the windows and the desktops, and
+        acts on the pointer there. What is written on it is the shell's to draw,
+        over all else and without taking the pointer. Sent for each, and followed
+        by overview_shown.
+      </description>
+      <arg name="part" type="uint" enum="overview_part"/>
+      <arg name="x" type="int" summary="where it is, from the upper left corner of the screen"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+      <arg name="text" type="string" summary="its name, empty for a button"/>
+    </event>
+
+    <event name="overview_shown">
+      <description summary="the labels of a screen are complete">
+        Those sent since the last one take the place of what was there. There are
+        none while things are under way.
+      </description>
+      <arg name="output" type="string" summary="the name of the screen"/>
+    </event>
+
+    <event name="overview_ended">
+      <description summary="the overview is closed on all screens"/>
+    </event>
+
     <event name="search_asked">
       <description summary="the user wants to search">
         By the keys for it, Command-Space. The shell opens its search window, or

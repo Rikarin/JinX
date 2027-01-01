@@ -27,8 +27,27 @@ protocol Canvas {
     fn clear()
 
     /// What was drawn so far, without what is outside of a window's corners
-    /// that is as large as it is.
-    fn picture(scale: F64) -> Picture
+    /// that is as large as it is, where it has any.
+    fn picture(scale: F64, isRound: Bool) -> Picture
+
+    /// Draws all of a picture in a place, whatever the size of that.
+    fn draw(_ picture: Picture, at place: wlr_box, within: wlr_box, clip: RawPtr<pixman_region32>)
+
+    /// The same picture, half as wide and as high.
+    fn half(_ picture: Picture) -> Picture
+
+    /// Draws a place in one color, with round corners; its edge fades over so many
+    /// pixels inwards as `soft` says, no more than the radius. Such a soft one is a
+    /// shadow: it has no middle, which is under what it is of.
+    fn fill(_ place: wlr_box, radius: F64, soft: F64, _ color: Tint, clip: RawPtr<pixman_region32>)
+}
+
+/// A color, and how much of it there is, each of 1.
+struct Tint {
+    let red: F64
+    let green: F64
+    let blue: F64
+    let strength: F64
 }
 
 /// What a window looked like.
@@ -37,14 +56,35 @@ final class Picture {
     let height: Int
 
     /// By who made it: one of the two.
-    let pixels: U32[]
+    let pixels: Pixels?
     let texture: Texture?
 
-    init(width: Int, height: Int, pixels: U32[] = [], texture: Texture? = none) {
+    /// Whether nothing is to be seen through it, so that it need not be mixed.
+    var isOpaque = false
+
+    /// The same at half its size, once that was wanted.
+    var smaller: Picture? = none
+
+    init(width: Int, height: Int, pixels: Pixels? = none, texture: Texture? = none) {
         self.width = width
         self.height = height
         self.pixels = pixels
         self.texture = texture
+    }
+}
+
+extension Picture {
+    /// The one to draw at a width from: less than twice as wide, since no more than
+    /// four pixels of it make one.
+    fn sized(for width: CInt, on canvas: any Canvas) -> Picture {
+        var its = self
+        while its.width > 2 * Int(width) && its.width > 1 && its.height > 1 {
+            let next = its.smaller ?? canvas.half(its)
+            its.smaller = next
+            its = next
+        }
+
+        return its
     }
 }
 
@@ -77,6 +117,33 @@ struct Funnel {
         strength = progress < 0.85 ? 1.0 : (1 - progress) / 0.15
         depth = tile.y > from.y ? F64(tile.y - from.y) : 1.0
     }
+}
+
+/// What two boxes have in common.
+fn shared(_ one: wlr_box, _ other: wlr_box) -> wlr_box {
+    var made = wlr_box()
+    made.x = max(one.x, other.x)
+    made.y = max(one.y, other.y)
+    made.width = max(0, min(one.x + one.width, other.x + other.width) - made.x)
+    made.height = max(0, min(one.y + one.height, other.y + other.height) - made.y)
+    return made
+}
+
+/// What of a box is no further from its edge than `reach`.
+fn rim(of box: wlr_box, _ reach: CInt) -> wlr_box[] {
+    if box.width <= 2 * reach || box.height <= 2 * reach { return [box] }
+    var made = [box, box, box, box]
+    made[0].height = reach
+    made[1].y += box.height - reach
+    made[1].height = reach
+    for side in 2...3 {
+        made[side].y += reach
+        made[side].height -= 2 * reach
+        made[side].width = reach
+    }
+
+    made[3].x += box.width - reach
+    return made
 }
 
 /// The parts of a box that are in a clip, which may be none, and on a canvas.

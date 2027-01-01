@@ -190,3 +190,18 @@ async fn guess() throws {
         }
     }
 }
+
+/// The shell, to the overview: says each label there is, and when they are complete.
+async fn labels() throws {
+    let client = try await Connection.open()
+    let shell = JinxDesktopV1 { connection: client, object: try await client.bind(JinxDesktopV1.name) }
+    try await client.flush()
+    while true {
+        match shell.heard(try await client.next()) {
+            case .OverviewLabel(let part, let x, let y, let width, let height, let text) => tell("label \(part) \(x),\(y) \(width)x\(height) \(text)")
+            case .OverviewShown(_)                                                       => tell("labels")
+            case .OverviewEnded                                                          => tell("no overview")
+            case _                                                                       => ()
+        }
+    }
+}

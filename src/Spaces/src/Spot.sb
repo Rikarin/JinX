@@ -1,0 +1,36 @@
+module Spaces
+
+/// A place on a screen.
+@derive(Equatable)
+public struct Spot: Sendable {
+    public var x: F64
+    public var y: F64
+    public var width: F64
+    public var height: F64
+
+    public init(x: F64, y: F64, width: F64, height: F64) {
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+    }
+
+    public var centerX: F64 => x + width / 2
+    public var centerY: F64 => y + height / 2
+
+    public fn has(_ x: F64, _ y: F64) -> Bool => x >= self.x && y >= self.y && x < self.x + width && y < self.y + height
+
+    /// The place on the way from this one to another, `part` of 1 there.
+    public fn toward(_ other: Spot, _ part: F64) -> Spot => Spot(
+        x: x + (other.x - x) * part,
+        y: y + (other.y - y) * part,
+        width: width + (other.width - width) * part,
+        height: height + (other.height - height) * part
+    )
+
+    /// Where this is in a picture of `whole` that is drawn in `small`.
+    public fn placed(in small: Spot, of whole: Spot) -> Spot {
+        let (across, down) = (small.width / whole.width, small.height / whole.height)
+        return Spot(x: small.x + (x - whole.x) * across, y: small.y + (y - whole.y) * down, width: width * across, height: height * down)
+    }
+}

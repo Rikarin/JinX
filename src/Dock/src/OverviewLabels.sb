@@ -1,0 +1,86 @@
+module Dock
+
+import Anbu
+
+/// Something in the overview of windows and desktops that has a name or a sign, and
+/// where on the screen it is.
+@derive(Equatable)
+public struct OverviewLabel: Sendable {
+    /// What it is of.
+    @derive(Equatable)
+    public enum Kind: Sendable {
+        Space
+        Window
+        Add
+        Remove
+    }
+
+    public let kind: Kind
+    public let x: Int
+    public let y: Int
+    public let width: Int
+    public let height: Int
+    public let text: String
+
+    public init(_ kind: Kind, x: Int, y: Int, width: Int, height: Int, text: String = "") {
+        self.kind = kind
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+        self.text = text
+    }
+}
+
+/// What is written on the overview. The compositor draws all else of it, and what
+/// the pointer does there is its own too.
+public final class OverviewLabels {
+    /// Its look, for a document that has those of 'Look' and the dock.
+    public static let sheet: String = #embed("OverviewLabels.css")
+
+    /// How far below it the name of something is.
+    static let below: Int = 8
+
+    let panel: Element = Element("overview-labels")
+    var shown: OverviewLabel[] = []
+
+    public init(in document: Document) {
+        document.root.append(panel)
+    }
+
+    /// Takes the place of what was there.
+    public fn show(_ labels: OverviewLabel[]) {
+        if labels == shown { return }
+        shown = labels
+        for old in panel.children {
+            old.removeFromParent()
+        }
+
+        for label in labels {
+            panel.append(element(of: label))
+        }
+    }
+
+    fn element(of label: OverviewLabel) -> Element {
+        let isName = label.kind == .Space || label.kind == .Window
+        let made = Element(isName ? "overview-name" : "overview-sign")
+        made.setStyle("left", "\(label.x)px")
+        made.setStyle("top", "\(isName ? label.y + label.height + OverviewLabels.below : label.y)px")
+        made.setStyle("width", "\(label.width)px")
+        if isName {
+            if label.kind == .Window { made.addClass("window") }
+            let text = Element("label-text")
+            text.text = label.text
+            made.append(text)
+            return made
+        }
+
+        made.setStyle("height", "\(label.height)px")
+        made.addClass(label.kind == .Add ? "add" : "remove")
+        let (flat, upright) = (Element("sign-bar"), Element("sign-bar"))
+        upright.addClass("upright")
+        made.append(flat)
+        made.append(upright)
+        return made
+    }
+}

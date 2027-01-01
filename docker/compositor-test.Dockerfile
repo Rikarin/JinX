@@ -87,6 +87,7 @@ RUN jinx-try SystemSettings 'sable fmt --check' 'sable test --locked --offline'
 RUN jinx-try Meters 'sable fmt --check' 'sable test --locked --offline'
 RUN jinx-try BundleTool 'sable fmt --check' 'sable test --locked --offline' 'sable build --release --locked --offline && tests/tool.sh target/release'
 RUN jinx-try Bundle 'sable fmt --check' 'sable test --locked --offline' 'sable build --release --locked --offline && tests/open.sh target/release /work/BundleTool/target/release'
+RUN jinx-try Spaces 'sable fmt --check' 'sable test --locked --offline'
 RUN jinx-try Folders 'sable fmt --check' 'sable test --locked --offline'
 RUN jinx-try FileWork 'sable fmt --check' 'sable test --locked --offline'
 RUN jinx-try WorkProgress 'sable fmt --check' 'sable test --locked --offline'
@@ -111,7 +112,7 @@ RUN jinx-try SettingsStore 'sable fmt --check' 'sable test --locked --offline'
 RUN jinx-try Settings 'sable fmt --check' 'sable build --release --locked --offline && tests/settings.sh target/release/jinx-settings && tests/pick.sh target/release/jinx-settings'
 RUN jinx-try DockLink 'sable fmt --check' 'sable test --locked --offline'
 RUN jinx-try Shell './generate.sh /protocol && sable build --release --locked --offline' 'sable fmt --check package.sb src/*.sb' \
- && for test in shell menus desktop dock application switch system status approval search; do \
+ && for test in shell menus desktop dock application switch system status approval search overview; do \
       jinx-try Shell "for _ in 1 2 3; do tests/$test.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Compositor/target/release/compositor-test-client; done"; done \
  && jinx-try Shell 'tests/dark.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Settings/target/release/jinx-settings' \
       'for _ in 1 2 3; do tests/dock-settings.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Settings/target/release/jinx-settings /work/Compositor/target/release/compositor-test-client; done'

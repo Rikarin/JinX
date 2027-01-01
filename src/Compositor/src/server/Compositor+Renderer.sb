@@ -104,12 +104,13 @@ extension Compositor {
             return
         }
 
+        dropSurvey()
         // Its picture is the old one's.
         for flight in flights {
             let window = flight.window
             ground(window)
             unsafe {
-                wlr_scene_node_set_enabled(window.node, window.isUp)
+                wlr_scene_node_set_enabled(window.node, window.isOpen)
             }
         }
 

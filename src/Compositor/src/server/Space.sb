@@ -1,0 +1,46 @@
+module Main
+
+import Spaces
+import Wlroots
+
+/// What a screen shows at a time: a desktop with the windows on it, or one window
+/// that has the whole screen.
+final class Space {
+    let id: U32
+
+    /// The screen that it is one of.
+    var output: RawPtr<wlr_output>
+
+    /// Its windows, which it takes along as it slides.
+    let tree: RawPtr<wlr_scene_tree>
+
+    /// Whether it is a window's, and that is gone once it has none.
+    let isFull: Bool
+    weak var window: Window? = none
+
+    init(_ id: U32, on output: RawPtr<wlr_output>, isFull: Bool, under tree: RawPtr<wlr_scene_tree>) {
+        self.id = id
+        self.output = output
+        self.isFull = isFull
+        unsafe {
+            self.tree = wlr_scene_tree_create(tree)
+            // What is no window's space stays over them all.
+            wlr_scene_node_lower_to_bottom(self.tree.cast(to: wlr_scene_node.self))
+        }
+    }
+
+    var node: RawPtr<wlr_scene_node> => tree.cast(to: wlr_scene_node.self)
+}
+
+/// One space on its way past another.
+final class Sliding {
+    /// Between two spaces that slide.
+    static let gap: F64 = 24
+
+    var slide: Slide
+    var time: U32 = milliseconds()
+
+    init(_ slide: Slide) {
+        self.slide = slide
+    }
+}

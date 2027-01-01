@@ -66,8 +66,21 @@ final class Compositor {
     /// In the order they were last active, the active one last.
     var windows: Window[] = []
 
-    /// How many windows have had the whole screen.
-    var spaces: Int = 0
+    /// The spaces of all screens, those of one in the order they are beside each
+    /// other; how many were made; which one is seen on each screen, by its
+    /// address; and where one slides to another.
+    var spaces: Space[] = []
+    var lastSpace: U32 = 0
+    var seen: [Int: Space] = [:]
+    var slides: [Int: Sliding] = [:]
+    var isEnding = false
+
+    /// The overview, while there is one to be seen.
+    var survey: Survey? = none
+
+    /// What three fingers do on a trackpad, and who is told of two.
+    var swipe: Swipe? = none
+    var gestures: RawPtr<wlr_pointer_gestures_v1> = .null
 
     /// Where they were last, and what the screens are now.
     let places = Places(in: Environment.variables()["STATE_DIRECTORY"])
@@ -283,6 +296,11 @@ final class Compositor {
             parts = []
             listeners = []
             globals = []
+            // The spaces go with the scene, and the screens come after it.
+            isEnding = true
+            rounding.survey = none
+            survey = none
+            spaces = []
             wlr_scene_node_destroy(scene.cast(to: wlr_scene_node.self))
             // The screens go last, and are to show none again.
             cursorName = ""

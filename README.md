@@ -52,6 +52,7 @@ PowerShell. JinX keeps its build system and its base, and does the rest again.
 | `src/Beacon/` | `jinx-beacon`, the search index: the names of the user's files and what is in them, applications, and what these add |
 | `src/SearchPanel/` | The desktop's search window, by Command-Space: what is typed, what is found, and sums |
 | `src/TextEdit/` | Plain texts in any encoding, Markdown and RTF |
+| `src/Spaces/` | Where windows and desktops are in the overview, and how one desktop slides to another, without a screen |
 | `src/Folders/` | What is in a folder and what can be chosen there, without a window |
 | `src/Picker/` | The window in which files and folders are chosen, for every application |
 | `src/Conformance/` | `jinx-conformance`, which checks a running system against what each component promises in its `base/recipes/<name>/promises.json` |

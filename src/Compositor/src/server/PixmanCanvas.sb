@@ -4,6 +4,44 @@ import Sable.Interop
 import Sable.Math
 import Wlroots
 
+/// A picture in memory, a pixel to a number and no room between the lines.
+final class Pixels {
+    let data: RawPtr<U32>
+    let image: RawPtr<pixman_image_t>
+    let width: Int
+    let height: Int
+
+    init(width: Int, height: Int) {
+        self.width = width
+        self.height = height
+        unsafe {
+            data = .allocate(count: width * height)
+            image = pixman_image_create_bits_no_clear(.PIXMAN_a8r8g8b8, CInt(width), CInt(height), data, CInt(width * 4))
+            // What is beyond an edge is as the edge is.
+            pixman_image_set_repeat(image, .PIXMAN_REPEAT_PAD)
+        }
+    }
+
+    deinit {
+        unsafe {
+            _ = pixman_image_unref(image)
+            data.deallocate()
+        }
+    }
+
+    /// Has it drawn at another size from here on.
+    fn scale(to wide: CInt, _ high: CInt) {
+        var change = pixman_transform()
+        change.matrix = [I32(width * 65_536 / Int(wide)), 0, 0, 0, I32(height * 65_536 / Int(high)), 0, 0, 0, 65_536]
+        Memory.withPointer(to: &change) { change in
+            unsafe {
+                _ = pixman_image_set_transform(image, change)
+                _ = pixman_image_set_filter(image, .PIXMAN_FILTER_BILINEAR, .null, 0)
+            }
+        }
+    }
+}
+
 /// What the processor draws on.
 final class PixmanCanvas: Canvas {
     /// How much of each pixel of an upper left corner is the window's, of 255,
@@ -74,30 +112,121 @@ final class PixmanCanvas: Canvas {
         }
     }
 
-    fn picture(scale: F64) -> Picture {
+    fn picture(scale: F64, isRound: Bool) -> Picture {
         var all = wlr_box()
         all.width = width
         all.height = height
-        PixmanCanvas.eachPixel(of: all, on: image, scale: scale) { pixel, cover in
-            unsafe {
-                pixel.store(PixmanCanvas.mix(pixel.load(), 0, cover))
-            }
-        }
-
-        var made: U32[] = []
-        let (width, height) = (Int(width), Int(height))
-        made.reserveCapacity(width * height)
-        unsafe {
-            let pixels = pixman_image_get_data(image)
-            let stride = Int(pixman_image_get_stride(image)) / 4
-            for y in 0..<height {
-                for x in 0..<width {
-                    made.append(pixels.load(at: y * stride + x))
+        if isRound {
+            PixmanCanvas.eachPixel(of: all, on: image, scale: scale) { pixel, cover in
+                unsafe {
+                    pixel.store(PixmanCanvas.mix(pixel.load(), 0, cover))
                 }
             }
         }
 
+        let made = Pixels(width: Int(width), height: Int(height))
+        unsafe {
+            pixman_image_composite32(.PIXMAN_OP_SRC, image, .null, made.image, 0, 0, 0, 0, 0, 0, width, height)
+        }
+
+        return Picture(width: Int(width), height: Int(height), pixels: made)
+    }
+
+    fn draw(_ picture: Picture, at place: wlr_box, within: wlr_box, clip: RawPtr<pixman_region32>) {
+        guard place.width > 0, place.height > 0, let pixels = picture.sized(for: place.width, on: self).pixels else { return }
+        pixels.scale(to: place.width, place.height)
+        for piece in pieces(of: shared(place, within), in: clip, width: width, height: height) {
+            unsafe {
+                pixman_image_composite32(picture.isOpaque ? .PIXMAN_OP_SRC : .PIXMAN_OP_OVER, pixels.image, .null, image, piece.x - place.x, piece.y - place.y, 0, 0, piece.x, piece.y, piece.width, piece.height)
+            }
+        }
+    }
+
+    fn half(_ picture: Picture) -> Picture {
+        let (width, height) = (max(picture.width / 2, 1), max(picture.height / 2, 1))
+        let made = Pixels(width: width, height: height)
+        if let pixels = picture.pixels {
+            pixels.scale(to: CInt(width), CInt(height))
+            unsafe {
+                pixman_image_composite32(.PIXMAN_OP_SRC, pixels.image, .null, made.image, 0, 0, 0, 0, 0, 0, CInt(width), CInt(height))
+            }
+        }
+
         return Picture(width: width, height: height, pixels: made)
+    }
+
+    fn fill(_ place: wlr_box, radius: F64, soft: F64, _ color: Tint, clip: RawPtr<pixman_region32>) {
+        // How much there is of a pixel, so far into the curve across and down.
+        fn cover(_ across: F64, _ down: F64) -> F64 {
+            let inside = max(0, min(1, (radius - (across * across + down * down).squareRoot() + 0.5) / max(soft, 1)))
+            return soft > 1 ? inside * inside : inside
+        }
+
+        let reach = CInt(radius.ceiling())
+        if place.width <= 2 * reach || place.height <= 2 * reach {
+            curve(place, of: place, radius, color, clip, cover)
+            return
+        }
+
+        // Only the corners are of pixels that are all different.
+        let (right, bottom) = (place.x + place.width - reach, place.y + place.height - reach)
+        for (x, y) in [(place.x, place.y), (right, place.y), (place.x, bottom), (right, bottom)] {
+            curve(Rounding.box(x, y, reach, reach), of: place, radius, color, clip, cover)
+        }
+
+        let (wide, high) = (place.width - 2 * reach, place.height - 2 * reach)
+        if soft > 1 {
+            for at in 0..<reach {
+                let part = cover(radius - F64(at) - 0.5, 0)
+                solid(Rounding.box(place.x + reach, place.y + at, wide, 1), color, part, clip)
+                solid(Rounding.box(place.x + reach, place.y + place.height - 1 - at, wide, 1), color, part, clip)
+                solid(Rounding.box(place.x + at, place.y + reach, 1, high), color, part, clip)
+                solid(Rounding.box(place.x + place.width - 1 - at, place.y + reach, 1, high), color, part, clip)
+            }
+        } else {
+            solid(Rounding.box(place.x + reach, place.y, wide, place.height), color, 1, clip)
+            solid(Rounding.box(place.x, place.y + reach, reach, high), color, 1, clip)
+            solid(Rounding.box(right, place.y + reach, reach, high), color, 1, clip)
+        }
+    }
+
+    /// Draws a place in one color, `part` of it.
+    fn solid(_ place: wlr_box, _ color: Tint, _ part: F64, _ clip: RawPtr<pixman_region32>) {
+        let strength = color.strength * part
+        fn value(_ its: F64) -> U16 => U16(Int(its * strength * 65_535 + 0.5))
+        var made = pixman_color()
+        (made.red, made.green, made.blue, made.alpha) = (value(color.red), value(color.green), value(color.blue), value(1))
+        let all = pieces(of: place, in: clip, width: width, height: height)
+        if all.isEmpty || made.alpha == 0 { return }
+        Memory.withPointer(to: &made) { made in
+            unsafe {
+                let source = pixman_image_create_solid_fill(made)
+                for piece in all {
+                    pixman_image_composite32(.PIXMAN_OP_OVER, source, .null, image, 0, 0, 0, 0, piece.x, piece.y, piece.width, piece.height)
+                }
+
+                _ = pixman_image_unref(source)
+            }
+        }
+    }
+
+    fn curve(_ part: wlr_box, of place: wlr_box, _ radius: F64, _ color: Tint, _ clip: RawPtr<pixman_region32>, _ cover: (F64, F64) -> F64) {
+        fn value(_ its: F64) -> U32 => U32(Int(its * color.strength * 255 + 0.5))
+        let pixel = value(1) << 24 | value(color.red) << 16 | value(color.green) << 8 | value(color.blue)
+        unsafe {
+            let pixels = pixman_image_get_data(image)
+            let stride = Int(pixman_image_get_stride(image)) / 4
+            for piece in pieces(of: part, in: clip, width: width, height: height) {
+                for y in Int(piece.y)..<Int(piece.y + piece.height) {
+                    let down = max(radius - min(F64(y - Int(place.y)) + 0.5, F64(Int(place.y + place.height) - y) - 0.5), 0)
+                    let line = pixels.advanced(by: y * stride)
+                    for x in Int(piece.x)..<Int(piece.x + piece.width) {
+                        let across = max(radius - min(F64(x - Int(place.x)) + 0.5, F64(Int(place.x + place.width) - x) - 0.5), 0)
+                        line.store(PixmanCanvas.over(line.load(at: x), pixel, U32(Int(cover(across, down) * 256))), at: x)
+                    }
+                }
+            }
+        }
     }
 
     fn draw(_ picture: Picture, in funnel: Funnel, clip: RawPtr<pixman_region32>) {
@@ -112,12 +241,13 @@ final class PixmanCanvas: Canvas {
     fn draw(_ its: Picture, in funnel: Funnel, _ box: wlr_box) {
         let (from, tile, top, bottom) = (funnel.from, funnel.tile, funnel.top, funnel.bottom)
         let (width, height) = (its.width, its.height)
-        guard bottom - top >= 1 else { return }
+        guard bottom - top >= 1, let its = its.pixels else { return }
         unsafe {
             let pixels = pixman_image_get_data(image)
             let stride = Int(pixman_image_get_stride(image)) / 4
-            its.pixels.withPointer { picture in
-                unsafe {
+            do {
+                let picture = its.data
+                do {
                     for row in Int(box.y)..<Int(box.y + box.height) {
                         let middle = F64(row) + 0.5
                         if middle < top || middle >= bottom {

@@ -488,8 +488,24 @@ edge or a corner of the screen, where it is shown first what it would take, or
 by the arrows with Control and Option: to a side, from there up or down to a
 quarter, up to all there is and down to where it was. The green button, or
 Control-Command-F, gives it the whole screen, in a space of its own beside the
-desktop's; Control and an arrow go from one to the other, and the bar and the
-dock come as the pointer is at the edge. With Option the green button zooms.
+desktop it was on; the bar and the dock come as the pointer is at the edge. With
+Option the green button zooms.
+
+**Each screen has desktops beside each other,** at least one, and the windows that
+have the whole screen in their own places between them. Control and an arrow go to
+the next, and so do three fingers on a trackpad: what is seen goes as far as they
+do, and where they let go it goes on to what is nearer, or where it was thrown. It
+can be taken hold of again on the way, and no press waits for it. The wallpaper,
+the bar and the dock stay where they are. What two fingers do, pinching for one,
+is for the application. Which desktops there were is not kept over a restart.
+
+**The overview shows all windows of a desktop beside each other,** by Control-Up
+or three fingers up, and its screen's desktops in a row above them. There a
+desktop is added, taken away, whose windows go to the one beside it, and put
+elsewhere in the row; and a window is dragged to one. The compositor draws it
+from what the applications draw at the moment, so that they need not know of it,
+and where all is follows from the windows alone: the same ones are always in the
+same places. The shell only writes the names and signs on it, and takes no press.
 
 **Command-Tab goes from one application to another,** with all its windows, and
 Command-` from one of its windows to the next. The compositor sees to both, so

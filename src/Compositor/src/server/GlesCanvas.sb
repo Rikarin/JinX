@@ -136,12 +136,12 @@ final class GlesCanvas: Canvas {
         glClear(GLbitfield(GL_COLOR_BUFFER_BIT))
     }
 
-    fn picture(scale: F64) -> Picture {
+    fn picture(scale: F64, isRound: Bool) -> Picture {
         var all = wlr_box()
         all.width = width
         all.height = height
         let radius = F64(Rounding.radius) * scale
-        if width >= 2 * CInt(radius.ceiling()) && height >= 2 * CInt(radius.ceiling()) {
+        if isRound && width >= 2 * CInt(radius.ceiling()) && height >= 2 * CInt(radius.ceiling()) {
             glEnable(GLenum(GL_BLEND))
             glBlendFunc(GLenum(GL_ZERO), GLenum(GL_SRC_ALPHA))
             gles.crop.use()
@@ -156,6 +156,50 @@ final class GlesCanvas: Canvas {
         texture.fit(width, height)
         texture.copy(x: 0, y: 0, width: width, height: height)
         return Picture(width: Int(width), height: Int(height), texture: texture)
+    }
+
+    fn draw(_ picture: Picture, at place: wlr_box, within: wlr_box, clip: RawPtr<pixman_region32>) {
+        guard place.width > 0, place.height > 0, let texture = picture.sized(for: place.width, on: self).texture else { return }
+        glEnable(GLenum(GL_BLEND))
+        texture.use()
+        gles.photo.use()
+        gles.photo.set("place_of", place)
+        gles.photo.draw(pieces(of: shared(place, within), in: clip, width: width, height: height), width: width, height: height)
+    }
+
+    fn half(_ picture: Picture) -> Picture {
+        let (wide, high) = (CInt(max(picture.width / 2, 1)), CInt(max(picture.height / 2, 1)))
+        let made = Texture(GL_RGBA)
+        made.owner = gles
+        made.fit(wide, high)
+        if let texture = picture.texture {
+            var all = wlr_box()
+            all.width = wide
+            all.height = high
+            glDisable(GLenum(GL_BLEND))
+            glBindFramebuffer(GLenum(GL_FRAMEBUFFER), gles.target)
+            glFramebufferTexture2D(GLenum(GL_FRAMEBUFFER), GLenum(GL_COLOR_ATTACHMENT0), GLenum(GL_TEXTURE_2D), made.name, 0)
+            glViewport(0, 0, wide, high)
+            texture.use()
+            gles.photo.use()
+            gles.photo.set("place_of", all)
+            gles.photo.draw([all], width: wide, height: high)
+            glBindFramebuffer(GLenum(GL_FRAMEBUFFER), frame)
+            glViewport(0, 0, width, height)
+        }
+
+        return Picture(width: Int(wide), height: Int(high), texture: made)
+    }
+
+    fn fill(_ place: wlr_box, radius: F64, soft: F64, _ color: Tint, clip: RawPtr<pixman_region32>) {
+        glEnable(GLenum(GL_BLEND))
+        gles.paint.use()
+        gles.paint.set("window", place)
+        gles.paint.set("radius", radius)
+        gles.paint.set("soft", soft)
+        gles.paint.set("color", color)
+        let parts = soft > 1 ? rim(of: place, CInt(radius.ceiling())) : [place]
+        gles.paint.draw(parts.flatMap { pieces(of: $0, in: clip, width: width, height: height) }.toArray(), width: width, height: height)
     }
 
     fn draw(_ picture: Picture, in funnel: Funnel, clip: RawPtr<pixman_region32>) {

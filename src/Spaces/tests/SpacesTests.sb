@@ -1,0 +1,187 @@
+module SpacesTests
+
+import Sable.Testing
+import Sable.Math
+import Spaces
+
+// Until it has arrived, in frames of a 60th of a second.
+fn arrive(_ slide: inout Slide) -> F64[] {
+    var all: F64[] = []
+    while !slide.step(1.0 / 60) {
+        all.append(slide.at)
+        if all.count > 600 { break }
+    }
+
+    return all
+}
+
+@test
+fn itArrivesWithoutSwingingOver() {
+    var slide = Slide(at: 0, of: 3)
+    slide.send(to: 2)
+    let way = arrive(&slide)
+    expect(slide.at == 2 && way.count > 20 && way.count < 90, "\(way.count) frames")
+    expect((1..<way.count).allSatisfy { way[$0 - 1] <= way[$0] } && way.allSatisfy { $0 <= 2 })
+    // A slow machine arrives as well, in whatever steps.
+    var slow = Slide(at: 2, of: 3)
+    slow.send(to: 0)
+    for _ in 0..<6 {
+        _ = slow.step(0.5)
+    }
+
+    expect(slow.at == 0)
+}
+
+@test
+fn itFollowsWhatHoldsIt() {
+    var slide = Slide(at: 1, of: 3)
+    slide.hold()
+    slide.pull(by: 0.2, in: 0.016)
+    slide.pull(by: 0.1, in: 0.016)
+    expect((slide.at - 1.3).abs() < 0.0001)
+    expect(!slide.step(1) && (slide.at - 1.3).abs() < 0.0001)
+    // And back, within one pull.
+    slide.pull(by: -0.5, in: 0.016)
+    expect((slide.at - 0.8).abs() < 0.0001)
+}
+
+@test
+fn whereItGoesIsByHowFarAndHowFast() {
+    var short = Slide(at: 0, of: 3)
+    short.pull(by: 0.3, in: 1)
+    expect(short.release(after: 0.5) == 0)
+    var far = Slide(at: 0, of: 3)
+    far.pull(by: 0.6, in: 1)
+    expect(far.release(after: 0.5) == 1)
+    // A throw is short, and goes one place at the most.
+    var thrown = Slide(at: 0, of: 3)
+    for _ in 0..<4 {
+        thrown.pull(by: 0.05, in: 0.01)
+    }
+
+    expect(thrown.release() == 1)
+    var hard = Slide(at: 0, of: 3)
+    for _ in 0..<4 {
+        hard.pull(by: 0.3, in: 0.005)
+    }
+
+    expect(hard.release() == 1)
+    // Held still at last, it is not one.
+    var held = Slide(at: 0, of: 3)
+    for _ in 0..<4 {
+        held.pull(by: 0.05, in: 0.01)
+    }
+
+    expect(held.release(after: 0.3) == 0)
+}
+
+@test
+fn theEndsGiveWayALittle() {
+    var slide = Slide(at: 0, of: 2)
+    slide.pull(by: -1, in: 0.1)
+    expect(slide.at < 0 && slide.at >= -0.25)
+    // What was pulled too far is to be pulled back first.
+    slide.pull(by: 1, in: 0.1)
+    expect(slide.at.abs() < 0.0001)
+    slide.pull(by: -1, in: 0.1)
+    expect(slide.release() == 0)
+    _ = arrive(&slide)
+    expect(slide.at == 0)
+}
+
+@test
+fn itCanBeTakenHoldOfOnItsWay() {
+    var slide = Slide(at: 0, of: 2)
+    slide.send(to: 1)
+    for _ in 0..<5 {
+        _ = slide.step(1.0 / 60)
+    }
+
+    let at = slide.at
+    slide.hold()
+    expect(slide.at == at && at > 0 && at < 1)
+    slide.pull(by: -at, in: 0.2)
+    expect(slide.release(after: 1) == 0)
+}
+
+let screen = Spot(x: 0, y: 0, width: 1280, height: 720)
+
+fn overlaps(_ one: Spot, _ other: Spot) -> Bool => one.x < other.x + other.width && other.x < one.x + one.width && one.y < other.y + other.height && other.y < one.y + one.height
+
+@test
+fn noWindowLiesOverAnother() {
+    let windows = [
+        Spot(x: 48, y: 76, width: 760, height: 540),
+        Spot(x: 84, y: 112, width: 480, height: 290),
+        Spot(x: 700, y: 300, width: 500, height: 380),
+        Spot(x: 120, y: 148, width: 900, height: 500),
+        Spot(x: 900, y: 40, width: 230, height: 400),
+    ]
+    for count in 1...windows.count {
+        let its = Overview.arrange(windows.prefix(count).toArray(), in: screen)
+        expect(its.count == count)
+        for (at, one) in its.enumerated() {
+            expect(one.x >= 0 && one.y >= 0 && one.x + one.width <= 1280 && one.y + one.height <= 720, "\(one)")
+            expect((one.width / one.height - windows[at].width / windows[at].height).abs() < 0.001)
+            expect(one.width <= windows[at].width)
+            for other in its.dropFirst(at + 1) {
+                expect(!overlaps(one, other), "\(one) and \(other)")
+            }
+        }
+    }
+}
+
+@test
+fn eachIsNearToWhereItWas() {
+    let left = Spot(x: 20, y: 100, width: 600, height: 400)
+    let right = Spot(x: 660, y: 100, width: 600, height: 400)
+    let its = Overview.arrange([right, left], in: screen)
+    expect(its[1].x < its[0].x && its[0].y == its[1].y)
+    // The order they were active in says nothing about it.
+    let other = Overview.arrange([left, right], in: screen)
+    expect(other[0] == its[1] && other[1] == its[0])
+    // Nothing is made larger.
+    let one = Overview.arrange([Spot(x: 0, y: 0, width: 100, height: 80)], in: screen)[0]
+    expect(one == Spot(x: 590, y: 320, width: 100, height: 80))
+    expect(Overview.arrange([], in: screen).isEmpty)
+}
+
+@test
+fn theRowIsInTheMiddleAndFits() {
+    for count in [1, 2, 5, 16] {
+        let (spaces, add) = Overview.row(count, on: screen)
+        expect(spaces.count == count && (spaces[0].x + spaces[count - 1].x + spaces[count - 1].width - 1280).abs() <= F64(count))
+        expect(spaces[0].x > 0 && !overlaps(spaces[count - 1], add) && add.x + add.width < 1280)
+        expect((spaces[0].width / spaces[0].height - 1280.0 / 720).abs() < 0.1)
+    }
+
+    let (spaces, _) = Overview.row(3, on: screen)
+    expect(Overview.index(at: 0, in: spaces) == 0 && Overview.index(at: 1279, in: spaces) == 2)
+    expect(Overview.index(at: spaces[1].centerX + 1, in: spaces) == 2 && Overview.index(at: spaces[1].centerX - 1, in: spaces) == 1)
+}
+
+@test
+fn aSpotIsPlacedInAPicture() {
+    let small = Spot(x: 100, y: 10, width: 128, height: 72)
+    expect(Spot(x: 640, y: 360, width: 640, height: 360).placed(in: small, of: screen) == Spot(x: 164, y: 46, width: 64, height: 36))
+    expect(screen.toward(small, 0) == screen && screen.toward(small, 1) == small)
+}
+
+@test
+fn aThrowGoesPastNothing() {
+    for (ways, pauses) in [([0.3, 0.2, 0.04], [0.001, 0.001, 0.001]), ([0.3, 0.2, 0.04], [0.001, 0.001, 0.3]), ([0.9], [0.001])] as (F64[], F64[])[] {
+        var slide = Slide(at: 0, of: 3)
+        for (way, pause) in zip(ways, pauses) {
+            slide.pull(by: way, in: pause)
+        }
+
+        expect(slide.release() == 1)
+        var most = slide.at
+        for _ in 0..<400 {
+            if slide.step(0.008) { break }
+            most = max(most, slide.at)
+        }
+
+        expect(slide.at == 1 && most < 1.001)
+    }
+}

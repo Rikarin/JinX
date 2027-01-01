@@ -1,0 +1,193 @@
+module Main
+
+import Sable.Interop
+import Sable.Math
+import Spaces
+import Wlroots
+
+/// Three fingers or four on a trackpad, on their way across it.
+struct Swipe {
+    /// How far they go until it is known which way, in the pointer's units, and
+    /// how far for a whole space.
+    static let least: F64 = 6
+    static let width: F64 = 480
+
+    let output: RawPtr<wlr_output>
+
+    /// Whether across or up and down, none while that is not known.
+    var isAcross: Bool? = none
+    var x: F64 = 0
+    var y: F64 = 0
+    var time: U32
+}
+
+// What fingers do on a trackpad beside pointing and scrolling. Three of them are
+// for the spaces; two are for the application under the pointer.
+extension Compositor {
+    /// The button by which a test's virtual pointer is three fingers: BTN_TOOL_TRIPLETAP.
+    static var testSwipe: U32 => 0x14e
+
+    fn watchGestures() {
+        unsafe {
+            gestures = wlr_pointer_gestures_v1_create(display)
+            listen(cursor.pointer(to: \.events.swipe_begin), [weak self] { event in
+                unsafe {
+                    let its = event.cast(to: wlr_pointer_swipe_begin_event.self).load()
+                    guard let self else { return }
+                    self.wake()
+                    if its.fingers >= 3 {
+                        self.startSwipe(its.time_msec)
+                    } else {
+                        wlr_pointer_gestures_v1_send_swipe_begin(self.gestures, self.seat, its.time_msec, its.fingers)
+                    }
+                }
+            })
+
+            listen(cursor.pointer(to: \.events.swipe_update), [weak self] { event in
+                unsafe {
+                    let its = event.cast(to: wlr_pointer_swipe_update_event.self).load()
+                    guard let self else { return }
+                    if self.swipe != none {
+                        self.swiped(its.dx, its.dy, its.time_msec)
+                    } else {
+                        wlr_pointer_gestures_v1_send_swipe_update(self.gestures, self.seat, its.time_msec, its.dx, its.dy)
+                    }
+                }
+            })
+
+            listen(cursor.pointer(to: \.events.swipe_end), [weak self] { event in
+                unsafe {
+                    let its = event.cast(to: wlr_pointer_swipe_end_event.self).load()
+                    guard let self else { return }
+                    if self.swipe != none {
+                        self.endSwipe(its.time_msec)
+                    } else {
+                        wlr_pointer_gestures_v1_send_swipe_end(self.gestures, self.seat, its.time_msec, its.cancelled)
+                    }
+                }
+            })
+
+            listen(cursor.pointer(to: \.events.pinch_begin), [weak self] { event in
+                unsafe {
+                    let its = event.cast(to: wlr_pointer_pinch_begin_event.self).load()
+                    guard let self else { return }
+                    self.wake()
+                    wlr_pointer_gestures_v1_send_pinch_begin(self.gestures, self.seat, its.time_msec, its.fingers)
+                }
+            })
+
+            listen(cursor.pointer(to: \.events.pinch_update), [weak self] { event in
+                unsafe {
+                    let its = event.cast(to: wlr_pointer_pinch_update_event.self).load()
+                    guard let self else { return }
+                    wlr_pointer_gestures_v1_send_pinch_update(self.gestures, self.seat, its.time_msec, its.dx, its.dy, its.scale, its.rotation)
+                }
+            })
+
+            listen(cursor.pointer(to: \.events.pinch_end), [weak self] { event in
+                unsafe {
+                    let its = event.cast(to: wlr_pointer_pinch_end_event.self).load()
+                    guard let self else { return }
+                    wlr_pointer_gestures_v1_send_pinch_end(self.gestures, self.seat, its.time_msec, its.cancelled)
+                }
+            })
+
+            listen(cursor.pointer(to: \.events.hold_begin), [weak self] { event in
+                unsafe {
+                    let its = event.cast(to: wlr_pointer_hold_begin_event.self).load()
+                    guard let self else { return }
+                    wlr_pointer_gestures_v1_send_hold_begin(self.gestures, self.seat, its.time_msec, its.fingers)
+                }
+            })
+
+            listen(cursor.pointer(to: \.events.hold_end), [weak self] { event in
+                unsafe {
+                    let its = event.cast(to: wlr_pointer_hold_end_event.self).load()
+                    guard let self else { return }
+                    wlr_pointer_gestures_v1_send_hold_end(self.gestures, self.seat, its.time_msec, its.cancelled)
+                }
+            })
+        }
+    }
+
+    fn startSwipe(_ time: U32) {
+        // Of the screen that the pointer is on.
+        let (x, y) = (whole(position.0), whole(position.1))
+        guard case .Free = pointer, let screen = screens.first(where: { $0.has(x, y) }) else { return }
+        swipe = Swipe { output: screen.output, time: time }
+        // What is on its way stays where the fingers have come down.
+        slides[screen.output.address]?.slide.hold()
+    }
+
+    fn swiped(_ x: F64, _ y: F64, _ time: U32) {
+        guard var its = swipe else { return }
+        let seconds = F64(time &- its.time) / 1000
+        its.time = time
+        its.x += x
+        its.y += y
+        defer {
+            swipe = its
+        }
+
+        // All of the way counts that they went until it was known which.
+        var (byX, byY) = (x, y)
+        if its.isAcross == none {
+            if its.x * its.x + its.y * its.y < Swipe.least * Swipe.least { return }
+            its.isAcross = its.x.abs() > its.y.abs()
+            (byX, byY) = (its.x, its.y)
+            if its.isAcross == true && isClosing { dropSurvey() }
+        }
+
+        if its.isAcross == false {
+            // Up opens the overview, and down closes it.
+            if survey == none && (byY >= 0 || !startSurvey()) { return }
+            survey?.slide.pull(by: -byY / Survey.way, in: seconds)
+            wakeSurvey()
+        } else if survey == none {
+            pullSpaces(by: -byX / Swipe.width, in: seconds, on: its.output)
+        }
+    }
+
+    fn pullSpaces(by way: F64, in seconds: F64, on output: RawPtr<wlr_output>) {
+        let all = spaces(on: output)
+        if slides[output.address] == none {
+            slides[output.address] = Sliding(Slide(at: all.firstIndex { $0 === space(on: output) } ?? 0, of: all.count))
+        }
+
+        slides[output.address]?.slide.pull(by: way, in: seconds)
+        placeSpaces(on: output)
+    }
+
+    fn endSwipe(_ time: U32) {
+        guard let its = swipe else { return }
+        swipe = none
+        if let survey {
+            if its.isAcross == true && its.x.abs() > 60 {
+                _ = changeSpace(toRight: its.x < 0)
+            } else if survey.slide.isHeld, survey.slide.release(after: F64(time &- its.time) / 1000) == 0 {
+                survey.hold = none
+            }
+
+            wakeSurvey()
+            return
+        }
+
+        guard let sliding = slides[its.output.address], sliding.slide.isHeld else { return }
+        let all = spaces(on: its.output)
+        sliding.time = milliseconds()
+        let to = sliding.slide.release(after: F64(time &- its.time) / 1000)
+        if all[to] === space(on: its.output) {
+            placeSpaces(on: its.output)
+        } else {
+            goTo(all[to])
+        }
+    }
+
+    fn testSwipe(_ event: wlr_pointer_button_event) {
+        if event.state == .WL_POINTER_BUTTON_STATE_PRESSED {
+            startSwipe(event.time_msec)
+        } else {
+            endSwipe(event.time_msec)
+        }
+    }
+}

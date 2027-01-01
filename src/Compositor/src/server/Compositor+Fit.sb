@@ -43,8 +43,9 @@ extension Compositor {
 
         if wanted == .Full {
             window.beforeFull = was
-            spaces += 1
-            window.space = spaces
+            giveSpace(to: window, on: screen.output)
+        } else {
+            window.own = none
         }
 
         tell(window, wanted)
@@ -193,7 +194,7 @@ extension Compositor {
         let color: CFloat[] = [0.2, 0.2, 0.2, 0.2]
         let rect = color.withPointer {
             unsafe {
-                return wlr_scene_rect_create(layers.windows, place.width, place.height, $0)
+                return wlr_scene_rect_create(window.node.load().parent, place.width, place.height, $0)
             }
         }
 
@@ -230,6 +231,8 @@ extension Compositor {
         }
 
         window.draggedFrom = none
+        // It may be on another screen now, and so on a desktop of that.
+        settleSpaces()
         remember(window)
     }
 }

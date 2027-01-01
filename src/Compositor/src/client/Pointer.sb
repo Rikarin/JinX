@@ -33,15 +33,17 @@ async fn pointer(_ steps: String[]) throws {
 
     for step in steps {
         match step {
-            case "down"  => client.send(id, 2, Arguments().number(now()).number(0x110).number(1))
-            case "up"    => client.send(id, 2, Arguments().number(now()).number(0x110).number(0))
-            case "down2" => client.send(id, 2, Arguments().number(now()).number(0x111).number(1))
-            case "up2"   => client.send(id, 2, Arguments().number(now()).number(0x111).number(0))
-            case "down3" => client.send(id, 2, Arguments().number(now()).number(0x112).number(1))
-            case "up3"   => client.send(id, 2, Arguments().number(now()).number(0x112).number(0))
-            case "touch" => client.send(id, 2, Arguments().number(now()).number(0x14a).number(1))
-            case "lift"  => client.send(id, 2, Arguments().number(now()).number(0x14a).number(0))
-            case "wait"  => _ = try Console.readLine()
+            case "down"    => client.send(id, 2, Arguments().number(now()).number(0x110).number(1))
+            case "up"      => client.send(id, 2, Arguments().number(now()).number(0x110).number(0))
+            case "down2"   => client.send(id, 2, Arguments().number(now()).number(0x111).number(1))
+            case "up2"     => client.send(id, 2, Arguments().number(now()).number(0x111).number(0))
+            case "down3"   => client.send(id, 2, Arguments().number(now()).number(0x112).number(1))
+            case "up3"     => client.send(id, 2, Arguments().number(now()).number(0x112).number(0))
+            case "touch"   => client.send(id, 2, Arguments().number(now()).number(0x14a).number(1))
+            case "lift"    => client.send(id, 2, Arguments().number(now()).number(0x14a).number(0))
+            case "swipe"   => client.send(id, 2, Arguments().number(now()).number(0x14e).number(1))
+            case "unswipe" => client.send(id, 2, Arguments().number(now()).number(0x14e).number(0))
+            case "wait"    => _ = try Console.readLine()
             case "many" => {
                 for turn in 0..<100_000 {
                     go(at.0 + U32(turn % 2), at.1)

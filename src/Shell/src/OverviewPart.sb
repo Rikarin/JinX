@@ -1,0 +1,67 @@
+module Main
+
+import Dock
+import Platform
+import Platform.Ui
+import Platform.Wayland
+import Sable.Drawing
+import Sable.Math.Geometry
+import Theme
+
+/// One display's window for what is written on the overview. It is there from the
+/// start, hidden, and never takes the pointer.
+final class OverviewPart {
+    let platform: ScreenPlatform
+    let window: WaylandWindow
+    let application: UiApplication
+    let labels: OverviewLabels
+    let name: String
+    var isShown = false
+
+    init(on whole: WaylandPlatform, _ display: Int) throws {
+        name = whole.displays.displays[display].name
+        platform = ScreenPlatform(whole)
+        var place = WindowOptions(title: "overview")
+        place.displayIndex = display
+        place.size = Int2(0, 0)
+        window = try whole.create(place, layer: WaylandLayer(level: .Overlay, edges: .All, reserved: -1, isTransparent: true))
+        window.pointerArea = []
+        var options = UiApplicationOptions()
+        options.title = "overview"
+        options.renderer = .Software
+        options.clock = [platform] { platform.asked }
+        options.ground = Color(r: 0, g: 0, b: 0, a: 0)
+        options.styles = Look.sheets(with: Dock.sheet)
+        options.styles.append(OverviewLabels.sheet)
+        application = UiApplication(options, platform: platform, window: window)
+        labels = OverviewLabels(in: application.document)
+        application.begin()
+    }
+
+    fn show(_ shown: OverviewLabel[]) {
+        labels.show(shown)
+        if !isShown {
+            isShown = true
+            window.show()
+        }
+    }
+
+    fn hide() {
+        if isShown {
+            isShown = false
+            labels.show([])
+            window.hide()
+        }
+    }
+
+    fn turn() -> Bool {
+        if !isShown { return false }
+        application.turnFrame()
+        return application.document.wantsFrames
+    }
+
+    fn end() {
+        _ = application.end()
+        window.dispose()
+    }
+}

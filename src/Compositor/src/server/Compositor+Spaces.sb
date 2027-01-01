@@ -1,21 +1,24 @@
 module Main
 
 import Sable.Interop
+import Sable.Math
+import Spaces
 import Wlroots
 
-// A window that has the whole screen has a space of its own there, beside the
-// one of the desktop and the other windows. One of them is seen at a time.
+// Each screen has desktops beside each other, and between them the windows that
+// have the whole screen, each in a space of its own. One of them is seen at a time.
 extension Compositor {
-    /// Whose space a window is in: its own where it has one, or that of the
-    /// window it belongs to; none for the desktop's.
-    fn space(of window: Window) -> Window? {
-        var at: Window? = window
+    /// The space a window is in: its own where it has one, or that of the window it
+    /// belongs to, else the one of its desktop. None for one that is in none yet.
+    fn space(of window: Window) -> Space? {
+        var (at, top): (Window?, Window) = (window, window)
         while let each = at {
-            if each.fit == .Full { return each }
+            if let own = each.own { return own }
+            top = each
             at = owner(of: each)
         }
 
-        return none
+        return top.desk
     }
 
     fn owner(of window: Window) -> Window? {
@@ -25,47 +28,177 @@ extension Compositor {
         }
     }
 
-    /// Whose space is seen on a screen, none where it is the desktop's.
-    fn space(on output: RawPtr<wlr_output>) -> Window? {
-        return windows.last { $0.fit == .Full && $0.isUp && screen(of: $0)?.output == output }
+    fn spaces(on output: RawPtr<wlr_output>) -> Space[] => spaces.filter { $0.output == output }
+
+    /// The space that is seen on a screen.
+    fn space(on output: RawPtr<wlr_output>) -> Space? => seen[output.address]
+
+    /// The desktop that is seen on a screen, or the one before the window that has
+    /// it all.
+    fn deskSeen(on output: RawPtr<wlr_output>) -> Space {
+        let all = spaces(on: output)
+        let at = all.firstIndex { $0 === seen[output.address] } ?? 0
+        return all.prefix(at + 1).last { !$0.isFull } ?? all.first { !$0.isFull } ?? addDesktop(on: output)
+    }
+
+    /// Makes another desktop, the last on its screen.
+    fn addDesktop(on output: RawPtr<wlr_output>) -> Space {
+        let made = makeSpace(on: output, isFull: false)
+        spaces.append(made)
+        if seen[output.address] == none {
+            seen[output.address] = made
+        }
+
+        stopSliding(on: output)
+        return made
+    }
+
+    fn makeSpace(on output: RawPtr<wlr_output>, isFull: Bool) -> Space {
+        lastSpace += 1
+        return Space(lastSpace, on: output, isFull: isFull, under: isFull ? layers.spaces : layers.windows)
+    }
+
+    /// Gives a window a space of its own, beside its desktop, after others there.
+    fn giveSpace(to window: Window, on output: RawPtr<wlr_output>) {
+        let made = makeSpace(on: output, isFull: true)
+        made.window = window
+        window.own = made
+        let desk = window.desk?.output == output ? window.desk! : deskSeen(on: output)
+        var at = (spaces.firstIndex { $0 === desk } ?? spaces.count - 1) + 1
+        while at < spaces.count && spaces[at].isFull && spaces[at].output == output {
+            at += 1
+        }
+
+        spaces.insert(made, at: at)
+        stopSliding(on: output)
+    }
+
+    /// Takes a desktop away. What is on it goes to the one before it, or to the
+    /// next where it is the first; the last one stays.
+    fn remove(desktop space: Space) {
+        let all = spaces(on: space.output).filter { !$0.isFull }
+        guard all.count > 1, let at = all.firstIndex(where: { $0 === space }) else { return }
+        let next = all[at > 0 ? at - 1 : 1]
+        for window in windows where window.desk === space {
+            window.desk = next
+        }
+
+        if seen[space.output.address] === space { seen[space.output.address] = next }
+        drop(space)
+        settleSpaces()
+        focusLast()
+        say("desktop \(at + 1) gone, \(all.count - 1) left")
+    }
+
+    /// Puts a space at another place among those of its screen.
+    fn move(_ space: Space, to index: Int) {
+        var all = spaces(on: space.output)
+        guard let at = all.firstIndex(where: { $0 === space }), index >= 0, index < all.count, index != at else { return }
+        all.remove(at: at)
+        all.insert(space, at: index)
+        spaces.removeAll { $0.output == space.output }
+        spaces.append(contentsOf: all)
+        stopSliding(on: space.output)
+        say("space \(at) is at \(index)")
+    }
+
+    /// Takes a window to another space's desktop.
+    fn move(_ window: Window, to space: Space) {
+        guard window.own == none, !window.isPanel, window.desk !== space, !space.isFull else { return }
+        var its = window
+        while let other = owner(of: its) {
+            its = other
+        }
+
+        its.desk = space
+        settleSpaces(follows: false)
+        if !window.isUp && focused === window { focusLast() }
+        say("window \(window.name) is on desktop \(number(of: space))")
+    }
+
+    /// Has a window that comes out of the dock come to where the user is.
+    fn comeHere(_ window: Window) {
+        if window.own == none, let screen = screen(of: window) {
+            window.desk = deskSeen(on: screen.output)
+            settleSpaces(follows: false)
+        }
+    }
+
+    /// Which of its screen's desktops it is, from 1 on.
+    fn number(of space: Space) -> Int => (spaces(on: space.output).filter { !$0.isFull }.firstIndex { $0 === space } ?? -1) + 1
+
+    // Its windows would go with its tree.
+    fn drop(_ space: Space) {
+        for window in windows {
+            unsafe {
+                if window.node.load().parent == space.tree {
+                    wlr_scene_node_reparent(window.node, layers.windows)
+                }
+            }
+        }
+
+        stopSliding(on: space.output)
+        spaces.removeAll { $0 === space }
+        unsafe {
+            wlr_scene_node_destroy(space.node)
+        }
+    }
+
+    /// The spaces of a screen that is gone: what is on its desktops goes to those of
+    /// another, and a window that had all of it gets all of that.
+    fn loseSpaces(of output: RawPtr<wlr_output>) {
+        seen[output.address] = none
+        slides[output.address] = none
+        for space in spaces(on: output) {
+            for window in windows where window.desk === space || window.own === space {
+                window.desk = window.desk === space ? none : window.desk
+                window.own = none
+            }
+
+            drop(space)
+        }
     }
 
     /// Shows the space that a window is in, on the screen that is on.
     fn showSpace(of window: Window) {
-        let space = space(of: window)
-        if let screen = screen(of: space ?? window) {
-            show(space: space, on: screen.output)
+        if let space = space(of: window) {
+            show(space)
         }
     }
 
-    fn show(space wanted: Window?, on output: RawPtr<wlr_output>) {
-        for window in windows where window.isShown && !window.isPanel {
-            let own = space(of: window)
-            lay(window, isInSpace: own != none)
-            guard let its = own else {
-                setAway(window, false)
-                continue
-            }
+    /// Has a screen show another of its spaces, which slides there.
+    fn show(_ space: Space, isAtOnce: Bool = false) {
+        let output = space.output
+        let all = spaces(on: output)
+        guard let to = all.firstIndex(where: { $0 === space }) else { return }
+        let from = all.firstIndex { $0 === seen[output.address] } ?? to
+        seen[output.address] = space
+        if isAtOnce || survey != none {
+            slides[output.address] = none
+        } else if from == to {
+            // It is there or on its way, and what fingers hold they keep.
+        } else if let sliding = slides[output.address] {
+            sliding.slide.send(to: to)
+        } else {
+            var slide = Slide(at: from, of: all.count)
+            slide.send(to: to)
+            slides[output.address] = Sliding(slide)
+        }
 
-            if screen(of: its)?.output == output {
-                setAway(window, its !== wanted)
+        for window in windows where window.isShown && !window.isPanel {
+            lay(window)
+            if let its = self.space(of: window), its.output == output {
+                window.isAway = its !== space
             }
         }
 
+        placeSpaces(on: output)
         revealParts()
     }
 
-    fn setAway(_ window: Window, _ isAway: Bool) {
-        if window.isAway == isAway { return }
-        window.isAway = isAway
-        unsafe {
-            wlr_scene_node_set_enabled(window.node, window.isUp && !(flights.contains { $0.window === window }))
-        }
-    }
-
-    // Over the bar and the dock, or below them.
-    fn lay(_ window: Window, isInSpace: Bool) {
-        let wanted = isInSpace ? layers.spaces : layers.windows
+    // In its space: over the bar and the dock, or below them.
+    fn lay(_ window: Window) {
+        let wanted = space(of: window)?.tree ?? layers.windows
         unsafe {
             if window.node.load().parent != wanted {
                 wlr_scene_node_reparent(window.node, wanted)
@@ -73,14 +206,37 @@ extension Compositor {
         }
     }
 
-    /// Sees to it that each screen shows one space, after windows or screens
-    /// have come or gone.
-    fn settleSpaces() {
+    /// Sees to it that each window is in a space of the screen it is on, and that
+    /// each screen shows one, after windows or screens have come or gone.
+    fn settleSpaces(follows: Bool = true) {
+        if isEnding { return }
+        for window in windows where window.isShown && !window.isPanel {
+            guard let screen = screen(of: window) else { continue }
+            if window.fit == .Full && window.own?.output != screen.output {
+                giveSpace(to: window, on: screen.output)
+            } else if window.desk?.output != screen.output {
+                window.desk = deskSeen(on: screen.output)
+            }
+
+            lay(window)
+        }
+
+        // Where a window had the whole screen and no longer has, what it was beside.
+        for space in spaces where space.isFull && (space.window == none || space.window!.own !== space) {
+            if seen[space.output.address] === space {
+                seen[space.output.address] = space.window.flatMap { its in
+                    spaces.first { $0 === its.desk && $0.output == space.output }
+                } ?? deskSeen(on: space.output)
+            }
+
+            drop(space)
+        }
+
         for screen in screens {
-            let shown = space(on: screen.output)
             // The active window is always seen.
-            let isOnDesktop = focused.map { !$0.isPanel && space(of: $0) == none && self.screen(of: $0)?.output == screen.output } ?? false
-            show(space: isOnDesktop ? none : shown, on: screen.output)
+            let its = follows ? focused.flatMap { $0.isPanel ? none : space(of: $0) } : none
+            let next = its?.output == screen.output ? its! : space(on: screen.output) ?? deskSeen(on: screen.output)
+            show(next, isAtOnce: next !== space(on: screen.output))
         }
     }
 
@@ -88,43 +244,128 @@ extension Compositor {
     /// that the pointer is on.
     var activeScreen: Screen? {
         get {
-            if let active, let its = screen(of: space(of: active) ?? active) { return its }
+            if let active, let its = screen(of: active) { return its }
             let (x, y) = (whole(position.0), whole(position.1))
             return screens.first { $0.has(x, y) } ?? screens.first
         }
     }
 
-    /// Goes to the space beside the one that is seen; whether there is any but
-    /// the desktop's, so that the key is not an application's.
+    /// Goes to the space beside the one that is seen; whether there is another at
+    /// all, so that the key is not an application's.
     fn changeSpace(toRight: Bool) -> Bool {
-        guard let screen = activeScreen else { return false }
-        let all = windows.filter { $0.fit == .Full && $0.isShown && !$0.isHidden && self.screen(of: $0)?.output == screen.output }.sorted(by: { $0.space < $1.space })
-        if all.isEmpty { return false }
-        let shown = space(on: screen.output)
-        // 0 is the desktop's.
-        let at = (all.firstIndex { $0 === shown } ?? -1) + 1 + (toRight ? 1 : -1)
-        if at > 0 && at <= all.count {
-            // What it was left with: a window that belongs to it, perhaps.
-            let its = all[at - 1]
-            focus(windows.last { $0.isShown && !$0.isHidden && !$0.isPanel && self.space(of: $0) === its } ?? its)
-        } else if at == 0 {
-            show(space: none, on: screen.output)
+        guard let output = activeScreen?.output else { return false }
+        let all = spaces(on: output)
+        if all.count < 2 { return false }
+        let at = all.firstIndex { $0 === space(on: output) } ?? 0
+        goTo(all[max(0, min(all.count - 1, at + (toRight ? 1 : -1)))])
+        return true
+    }
+
+    /// Shows a space as the user wants it: what was active on it last is again.
+    fn goTo(_ space: Space) {
+        let all = spaces(on: space.output)
+        let last = windows.last { $0.isOpen && !$0.isPanel && self.space(of: $0) === space }
+        show(space)
+        if let last {
+            focus(last)
+        } else {
             focusLast()
         }
 
-        say("space \(at < 0 ? 0 : at > all.count ? all.count : at) of \(all.count)")
+        say("space \(all.firstIndex { $0 === space } ?? 0) of \(all.count - 1)")
         point()
-        return true
+    }
+
+    /// How far what is in a space is from where it belongs, as it slides; none
+    /// where it is not seen on that screen at all.
+    fn shift(of window: Window, on output: RawPtr<wlr_output>) -> CInt? {
+        // What is in none, a panel for one, is where it is.
+        guard !window.isPanel, let space = space(of: window) else { return 0 }
+        if slides.isEmpty { return window.isAway ? none : 0 }
+        return shift(of: space, on: output)
+    }
+
+    fn shift(of space: Space, on output: RawPtr<wlr_output>) -> CInt? {
+        guard let sliding = slides[space.output.address] else { return seen[space.output.address] === space ? 0 : none }
+        guard space.output == output, let screen = screens.first(where: { $0.output == output }), let at = spaces(on: output).firstIndex(where: { $0 === space }) else { return none }
+        let way = F64(at) - sliding.slide.at
+        return way.abs() < 1 ? CInt((way * (F64(screen.area.width) + Sliding.gap)).rounded()) : none
+    }
+
+    /// Puts the spaces of a screen where they are, and hides those that are not
+    /// seen.
+    fn placeSpaces(on output: RawPtr<wlr_output>) {
+        for space in spaces(on: output) {
+            let shift = shift(of: space, on: output)
+            unsafe {
+                wlr_scene_node_set_position(space.node, shift ?? 0, 0)
+                wlr_scene_node_set_enabled(space.node, shift != none)
+            }
+        }
+
+        if slides[output.address] != none {
+            unsafe {
+                wlr_output_schedule_frame(output)
+            }
+        }
+    }
+
+    /// Has what slides go on, before the screen is drawn.
+    fn slideSpaces(on output: RawPtr<wlr_output>) {
+        guard let sliding = slides[output.address] else { return }
+        let now = milliseconds()
+        let passed = F64(now &- sliding.time) / 1000
+        sliding.time = now
+        // One that waited long for its first frame does not jump.
+        if sliding.slide.step(min(passed, 0.05)) {
+            slides[output.address] = none
+        }
+
+        placeSpaces(on: output)
+        if slides[output.address] == none { point() }
+    }
+
+    fn stopSliding(on output: RawPtr<wlr_output>) {
+        if slides[output.address] != none {
+            slides[output.address] = none
+            placeSpaces(on: output)
+        }
+    }
+
+    /// Ends the slide there is at a place where it goes to.
+    fn land(at place: (F64, F64)) {
+        let (x, y) = (whole(place.0), whole(place.1))
+        if let output = screens.first(where: { $0.has(x, y) })?.output, slides[output.address] != none {
+            stopSliding(on: output)
+            point()
+        }
+    }
+
+    fn isSliding(at place: (F64, F64)) -> Bool {
+        if slides.isEmpty { return false }
+        let (x, y) = (whole(place.0), whole(place.1))
+        return screens.contains { $0.has(x, y) && slides[$0.output.address] != none }
+    }
+
+    /// A window that slides out of its screen is not to be seen on the one beside it:
+    /// while that is drawn, it is away.
+    fn keepSlides(from output: RawPtr<wlr_output>, _ isShown: Bool) {
+        if slides.isEmpty || screens.count < 2 { return }
+        for space in spaces where space.output != output && slides[space.output.address] != none {
+            unsafe {
+                wlr_scene_node_set_enabled(space.node, isShown && shift(of: space, on: space.output) != none)
+            }
+        }
     }
 
     /// Where a window has the whole screen, the bar comes with the pointer at the
     /// upper edge and the dock with it at the lower, for as long as it is on them.
     fn revealParts() {
         // At every move of the pointer.
-        if !windows.contains(where: { $0.fit == .Full }) && !parts.contains(where: { $0.isRevealed }) { return }
+        if !spaces.contains(where: { $0.isFull }) && !parts.contains(where: { $0.isRevealed }) { return }
         let (x, y) = (whole(position.0), whole(position.1))
         for screen in screens {
-            let isFull = space(on: screen.output) != none
+            let isFull = survey == none && (space(on: screen.output)?.isFull ?? false)
             for part in parts where part.output == screen.output && part.layer == 2 {
                 let wants = isFull && screen.has(x, y) && isReached(part, on: screen, x, y)
                 if part.isRevealed != wants {

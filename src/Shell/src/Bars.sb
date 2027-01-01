@@ -39,6 +39,7 @@ final class Bars {
     /// How the user wants the dock.
     var look = DockSettings()
     var switchers: [U32: SwitcherPart] = [:]
+    var overviews: [U32: OverviewPart] = [:]
     var status: StatusItem[] = []
 
     /// The applications that have status items.
@@ -109,6 +110,11 @@ final class Bars {
             switchers[id] = none
         }
 
+        for (id, overview) in overviews where !displays.contains(where: { $0.id == id }) {
+            overview.end()
+            overviews[id] = none
+        }
+
         for (id, desk) in desks where !displays.contains(where: { $0.id == id }) {
             desk.end()
             desks[id] = none
@@ -129,6 +135,14 @@ final class Bars {
                 switchers[display.id] = try SwitcherPart(on: platform, display.index, link, applications)
             } catch {
                 say("no switcher on \(display.name): \(error)")
+            }
+        }
+
+        for display in displays where overviews[display.id] == none {
+            do {
+                overviews[display.id] = try OverviewPart(on: platform, display.index)
+            } catch {
+                say("no names in the overview on \(display.name): \(error)")
             }
         }
 
@@ -335,6 +349,10 @@ final class Bars {
             switcher.platform.asked = now
         }
 
+        for overview in overviews.values {
+            overview.platform.asked = now
+        }
+
         for desk in desks.values {
             desk.platform.asked = now
         }
@@ -384,6 +402,15 @@ final class Bars {
                 switchers[id] = none
             } else if event.windowId == switcher.window.id || event.windowId == 0 {
                 switcher.platform.waiting.append(event)
+            }
+        }
+
+        for (id, overview) in overviews {
+            if event.kind == .WindowCloseRequested && event.windowId == overview.window.id {
+                overview.end()
+                overviews[id] = none
+            } else if event.windowId == overview.window.id || event.windowId == 0 {
+                overview.platform.waiting.append(event)
             }
         }
     }
@@ -653,6 +680,18 @@ final class Bars {
                 }
             }
 
+            if case .Overview(let labels, let output) = heard {
+                for overview in overviews.values where overview.name == output {
+                    overview.show(labels)
+                }
+            }
+
+            if case .OverviewEnded = heard {
+                for overview in overviews.values {
+                    overview.hide()
+                }
+            }
+
             if case .EndAsked = heard {
                 first?.top.showForceQuit()
             }
@@ -731,6 +770,10 @@ final class Bars {
 
         for switcher in switchers.values {
             wantsFrames = switcher.turn() || wantsFrames
+        }
+
+        for overview in overviews.values {
+            wantsFrames = overview.turn() || wantsFrames
         }
 
         return wantsFrames

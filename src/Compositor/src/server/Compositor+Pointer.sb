@@ -78,6 +78,11 @@ extension Compositor {
                     let (x, y) = self.place(of: device, moved.x, moved.y)
                     let (oldX, oldY) = self.pointedAt ?? self.position
                     self.pointedAt = (x, y)
+                    if self.testing && self.swipe != none {
+                        self.swiped(x - oldX, y - oldY, moved.time_msec)
+                        return
+                    }
+
                     let (byX, byY) = self.allowed(moved.time_msec, x - oldX, y - oldY, x - oldX, y - oldY)
                     if self.constraint.isNull {
                         wlr_cursor_warp_absolute(self.cursor, device, moved.x, moved.y)
@@ -99,6 +104,8 @@ extension Compositor {
                     guard let self else { return }
                     if self.testing && its.button == Compositor.testFinger {
                         self.testTouch(its)
+                    } else if self.testing && its.button == Compositor.testSwipe {
+                        self.testSwipe(its)
                     } else {
                         self.button(its)
                     }
@@ -330,6 +337,7 @@ extension Compositor {
         wake()
         placeDragged()
         revealParts()
+        surveyMoved()
         match pointer {
             case .Free => point(time)
             case .Waiting(let window, let fromX, let fromY) => {
@@ -368,6 +376,11 @@ extension Compositor {
     /// Tells what is under the pointer of it, whichever of the two has moved.
     fn point(_ time: U32 = milliseconds()) {
         guard case .Free = pointer else { return }
+        if isSurveying {
+            leave("default")
+            return
+        }
+
         constrain()
         unsafe {
             // It is all the client's then: the window has no edges to take.
@@ -382,6 +395,12 @@ extension Compositor {
             let state = seat.load().pointer_state
             if state.button_count > 0 && !state.focused_surface.isNull && !wlr_seat_pointer_has_grab(seat) {
                 wlr_seat_pointer_notify_motion(seat, time, position.0 - heldAt.0, position.1 - heldAt.1)
+                return
+            }
+
+            // What goes past is not pointed at.
+            if isSliding(at: position) {
+                leave("default")
                 return
             }
 
@@ -457,7 +476,14 @@ extension Compositor {
 
     fn button(_ event: wlr_pointer_button_event) {
         wake()
+        // Who presses does not wait for what slides.
+        if swipe == none { land(at: position) }
         var button = event.button
+        if event.state.rawValue == wl_pointer_button_state.WL_POINTER_BUTTON_STATE_PRESSED.rawValue, surveyPress() {
+            keptButtons.insert(button)
+            return
+        }
+
         if event.state.rawValue == wl_pointer_button_state.WL_POINTER_BUTTON_STATE_PRESSED.rawValue {
             if button == 0x110 && isForMenu() { // BTN_LEFT
                 isTurned = true
@@ -476,6 +502,10 @@ extension Compositor {
 
             if button == firstButton {
                 release()
+            }
+
+            if survey?.hold != none {
+                surveyRelease()
             }
 
             if keptButtons.remove(button) {

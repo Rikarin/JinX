@@ -22,6 +22,7 @@ extension Compositor {
 
             watchPointer()
             watchTouch()
+            watchGestures()
 
             guard testing else { return }
             _ = wlr_screencopy_manager_v1_create(display)
@@ -160,6 +161,12 @@ extension Compositor {
             return true
         }
 
+        if isClosing { dropSurvey() }
+        if survey != none {
+            surveyKey(symbol, modifiers)
+            return true
+        }
+
         let (logo, shift, ctrl, alt) = (JinxMenuV1.Modifier.logo, JinxMenuV1.Modifier.shift, JinxMenuV1.Modifier.ctrl, JinxMenuV1.Modifier.alt)
         // Those to go elsewhere are no application's.
         if (modifiers & ~shift) == logo {
@@ -214,6 +221,11 @@ extension Compositor {
                 fit(active, Fit.next(active.fit, symbol))
             }
 
+            return true
+        }
+
+        if symbol == Key.overview || (modifiers == ctrl && symbol == Key.up) {
+            turnSurvey()
             return true
         }
 

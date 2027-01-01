@@ -66,11 +66,12 @@ final class Window {
     var fitOn: RawPtr<wlr_output>? = none
     var before: wlr_box? = none
 
-    /// While it has the whole screen: how it was fit before, the number of its
-    /// space, those later being to the right. Another space may be the one that
-    /// is seen.
+    /// The desktop it is on; and while it has the whole screen, how it was fit
+    /// before and the space that is its own. Another space may be the one that is
+    /// seen.
+    var desk: Space? = none
     var beforeFull: Fit? = none
-    var space = 0
+    var own: Space? = none
     var isAway = false
 
     /// Where it was as it began to be dragged.
@@ -116,8 +117,11 @@ final class Window {
         }
     }
 
+    /// Whether it is to be seen in its space.
+    var isOpen: Bool => isShown && !isMinimized && !isHidden
+
     /// Whether it is on the screen, and so can be active.
-    var isUp: Bool => isShown && !isMinimized && !isHidden && !isAway
+    var isUp: Bool => isOpen && !isAway
 
     var application: String {
         get {

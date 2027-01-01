@@ -690,3 +690,38 @@ fn aFolderOpensUpAboveItsTile() {
         expect(titles().isEmpty && !dock.isOpen)
     }
 }
+
+@test
+fn theOverviewIsNamed() {
+    let ui = TestDocument(width: 800, height: 600)
+    for sheet in Look.sheets(with: Dock.sheet) {
+        ui.load(sheet)
+    }
+
+    ui.load(OverviewLabels.sheet)
+    let labels = OverviewLabels(in: ui.document)
+    labels.show([
+        OverviewLabel(.Space, x: 200, y: 40, width: 150, height: 80, text: "Desktop 1"),
+        OverviewLabel(.Add, x: 740, y: 60, width: 36, height: 36),
+        OverviewLabel(.Remove, x: 190, y: 30, width: 22, height: 22),
+        OverviewLabel(.Window, x: 100, y: 200, width: 60, height: 200, text: "A title that is far longer than its window is wide"),
+    ])
+
+    ui.document.update()
+    let all = ui.document.root.children.first!.children.toArray()
+    expect(all.count == 4)
+    // Below what it is of, in the middle, and no wider than that.
+    let name = all[0].children.first!
+    expect(name.text == "Desktop 1" && name.bounds.y >= 120)
+    expect((name.bounds.x + name.bounds.width / 2 - 275).abs() < 1)
+    expect(all[3].children.first!.bounds.width <= 60)
+    // Both signs are in the middle of their buttons.
+    for sign in [all[1], all[2]] {
+        for bar in sign.children {
+            expect((bar.bounds.x + bar.bounds.width / 2 - sign.bounds.x - sign.bounds.width / 2).abs() < 1)
+        }
+    }
+
+    labels.show([])
+    expect(ui.document.root.children.first!.children.isEmpty)
+}

@@ -47,6 +47,9 @@ final class Rounding {
     /// Where windows lie that fly, and the output's corner.
     var flights: (wlr_box, Flight, CInt, CInt)[] = []
 
+    /// Where the overview is, and what it shows.
+    var survey: (wlr_box, SurveyScreen)? = none
+
     init() { }
 
     fn window(drawnAt place: wlr_box) -> wlr_box? {
@@ -71,6 +74,12 @@ final class Rounding {
         made.y = pixel(box.y, scale)
         made.width = pixel(box.x + box.width, scale) - made.x
         made.height = pixel(box.y + box.height, scale) - made.y
+        return made
+    }
+
+    static fn box(_ x: CInt, _ y: CInt, _ width: CInt, _ height: CInt) -> wlr_box {
+        var made = wlr_box()
+        (made.x, made.y, made.width, made.height) = (x, y, width, height)
         return made
     }
 
@@ -272,6 +281,11 @@ fn roundAddRect(_ pass: RawPtr<wlr_render_pass>, _ options: RawPtr<wlr_render_re
             return
         }
 
+        if let (place, survey) = whole.rounding.survey, isSame(place, box) {
+            survey.draw(on: whole.canvas, scale: whole.rounding.scale, clip: options.load().clip)
+            return
+        }
+
         whole.rounding.round(box, on: whole.canvas, clip: options.load().clip) {
             unsafe {
                 whole.rounding.blur(behind: options.load().box, clip: options.load().clip, on: whole.canvas)
@@ -334,10 +348,11 @@ extension Compositor {
                 rounding.surfaces.append((Rounding.times(place, rounding.scale), Rounding.times(place, rounding.scale)))
             }
 
-            for window in windows where window.isUp && window.fit != .Full {
+            for window in windows where window.isOpen && window.fit != .Full {
+                guard let shift = shift(of: window, on: output) else { continue }
                 let inside = window.toplevel.load().base.load().geometry
                 var box = window.box
-                box.x -= screen.x
+                box.x += shift - screen.x
                 box.y -= screen.y
                 var walk = Gathering { rounding: rounding, window: box, x: box.x - inside.x, y: box.y - inside.y }
                 Memory.withPointer(to: &walk) { walk in

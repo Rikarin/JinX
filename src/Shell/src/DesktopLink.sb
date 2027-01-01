@@ -47,6 +47,10 @@ union Heard: Sendable {
     Switching(String[], String, Int)
     Switched
 
+    /// What is written on the overview on a screen; and that it is closed.
+    Overview(OverviewLabel[], String)
+    OverviewEnded
+
     /// Whether Command is held down.
     Command(Bool)
 
@@ -83,6 +87,7 @@ final class DesktopLink {
                     var status: StatusItem[] = []
                     var item = StatusItem(id: 0)
                     var candidates: String[] = []
+                    var labels: OverviewLabel[] = []
                     while true {
                         match desktop.heard(try await connection.next()) {
                             case .MenuBar(let serial, let application, let isDesktop) => next = ActiveMenus(serial: serial, application: application, isDesktop: isDesktop == 1 || application == ActiveMenus.own)
@@ -158,6 +163,25 @@ final class DesktopLink {
                             case .SwitchEnded => {
                                 candidates = []
                                 heard.trySend(.Switched)
+                                waker.wake()
+                            }
+                            case .OverviewLabel(let part, let x, let y, let width, let height, let text) => {
+                                let kind: OverviewLabel.Kind = match part {
+                                    case JinxDesktopV1.OverviewPart.space  => .Space
+                                    case JinxDesktopV1.OverviewPart.window => .Window
+                                    case JinxDesktopV1.OverviewPart.add    => .Add
+                                    case _                                 => .Remove
+                                }
+
+                                labels.append(OverviewLabel(kind, x: Int(x), y: Int(y), width: Int(width), height: Int(height), text: text))
+                            }
+                            case .OverviewShown(let output) => {
+                                heard.trySend(.Overview(labels, output))
+                                labels = []
+                                waker.wake()
+                            }
+                            case .OverviewEnded => {
+                                heard.trySend(.OverviewEnded)
                                 waker.wake()
                             }
                             case .EndAsked => {

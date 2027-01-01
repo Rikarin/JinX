@@ -17,6 +17,8 @@ final class Gles {
     let spread: Program
     let zone: Program
     let funnel: Program
+    let photo: Program
+    let paint: Program
 
     /// Whether the blur can be computed with more than 8 bits to a color. With 8
     /// it has steps that show where a color changes slowly.
@@ -61,6 +63,8 @@ final class Gles {
         spread = try Program(Shaders.spread)
         zone = try Program(Shaders.zone)
         funnel = try Program(Shaders.funnel)
+        photo = try Program(Shaders.photo)
+        paint = try Program(Shaders.paint)
         under = Texture(GL_RGB)
         seen = Texture(GL_RGB)
         small = (0..<3).map { _ in Texture(GL_RGBA) }.toArray()
@@ -240,6 +244,11 @@ final class Program {
         glUniform4f(place(uniform), GLfloat(box.x), GLfloat(box.y), GLfloat(box.width), GLfloat(box.height))
     }
 
+    fn set(_ uniform: String, _ color: Tint) {
+        let strength = color.strength
+        glUniform4f(place(uniform), GLfloat(color.red * strength), GLfloat(color.green * strength), GLfloat(color.blue * strength), GLfloat(strength))
+    }
+
     /// Draws boxes on what is as large as `width` and `height`.
     fn draw(_ boxes: wlr_box[], width: CInt, height: CInt) {
         if boxes.isEmpty { return }
@@ -283,6 +292,29 @@ enum Shaders {
     precision mediump float;
     #endif
 
+    """
+
+    /// A picture, all of it in one place.
+    static let photo: String = """
+    uniform sampler2D picture;
+    uniform vec4 place_of;
+    void main() {
+        gl_FragColor = texture2D(picture, (gl_FragCoord.xy - place_of.xy) / place_of.zw);
+    }
+    """
+
+    /// One color, with round corners.
+    static let paint: String = """
+    uniform vec4 window;
+    uniform float radius;
+    uniform vec4 color;
+    uniform float soft;
+    void main() {
+        vec2 from = gl_FragCoord.xy - window.xy;
+        vec2 far = max(vec2(radius) - min(from, window.zw - from), 0.0);
+        float cover = clamp((radius - length(far) + 0.5) / max(soft, 1.0), 0.0, 1.0);
+        gl_FragColor = color * (soft > 1.0 ? cover * cover : radius > 0.0 ? cover : 1.0);
+    }
     """
 
     /// How much of a pixel is a window's, whose corners are round.

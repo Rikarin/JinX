@@ -1,0 +1,98 @@
+module Spaces
+
+import Sable.Math
+
+/// The way from one of several places in a row to another, 0 the first. It goes
+/// by itself as a spring does that does not swing, or with what holds it; and it
+/// can be taken hold of, or sent elsewhere, at any time.
+public struct Slide: Sendable {
+    /// How fast it arrives, and how far a throw counts, in seconds.
+    static let quickness: F64 = 14
+    static let reach: F64 = 0.16
+
+    /// How much of what is pulled over an end is given way to.
+    static let give: F64 = 0.25
+
+    /// How long after it was moved last one that is let go of is still thrown.
+    static let pause: F64 = 0.1
+
+    public let count: Int
+
+    /// Where it is, between two while it is under way.
+    public private(set) var at: F64
+    public private(set) var target: Int
+    public private(set) var isHeld: Bool = false
+
+    /// Places a second.
+    var speed: F64 = 0
+
+    /// Where it would be if the ends gave way altogether, and where it started.
+    var pulled: F64
+    var start: Int
+
+    public init(at: Int, of count: Int) {
+        self.at = F64(at)
+        self.count = count
+        target = at
+        pulled = F64(at)
+        start = at
+    }
+
+    /// Sends it to another place, from wherever it is.
+    public mutating fn send(to place: Int) {
+        target = max(0, min(place, count - 1))
+        isHeld = false
+        // Faster than this it would go past it, and come back.
+        let way = F64(target) - at
+        let most = Slide.quickness * way.abs()
+        speed = way > 0 ? min(speed, most) : max(speed, -most)
+    }
+
+    /// Takes hold of it, where it is.
+    public mutating fn hold() {
+        isHeld = true
+        speed = 0
+        pulled = at
+        start = target
+    }
+
+    /// Moves it along with what holds it, by so many places in so many seconds.
+    public mutating fn pull(by way: F64, in seconds: F64) {
+        if !isHeld { hold() }
+        pulled += way
+        let last = F64(count - 1)
+        at = pulled < 0 ? pulled * Slide.give : pulled > last ? last + (pulled - last) * Slide.give : pulled
+        if seconds > 0 {
+            let now = way / seconds
+            speed = seconds > Slide.pause ? now : speed * 0.6 + now * 0.4
+        }
+    }
+
+    /// Lets go of it so many seconds after it was moved last: where it goes, by
+    /// where it is and how fast, and no further than to the next one.
+    public mutating fn release(after seconds: F64 = 0) -> Int {
+        if seconds > Slide.pause { speed = 0 }
+        let aim = Int((at + speed * Slide.reach).rounded())
+        send(to: max(start - 1, min(aim, start + 1)))
+        return target
+    }
+
+    /// Goes on for so many seconds; whether it has arrived.
+    public mutating fn step(_ seconds: F64) -> Bool {
+        if isHeld { return false }
+        let way = at - F64(target)
+        let time = Slide.quickness * seconds
+        // As good as e to the power of -time, and never above it for long.
+        let left = 1 / (1 + time + 0.48 * time * time + 0.235 * time * time * time)
+        let push = (speed + Slide.quickness * way) * seconds
+        speed = (speed - Slide.quickness * push) * left
+        at = F64(target) + (way + push) * left
+        if (at - F64(target)).abs() < 0.0005 && speed.abs() < 0.02 {
+            at = F64(target)
+            speed = 0
+            return true
+        }
+
+        return false
+    }
+}

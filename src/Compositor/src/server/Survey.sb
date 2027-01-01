@@ -1,0 +1,180 @@
+module Main
+
+import Sable.Interop
+import Sable.Math
+import Spaces
+import Wlroots
+
+/// What a surface looked like, and when.
+struct Photo {
+    let picture: Picture
+
+    /// How often it and those below it had been drawn by their client.
+    let count: U32
+}
+
+/// Something that the overview is made of, in pixels of the screen.
+union Stroke {
+    /// A picture, no more of it than lies within a place, and that with round
+    /// corners where it says so.
+    Photo(Picture, wlr_box, within: wlr_box, isRound: Bool)
+    Fill(wlr_box, radius: F64, soft: F64, Tint)
+
+    /// All that it may be seen in.
+    var area: wlr_box => match self {
+        case .Photo(_, let place, let within, _) => shared(place, within)
+        case .Fill(let place, _, _, _)           => place
+    }
+
+    fn isSame(as other: Stroke) -> Bool {
+        match (self, other) {
+            case (.Photo(let picture, let place, let within, let isRound), .Photo(let its, let itsPlace, let itsWithin, let itsRound)) =>
+                return picture === its && Main.isSame(place, itsPlace) && Main.isSame(within, itsWithin) && isRound == itsRound
+            case (.Fill(let place, let radius, let soft, let tint), .Fill(let its, let itsRadius, let itsSoft, let itsTint)) =>
+                return Main.isSame(place, its) && radius == itsRadius && soft == itsSoft && tint.strength == itsTint.strength && tint.blue == itsTint.blue
+            case _ => return false
+        }
+    }
+}
+
+/// What is under the pointer in the overview.
+union SurveyPart {
+    Nothing
+    Window(Window)
+    Space(Space)
+    Remove(Space)
+    Add
+}
+
+/// What is held in it, from where in it and where on the screen it was pressed.
+struct SurveyHold {
+    let part: SurveyPart
+    let inX: F64
+    let inY: F64
+    let x: F64
+    let y: F64
+    var isDragged = false
+}
+
+/// The overview on one screen: where its windows and the spaces are by now, each
+/// on its way to where it belongs.
+final class SurveyScreen {
+    let output: RawPtr<wlr_output>
+
+    /// Lies over the windows in the scene, where the overview is drawn.
+    let cover: RawPtr<wlr_scene_rect>
+    var strokes: Stroke[] = []
+    var windows: [Int: Spot] = [:]
+    var spaces: [U32: Spot] = [:]
+    var add = Spot(x: 0, y: 0, width: 0, height: 0)
+
+    /// What lies behind all, and the same out of focus, for behind the row.
+    var ground: Photo? = none
+    var frost: Picture? = none
+    var told = ""
+
+    init(_ output: RawPtr<wlr_output>, under tree: RawPtr<wlr_scene_tree>) {
+        self.output = output
+        let color: CFloat[] = [0.0, 0.0, 0.0, 1.0]
+        cover = color.withPointer {
+            unsafe {
+                return wlr_scene_rect_create(tree, 1, 1, $0)
+            }
+        }
+    }
+
+    deinit {
+        unsafe {
+            wlr_scene_node_destroy(cover.cast(to: wlr_scene_node.self))
+        }
+    }
+
+    /// Takes what it is made of now, and says where that is not as it was.
+    fn take(_ new: Stroke[]) -> wlr_box[] {
+        let old = strokes
+        strokes = new
+        if old.count == new.count {
+            return zip(old, new).filter { !$0.0.isSame(as: $0.1) }.flatMap { [$0.0.area, $0.1.area] }.toArray()
+        }
+
+        var made = old.filter { its in
+            !new.contains { its.isSame(as: $0) }
+        }.map { $0.area }.toArray()
+
+        made.append(contentsOf: new.filter { its in
+            !old.contains { its.isSame(as: $0) }
+        }.map { $0.area })
+
+        return made
+    }
+
+    fn draw(on canvas: any Canvas, scale: F64, clip: RawPtr<pixman_region32>) {
+        for stroke in strokes {
+            match stroke {
+                case .Photo(let picture, let place, let within, let isRound) => {
+                    if isRound {
+                        canvas.round(within, scale: scale, clip: clip) { canvas.draw(picture, at: place, within: within, clip: clip) }
+                    } else {
+                        canvas.draw(picture, at: place, within: within, clip: clip)
+                    }
+                }
+                case .Fill(let place, let radius, let soft, let tint) => canvas.fill(place, radius: radius, soft: soft, tint, clip: clip)
+            }
+        }
+    }
+}
+
+/// All windows of a desktop beside each other and smaller, and the desktops in a
+/// row above them. They are drawn by the compositor, as their clients draw on.
+final class Survey {
+    /// As in the theme.
+    static let blue: Tint = Tint { red: 0, green: 0.443, blue: 0.89, strength: 1 }
+    static let shade: Tint = Tint { red: 0, green: 0, blue: 0, strength: 0.4 }
+
+    /// For what is drawn behind the row, and where there is no wallpaper.
+    static let row: Tint = Tint { red: 0.08, green: 0.09, blue: 0.12, strength: 0.3 }
+    static let bare: Tint = Tint { red: 0.12, green: 0.13, blue: 0.16, strength: 1 }
+
+    /// How large the button is that takes a desktop away.
+    static let button: F64 = 22
+
+    /// How far the fingers go for all of it.
+    static let way: F64 = 260
+
+    /// 0 where the windows are as they were, 1 where all is to be seen.
+    var slide: Slide = Slide(at: 0, of: 2)
+    var time: U32 = milliseconds()
+
+    /// How much of what moves by itself is done in this frame, of 1.
+    var part: F64 = 0
+    var screens: SurveyScreen[]
+    var photos: [Int: Photo] = [:]
+    var hold: SurveyHold? = none
+    var isShown = false
+
+    init(_ screens: SurveyScreen[]) {
+        self.screens = screens
+    }
+}
+
+extension Spot {
+    init(_ box: wlr_box) {
+        self.init(x: F64(box.x), y: F64(box.y), width: F64(box.width), height: F64(box.height))
+    }
+
+    fn grown(by more: F64) -> Spot => Spot(x: x - more, y: y - more, width: width + 2 * more, height: height + 2 * more)
+
+    fn moved(_ byX: F64, _ byY: F64) -> Spot => Spot(x: x + byX, y: y + byY, width: width, height: height)
+
+    fn isNear(_ other: Spot) -> Bool => (x - other.x).abs() < 0.5 && (y - other.y).abs() < 0.5 && (width - other.width).abs() < 0.5 && (height - other.height).abs() < 0.5
+
+    /// In the pixels of a screen whose upper left corner is at `x` and `y`.
+    fn pixels(from area: wlr_box, _ scale: F64) -> wlr_box {
+        var made = wlr_box()
+        made.x = CInt(((x - F64(area.x)) * scale).rounded())
+        made.y = CInt(((y - F64(area.y)) * scale).rounded())
+        made.width = CInt(((x + width - F64(area.x)) * scale).rounded()) - made.x
+        made.height = CInt(((y + height - F64(area.y)) * scale).rounded()) - made.y
+        return made
+    }
+}
