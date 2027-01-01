@@ -132,11 +132,22 @@ fn reading(into path: String?) -> OwnedFd {
                 let pipe = FileHandle.owning(.taking(from), path: "what is pasted")
                 guard let path else { return }
                 try? File.writeBytes(path, try pipe.readToEnd())
+                if path.hasSuffix("text_uri-list") { tellOf(files: (try? File.read(path)) ?? "") }
             }
         }
 
         return .taking(ends.advanced(by: 1).load())
     }
+}
+
+/// Whether it sees what is pasted, and what is there.
+fn tellOf(files list: String) {
+    for line in list.split("\n") where line.hasPrefix("file://") {
+        let path = "\(line.dropFirst(7))".trimmed().replacing("%20", with: " ")
+        tell((try? File.read(path)).map { "sees \(path): \($0.trimmed())" } ?? "does not see \(path)")
+    }
+
+    tell("that is all")
 }
 
 /// What such a window is, as it hears.

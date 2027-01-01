@@ -81,6 +81,8 @@ enum CopiedKinds {
     /// A password manager's word for what must not stay anywhere.
     static let secret = "x-kde-passwordManagerHint"
 
+    static let files = "text/uri-list"
+
     /// One text by its many names.
     static let texts: String[] = ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "TEXT", "STRING"]
 
@@ -103,6 +105,8 @@ enum CopiedKinds {
             wanted.append((type, [type]))
         }
 
+        // First, since who pastes them waits for it.
+        if let at = wanted.firstIndex(where: { $0.0 == files }) { wanted.insert(wanted.remove(at: at), at: 0) }
         return wanted.prefix(most).toArray()
     }
 }
@@ -121,6 +125,15 @@ final class Copied {
     /// rather have taken.
     var types: String[] = []
     var size = 0
+
+    /// Its source is gone.
+    var isEnded = false
+
+    /// What may be shown to who pastes its files, and who waits for that to be
+    /// known.
+    var files: (String, String)[] = []
+    var areFilesKnown = false
+    var waiting: CInt[] = []
     var coming: U8[] = []
 
     /// Whether what comes is let go: it is too much, or something else was copied
@@ -134,6 +147,7 @@ final class Copied {
         self.source = source
         self.client = client
         wanted = CopiedKinds.wanted(of: Copied.types(of: source))
+        areFilesKnown = !wanted.contains { $0.0 == CopiedKinds.files }
     }
 
     /// Whether its application has ended, which the loop may not have come to yet:
@@ -163,10 +177,11 @@ final class Copied {
     }
 }
 
-/// A source of ours, in the place of one that is gone.
+/// A source of ours, in the place of an application's.
 struct KeptSource {
     var base: wlr_data_source
     let give: (String, CInt) -> ()
+    let gone: () -> ()
 
     static let implementation: RawPtr<wlr_data_source_impl> = makeImplementation()
 
@@ -181,10 +196,10 @@ struct KeptSource {
         }
     }
 
-    static fn make(_ types: String[], _ give: @escaping (String, CInt) -> ()) -> RawPtr<wlr_data_source> {
+    static fn make(_ types: String[], _ give: @escaping (String, CInt) -> (), gone: @escaping () -> ()) -> RawPtr<wlr_data_source> {
         unsafe {
             let made = RawPtr<KeptSource>.allocate(count: 1)
-            made.initialize(to: KeptSource { base: wlr_data_source(), give: give })
+            made.initialize(to: KeptSource { base: wlr_data_source(), give: give, gone: gone })
             let source = made.cast(to: wlr_data_source.self)
             wlr_data_source_init(source, implementation)
             for type in types {
@@ -211,8 +226,10 @@ fn giveKept(_ source: RawPtr<wlr_data_source>, _ type: RawPtr<CChar>, _ file: I3
 fn freeKept(_ source: RawPtr<wlr_data_source>) {
     unsafe {
         let whole = source.cast(to: KeptSource.self)
+        let gone = whole.load().gone
         whole.deinitialize()
         whole.deallocate()
+        gone()
     }
 }
 
@@ -238,6 +255,12 @@ final class Clipboard {
     var old: Copied[] = []
     var givings: Giving[] = []
 
+    /// Who shows files to an application that is closed in, by the control group
+    /// that both are of, and what waits for that.
+    var gates: (String, JinxFilesV1)[] = []
+    var shownFirst: [U32: (bytes: U8[], file: CInt, gate: Int)] = [:]
+    var lastPaste: U32 = 0
+
     /// How many may be given at once, so that none that does not read takes all
     /// the files the compositor may open.
     static let most: Int = 16
@@ -253,21 +276,29 @@ final class Clipboard {
 
     /// An application copies something, or empties what it had copied.
     fn set(_ source: RawPtr<wlr_data_source>, serial: U32) {
-        // What was there before is let go of by wlroots, and not kept.
-        if let copied, copied.file != none {
+        if let copied {
+            if !copied.isEnded && copied.source == source { return }
+            // What was there before is let go of by wlroots, and not kept.
             copied.gone = none
-            copied.wanted = []
-            copied.coming = []
-            copied.isLetGo = true
-            old.append(copied)
+            if copied.file != none {
+                copied.wanted = []
+                copied.coming = []
+                copied.isLetGo = true
+                old.append(copied)
+            }
+
+            know(copied)
         }
 
         copied = none
-        unsafe {
-            wlr_seat_set_selection(seat, source, serial)
+        guard !source.isNull, let client = client(of: serial) else {
+            unsafe {
+                wlr_seat_set_selection(seat, source, serial)
+            }
+
+            return
         }
 
-        guard !source.isNull, let client = client(of: serial) else { return }
         let its = Copied(source, by: client)
         copied = its
         unsafe {
@@ -276,7 +307,96 @@ final class Clipboard {
             })
         }
 
+        put(its, Copied.types(of: source), serial)
         ask(its)
+    }
+
+    /// Ours is what there is to paste, in the place of the application's.
+    fn put(_ its: Copied, _ types: String[], _ serial: U32) {
+        let ours = KeptSource.make(types, [weak self] { type, file in self?.paste(its, type, file) }, gone: {
+            unsafe {
+                // Which tells the application.
+                if !its.isEnded { wlr_data_source_destroy(its.source) }
+            }
+        })
+
+        unsafe {
+            wlr_seat_set_selection(seat, ours, serial)
+        }
+    }
+
+    /// Somebody pastes it, by this name, to be written into this file.
+    fn paste(_ its: Copied, _ type: String, _ file: CInt) {
+        if type != CopiedKinds.files || gate == none {
+            pass(its, type, file)
+        } else if its.areFilesKnown {
+            show(its, file)
+        } else {
+            its.waiting.append(file)
+        }
+    }
+
+    /// From the application while it is there, and else what was kept.
+    fn pass(_ its: Copied, _ type: String, _ file: CInt) {
+        if !its.isEnded {
+            type.withCString {
+                unsafe {
+                    wlr_data_source_send(its.source, $0.pointer, file)
+                }
+            }
+        } else if let bytes = its.kept[type] {
+            give(bytes, to: file)
+        } else {
+            unsafe {
+                _ = close(file)
+            }
+        }
+    }
+
+    /// Who shows files to the application with the keyboard.
+    var gate: JinxFilesV1? {
+        get {
+            if gates.isEmpty { return none }
+            unsafe {
+                let focused = seat.load().keyboard_state.focused_client
+                if focused.isNull { return none }
+                let group = Clipboard.group(of: focused.load().client)
+                return group.isEmpty ? none : gates.first { $0.0 == group }?.1
+            }
+        }
+    }
+
+    static fn group(of client: RawPtr<wl_client>) -> String {
+        unsafe {
+            return PeerProcess.connected(to: wl_client_get_fd(client))?.controlGroup ?? ""
+        }
+    }
+
+    /// Has the files shown to who pastes them, who gets their names once they are
+    /// there: the very names that were looked at.
+    fn show(_ its: Copied, _ file: CInt) {
+        guard let gate, let bytes = its.kept[CopiedKinds.files], !its.files.isEmpty else {
+            pass(its, CopiedKinds.files, file)
+            return
+        }
+
+        lastPaste &+= 1
+        shownFirst[lastPaste] = (bytes: bytes, file: file, gate: gate.resource.address)
+        for (path, leads) in its.files {
+            gate.sendFile(path: path, leads: leads)
+        }
+
+        gate.sendPaste(serial: lastPaste)
+    }
+
+    /// It is known which files they are, or never will be.
+    fn know(_ its: Copied) {
+        its.areFilesKnown = true
+        let waiting = its.waiting
+        its.waiting = []
+        for file in waiting {
+            show(its, file)
+        }
     }
 
     /// Who was told of a press or a key by this number.
@@ -369,6 +489,16 @@ final class Clipboard {
                     its.kept[name] = its.coming
                     its.types.append(name)
                 }
+
+                if its.wanted[0].0 == CopiedKinds.files {
+                    if let list = its.kept[CopiedKinds.files] {
+                        unsafe {
+                            its.files = PassedFiles.seen(in: list, by: wl_client_get_fd(its.client))
+                        }
+                    }
+
+                    know(its)
+                }
             } else {
                 // Nothing there yet after all.
                 return
@@ -382,28 +512,23 @@ final class Clipboard {
     /// Its application is gone, or let go of it. What had not come whole is not
     /// kept.
     fn ended(_ its: Copied) {
+        its.isEnded = true
         its.file = none
         its.gone = none
+        know(its)
         if its !== copied { return }
-        copied = none
-        if its.types.isEmpty { return }
         // wlroots is not done with the one that ends.
         soon(in: display) {
+            if its !== self.copied { return }
             unsafe {
-                if !self.seat.load().selection_source.isNull || self.copied != none { return }
-                let kept = its.kept
-                let source = KeptSource.make(its.types, [weak self] { type, file in
-                    if let self, let bytes = kept[type] {
-                        self.give(bytes, to: file)
-                    } else {
-                        unsafe {
-                            _ = close(file)
-                        }
-                    }
-                })
-
-                wlr_seat_set_selection(self.seat, source, self.seat.load().selection_serial)
-                say("copied: its application is gone, and it is not")
+                let serial = self.seat.load().selection_serial
+                if its.types.isEmpty {
+                    self.copied = none
+                    wlr_seat_set_selection(self.seat, .null, serial)
+                } else {
+                    self.put(its, its.types, serial)
+                    say("copied: its application is gone, and it is not")
+                }
             }
         }
     }
@@ -435,5 +560,33 @@ final class Clipboard {
         if its.file?.isWaitedFor == false {
             givings.removeAll { $0 === its }
         }
+    }
+}
+
+extension Clipboard: JinxFilesV1Requests {
+    /// One that shows an application files. Of two of one control group the first
+    /// is asked.
+    fn add(_ gate: JinxFilesV1) {
+        let (group, address) = (Clipboard.group(of: gate.client), gate.resource.address)
+        gate.serve(self, gone: [weak self] {
+            guard let self else { return }
+            self.gates.removeAll { $0.1.resource.address == address }
+            // Nobody will say any more that they are there.
+            for serial in self.shownFirst.keys.toArray() where self.shownFirst[serial]?.gate == address {
+                self.hand(serial)
+            }
+        })
+
+        if !group.isEmpty { gates.append((group, gate)) }
+    }
+
+    fn shown(_ object: JinxFilesV1, serial: U32) {
+        if shownFirst[serial]?.gate == object.resource.address { hand(serial) }
+    }
+
+    fn hand(_ serial: U32) {
+        guard let its = shownFirst[serial] else { return }
+        shownFirst[serial] = none
+        give(its.bytes, to: its.file)
     }
 }

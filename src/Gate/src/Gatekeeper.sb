@@ -175,8 +175,12 @@ public struct Gatekeeper: Sendable {
             }
         }
 
+        // Who sees all needs to be shown nothing.
+        let pasting = hasAllFiles ? none : Task.detached { await Pasting.serve(files, at: "\(runtime)/wayland-0") }
+
         let status = try await child.wait()
         serving.cancel()
+        pasting?.cancel()
         servingSystem.cancel()
         servingMachine?.cancel()
         await files.close()

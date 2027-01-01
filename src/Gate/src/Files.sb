@@ -79,6 +79,19 @@ public actor Files {
         return await open(path)
     }
 
+    /// Shows one that the user pastes, which whoever it was copied in could see: the
+    /// compositor has looked, and says where the path led then. Where it leads
+    /// elsewhere by now it is none that anybody looked at.
+    public async fn pass(_ path: String, leading leads: String) -> Bool {
+        guard canonical(path) == leads else {
+            refusals.tell("\(path), which leads elsewhere now")
+            return false
+        }
+
+        // Shown again it would be the same one.
+        return Files.isWithin(leads, data) || shown[path] == leads ? true : await show(path)
+    }
+
     public fn forget() {
         try? recent?.clear(application)
     }

@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="jinx_files_v1">
+  <copyright>
+    Copyright © 2026 The JinX authors
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice (including the next
+    paragraph) shall be included in all copies or substantial portions of the
+    Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
+    THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+  </copyright>
+
+  <description summary="files that are pasted into an application that is closed in">
+    An application that is closed in sees only those of the user's files that it
+    was given. Where files are pasted into it, what it gets is their names, and who
+    closed it in has to show it the files first. This is how that one is told.
+
+    Warning! This protocol is JinX's own and is not stable.
+
+    Nobody has to be trusted to bind this. Who does is told only of what is pasted
+    into the application of its own control group, which hears the same.
+  </description>
+
+  <interface name="jinx_files_v1" version="1">
+    <description summary="who shows an application the files that are pasted into it">
+      The first that a control group binds is asked. Any other is told nothing, for
+      as long as the first is there.
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="show it nothing any more"/>
+    </request>
+
+    <request name="shown">
+      <description summary="the files are there, or will not be">
+        The application gets what it pastes. It does not wait for a client that is
+        gone.
+      </description>
+      <arg name="serial" type="uint" summary="the one of the paste event"/>
+    </request>
+
+    <event name="file">
+      <description summary="a file that is pasted">
+        One that the application it was copied in could see as it was copied: the
+        compositor has looked. Of others nothing is said.
+      </description>
+      <arg name="path" type="string" summary="its path, as the application is told it"/>
+      <arg name="leads" type="string" summary="where that led as it was copied, with no link on the way; where it leads elsewhere by now, it is another file"/>
+    </event>
+
+    <event name="paste">
+      <description summary="these are all">
+        After the file events of what is pasted. The application waits for the answer.
+      </description>
+      <arg name="serial" type="uint" summary="what to answer with"/>
+    </event>
+  </interface>
+</protocol>

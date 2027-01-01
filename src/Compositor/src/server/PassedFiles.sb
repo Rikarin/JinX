@@ -1,0 +1,114 @@
+module Main
+
+import Sable.Interop
+import Sable.IO
+import Sable.Text
+import Wlroots
+
+@extern("c", "syscall")
+unsafe fn openat2(_ number: Int, _ folder: Int, _ path: CStr, _ asked: RawPtr<U64>, _ size: Int) -> Int
+
+/// The files of a list that was copied, which may be shown to who pastes it.
+enum PassedFiles {
+    /// More at once nobody is shown.
+    static let most: Int = 100
+
+    /// The path and where it leads of each in a 'text/uri-list' that the program
+    /// at the other end of this socket sees itself. An application that is closed
+    /// in could have another given what it may not see, or have itself given that.
+    static fn seen(in list: U8[], by socket: CInt) -> (String, String)[] {
+        guard let handle = PeerProcess.hold(socket), let number = PeerProcess.number(handle) else { return [] }
+        defer {
+            unsafe {
+                _ = close(handle)
+            }
+        }
+
+        // What its own root is, whatever process has its number later.
+        let root = open("/proc/\(number)/root", in: -100, follows: true)
+        if root < 0 { return [] }
+        defer {
+            unsafe {
+                _ = close(root)
+            }
+        }
+
+        if PeerProcess.number(handle) != number { return [] }
+        var seen: (String, String)[] = []
+        for path in paths(in: list) {
+            if let leads = (try? FilePath(path).canonical()).map({ "\($0)" }), isSeen(leads, in: root) { seen.append((path, leads)) }
+        }
+
+        return seen
+    }
+
+    /// Of the local files alone.
+    static fn paths(in list: U8[]) -> String[] {
+        var paths: String[] = []
+        for line in String.fromUtf8Lossy(list).split("\n") where paths.count < most {
+            let link = "\(line)".trimmed()
+            if link.hasPrefix("file:///"), let path = decoded(String(link.dropFirst(7))) { paths.append(path) }
+        }
+
+        return paths
+    }
+
+    static fn decoded(_ text: String) -> String? {
+        let from = text.utf8.toArray()
+        var bytes: U8[] = []
+        var at = 0
+        while at < from.count {
+            if from[at] == 0x25 {
+                guard at + 2 < from.count, let high = digit(from[at + 1]), let low = digit(from[at + 2]) else { return none }
+                bytes.append(high * 16 + low)
+                at += 3
+            } else {
+                bytes.append(from[at])
+                at += 1
+            }
+        }
+
+        // A NUL would end it early, where it is opened.
+        return bytes.contains(0) ? none : try? .fromUtf8(bytes)
+    }
+
+    static fn digit(_ byte: U8) -> U8? {
+        return match byte {
+            case 0x30...0x39 => byte - 0x30
+            case 0x41...0x46 => byte - 0x37
+            case 0x61...0x66 => byte - 0x57
+            case _           => none
+        }
+    }
+
+    /// Whether the same file is at this path in another root. No link is followed
+    /// there: an absolute one would lead through ours.
+    static fn isSeen(_ path: String, in root: CInt) -> Bool {
+        let file = open(path == "/" ? "." : String(path.dropFirst(1)), in: root as Int, follows: false)
+        if file < 0 { return false }
+        defer {
+            unsafe {
+                _ = close(file)
+            }
+        }
+
+        guard let its = try? File.metadata(FilePath("/proc/self/fd/\(file)")), let ours = try? File.metadata(FilePath(path)) else { return false }
+        return its.inode != none && its.inode == ours.inode && its.device == ours.device
+    }
+
+    static fn open(_ path: String, in folder: Int, follows: Bool) -> CInt {
+        return path.withCString { path in
+            unsafe {
+                let asked = RawPtr<U64>.allocate(count: 3)
+                defer {
+                    asked.deallocate()
+                }
+
+                asked.store(0x28_0000) // O_PATH | O_CLOEXEC
+                asked.store(0, at: 1)
+                asked.store(follows ? 0 : 0xC, at: 2) // RESOLVE_NO_SYMLINKS | RESOLVE_BENEATH
+                return openat2(437, folder, path, asked, 24) as CInt
+            }
+        }
+    }
+}

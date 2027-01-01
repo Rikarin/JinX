@@ -1,0 +1,37 @@
+module Gate
+
+import Wire
+
+/// Files that are pasted into the application. It gets their names from the
+/// compositor, which tells who is here first, and waits until they are shown
+/// (`jinx_files_v1`).
+enum Pasting {
+    /// For as long as there is a compositor.
+    static async fn serve(_ files: Files, at socket: String) {
+        do {
+            let compositor = try await Connection.open(at: socket)
+            let gate = try await compositor.bind("jinx_files_v1")
+            var pasted: (path: String, leads: String)[] = []
+            while true {
+                let event = try await compositor.next()
+                // It keeps what it heard, and this goes on for days.
+                compositor.events = []
+                if event.object != gate { continue }
+                var values = event.values
+                if event.opcode == 0 {
+                    pasted.append((path: values.text(), leads: values.text()))
+                    continue
+                }
+
+                for (path, leads) in pasted {
+                    _ = await files.pass(path, leading: leads)
+                }
+
+                pasted = []
+                compositor.send(gate, 1, Arguments().number(values.number()))
+            }
+        } catch {
+            // Without one nothing is pasted either.
+        }
+    }
+}

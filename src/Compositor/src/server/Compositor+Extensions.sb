@@ -21,6 +21,12 @@ extension Compositor: JinxShellV1Requests, JinxMenuManagerV1Requests {
             }
         }))
 
+        globals.append(Global(display, JinxFilesV1.interface, [weak self] { client, version, id in
+            if let self, let gate = JinxFilesV1.create(client: client, version: version, id: id) {
+                self.clipboard.add(gate)
+            }
+        }))
+
         offerGlass()
         offerStatus()
         offerDesktop()

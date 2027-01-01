@@ -690,6 +690,14 @@ file and not the folder, so saving writes over it instead of putting a new one i
 place; the SDK does. When another program puts a new one there, it is shown that.
 A link is followed only where the application could not have made it.
 
+A file that is pasted into it is shown in the same way, before it has its name
+(`jinx_files_v1`): the compositor tells its gate, and waits. Only one that the program
+it was copied in could see itself, which the compositor looks up in the view of that
+program as it is copied. Else an application could copy the name of a file that it was
+never given, and paste it. A link counts as what it led to then. Nothing of this is
+written down as opened. What is dropped on a window is to go the same way, once
+something can be dragged from one application into another.
+
 What it needs besides, it declares (`permissions` in [app-bundles.md](app-bundles.md)),
 under its signature. Now that is `network.client` and `network.server`, which are one,
 and `files.home`; the others are not given to anyone yet. What it is refused at the

@@ -133,7 +133,12 @@ public final class Connection {
     public static async fn open() throws -> Connection {
         let directory = Environment.variables()["XDG_RUNTIME_DIR"] ?? ""
         let name = Environment.variables()["WAYLAND_DISPLAY"] ?? ""
-        let made = Connection(try await UnixStream.connect("\(directory)/\(name)"))
+        return try await open(at: "\(directory)/\(name)")
+    }
+
+    /// To the compositor at this socket.
+    public static async fn open(at socket: String) throws -> Connection {
+        let made = Connection(try await UnixStream.connect(socket))
         // wl_display.get_registry
         made.send(1, 1, Arguments().number(2))
         try await made.sync()
