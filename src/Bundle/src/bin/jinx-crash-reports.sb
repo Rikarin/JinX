@@ -23,8 +23,9 @@ fn main() async -> Int {
 
     let teller = Teller(socket: arguments.first ?? "/run/jinx/crashed")
     do {
+        // Not by --lines=0, which leaves out the first there ever is.
         let journal = try Command("journalctl")
-            .arguments(["--follow", "--lines=0", "--output=json", "--output-fields=\(CrashEntry.fields)", "MESSAGE_ID=\(CrashEntry.message)"])
+            .arguments(["--follow", "--since=now", "--output=json", "--output-fields=\(CrashEntry.fields)", "MESSAGE_ID=\(CrashEntry.message)"])
             .stdin(.Null)
             .stdout(.Piped)
             .spawn()

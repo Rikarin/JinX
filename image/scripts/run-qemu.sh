@@ -663,6 +663,11 @@ if [ "$check" -eq 1 ]; then
             type_line 'drew() { [[ $(journalctl _PID=$(systemctl show -P MainPID jinx-shell) -o cat --no-pager) == *wallpaper*" on "* ]]; }; m=SHELL; until drew; do sleep 1; done; echo "$m-DREW"'
             await 'SHELL-DREW' 180 || verdict="$verdict wallpaper"
 
+            # It stays when its user logs out somewhere else.
+            # shellcheck disable=SC2016
+            type_line 'm=STAYS; echo "$m-$(loginctl show-user -P Linger jinx)"'
+            await 'STAYS-yes' 60 || verdict="$verdict stays-after-logout"
+
             type_line 'systemctl start jinx-wl-demo'
             await 'JINX-WL-DEMO: jinx globals shell=1 menu=1' 120 || verdict="$verdict jinx-protocols"
             # What is drawn around a window, and behind it.

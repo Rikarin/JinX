@@ -558,6 +558,11 @@ d /data/settings     0755 root root -
 # onto the partition that does not exist until first boot — so tmpfiles creates
 # it, which is also what would happen for any later account.
 d /data/home/$JINX_USER 0700 $JINX_USER $JINX_USER -
+
+# The desktop is no login (#25), and with the last of those, on another console,
+# logind would end all that is the user's, and the desktop with it.
+d /var/lib/systemd/linger            0755 root root -
+f /var/lib/systemd/linger/$JINX_USER 0644 root root -
 EOF
 }
 
