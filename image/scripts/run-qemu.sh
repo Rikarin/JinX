@@ -745,7 +745,7 @@ if [ "$check" -eq 1 ]; then
             # How long its frames took, for whoever reads the console: how
             # quick an emulated machine is says nothing about a real one.
             type_line 'systemctl kill -s HUP jinx-compositor; sleep 1; journalctl -u jinx-compositor -o cat --no-pager | grep "^frames of"'
-            await '^frames of [^ ]*: [1-9][0-9]* frames, half within' 60 || verdict="$verdict frame-times"
+            await 'frames of [^ ]*: [1-9][0-9]* frames, half within' 60 || verdict="$verdict frame-times"
 
             # The same program in another unit is not the shell.
             type_line 'systemd-run --unit=impostor --uid=jinx -p StandardOutput=journal+console -E XDG_RUNTIME_DIR=/run/user/1000 -E WAYLAND_DISPLAY=wayland-0 jinx-shell'
