@@ -1,12 +1,47 @@
 module Main
 
 import AccountsService
+import DBus
+import Sable.Process
 import ServiceHost
 import Services
 
-// The people who use this machine (`Keeper`). The bus starts it for a call.
-async fn main() -> Never {
+// The people who use this machine (`Keeper`).
+//
+//   jinx-accounts          answers on the bus, which starts it for a call
+//   jinx-accounts list     who there is, by the name they log in with
+
+async fn main() -> Int {
+    let arguments = Environment.arguments()
+    if !arguments.isEmpty { return await ask(arguments) }
     await ServiceHost(.System, stopsAfter: .seconds(30)).run { service in
         service.serve(AccountsServer(Keeper(Records(), service.logger("accounts"), allows: { try await service.allows("io.jinx.accounts.manage", $0) })))
     }
+}
+
+async fn ask(_ arguments: String[]) -> Int {
+    guard arguments == ["list"] else {
+        Console.writeErrorLine("usage: jinx-accounts list")
+        Console.writeErrorLine("People are added and changed in System Settings, under Users.")
+        return 2
+    }
+
+    do {
+        let connection = try await Connection.system()
+        defer {
+            connection.close()
+        }
+
+        for one in try await AccountsClient(connection).list() {
+            print("\(one.name)\t\(one.fullName)\(one.administrator ? "\tadministrator" : "")")
+        }
+
+        return 0
+    } catch let error as ServiceError {
+        Console.writeErrorLine("jinx-accounts: \(error.message)")
+    } catch {
+        Console.writeErrorLine("jinx-accounts: \(error)")
+    }
+
+    return 1
 }
