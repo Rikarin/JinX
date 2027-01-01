@@ -1,0 +1,42 @@
+# Called for a command there is not, with all that was typed: says so as zsh does,
+# and for what it knows, how to get at it here. Read when it is first needed.
+
+local name=$1 app= said=
+print -ru2 -- "zsh: command not found: ${name//[[:cntrl:]]/}"
+# A script wants its error and no advice.
+[[ -o interactive && -t 2 ]] || return 127
+
+# An application, by its name as it is under its icon or as a command would have it.
+for app in {~,}/Applications/*.app(N/) /usr/lib/jinx/applications/*.app(N/); do
+    app=${app:t:r}
+    if [[ ${(L)app// /} == ${(L)${name#jinx-}//-/} ]]; then
+        print -ru2 -- "$app is an application: open -a ${(q-)app}"
+        return 127
+    fi
+done
+
+case $name in
+    apt|apt-get|dnf|yum|pacman|brew|port)
+                 said='JinX has no packages. An application is a bundle, and is installed by putting it into Applications.' ;;
+    ifconfig)    said='ip address' ;;
+    netstat)     said='ss' ;;
+    route)       said='ip route' ;;
+    arp)         said='ip neighbor' ;;
+    service|launchctl)
+                 said='systemctl' ;;
+    sw_vers|lsb_release)
+                 said='cat /etc/os-release' ;;
+    scutil)      said='hostnamectl' ;;
+    nano|pico|emacs)
+                 said="vim, or open -a 'Text Edit' for a window" ;;
+    su)          said='sudo -i' ;;
+    gawk|mawk|nawk)
+                 said='awk' ;;
+    *)           return 127 ;;
+esac
+if [[ $said == *. ]]; then
+    print -ru2 -- $said
+else
+    print -ru2 -- "Here it is: $said"
+fi
+return 127

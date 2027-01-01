@@ -118,6 +118,14 @@ public enum BundleTool {
                 }
             )
             .subcommand(
+                ArgumentParser("completions", about: "Writes what a shell completes the commands by.")
+                .argument("shell", help: "bash, zsh, fish or powershell")
+                .action { given in
+                    Console.write(parser(name).completionScript(for: try given.value("shell", as: CompletionShell.self) ?? .Zsh))
+                    return 0
+                }
+            )
+            .subcommand(
                 ArgumentParser("identity", about: "Makes an authority and a developer it vouches for, in a new folder.")
                 .option("name", help: "The developer's name", valueName: "name", defaultValue: "Developer")
                 .option("organization", valueName: "name", defaultValue: "This machine")

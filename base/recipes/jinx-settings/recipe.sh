@@ -16,6 +16,7 @@ jinx_build() {
     install -m 644 "$RECIPE_DIR/org.freedesktop.portal.Desktop.service" \
                    "$RECIPE_DIR/io.jinx.Settings.service" \
                    "$DESTDIR/usr/share/dbus-1/services/"
+    install -D -m 644 -t "$DESTDIR/usr/share/zsh/site-functions" "$RECIPE_DIR/_jinx-settings"
 }
 
 jinx_check() {

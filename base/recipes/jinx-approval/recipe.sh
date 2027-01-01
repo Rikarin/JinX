@@ -23,6 +23,7 @@ jinx_build() {
     install -D -m 644 -t "$DESTDIR/usr/share/dbus-1/system-services" \
         "$RECIPE_DIR"/{io.jinx.Approval,org.freedesktop.PolicyKit1}.service
     install -D -m 644 -t "$DESTDIR/usr/share/dbus-1/system.d" "$RECIPE_DIR/io.jinx.Approval.conf"
+    install -D -m 644 -t "$DESTDIR/usr/share/zsh/site-functions" "$RECIPE_DIR/_sudo"
 }
 
 jinx_check() {

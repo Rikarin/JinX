@@ -1,0 +1,12 @@
+#compdef open
+# Files and links, and applications by name after -a.
+
+local -a names
+if (( CURRENT == 3 )) && [[ $words[2] == -a ]]; then
+    names=({~,}/Applications/*.app(N/:t:r) /usr/lib/jinx/applications/*.app(N/:t:r))
+    _wanted applications expl 'application' compadd -M 'm:{a-z}={A-Z}' -a names
+elif (( CURRENT == 2 )) && [[ $PREFIX == -* ]]; then
+    _values -w 'option' '-a[the application to open, by its name]' '--help[how it is used]'
+else
+    _alternative 'files:file:_files' 'urls:link:_urls'
+fi

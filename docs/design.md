@@ -721,6 +721,13 @@ that knows nothing of touch.
 **zsh is the shell a user gets.** root keeps bash, so that a broken zsh can be
 repaired, and `/bin/sh` is dash.
 
+**The shell needs no framework.** The prompt has the folder, the branch of git and
+the number of a command that failed, and reads the branch itself rather than start
+git. The machine and the user are in it only over a network or as root. Option with
+an arrow goes by words, and the arrows find what began like the line. A command
+there is not is answered with how to get at it here, where that is known. The list
+of completions is made with the image, so that a shell starts in some 25 ms.
+
 **The command line tools are upstream's.** None is rewritten. Where projects
 compete, the one that macOS has is taken if it is also the smaller: Kernighan's
 awk, libarchive's tar and mandoc's `man`. grep, sed and find are GNU's, since

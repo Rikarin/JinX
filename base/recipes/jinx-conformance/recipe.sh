@@ -9,6 +9,7 @@ RECIPE_DEPENDS="glibc-runtime llvm-runtime jinx-libraries"
 
 jinx_build() {
     jinx_sable_build Conformance jinx-conformance
+    install -D -m 644 -t "$DESTDIR/usr/share/zsh/site-functions" "$RECIPE_DIR/_jinx-conformance"
 }
 
 jinx_check() {

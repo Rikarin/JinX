@@ -143,6 +143,14 @@ done
 [ -s "$ROOTFS/usr/share/man/mandoc.db" ] && pass 'the manual has its index' \
     || fail 'usr/share/man/mandoc.db is missing or empty'
 
+# So that a shell starts at once, and that it knows our own commands.
+missing=''
+for program in open jinx-beacon jinx-bundle jinx-conformance jinx-settings sudo systemctl; do
+    grep -qE "^'$program' '_" "$ROOTFS/usr/share/zsh/zcompdump" 2>/dev/null || missing="$missing $program"
+done
+[ -z "$missing" ] && pass 'zsh has its list of completions, with our commands in it' \
+    || fail "zsh's list of completions does not know:$missing"
+
 # One page of each recipe that has to do something of its own to install them.
 missing=''
 for page in man1/openssl.1 man1/passwd.1 man1/tput.1 man1/zsh.1 man8/btrfs.8 \

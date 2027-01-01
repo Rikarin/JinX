@@ -576,7 +576,7 @@ if [ "$check" -eq 1 ]; then
                     # Completion is loadable modules and functions from
                     # /usr/share/zsh: the part of a cross-built zsh that breaks.
                     # shellcheck disable=SC2016
-                    type_line 'm=ZSH; zmodload zsh/complist && (( $+functions[compdef] )) && echo "$m-COMPLETION-OK"'
+                    type_line 'm=ZSH; zmodload zsh/complist && (( $+functions[compdef] && $+_comps[jinx-settings] )) && echo "$m-COMPLETION-OK"'
                     if ! await 'ZSH-COMPLETION-OK' 60; then
                         verdict="$verdict zsh-completion"
                     fi

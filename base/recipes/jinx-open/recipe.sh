@@ -15,6 +15,7 @@ jinx_build() {
                    "$RECIPE_DIR/jinx-crash-reports.service" \
                    "$DESTDIR/usr/lib/systemd/system/"
     install -D -m 644 "$RECIPE_DIR/jinx-pki.conf" "$DESTDIR/usr/lib/tmpfiles.d/jinx-pki.conf"
+    install -D -m 644 -t "$DESTDIR/usr/share/zsh/site-functions" "$RECIPE_DIR/_open"
 }
 
 jinx_check() {

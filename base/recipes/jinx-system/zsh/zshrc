@@ -1,0 +1,107 @@
+# System-wide settings for interactive zsh. ~/.zshrc is read after this and
+# can undo any of it.
+#
+# Kept short, and it starts no program: it runs each time a terminal opens a tab.
+
+HISTFILE=${ZDOTDIR:-$HOME}/.zsh_history
+HISTSIZE=10000
+SAVEHIST=10000
+setopt append_history hist_ignore_dups hist_ignore_space
+setopt auto_cd interactive_comments no_beep prompt_subst
+
+# The list of what completes is made with the system, for all that is in it, and
+# not looked through here. Who has completions of their own puts them on $fpath
+# in ~/.zshrc and calls compinit there.
+autoload -Uz compinit
+compinit -C -d /usr/share/zsh/zcompdump
+zstyle ':completion:*' menu select
+zstyle ':completion:*' matcher-list '' 'm:{a-z}={A-Z}'
+zstyle ':completion:*' list-colors ''
+
+# The keys as elsewhere on the system: Option goes by words, which end at a / too,
+# and the arrows up and down find what began like this.
+bindkey -e
+WORDCHARS=
+autoload -Uz up-line-or-beginning-search down-line-or-beginning-search
+zle -N up-line-or-beginning-search
+zle -N down-line-or-beginning-search
+() {
+    local key
+    # As a program is told of an arrow, and as it is once it asked for the other.
+    for key in '[' O; do
+        bindkey "\e${key}A" up-line-or-beginning-search "\e${key}B" down-line-or-beginning-search
+        bindkey "\e${key}H" beginning-of-line "\e${key}F" end-of-line
+    done
+    bindkey '\e[1~' beginning-of-line '\e[4~' end-of-line '\e[3~' delete-char '\e[Z' reverse-menu-complete
+    # With Option, and with Control.
+    for key in 3 5; do
+        bindkey "\e[1;${key}D" backward-word "\e[1;${key}C" forward-word "\e[3;${key}~" kill-word
+    done
+}
+
+alias ls='ls --color=auto'
+alias ll='ls -l'
+
+# What the prompt says: the folder, the branch of git it is on, and with what
+# number the last command failed. Who and where only where that is not plain: over
+# a network, and as root.
+PROMPT='%B%F{blue}%1~%f%b${_jinx_branch}%(?.. %F{red}%?%f) %# '
+[[ -n $SSH_CONNECTION || $EUID == 0 ]] && PROMPT="%n@%m $PROMPT"
+
+# Read and not asked of git: that would be a program to start at each prompt. It
+# is in any folder there is, so nothing in it is taken for more than text.
+_jinx_branch() {
+    local code=$? at=$PWD head= line=
+    _jinx_branch=
+    while :; do
+        if [[ -f $at/.git ]]; then
+            IFS= read -r -u 0 -k 4096 line < $at/.git
+            line=${${line%%$'\n'*}#gitdir: }
+            [[ $line == /* ]] || line=$at/$line
+            head=$line/HEAD
+        elif [[ -d $at/.git ]]; then
+            head=$at/.git/HEAD
+        fi
+        [[ -n $head || $at == / || -z $at ]] && break
+        at=${at:h}
+    done
+    if [[ -n $head && -f $head ]]; then
+        line=
+        IFS= read -r -u 0 -k 1024 line < $head
+        line=${line%%$'\n'*}
+        case $line in
+            'ref: refs/heads/'*) line=${line#ref: refs/heads/} ;;
+            *)                   line=${line[1,7]} ;;
+        esac
+        line=${${line//[^[:print:]]/}[1,40]}
+        [[ -z $line ]] || _jinx_branch=" %F{242}${line//\%/%%}%f"
+    fi
+    return code
+}
+typeset -g _jinx_branch=
+precmd_functions+=(_jinx_branch)
+
+# Says what to do for what there is not.
+autoload -Uz _jinx_not_found
+command_not_found_handler() { _jinx_not_found "$@" }
+
+# Tells a terminal where the shell is (OSC 7), what runs (OSC 2), and where each
+# prompt and each output starts (OSC 133): Terminal's title, new tabs in the same
+# folder, and going from prompt to prompt. Those that know none of it, as the
+# console, are told nothing.
+if [[ $TERM == (xterm*|screen*|tmux*) ]]; then
+    _jinx_prompt() {
+        local code=$? LC_ALL=C at= c=
+        for c in ${(s::)PWD}; do
+            [[ $c == [A-Za-z0-9/._~-] ]] || printf -v c '%%%02X' \'$c
+            at+=$c
+        done
+        print -n "\e]133;D;$code\a\e]7;file://$HOST$at\a\e]2;\a\e]133;A\a"
+    }
+    _jinx_run() {
+        local -a words=(${(z)1})
+        print -rn $'\e]2;'${words[1]//[[:cntrl:]]/}$'\a\e]133;C\a'
+    }
+    precmd_functions=(_jinx_prompt $precmd_functions)
+    preexec_functions+=(_jinx_run)
+fi

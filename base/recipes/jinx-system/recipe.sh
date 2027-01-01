@@ -415,50 +415,8 @@ _zsh() {
 emulate sh -c '. /etc/profile'
 EOF
 
-    cat > "$DESTDIR/etc/zshrc" <<'EOF'
-# System-wide settings for interactive zsh. ~/.zshrc is read after this and
-# can undo any of it.
-#
-# Kept short: it runs each time a terminal opens a tab.
-
-HISTFILE=${ZDOTDIR:-$HOME}/.zsh_history
-HISTSIZE=10000
-SAVEHIST=10000
-setopt append_history hist_ignore_dups hist_ignore_space
-setopt auto_cd interactive_comments no_beep
-
-bindkey -e
-
-# The dump goes to the user's cache: /usr is read-only.
-autoload -Uz compinit
-[[ -d $HOME/.cache/zsh ]] || mkdir -p $HOME/.cache/zsh 2>/dev/null
-compinit -d $HOME/.cache/zsh/zcompdump
-zstyle ':completion:*' menu select
-zstyle ':completion:*' matcher-list '' 'm:{a-z}={A-Z}'
-
-alias ls='ls --color=auto'
-alias ll='ls -l'
-
-PROMPT='%n@%m %1~ %# '
-
-# Tells a terminal where the shell is (OSC 7), what runs (OSC 2), and where each
-# prompt and each output starts (OSC 133): Terminal's title, new tabs in the same
-# folder, and going from prompt to prompt. Those that know none of it, as the
-# console, are told nothing.
-if [[ $TERM == (xterm*|screen*|tmux*) ]]; then
-    _jinx_prompt() {
-        local code=$? LC_ALL=C at= c=
-        for c in ${(s::)PWD}; do
-            [[ $c == [A-Za-z0-9/._~-] ]] || printf -v c '%%%02X' \'$c
-            at+=$c
-        done
-        print -n "\e]133;D;$code\a\e]7;file://$HOST$at\a\e]2;\a\e]133;A\a"
-    }
-    _jinx_run() { print -rn $'\e]2;'${${(z)1}[1]//[[:cntrl:]]/}$'\a\e]133;C\a' }
-    precmd_functions+=(_jinx_prompt)
-    preexec_functions+=(_jinx_run)
-fi
-EOF
+    install -m 644 "$RECIPE_DIR/zsh/zshrc" "$DESTDIR/etc/zshrc"
+    install -D -m 644 -t "$DESTDIR/usr/share/zsh/site-functions" "$RECIPE_DIR/zsh/_jinx_not_found"
 }
 
 # --- What starts at boot ----------------------------------------------------

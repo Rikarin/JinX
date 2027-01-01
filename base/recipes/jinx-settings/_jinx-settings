@@ -1,0 +1,28 @@
+#compdef jinx-settings
+# The domains and names that there are, which it says itself.
+
+local -a verbs items
+local verb=$words[2]
+verbs=('list:the domains, or the settings of one' 'read:one setting'
+       'write:sets one' 'reset:sets one, or all of a domain, back')
+if (( CURRENT == 2 )); then
+    _describe 'command' verbs
+    return
+fi
+
+[[ $verb == (list|read|write|reset) ]] || return 1
+local -i at=3
+if [[ $verb == (write|reset) ]]; then
+    if (( CURRENT == 3 )); then compadd -- --everyone; fi
+    [[ $words[3] == --everyone ]] && at=4
+fi
+if (( CURRENT == at )); then
+    items=(${(f)"$(_call_program domains jinx-settings list 2>/dev/null)"})
+    _wanted domains expl 'domain' compadd -a items
+elif (( CURRENT == at + 1 )) || [[ $verb == reset ]]; then
+    [[ $verb == list ]] && return 1
+    items=(${(f)"$(_call_program names jinx-settings list ${(q)${(Q)words[at]}} 2>/dev/null)"})
+    _wanted names expl 'setting' compadd -- ${${(M)items:#[^[:space:]]*}%% =*}
+elif [[ $verb == write ]]; then
+    _message 'value'
+fi

@@ -18,6 +18,7 @@ jinx_build() {
     # It is enabled by the jinx-system recipe.
     install -D -m 644 -t "$DESTDIR/usr/lib/systemd/user" "$RECIPE_DIR/jinx-beacon.service"
     install -D -m 644 -t "$DESTDIR/usr/share/dbus-1/services" "$RECIPE_DIR/io.jinx.Search.service"
+    install -D -m 644 -t "$DESTDIR/usr/share/zsh/site-functions" "$RECIPE_DIR/_jinx-beacon"
 }
 
 jinx_check() {

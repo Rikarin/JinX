@@ -672,4 +672,20 @@ if [ -x "$ROOTFS/usr/bin/makewhatis" ]; then
     "$QEMU" -L "$ROOTFS" "$ROOTFS/usr/bin/makewhatis" "$ROOTFS/usr/share/man"
 fi
 
+# ---------------------------------------------------------------------------
+# The list of what zsh completes, and by which function, for all that the
+# recipes installed. Without it the first shell of each user would be a second
+# or more in making one (/etc/zshrc reads this one and looks no further).
+# ---------------------------------------------------------------------------
+if [ -x "$ROOTFS/usr/bin/zsh" ]; then
+    log 'Listing what zsh completes'
+    share="$ROOTFS/usr/share/zsh"
+    # shellcheck disable=SC2016  # for zsh
+    "$QEMU" -L "$ROOTFS" "$ROOTFS/usr/bin/zsh" -fc '
+        module_path=($1/usr/lib/zsh/*(/N)) fpath=($1/usr/share/zsh/site-functions $1/usr/share/zsh/functions/**/*(/N))
+        autoload -Uz compinit && compinit -u -d $1/usr/share/zsh/zcompdump' _ "$ROOTFS"
+    chmod 644 "$share/zcompdump"
+    [ -s "$share/zcompdump" ] || die 'zsh wrote no list of its completions'
+fi
+
 log "Base build complete for $JINX_ARCH: $(du -sh "$ROOTFS" | cut -f1) in $ROOTFS"
