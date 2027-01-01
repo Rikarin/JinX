@@ -28,7 +28,8 @@ fn itsOwnSettingsAreIts() {
     // How the desktop looks it may know and not change.
     expect(isLet(settings("List").with(DesktopSettings.domain)))
     expect(!isLet(settings("Write").with(DesktopSettings.domain).with(values)))
-    for other in ["io.jinx.Files", "io.jinx.Chess2", "io.jinx", ""] {
+    // What is in the dock is what the user has installed.
+    for other in [ShellSettings.domain, "io.jinx.Files", "io.jinx.Chess2", "io.jinx", ""] {
         expect(!isLet(settings("Write").with(other).with(values)), other)
         expect(!isLet(settings("Declare").with(other)), other)
         expect(!isLet(settings("Reset").with(other).with(["a"])), other)
@@ -140,7 +141,8 @@ fn itsTileIsItsOwn() {
     fn dock(_ member: String) -> Message => .call("io.jinx.Dock", "/io/jinx/Dock", "io.jinx.Dock", member)
     let state = DockState { badge: "9", progress: -1, items: [] }
     expect(isLet(dock("Show").with("io.jinx.Chess").with(state)))
-    for other in ["io.jinx.Files", "io.jinx.Chess2", "io.jinx", ""] {
+    // What is in the dock is what the user has installed.
+    for other in [ShellSettings.domain, "io.jinx.Files", "io.jinx.Chess2", "io.jinx", ""] {
         expect(!isLet(dock("Show").with(other).with(state)), other)
     }
 

@@ -3,7 +3,6 @@ module Main
 import Bundle
 import Sable.Concurrency
 import Sable.IO
-import TopBar
 
 /// The applications there are, and what is known of them; those that come and go
 /// while the shell runs, too.
@@ -36,33 +35,27 @@ final class Applications {
     var running: String[] = []
     let recentList: String?
 
-    /// How the user arranged the status items.
-    var order = StatusOrder()
-    let orderList: String?
-
     /// Those of the dock that are not kept in it and were opened last.
     var recentInDock: String[] = []
     let dockList: String?
 
-    // What the user changed is in the state directory of the unit.
-    let list: String?
+    // What the settings say of the dock, and all there were at the start, which are
+    // in it until they say something.
+    var wanted: String[]? = none
+    var first: String[] = []
 
     let socket: String
 
     init(in folders: FilePath[], socket: String) {
         self.socket = socket
-        list = Environment.variables()["STATE_DIRECTORY"].map { "\($0)/dock" }
+        // What was opened is no setting: it is in the state directory of the unit.
         recentList = Environment.variables()["STATE_DIRECTORY"].map { "\($0)/recent" }
         dockList = Environment.variables()["STATE_DIRECTORY"].map { "\($0)/dock-recent" }
-        orderList = Environment.variables()["STATE_DIRECTORY"].map { "\($0)/bar" }
-        if let orderList, let text = try? File.read(orderList) {
-            order = StatusOrder(text.split(separator: '\n').map { String($0) })
-        }
-
         registry = Registry(in: folders, damaged: { say($0.message) })
         defaults = .ofUser(home: Environment.variables()["HOME"] ?? "/")
         read()
-        if list.map({ !File.exists($0) }) ?? true { kept = icons.keys.toArray().sorted() }
+        first = icons.keys.toArray().sorted()
+        kept = first
     }
 
     /// Notices from now on what is installed and removed.
@@ -97,7 +90,7 @@ final class Applications {
             icons[bundle.info.identifier] = bundle.icon.flatMap { try? File.readBytes($0) } ?? Applications.plain
         }
 
-        kept = lines(list, else: kept)
+        _ = arrange(wanted)
         recentInDock = lines(dockList, else: recentInDock)
         recent = lines(recentList, else: recent)
     }
@@ -150,26 +143,13 @@ final class Applications {
         }
     }
 
-    fn keep(order items: StatusItem[]) {
-        order.keep(items)
-        if let orderList {
-            do {
-                try File.write(orderList, order.keys.map { "\($0)\n" }.joined())
-            } catch {
-                say("the order in the bar is not kept: \(error)")
-            }
-        }
-    }
-
-    fn keep(_ applications: String[]) {
-        kept = applications
-        if let list {
-            do {
-                try File.write(list, applications.map { "\($0)\n" }.joined())
-            } catch {
-                say("the dock is not kept: \(error)")
-            }
-        }
+    /// Takes the applications that the dock has by the settings; none where nobody
+    /// said. Whether that is another dock.
+    fn arrange(_ wanted: String[]?) -> Bool {
+        let before = kept
+        self.wanted = wanted
+        kept = (wanted ?? first).filter { icons[$0] != none }.toArray()
+        return kept != before
     }
 
     /// Opens files in what they are for: folders in Files, and an application

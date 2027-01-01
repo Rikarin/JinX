@@ -3,7 +3,7 @@
 
 RECIPE_SOURCE=""
 RECIPE_EXTRA_SOURCES="anbu platform"
-RECIPE_SABLE="Shell SearchPanel CalculatorEngine Approval ApprovalDialog Bundle FileWork WorkProgress GlancePanel Glance Services DBus Folders Wallpaper Theme TopBar Desktop Dock DockLink Notices NoticeCenter Players ControlCenter DBusTesting Wire Readings ProtocolScanner"
+RECIPE_SABLE="Shell SearchPanel CalculatorEngine Approval ApprovalDialog Bundle FileWork WorkProgress GlancePanel Glance Services DBus Folders Wallpaper Theme TopBar Desktop Dock DockLink Notices NoticeCenter ShellLink Players ControlCenter DBusTesting Wire Readings ProtocolScanner"
 # Platform opens the libraries it needs as it runs. The fonts are the ones
 # it looks for; DejaVu has the signs the others lack.
 RECIPE_DEPENDS="glibc-runtime llvm-runtime jinx-libraries wayland libxkbcommon \

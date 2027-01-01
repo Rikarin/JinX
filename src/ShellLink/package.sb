@@ -1,0 +1,16 @@
+import Sable.Build
+
+// How the user arranged the desktop, kept by the settings service. Apart from the
+// shell for its tests.
+
+let manifest = Package {
+    name: "shell-link",
+    version: "0.1.0",
+    publish: false,
+    targets: [.library(path: "src/ShellLink.sb")],
+    dependencies: [
+        .path("dbus", "../DBus"),
+        .path("services", "../Services"),
+    ],
+    devDependencies: [.path("dbus-testing", "../DBusTesting")],
+}

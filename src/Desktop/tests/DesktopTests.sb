@@ -103,9 +103,9 @@ fn eachStaysWhereItIsWhenAnotherGoesOrComes() {
 
 @test
 fn placesAreKeptAsText() {
-    var places = Places("by Size\n3 1 a b.txt\nnonsense\n-1 2 c\n")
+    var places = Places("3 1 a b.txt\nnonsense\n-1 2 c\n", order: .Size)
     expect(places.order == .Size && places.cells == ["a b.txt": Cell(3, 1)])
-    expect(places.text == "by Size\n3 1 a b.txt\n")
+    expect(places.text == "3 1 a b.txt\n")
     places.order = none
     let (ui, _, _) = shown([item("a b.txt")], places: places)
     let (x, y) = at(ui, "a b.txt")
@@ -284,7 +284,7 @@ fn withoutTheGridOneStaysWhereItIsLetGo() {
     desktop.snap(false)
     drag((-150, 41))
     expect(at(ui, "a.txt") == (before.0 - 150, before.1 + 41), "\(before) \(at(ui, "a.txt"))")
-    let kept = Places(said.places.text)
+    let kept = Places(said.places.text, isFree: true)
     expect(kept == said.places && kept.isFree && kept.spots["a.txt"] != none, said.places.text)
     // No further than the screen reaches.
     drag((-5000, 0))

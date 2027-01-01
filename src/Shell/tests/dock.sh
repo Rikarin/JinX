@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # The dock: it opens what is not running, goes to what is, brings back what is
 # minimized, and lets everything beside it through to the windows.
-# usage: dock.sh <compositor> <shell> <folder of pictures> <compositor's test client>
+# usage: dock.sh <compositor> <shell> <folder of pictures> <compositor's test client> <jinx-settings>
 set -euo pipefail
 here=$(sed -n 's/^0:://p' /proc/self/cgroup)
 flags=(--shell-cgroup "$here")
 # shellcheck source=src/Compositor/tests/common.sh
 . "$(dirname "$0")/../../Compositor/tests/common.sh"
+# shellcheck source=src/Shell/tests/bus.sh
+. "$(dirname "$0")/bus.sh"
 client=$4
 says() { wait_for "grep -q '$2' '$work/said-$1'"; }
 logs() { wait_for "grep -q '$1' '$log'"; }
@@ -18,6 +20,7 @@ export HOME=$work/home
 mkdir -p "$HOME/.config/jinx"
 : > "$HOME/.config/jinx/dock-folders"
 mkdir "$work/applications" "$work/state"
+start_settings "$5"
 for one in 'Blue 0000ff' 'Lime 00ff00'; do
     contents="$work/applications/${one% *}.app/Contents"
     mkdir -p "$contents"
@@ -107,6 +110,16 @@ is 577 682 0000ff
 "$client" pointer 577,682 down 590,682 615,682 633,682 655,682 up 640,100
 is 577 682 00ff00
 is 633 682 0000ff
+kept dock.applications $'io.jinx.Lime\nio.jinx.Blue'
+# What is changed elsewhere is so here at once, and what is forgotten as it was.
+"$settings" write io.jinx.Shell dock.applications io.jinx.Blue io.jinx.Lime
+is 577 682 0000ff
+"$settings" write io.jinx.Shell dock.applications io.jinx.Lime io.jinx.Blue
+is 577 682 00ff00
+"$settings" reset io.jinx.Shell dock.applications
+is 577 682 0000ff
+"$settings" write io.jinx.Shell dock.applications io.jinx.Lime io.jinx.Blue
+is 577 682 00ff00
 kill "$shell"
 wait "$shell" 2> /dev/null || true
 wait_for 'shot now; [ "$(pixel now 577 682)" != 00ff00 ]'

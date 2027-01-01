@@ -1,0 +1,144 @@
+/// The arrangement of the desktop, between the shell and the settings.
+module ShellLink
+
+import DBus
+import Sable.Concurrency
+public import Sable.Time
+public import Services
+
+/// Has the settings of the shell, as they are in the store or as the user has just
+/// made them, and keeps the two the same.
+@immutable
+public final class ShellLink {
+    struct State {
+        var now = ShellSettings()
+
+        // Counted with each change made here, and those of them that are still to be
+        // written: what was read before is not shown after it.
+        var changes = 0
+        var waiting = 0
+        var isKnown = false
+    }
+
+    let state: Mutex<State> = Mutex(State())
+    let bus: Mutex<Connection?> = Mutex(none)
+
+    /// To be written in this order: the last has to be what stays.
+    let writes: Channel<[String: Variant]> = Channel()
+    let wake: @Sendable () -> ()
+    let said: @Sendable (String) -> ()
+
+    /// `wake` has the shell take another turn, and `said` is for its log.
+    public init(wake: @escaping @Sendable () -> (), said: @escaping @Sendable (String) -> ()) {
+        self.wake = wake
+        self.said = said
+        _ = Task.detached { await self.write() }
+    }
+
+    public var settings: ShellSettings => state.withLock { $0.now }
+
+    /// Whether they were read, or cannot be: until then they are the standard ones.
+    public var isKnown: Bool => state.withLock { $0.isKnown }
+
+    /// The user wants it otherwise. It is so at once.
+    public fn change(_ how: (inout ShellSettings) -> ()) {
+        var next = settings
+        how(&next)
+        let made = next
+        let values = state.withLock { state in
+            let values = made.values(besides: state.now)
+            if values.isEmpty { return values }
+            state.now = made
+            state.changes += 1
+            state.waiting += 1
+            return values
+        }
+
+        if !values.isEmpty { writes.trySend(values) }
+    }
+
+    async fn write() {
+        while let values = await writes.receive() {
+            let connection = bus.withLock { $0 }
+            if let connection {
+                do {
+                    try await SettingsClient(connection).write(ShellSettings.domain, values)
+                } catch {
+                    said("how the desktop is arranged is not kept: \(error)")
+                }
+            } else {
+                said("how the desktop is arranged is not kept: there are no settings")
+            }
+
+            let isLast = state.withLock { state in
+                state.waiting -= 1
+                return state.waiting == 0
+            }
+
+            // What others wrote in between was not looked at.
+            if isLast, let connection { try? await read(connection) }
+        }
+    }
+
+    /// Stays on the bus. The session's may come after the shell, and go: it is asked
+    /// for again after `pause`.
+    public fn begin(pause: Duration = .seconds(2)) {
+        _ = Task.detached {
+            var last = ""
+            while true {
+                do {
+                    let connection = try await Connection.session()
+                    try await self.attend(connection)
+                    last = ""
+                } catch {
+                    let why = "\(error)"
+                    if why != last { self.said("how the desktop is arranged is not known: \(why)") }
+                    last = why
+                }
+
+                self.know()
+                try? await Task.sleep(for: pause)
+            }
+        }
+    }
+
+    /// Follows the settings for as long as the connection is there.
+    public async fn attend(_ connection: Connection) throws {
+        defer {
+            bus.withLock { $0 = none }
+            connection.close()
+        }
+
+        // Before they are read, or a change in between is missed.
+        let changes = try await SettingsClient(connection).changed.values()
+        try await read(connection)
+        bus.withLock { $0 = connection }
+        know()
+        for await change in changes where change.domain == ShellSettings.domain {
+            // Read whole: what was reset is the standard one, which no change says.
+            try await read(connection)
+        }
+    }
+
+    fn know() {
+        let isNews = state.withLock { state in
+            let isNews = !state.isKnown
+            state.isKnown = true
+            return isNews
+        }
+
+        if isNews { wake() }
+    }
+
+    async fn read(_ connection: Connection) throws {
+        let before = state.withLock { $0.changes }
+        let next = ShellSettings(try await SettingsClient(connection).list(ShellSettings.domain))
+        let isOther = state.withLock { state in
+            if state.changes != before || state.waiting > 0 || state.now == next { return false }
+            state.now = next
+            return true
+        }
+
+        if isOther { wake() }
+    }
+}

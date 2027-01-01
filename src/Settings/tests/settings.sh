@@ -65,7 +65,7 @@ done
 kill "$served"; wait "$served" || true
 serve again
 [[ "$(scheme)" == *'uint32 2'* ]] || fail 'it forgot'
-[[ "$("$program" list)" == "$desktop"$'\nio.jinx.Notifications' ]] || fail "the domains: $("$program" list)"
+[[ "$("$program" list)" == "$desktop"$'\nio.jinx.Notifications\nio.jinx.Shell' ]] || fail "the domains: $("$program" list)"
 [[ "$("$program" list $desktop)" == 'appearance = "light" (chosen)'*': dark, light'* ]] || fail "the list: $("$program" list $desktop)"
 "$program" reset $desktop || fail 'not forgotten'
 [[ "$("$program" read $desktop appearance)" == dark ]] || fail 'it is not the standard one'

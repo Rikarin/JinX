@@ -393,6 +393,17 @@ program of the user's can read and write them all, as with a user's files: secre
 do not belong here. An application that is closed in reads and writes its own, and
 reads the desktop's.
 
+How the user arranged the desktop is there as well, as `io.jinx.Shell`: the
+wallpaper, the applications in the dock, the order of the menu bar's status items,
+and by what the desktop's icons are sorted. It is a domain of its own, which no
+application that is closed in can read, since the dock says what the user has
+installed. The shell follows it, so `jinx-settings write io.jinx.Shell wallpaper
+harbor` is seen at once, and an administrator can give everyone a dock to begin
+with. What only came about is no setting and stays in the shell's state directory:
+what was opened last, and where each icon of the desktop lies. The folders in the
+dock are a list that Files adds to (`FolderList`), and Files may not change what is
+the shell's.
+
 **A screen has a number of pixels to a unit,** a whole one. Places and sizes are
 in units, and what is drawn has all the pixels: text, corners, blur, shadows and
 cursors. A screen as fine as a Mac's, 192 to an inch or more, is at 2. The

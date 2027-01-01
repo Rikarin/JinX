@@ -2,18 +2,21 @@
 # A press on the wallpaper makes the desktop active, with the menus of Files in
 # the bar; one of the second button opens its menu there, from which another
 # wallpaper is chosen, and that is kept. (The places are those of the font.)
-# usage: desktop.sh <compositor> <shell> <folder of pictures> <compositor's test client>
+# usage: desktop.sh <compositor> <shell> <folder of pictures> <compositor's test client> <jinx-settings>
 set -euo pipefail
 here=$(sed -n 's/^0:://p' /proc/self/cgroup)
 flags=(--shell-cgroup "$here")
 # shellcheck source=src/Compositor/tests/common.sh
 . "$(dirname "$0")/../../Compositor/tests/common.sh"
+# shellcheck source=src/Shell/tests/bus.sh
+. "$(dirname "$0")/bus.sh"
 client=$4
 says() { wait_for "grep -q '$2' '$work/said-$1'"; }
 last() { wait_for "[ \"\$(grep '^menus of' '$work/said-shell' | tail -n 1)\" = '$1' ]"; }
 differs() { shot now; [ "$(pixel now "$1" "$2")" != "$(pixel bare "$1" "$2")" ]; }
 same() { shot now; [ "$(pixel now "$1" "$2")" = "$(pixel bare "$1" "$2")" ]; }
 mkdir "$work/state"
+start_settings "$5"
 export STATE_DIRECTORY=$work/state
 
 # Its keys are the wallpaper's to hear.
@@ -46,7 +49,13 @@ wait_for 'differs 900 398'
 names=$(cd "$3" && printf '%s\n' *.svg | LC_ALL=C sort)
 name=$(tail -n 1 <<< "$names")
 "$client" pointer "900,$((412 + 24 * $(wc -l <<< "$names")))" down up
-wait_for "[ \"\$(cat '$work/state/wallpaper' 2> /dev/null)\" = '${name%.svg}' ]"
+kept wallpaper "${name%.svg}"
+wait_for "grep '^wallpaper' '$work/said-shell' | tail -n 1 | grep -q '^wallpaper ${name%.svg} of 12:00'"
+# Chosen elsewhere, it is that one at once.
+first=$(head -n 1 <<< "$names")
+"$settings" write io.jinx.Shell wallpaper "${first%.svg}"
+wait_for "grep '^wallpaper' '$work/said-shell' | tail -n 1 | grep -q '^wallpaper ${first%.svg} of 12:00'"
+"$settings" write io.jinx.Shell wallpaper "${name%.svg}"
 wait_for "grep '^wallpaper' '$work/said-shell' | tail -n 1 | grep -q '^wallpaper ${name%.svg} of 12:00'"
 kill -KILL "$shell"
 # This time with Files, which its shortcuts open.

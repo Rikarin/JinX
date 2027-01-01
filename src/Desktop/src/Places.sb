@@ -2,8 +2,7 @@ module Desktop
 
 import Folders
 
-/// Where the user put the icons, or what they are always sorted by. It is kept as
-/// text, a line for each.
+/// Where the user put the icons, or what they are always sorted by.
 @derive(Equatable)
 public struct Places: Sendable {
     /// None where each stays where it was put.
@@ -17,29 +16,25 @@ public struct Places: Sendable {
 
     public init() { }
 
-    /// What is not understood is left out.
-    public init(_ text: String) {
+    /// Of the places alone, as `text` has them. What is not understood is left out.
+    public init(_ text: String, order: Order? = none, isFree: Bool = false) {
+        self.order = order
+        self.isFree = isFree
         for line in text.split(separator: '\n') {
             let parts = line.split(" ", maxSplits: 2).map { String($0) }.toArray()
             let exact = line.split(" ", maxSplits: 3).map { String($0) }.toArray()
-            if line == "free" {
-                isFree = true
-            } else if exact.count == 4 && exact[0] == "at" {
+            if exact.count == 4 && exact[0] == "at" {
                 if let right = try? Int.parse(exact[1]), let top = try? Int.parse(exact[2]) { spots[exact[3]] = Spot(right, top) }
-            } else if parts.count >= 2 && parts[0] == "by" {
-                let title = String(line.dropFirst(3))
-                order = Order.all.first { $0.title == title }
             } else if parts.count == 3, let column = try? Int.parse(parts[0]), let row = try? Int.parse(parts[1]), column >= 0, row >= 0 {
                 cells[parts[2]] = Cell(column, row)
             }
         }
     }
 
+    /// Where each is, a line for each.
     public var text: String {
         get {
             var lines: String[] = []
-            if let order { lines.append("by \(order.title)") }
-            if isFree { lines.append("free") }
             // A name may have a line's end in it, and is then not kept.
             for name in cells.keys.toArray().sorted() where !name.contains("\n") {
                 let cell = cells[name]!

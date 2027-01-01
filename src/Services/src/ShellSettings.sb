@@ -1,0 +1,80 @@
+module Services
+
+import DBus
+
+/// How the user arranged the desktop: what is in the dock, in which order, and the
+/// like.
+///
+/// They are in a domain of their own, since an application that is closed in reads
+/// the desktop's (`DesktopSettings`), and what is in the dock says what the user has
+/// installed.
+@derive(Equatable)
+public struct ShellSettings: Sendable {
+    public static let domain: String = "io.jinx.Shell"
+
+    /// The name of the wallpaper; empty for another each day.
+    public var wallpaper: String = ""
+
+    /// The applications that the dock keeps, by identifier. None where nobody ever
+    /// said: an empty dock is one that the user emptied.
+    public var applications: String[]? = none
+
+    /// The status items of the menu bar in their order, by what they are kept by.
+    public var status: String[] = []
+
+    /// By what the icons of the desktop are sorted, a word of `orders`; empty where
+    /// each stays where it was put.
+    public var order: String = ""
+
+    /// Whether those are in a grid.
+    public var snaps: Bool = true
+
+    public init() { }
+
+    /// Of what the store lists. What is not among it is the standard one.
+    public init(_ states: SettingState[]) {
+        for state in states {
+            let value = state.value
+            match state.declaration.name {
+                case ShellSettings.wallpaperName => wallpaper = value.text ?? ""
+                case ShellSettings.dockName      => applications = state.layer == .Standard ? none : ShellSettings.texts(value)
+                case ShellSettings.statusName    => status = ShellSettings.texts(value)
+                case ShellSettings.orderName     => order = value.text ?? ""
+                case ShellSettings.snapsName     => snaps = value.isTrue
+                case _                           => ()
+            }
+        }
+    }
+
+    /// What of them is another than in others, as the store has it.
+    public fn values(besides others: ShellSettings) -> [String: Variant] {
+        var values: [String: Variant] = [:]
+        if wallpaper != others.wallpaper { values[ShellSettings.wallpaperName] = .Text(wallpaper) }
+        if let applications, applications != others.applications { values[ShellSettings.dockName] = ShellSettings.list(applications) }
+        if status != others.status { values[ShellSettings.statusName] = ShellSettings.list(status) }
+        if order != others.order { values[ShellSettings.orderName] = .Text(order) }
+        if snaps != others.snaps { values[ShellSettings.snapsName] = .Flag(snaps) }
+        return values
+    }
+
+    static fn texts(_ value: Variant) -> String[] => value.held.compactMap { $0.text }.toArray()
+    static fn list(_ texts: String[]) -> Variant => .List("s", texts.map { Variant.Text($0) }.toArray())
+
+    static let wallpaperName = "wallpaper"
+    static let dockName = "dock.applications"
+    static let statusName = "menu-bar.order"
+    static let orderName = "desktop.order"
+    static let snapsName = "desktop.snaps"
+
+    /// Those that `order` can be.
+    public static let orders: String[] = ["name", "kind", "modified", "created", "size"]
+
+    /// For the settings service, which declares them.
+    public static let declarations: SettingDeclaration[] = [
+        SettingDeclaration { name: wallpaperName, standard: .Text(""), limits: [], choices: [], summary: "The wallpaper by its name, or nothing for another each day" },
+        SettingDeclaration { name: dockName, standard: list([]), limits: [], choices: [], summary: "The applications in the dock, by identifier; all of them until it is set" },
+        SettingDeclaration { name: statusName, standard: list([]), limits: [], choices: [], summary: "The status items of the menu bar, in their order" },
+        SettingDeclaration { name: orderName, standard: .Text(""), limits: [], choices: [[""], orders].flatMap { $0 }.toArray(), summary: "By what the icons of the desktop are sorted, or nothing" },
+        SettingDeclaration { name: snapsName, standard: .Flag(true), limits: [], choices: [], summary: "Whether the icons of the desktop are in a grid" },
+    ]
+}

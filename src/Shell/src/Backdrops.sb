@@ -24,8 +24,6 @@ final class Backdrops {
     /// The one the user chose; none for another each day.
     var chosen: String? = none
 
-    // It is in the state directory of the unit.
-    let choice: String?
     var shown: (name: String, picture: Wallpaper)? = none
     var all: [U32: Backdrop] = [:]
 
@@ -35,23 +33,6 @@ final class Backdrops {
         pictures = try Pictures(in: folder)
         if pictures.names.isEmpty {
             throw NoPictures(folder: folder)
-        }
-
-        choice = Environment.variables()["STATE_DIRECTORY"].map { "\($0)/wallpaper" }
-        if let choice, let text = try? File.read(choice) {
-            chosen = String(text.trimmed())
-        }
-    }
-
-    /// Shows one from now on, or another each day.
-    fn choose(_ name: String?) {
-        chosen = name
-        if let choice {
-            do {
-                try File.write(choice, "\(name ?? "")\n")
-            } catch {
-                say("the wallpaper is not kept: \(error)")
-            }
         }
     }
 

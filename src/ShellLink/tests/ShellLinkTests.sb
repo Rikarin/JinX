@@ -1,0 +1,98 @@
+module ShellLinkTests
+
+import DBus
+import DBusTesting
+import Sable.Concurrency
+import Sable.Testing
+import Services
+import ShellLink
+
+/// The settings of the shell, in memory.
+actor Store: Settings {
+    nonisolated let changed: Signal<SettingsChange> = Signal()
+    var values: [String: Variant] = [:]
+
+    async fn domains() throws -> String[] => [ShellSettings.domain]
+    async fn declare(_ domain: String, _ settings: SettingDeclaration[]) throws { }
+    async fn list(_ domain: String) throws -> SettingState[] => ShellSettings.declarations.map { SettingState { declaration: $0, value: self.values[$0.name] ?? $0.standard, layer: self.values[$0.name] == none ? .Standard : .User } }.toArray()
+
+    async fn reset(_ domain: String, _ names: String[]) throws {
+        var standard: [String: Variant] = [:]
+        for name in names {
+            values[name] = none
+            standard[name] = ShellSettings.declarations.first { $0.name == name }!.standard
+        }
+
+        changed.send(SettingsChange { domain: domain, values: standard })
+    }
+
+    async fn write(_ domain: String, _ values: [String: Variant]) throws {
+        for (name, value) in values {
+            self.values[name] = value
+        }
+
+        changed.send(SettingsChange { domain: domain, values: values })
+    }
+}
+
+fn texts(_ all: String[]) -> Variant => .List("s", all.map { Variant.Text($0) }.toArray())
+
+@test
+fn anEmptyDockIsNotOneThatNobodyArranged() {
+    fn states(_ layer: SettingLayer) -> SettingState[] => ShellSettings.declarations.map { SettingState { declaration: $0, value: $0.standard, layer: layer } }.toArray()
+    expect(ShellSettings(states(.Standard)) == ShellSettings())
+    expect(ShellSettings(states(.Standard)).applications == none)
+    expect(ShellSettings(states(.User)).applications == [])
+    var its = ShellSettings()
+    its.applications = []
+    expect(its.values(besides: ShellSettings()) == ["dock.applications": texts([])])
+    expect(ShellSettings().values(besides: ShellSettings()).isEmpty)
+}
+
+@test(timeout: .seconds(20))
+async fn theShellAndTheStoreAreTheSame() throws {
+    let bus = try TestBus.start()
+    let (store, turns) = (Store(), Channel<Bool>())
+    try await store.write(ShellSettings.domain, ["wallpaper": .Text("harbor")])
+    let other = try await Connection.open(bus.address)
+    other.serve(SettingsServer(store))
+    try await other.take(name: SettingsServer.bus)
+    let link = ShellLink(wake: { turns.trySend(true) }, said: { _ in })
+    expect(!link.isKnown && link.settings == ShellSettings())
+    let connection = try await Connection.open(bus.address)
+    let task = Task.detached { try? await link.attend(connection) }
+    async fn until(_ isSo: () -> Bool) {
+        while !isSo() {
+            _ = await turns.receive()
+        }
+    }
+
+    await until { link.isKnown }
+    expect(link.settings.wallpaper == "harbor" && link.settings.applications == none)
+
+    // Many at once: none of those before comes back, and the last is what is kept.
+    for count in 1...40 {
+        link.change { $0.applications = (0..<count).map { "app\($0)" }.toArray() }
+        expect(link.settings.applications?.count == count)
+    }
+
+    link.change { $0.order = "kind" }
+    while await store.values["desktop.order"] != .Text("kind") {
+        expect(link.settings.applications?.count == 40)
+        await Task.yield()
+    }
+
+    expect(link.settings.applications?.count == 40)
+    expect((await store.values["dock.applications"])?.held.count == 40)
+
+    // What is changed elsewhere is so here, and what is reset there as well.
+    try await store.write(ShellSettings.domain, ["menu-bar.order": texts(["b", "a"]), "desktop.snaps": .Flag(false)])
+    await until { link.settings.status == ["b", "a"] }
+    expect(!link.settings.snaps && link.settings.applications?.count == 40)
+    try await store.reset(ShellSettings.domain, ["dock.applications"])
+    await until { link.settings.applications == none }
+    connection.close()
+    _ = await task.value
+    other.close()
+    await bus.stop()
+}

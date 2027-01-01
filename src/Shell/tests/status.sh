@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # A status item of an application's beside the clock: its menu opens, is chosen
 # from, and it goes with its application. (The places are those of the font.)
-# usage: status.sh <compositor> <shell> <folder of pictures> <compositor's test client>
+# usage: status.sh <compositor> <shell> <folder of pictures> <compositor's test client> <jinx-settings>
 set -euo pipefail
 here=$(sed -n 's/^0:://p' /proc/self/cgroup)
 flags=(--shell-cgroup "$here")
 # shellcheck source=src/Compositor/tests/common.sh
 . "$(dirname "$0")/../../Compositor/tests/common.sh"
+# shellcheck source=src/Shell/tests/bus.sh
+. "$(dirname "$0")/bus.sh"
 client=$4
 says() { wait_for "grep -q '$2' '$work/said-$1'"; }
 differs() { shot now; [ "$(pixel now "$1" "$2")" != "$(pixel bare "$1" "$2")" ]; }
@@ -14,6 +16,7 @@ same() { shot now; [ "$(pixel now "$1" "$2")" = "$(pixel bare "$1" "$2")" ]; }
 
 shell_program=$2 pictures=$3
 mkdir "$work/state"
+start_settings "$5"
 run() {
     STATE_DIRECTORY=$work/state "$shell_program" --pictures "$pictures" --wallpaper harbor --time 12:00 >> "$work/said-shell" 2>&1 &
     shell=$!
@@ -86,6 +89,7 @@ says shell '^status items: 2'
 wtype -M logo -s 60000 &
 wait_for '"$client" pointer "$((first - 30)),14" down "$((first + 60)),14" up 640,300; [ "$(red_at)" -lt "$first" ]'
 moved=$(red_at)
+wait_for '[ "$("$settings" read io.jinx.Shell menu-bar.order | wc -l)" = 2 ]'
 "$client" pointer "$((moved + 5)),14" down up 640,300
 kill "$shell"
 wait "$shell" 2> /dev/null || true

@@ -55,6 +55,7 @@ PowerShell. JinX keeps its build system and its base, and does the rest again.
 | `src/Spaces/` | Where windows and desktops are in the overview, and how one desktop slides to another, without a screen |
 | `src/Notices/` | The notifications that programs send: the service on the bus, who may, what is kept, and Do Not Disturb |
 | `src/NoticeCenter/` | The same as they are seen, in the corner and behind the clock |
+| `src/ShellLink/` | How the user arranged the desktop, as the settings service keeps it |
 | `src/Players/` | What plays: the programs on the session's bus that speak MPRIS |
 | `src/ControlCenter/` | What is changed often, behind a sign beside the clock |
 | `src/Folders/` | What is in a folder and what can be chosen there, without a window |

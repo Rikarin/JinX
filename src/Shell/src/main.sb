@@ -2,9 +2,11 @@ module Main
 
 import Bundle
 import Platform.Wayland
+import Sable.Concurrency
 import Sable.Hosting
 import Sable.IO
 import Sable.Time
+import ShellLink
 
 fn main() -> Int {
     var folder = "/usr/share/jinx/wallpapers"
@@ -43,11 +45,21 @@ fn main() -> Int {
     options.quitsWithLastWindow = false
     do {
         let platform = try WaylandPlatform(options)
+        let waker = platform.waker
+        let arrangement = ShellLink(wake: { waker.wake() }, said: { say($0) })
+        arrangement.begin()
         let backdrops = try Backdrops(on: platform, pictures: folder, always: picture)
-        let bars = Bars(on: platform, Applications(in: applications, socket: socket), Computer(folder: power), backdrops)
+        let bars = Bars(on: platform, Applications(in: applications, socket: socket), Computer(folder: power), backdrops, arrangement)
         let approvals = Approvals(on: platform, socket: approval)
         // Nothing is over that question.
         bars.isBusy = { approvals.isOpen }
+        // What is there first is as the user has it, and nothing jumps; but settings
+        // that do not answer keep nobody from the desktop.
+        for _ in 0..<150 where !arrangement.isKnown {
+            Thread.sleep(.milliseconds(10))
+        }
+
+        bars.arrange()
         backdrops.follow()
         bars.follow()
         Systemd.notify("READY=1")

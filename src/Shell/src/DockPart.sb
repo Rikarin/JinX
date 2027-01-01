@@ -38,8 +38,14 @@ final class DockPart {
     // What was read of a folder, for the loop.
     let found: Channel<(String, FolderItem[])> = Channel()
 
-    /// Other applications are kept in it.
+    /// Others were opened last.
     var changed: () -> () = { }
+
+    /// The user has others in it.
+    var keeps: (String[]) -> () = { _ in }
+
+    // Those kept in it that it was told of or said itself.
+    var shown: String[] = []
 
     init(on whole: WaylandPlatform, _ display: Int, _ link: DesktopLink?, _ applications: Applications, _ settings: DockSettings) throws {
         self.whole = whole
@@ -77,10 +83,8 @@ final class DockPart {
 
         dock.launch = { applications.open($0) }
         dock.kept = [weak self] { kept in
-            applications.keep(kept)
-            if let self {
-                self.changed()
-            }
+            self?.shown = kept
+            self?.keeps?(kept)
         }
 
         dock.keptRecent = [weak self] { recent in
@@ -150,9 +154,19 @@ final class DockPart {
     fn install() {
         dock.names = applications.names
         dock.install(applications.icons)
-        dock.keep(applications.kept)
+        shown = applications.kept
+        dock.keep(shown)
         dock.keep(recent: applications.recentInDock)
         formats = none
+    }
+
+    /// Has those in it that are kept now. Where the user has just put them there
+    /// they are still on their way, which is not to be disturbed.
+    fn arrange() {
+        if shown == applications.kept { return }
+        shown = applications.kept
+        dock.keep(shown)
+        dock.keep(recent: applications.recentInDock)
     }
 
     /// What is in a folder, which another thread has read.

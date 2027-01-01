@@ -810,7 +810,7 @@ if [ "$check" -eq 1 ]; then
                 # compositor and the window do not notice. Of what it is told to
                 # keep in the dock, below, Hello alone is there.
                 # shellcheck disable=SC2016
-                type_line 'm=SHELL; echo io.jinx.Hello > /var/lib/jinx-shell/dock; systemctl kill -s KILL jinx-shell; until [ "$(systemctl show -P NRestarts jinx-shell)" != 0 ] && drew; do sleep 1; done; echo "$m-AGAIN-$(systemctl show -P NRestarts jinx-shell)-$(systemctl show -P NRestarts jinx-compositor)-$(systemctl is-active jinx-hello)"'
+                type_line 'm=SHELL; systemd-run --uid=jinx --wait -q -E XDG_RUNTIME_DIR=/run/user/1000 jinx-settings write io.jinx.Shell dock.applications io.jinx.Hello; systemctl kill -s KILL jinx-shell; until [ "$(systemctl show -P NRestarts jinx-shell)" != 0 ] && drew; do sleep 1; done; echo "$m-AGAIN-$(systemctl show -P NRestarts jinx-shell)-$(systemctl show -P NRestarts jinx-compositor)-$(systemctl is-active jinx-hello)"'
                 await 'SHELL-AGAIN-1-0-active' 180 || verdict="$verdict shell-restarted"
                 click_at $((at + ${button%,*})) $((top + ${button#*,}))
                 await 'JINX-HELLO: clicked 3' 60 || verdict="$verdict app-without-shell"

@@ -12,6 +12,7 @@ import Platform
 import Platform.Ui
 import Platform.Wayland
 import SearchPanel
+import ShellLink
 import Services
 import Sable.Collections
 import Sable.Drawing
@@ -50,6 +51,10 @@ final class Bars {
     let computer: Computer
     let backdrops: Backdrops
 
+    /// How the user arranged all this, and that as it was taken over last.
+    let arrangement: ShellLink
+    var arranged = ShellSettings()
+
     /// The icons over the wallpapers: the files are on the first display, as the
     /// others have the wallpaper alone.
     var desks: [U32: DeskPart] = [:]
@@ -68,7 +73,8 @@ final class Bars {
     /// What waits for the windows to close.
     var departure: Departure? = none
 
-    init(on platform: WaylandPlatform, _ applications: Applications, _ computer: Computer, _ backdrops: Backdrops) {
+    init(on platform: WaylandPlatform, _ applications: Applications, _ computer: Computer, _ backdrops: Backdrops, _ arrangement: ShellLink) {
+        self.arrangement = arrangement
         self.platform = platform
         self.computer = computer
         self.backdrops = backdrops
@@ -129,7 +135,7 @@ final class Bars {
 
         for display in displays where desks[display.id] == none {
             do {
-                let desk = try DeskPart(on: platform, display.index, applications, places: Places(deskList.flatMap { try? File.read($0) } ?? ""), look)
+                let desk = try DeskPart(on: platform, display.index, applications, places: Places(deskList.flatMap { try? File.read($0) } ?? "", order: Bars.order(arranged.order), isFree: !arranged.snaps), look)
                 listen(to: desk, of: display.id)
                 desks[display.id] = desk
             } catch {
@@ -169,10 +175,13 @@ final class Bars {
                 dock.changed = [weak self, weak dock] {
                     if let self {
                         for other in self.docks.values where other !== dock {
-                            other.dock.keep(self.applications.kept)
                             other.dock.keep(recent: self.applications.recentInDock)
                         }
                     }
+                }
+
+                dock.keeps = [weak self] { kept in
+                    self?.arrangement.change { $0.applications = kept }
                 }
 
                 let (found, waker) = (dock.found, platform.waker)
@@ -272,12 +281,42 @@ final class Bars {
 
     /// The user moved a status item, which is so on every display.
     fn arrange(_ items: StatusItem[]) {
-        applications.keep(order: items)
-        status = applications.order.arranged(status)
-        for bar in all.values {
-            bar.top.show(status: status)
+        var order = StatusOrder(arranged.status)
+        order.keep(items)
+        let keys = order.keys
+        arrangement.change { $0.status = keys }
+        arrange()
+    }
+
+    /// Has everything as the settings arrange it, where that is otherwise by now.
+    fn arrange() {
+        let (next, before) = (arrangement.settings, arranged)
+        if next == before { return }
+        arranged = next
+        backdrops.chosen = next.wallpaper.isEmpty ? none : next.wallpaper
+        if applications.arrange(next.applications) {
+            for dock in docks.values {
+                dock.arrange()
+            }
+
+            say("in the dock: \(applications.kept.joined(separator: " "))")
+        }
+
+        if next.status != before.status {
+            status = StatusOrder(next.status).arranged(status)
+            for bar in all.values {
+                bar.top.show(status: status)
+            }
+        }
+
+        for desk in desks.values {
+            let (desktop, order) = (desk.desktop, Bars.order(next.order))
+            if desktop.places.order != order { desktop.sort(by: order) }
+            if desktop.places.isFree == next.snaps { desktop.snap(next.snaps) }
         }
     }
+
+    static fn order(_ word: String) -> Order? => Order.all.first { $0.word == word }
 
     /// Opens the search window on a screen, or closes it.
     fn search(on output: String) {
@@ -569,6 +608,16 @@ final class Bars {
     }
 
     fn keep(_ places: Places) {
+        // Against what it was told, and not what the settings are by now: only what
+        // the user did here is to go over those.
+        let (order, snaps) = (places.order?.word ?? "", !places.isFree)
+        if order != arranged.order || snaps != arranged.snaps {
+            arrangement.change {
+                $0.order = order
+                $0.snaps = snaps
+            }
+        }
+
         if let deskList {
             do {
                 try File.write(deskList, places.text)
@@ -616,7 +665,7 @@ final class Bars {
         guard let desktop = desk?.desktop else { return }
         let files = desktop.selection
         match id {
-            case DesktopMenus.anyWallpaper => backdrops.choose(none)
+            case DesktopMenus.anyWallpaper => arrangement.change { $0.wallpaper = "" }
             case 3                         => deskFiles.newFolder()
             case 5 => {
                 let about = files.isEmpty ? [deskFiles.folder].compactMap { $0 }.toArray() : files
@@ -651,7 +700,7 @@ final class Bars {
                 } else if let at = from(DesktopMenus.firstCleaning, of: Order.all.count) {
                     desktop.cleanUp(by: Order.all[at])
                 } else if let at = from(DesktopMenus.firstWallpaper, of: names.count) {
-                    backdrops.choose(names[at])
+                    arrangement.change { $0.wallpaper = names[at] }
                 } else {
                     let openers = applications.openers(of: files)
                     if let at = from(DesktopMenus.firstOpener, of: openers.count) { open(files, with: openers[at]) }
@@ -662,6 +711,7 @@ final class Bars {
 
     /// Shows what is active now, and draws; whether any wants another frame.
     fn turn(_ now: ZonedDateTime) -> Bool {
+        arrange()
         if applications.look() { install() }
         while let heard = link?.heard.tryReceive() {
             if case .Windows(let now, let hiddenNow) = heard {
@@ -687,7 +737,7 @@ final class Bars {
             }
 
             if case .Status(let now) = heard {
-                status = applications.order.arranged(now)
+                status = StatusOrder(arranged.status).arranged(now)
                 for bar in all.values {
                     bar.top.show(status: status)
                 }
