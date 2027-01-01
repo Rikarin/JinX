@@ -24,6 +24,8 @@ jinx_build() {
     install -d "$DESTDIR/usr/share/jinx/wallpapers"
     install -m 644 Wallpaper/pictures/*.svg "$DESTDIR/usr/share/jinx/wallpapers/"
     # Started by the login.
+    install -D -m 644 "$RECIPE_DIR/jinx-lock@.service" \
+                      "$DESTDIR/usr/lib/systemd/system/jinx-lock@.service"
     install -D -m 644 "$RECIPE_DIR/jinx-shell@.service" \
                       "$DESTDIR/usr/lib/systemd/system/jinx-shell@.service"
     install -m 644 "$RECIPE_DIR/jinx-shell-approval@.socket" "$DESTDIR/usr/lib/systemd/system/"

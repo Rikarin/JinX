@@ -1,0 +1,262 @@
+module Main
+
+import Anbu.Controls
+import DBus
+import LoginPanel
+import Platform
+import Platform.Ui
+import Platform.Wayland
+import Sable.Collections
+import Sable.Concurrency
+import Sable.Hosting
+import Sable.IO
+import Sable.Math.Geometry
+import Sable.Net
+import Sable.Process
+import Sable.Time
+import Services
+import ShellLink
+import Wallpaper
+
+/// The lock screen, which is a program of its own: the compositor shows nothing but
+/// this until it says that the password was right, and stays locked if it ends
+/// before. What the password is the login service knows.
+final class LockPart {
+    union Answer: Sendable {
+        /// Whose desktop it is.
+        Person(LoginPerson)
+        Nobody
+        Right
+        Wrong
+        Failed(String)
+    }
+
+    /// Over one display.
+    final class Cover {
+        let window: PanelWindow
+        let ground: Picture = Picture()
+        let panel: LoginPanel
+        var colors = ""
+        var size: Int2 = .zero
+
+        init(_ window: PanelWindow) {
+            self.window = window
+            ground.addClass("login-ground")
+            window.application.document.root.append(ground)
+            panel = LoginPanel(in: window.application.document, wishes: [.SwitchUser])
+        }
+    }
+
+    static let logind: String = "org.freedesktop.login1"
+
+    let whole: WaylandPlatform
+    let lock: WaylandLock
+    let pictures: Pictures
+    let always: String?
+    let arrangement: ShellLink
+    let answers: Channel<Answer> = Channel()
+    var person: LoginPerson
+    var covers: [U32: Cover] = [:]
+    var picture: (name: String, its: Wallpaper)? = none
+    var isTold = false
+
+    init(on whole: WaylandPlatform, pictures folder: String, always: String?) throws {
+        self.whole = whole
+        self.always = always
+        pictures = try Pictures(in: folder)
+        let id = PeerCredentials.currentUserId ?? 0
+        person = LoginPerson { name: Environment.variables()["USER"] ?? "", fullName: "", id: id, isLoggedIn: false }
+        let waker = whole.waker
+        arrangement = ShellLink(wake: { waker.wake() }, said: { say($0) })
+        arrangement.begin()
+        // First of all: nothing is seen from here on.
+        lock = try whole.lockScreen()
+        follow()
+        ask { login in
+            guard let its = try await login.people().first(where: { $0.id == id }) else { return .Nobody }
+            return .Person(its)
+        }
+
+        listen(id)
+    }
+
+    /// Has each display covered.
+    fn follow() {
+        let displays = whole.displays.displays
+        for (id, cover) in covers where !displays.contains(where: { $0.id == id }) {
+            cover.window.end()
+            covers[id] = none
+        }
+
+        for display in displays where covers[display.id] == none {
+            do {
+                var place = WindowOptions(title: "lock")
+                place.displayIndex = display.index
+                let cover = Cover(try PanelWindow(on: whole, try lock.cover(place), "lock", sheet: LoginPanel.sheet))
+                cover.panel.given = [weak self] { _, password in
+                    self?.ask { login in try await login.unlock(password) ? .Right : .Wrong }
+                }
+
+                cover.panel.wished = [weak self] { wish in
+                    if wish == .SwitchUser { self?.leave() }
+                }
+
+                cover.panel.show([person])
+                covers[display.id] = cover
+                cover.window.window.show()
+                say("locked \(display.name)")
+            } catch {
+                say("\(display.name) is not covered: \(error)")
+            }
+        }
+    }
+
+    /// To the login window, with this left as it is.
+    fn leave() {
+        _ = Task.detached {
+            do {
+                let connection = try await Connection.system()
+                defer {
+                    connection.close()
+                }
+
+                try await LoginClient(connection).switchUser()
+            } catch {
+                say("no other user: \(error)")
+            }
+        }
+    }
+
+    fn ask(_ question: @escaping @Sendable async (LoginClient) throws -> Answer) {
+        let (answers, waker) = (answers, whole.waker)
+        _ = Task.detached {
+            do {
+                let connection = try await Connection.system()
+                defer {
+                    connection.close()
+                }
+
+                answers.trySend(try await question(LoginClient(connection)))
+            } catch {
+                answers.trySend(.Failed("\(error)"))
+            }
+
+            waker.wake()
+        }
+    }
+
+    /// At the login window they have given their password already: logind says so then,
+    /// which only root may have it do.
+    fn listen(_ id: Int) {
+        let (answers, waker) = (answers, whole.waker)
+        _ = Task.detached {
+            do {
+                let connection = try await Connection.system()
+                let user = Message.call(LockPart.logind, "/org/freedesktop/login1/user/_\(id)", "org.freedesktop.DBus.Properties", "Get").with("\(LockPart.logind).User").with("Display")
+                let display = try (await connection.ask(user)).value(Variant.self)
+                guard let path = display.held.last?.text else { return }
+                let unlocks = try await connection.signals(from: LockPart.logind, path, "\(LockPart.logind).Session", "Unlock")
+                while await unlocks.receive() != none {
+                    answers.trySend(.Right)
+                    waker.wake()
+                }
+            } catch {
+                say("only the password unlocks this: \(error)")
+            }
+        }
+    }
+
+    fn take(_ event: PlatformEvent) {
+        for cover in covers.values {
+            _ = cover.window.take(event)
+        }
+    }
+
+    enum Turn {
+        Rests
+        WantsFrames
+        Unlocked
+
+        /// Another has the screen locked, as one that was killed just now may for a
+        /// moment still.
+        Refused
+    }
+
+    fn turn(_ now: ZonedDateTime, asked: Instant) -> Turn {
+        if lock.isLocked && !isTold {
+            isTold = true
+            say("locked")
+            Systemd.notify("READY=1")
+        }
+
+        while let answer = answers.tryReceive() {
+            match answer {
+                case .Person(let its) => {
+                    // That they are logged in goes without saying here.
+                    person = LoginPerson { name: its.name, fullName: its.fullName, id: its.id, isLoggedIn: false }
+                    for cover in covers.values {
+                        cover.panel.show([person])
+                    }
+                }
+                case .Nobody => say("the login service knows no user \(person.id)")
+                case .Right => {
+                    guard lock.isLocked else { continue }
+                    say("unlocked")
+                    lock.unlock()
+                    return .Unlocked
+                }
+                case .Wrong => {
+                    say("the password was wrong")
+                    for cover in covers.values {
+                        cover.panel.again()
+                    }
+                }
+                case .Failed(let why) => {
+                    say("the login service: \(why)")
+                    for cover in covers.values {
+                        cover.panel.fail("That did not work.")
+                    }
+                }
+            }
+        }
+
+        if lock.isOver {
+            say("locked by another")
+            return .Refused
+        }
+
+        var wantsFrames = false
+        for cover in covers.values {
+            cover.window.platform.asked = asked
+            cover.panel.tell(now)
+            draw(cover, now)
+            cover.window.shade.follow(cover.window.application.document)
+            cover.window.application.document.update()
+            cover.window.application.turnFrame()
+            wantsFrames = wantsFrames || cover.window.application.document.wantsFrames
+        }
+
+        return wantsFrames ? .WantsFrames : .Rests
+    }
+
+    /// The wallpaper, as it is on the desktop.
+    fn draw(_ cover: Cover, _ now: ZonedDateTime) {
+        let wanted = arrangement.settings.wallpaper
+        guard let name = always ?? (pictures.names.contains(wanted) ? wanted : none) ?? pictures.name(on: now.date) else { return }
+        if picture?.name != name {
+            do {
+                picture = (name, try pictures.read(name))
+            } catch {
+                say("no wallpaper: \(error.description())")
+                return
+            }
+        }
+
+        let minute = TimeOfDay.of(hour: now.hour, minute: now.minute)!
+        guard let its = picture?.its else { return }
+        let (colors, size) = ("\(name) \(its.colors(at: minute))", cover.window.window.pixelSize)
+        if (cover.colors == colors && cover.size == size) || size.x <= 0 || size.y <= 0 { return }
+        cover.ground.pixels = its.image(at: minute, width: size.x as Int, height: size.y as Int)
+        (cover.colors, cover.size) = (colors, size)
+    }
+}

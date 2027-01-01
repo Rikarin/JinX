@@ -5,6 +5,7 @@ import Platform.Wayland
 import Sable.Concurrency
 import Sable.Hosting
 import Sable.IO
+import Sable.Process
 import Sable.Time
 import ShellLink
 
@@ -19,6 +20,8 @@ fn main() -> Int {
     var approval: String? = none
     // The login window in place of a desktop.
     var isLogin = false
+    // The lock screen, which ends once it is unlocked.
+    var isLock = false
     var arguments = Environment.arguments()
     while !arguments.isEmpty {
         let argument = arguments.remove(at: 0)
@@ -30,10 +33,11 @@ fn main() -> Int {
             case "--approval" where !arguments.isEmpty     => approval = arguments.remove(at: 0)
             case "--wallpaper" where !arguments.isEmpty    => picture = arguments.remove(at: 0)
             case "--login"                                 => isLogin = true
+            case "--lock"                                  => isLock = true
             // For the tests: it stays that time, and the same day.
             case "--time" where !arguments.isEmpty => time = try? TimeOfDay.parse(arguments.remove(at: 0), pattern: "H:mm")
             case _ => {
-                say("usage: jinx-shell [--pictures <folder>] [--applications <folder>] [--socket <path>] [--power <folder>] [--approval <path>] [--wallpaper <name>] [--login] [--time <hour>:<minute>]")
+                say("usage: jinx-shell [--pictures <folder>] [--applications <folder>] [--socket <path>] [--power <folder>] [--approval <path>] [--wallpaper <name>] [--login | --lock] [--time <hour>:<minute>]")
                 return 2
             }
         }
@@ -49,6 +53,7 @@ fn main() -> Int {
     do {
         let platform = try WaylandPlatform(options)
         if isLogin { return try greet(on: platform, Backdrops(on: platform, pictures: folder, always: picture), Computer(folder: power), always: time) }
+        if isLock { return try lock(on: platform, pictures: folder, always: picture, at: time) }
         let waker = platform.waker
         let arrangement = ShellLink(wake: { waker.wake() }, said: { say($0) })
         arrangement.begin()
@@ -145,6 +150,36 @@ fn greet(on platform: WaylandPlatform, _ backdrops: Backdrops, _ computer: Compu
         backdrops.draw(on: now.date, at: now.time)
         let wantsFrames = part.turn(now, asked: asked)
         let timeout: Duration = wantsFrames ? .milliseconds(16) : .seconds(1)
+        clock.rest()
+        platform.waitForEvents(timeout: timeout)
+        clock.wake(after: timeout)
+    }
+}
+
+/// The lock screen, until the password was given. 0 is that it was.
+fn lock(on platform: WaylandPlatform, pictures folder: String, always picture: String?, at time: TimeOfDay?) throws -> Int {
+    let part = try LockPart(on: platform, pictures: folder, always: picture)
+    var clock = ListeningClock()
+    while true {
+        let asked = clock.now
+        for event in platform.pumpEvents() {
+            part.take(event)
+            match event.kind {
+                case .Quit => {
+                    say("the session has ended")
+                    return 1
+                }
+                case .DisplaysChanged => part.follow()
+                case _                => ()
+            }
+        }
+
+        let turn = part.turn(moment(.now(), always: time), asked: asked)
+        // Not by returning, which waits for what listens on the bus. Refused, systemd
+        // starts it again.
+        if turn == .Unlocked { Process.exit(0) }
+        if turn == .Refused { Process.exit(1) }
+        let timeout: Duration = turn == .WantsFrames ? .milliseconds(16) : .seconds(1)
         clock.rest()
         platform.waitForEvents(timeout: timeout)
         clock.wake(after: timeout)

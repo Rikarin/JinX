@@ -1,0 +1,38 @@
+# The lock screen of a user: their password, over everything that is on theirs.
+#
+# It is a process of its own, and the compositor lets only this unit's lock. Whatever
+# becomes of it the screen stays locked, until it says that the password was right.
+
+[Unit]
+Description=JinX lock screen of user %i
+Documentation=https://github.com/Rikarin/JinX
+After=jinx-compositor@%i.service jinx-login.service
+# It goes with the desktop. But one that crashes is waited for: it comes back locked.
+PartOf=jinx-compositor@%i.service
+StartLimitIntervalSec=0
+
+[Service]
+# By this path the compositor knows it.
+Slice=system.slice
+# Ready once nothing of the desktop is seen any more.
+Type=notify
+NotifyAccess=main
+ExecStart=/usr/bin/jinx-shell --lock
+TimeoutStartSec=10
+
+User=%i
+Environment=XDG_RUNTIME_DIR=/run/user/%i
+Environment=WAYLAND_DISPLAY=wayland-0
+
+NoNewPrivileges=yes
+MemoryDenyWriteExecute=yes
+ProtectSystem=strict
+# Not ProtectHome, which hides the folder that the compositor is found in.
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictSUIDSGID=yes
+
+# Unlocked it ends well. Else it has to come back, or nobody can unlock.
+Restart=on-failure
+RestartSec=200ms
