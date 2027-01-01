@@ -1,0 +1,178 @@
+module Main
+
+import Sable.Interop
+import Sable.Math
+import Wlroots
+
+/// What a GPU draws on: the framebuffer that is bound when this is made, and that
+/// is bound again, as wlroots left it, after everything that is done here.
+final class GlesCanvas: Canvas {
+    let gles: Gles
+    let width: CInt
+    let height: CInt
+    let frame: GLuint
+
+    var size: (CInt, CInt) => (width, height)
+
+    init(_ gles: Gles, width: CInt, height: CInt) {
+        self.gles = gles
+        self.width = width
+        self.height = height
+        var bound: GLint = 0
+        Memory.withPointer(to: &bound) { bound in
+            unsafe {
+                glGetIntegerv(GLenum(GL_FRAMEBUFFER_BINDING), bound)
+            }
+        }
+
+        frame = GLuint(bound)
+        gles.sweep()
+    }
+
+    fn round(_ window: wlr_box, scale: F64, clip: RawPtr<pixman_region32>, _ draw: () -> ()) {
+        let radius = F64(Rounding.radius) * scale
+        let side = CInt(radius.ceiling())
+        if window.width < 2 * side || window.height < 2 * side {
+            draw()
+            return
+        }
+
+        // Each corner, and where it is kept.
+        gles.under.fit(2 * side, 2 * side)
+        var kept: (wlr_box[], CInt, CInt)[] = []
+        for (column, x) in [(0 as CInt, window.x), (side, window.x + window.width - side)] {
+            for (row, y) in [(0 as CInt, window.y), (side, window.y + window.height - side)] {
+                var box = wlr_box()
+                box.x = x
+                box.y = y
+                box.width = side
+                box.height = side
+                let parts = pieces(of: box, in: clip, width: width, height: height)
+                if parts.isEmpty { continue }
+                gles.under.copy(x: x, y: y, width: side, height: side, toX: column, toY: row)
+                kept.append((parts, column - x, row - y))
+            }
+        }
+
+        draw()
+        if kept.isEmpty { return }
+        glEnable(GLenum(GL_BLEND))
+        gles.under.use()
+        let program = gles.corner
+        program.use()
+        program.set("window", window)
+        program.set("radius", radius)
+        program.set("under_size", F64(gles.under.width), F64(gles.under.height))
+        for (parts, x, y) in kept {
+            program.set("shift", F64(x), F64(y))
+            program.draw(parts, width: width, height: height)
+        }
+    }
+
+    fn blur(_ zones: Zone[], in area: wlr_box, scale: F64) {
+        let times = CInt(F64(Glass.scale) * scale)
+        let (across, down) = ((area.width + times - 1) / times, (area.height + times - 1) / times)
+        gles.seen.fit(area.width, area.height)
+        gles.seen.copy(x: area.x, y: area.y, width: area.width, height: area.height)
+
+        glDisable(GLenum(GL_BLEND))
+        glBindFramebuffer(GLenum(GL_FRAMEBUFFER), gles.target)
+        let shrink = gles.shrink
+        shrink.use()
+        shrink.set("count", F64(times))
+        pass(shrink, from: gles.seen, isAcross: true, limit: (F64(area.width), 0), into: gles.small[0], across, area.height)
+        pass(shrink, from: gles.small[0], isAcross: false, limit: (F64(area.height), 0), into: gles.small[1], across, down)
+
+        // Three times over boxes of 11, as the processor does it.
+        let spread = gles.spread
+        spread.use()
+        for time in 1...3 {
+            spread.set("vivid", 1)
+            pass(spread, from: gles.small[1], isAcross: true, limit: (F64(across), F64(down)), into: gles.small[2], across, down)
+            spread.set("vivid", time == 3 ? 1.8 : 1)
+            pass(spread, from: gles.small[2], isAcross: false, limit: (F64(across), F64(down)), into: gles.small[1], across, down)
+        }
+
+        glBindFramebuffer(GLenum(GL_FRAMEBUFFER), frame)
+        glViewport(0, 0, width, height)
+        gles.small[1].use()
+        let program = gles.zone
+        program.use()
+        program.set("from_size", F64(gles.small[1].width), F64(gles.small[1].height))
+        program.set("corner", F64(area.x), F64(area.y))
+        program.set("limit", F64(across), F64(down))
+        program.set("scale", F64(times))
+        program.draw(zones.flatMap { zone in
+            var box = wlr_box()
+            box.x = zone.x
+            box.y = zone.y
+            box.width = zone.width
+            box.height = zone.height
+            return pieces(of: box, in: .null, width: width, height: height)
+        }.toArray(), width: width, height: height)
+    }
+
+    fn pass(_ program: Program, from: Texture, isAcross: Bool, limit: (F64, F64), into: Texture, _ width: CInt, _ height: CInt) {
+        into.fit(width, height)
+        glFramebufferTexture2D(GLenum(GL_FRAMEBUFFER), GLenum(GL_COLOR_ATTACHMENT0), GLenum(GL_TEXTURE_2D), into.name, 0)
+        glViewport(0, 0, width, height)
+        from.use()
+        program.set("from_size", F64(from.width), F64(from.height))
+        program.set("axis", isAcross ? 1 : 0, isAcross ? 0 : 1)
+        if limit.1 == 0 {
+            program.set("limit", limit.0)
+        } else {
+            program.set("limit", limit.0, limit.1)
+        }
+
+        var all = wlr_box()
+        all.width = width
+        all.height = height
+        program.draw([all], width: width, height: height)
+    }
+
+    fn clear() {
+        glClearColor(0, 0, 0, 0)
+        glClear(GLbitfield(GL_COLOR_BUFFER_BIT))
+    }
+
+    fn picture(scale: F64) -> Picture {
+        var all = wlr_box()
+        all.width = width
+        all.height = height
+        let radius = F64(Rounding.radius) * scale
+        if width >= 2 * CInt(radius.ceiling()) && height >= 2 * CInt(radius.ceiling()) {
+            glEnable(GLenum(GL_BLEND))
+            glBlendFunc(GLenum(GL_ZERO), GLenum(GL_SRC_ALPHA))
+            gles.crop.use()
+            gles.crop.set("window", all)
+            gles.crop.set("radius", radius)
+            gles.crop.draw([all], width: width, height: height)
+            glBlendFunc(GLenum(GL_ONE), GLenum(GL_ONE_MINUS_SRC_ALPHA))
+        }
+
+        let texture = Texture(GL_RGBA)
+        texture.owner = gles
+        texture.fit(width, height)
+        texture.copy(x: 0, y: 0, width: width, height: height)
+        return Picture(width: Int(width), height: Int(height), texture: texture)
+    }
+
+    fn draw(_ picture: Picture, in funnel: Funnel, clip: RawPtr<pixman_region32>) {
+        guard let texture = picture.texture, funnel.bottom - funnel.top >= 1 else { return }
+        var all = wlr_box()
+        all.width = width
+        all.height = height
+        glEnable(GLenum(GL_BLEND))
+        texture.use()
+        let program = gles.funnel
+        program.use()
+        program.set("from", funnel.from)
+        program.set("tile", funnel.tile)
+        program.set("edges", funnel.top, funnel.bottom)
+        program.set("squeeze", funnel.squeeze)
+        program.set("depth", funnel.depth)
+        program.set("strength", funnel.strength)
+        program.draw(pieces(of: all, in: clip, width: width, height: height), width: width, height: height)
+    }
+}

@@ -1,0 +1,166 @@
+module Main
+
+import Sable.Interop
+import Sable.Math
+import Wlroots
+
+/// For the tests: draws the same with the processor and with a GPU, or what
+/// takes its place, on no screen, and says how far apart the two are.
+struct Compare {
+    static let width: CInt = 480
+    static let height: CInt = 360
+
+    let image: RawPtr<pixman_image_t>
+    let gles: Gles
+    var isSame = true
+
+    static fn run() -> Int {
+        unsafe {
+            // EGL_PLATFORM_SURFACELESS_MESA
+            let display = eglGetPlatformDisplay(0x31DD, .null, .null)
+            if display.isNull || eglInitialize(display, .null, .null) == 0 || eglBindAPI(EGLenum(EGL_OPENGL_ES_API)) == 0 {
+                say("there is no GLES to compare with")
+                return 1
+            }
+
+            let wanted = [CInt(EGL_CONTEXT_CLIENT_VERSION), 2, CInt(EGL_NONE)]
+            let context = wanted.withPointer { wanted in
+                unsafe {
+                    return eglCreateContext(display, .null, EGL_NO_CONTEXT, wanted)
+                }
+            }
+
+            if context.isNull || eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, context) == 0 {
+                say("there is no context to draw in")
+                return 1
+            }
+
+            guard let gles = Gles.make() else { return 1 }
+            say("comparing with \(gles.name), \(gles.isFine ? "more than 8" : "8") bits to a color")
+            // PIXMAN_a8r8g8b8
+            let image = pixman_image_create_bits(pixman_format_code_t(rawValue: 0x2002_8888), width, height, .null, 0)
+            let texture = Texture(GL_RGBA)
+            texture.fit(width, height)
+            var frame: GLuint = 0
+            Memory.withPointer(to: &frame) { frame in
+                unsafe {
+                    glGenFramebuffers(1, frame)
+                }
+            }
+
+            glBindFramebuffer(GLenum(GL_FRAMEBUFFER), frame)
+            glFramebufferTexture2D(GLenum(GL_FRAMEBUFFER), GLenum(GL_COLOR_ATTACHMENT0), GLenum(GL_TEXTURE_2D), texture.name, 0)
+            glViewport(0, 0, width, height)
+            glBlendFunc(GLenum(GL_ONE), GLenum(GL_ONE_MINUS_SRC_ALPHA))
+            var its = Compare { image: image, gles: gles }
+            its.all(texture)
+            return its.isSame && glGetError() == 0 ? 0 : 1
+        }
+    }
+
+    static fn box(_ x: CInt, _ y: CInt, _ width: CInt, _ height: CInt) -> wlr_box {
+        var made = wlr_box()
+        made.x = x
+        made.y = y
+        made.width = width
+        made.height = height
+        return made
+    }
+
+    mutating fn all(_ texture: Texture) {
+        let (wide, high) = (Compare.width, Compare.height)
+        for scale in [1, 1.25, 2, 3.75] {
+            // One in the middle, and one that is half beyond the edge.
+            for (name, window) in [("corners", Compare.box(60, 50, 300, 200)), ("corners at an edge", Compare.box(-40, 260, 200, 180))] {
+                both("\(name), \(scale)", texture, within: 2) { canvas in
+                    canvas.round(window, scale: scale, clip: .null) { Compare.fill(canvas, window, 0xffc0_3020) }
+                }
+            }
+
+            let margin = Glass.margin(scale)
+            for (name, zones) in [
+                ("glass", [Zone { x: 150, y: 120, width: 170, height: 90 }]),
+                ("glass at an edge", [Zone { x: 0, y: 0, width: wide, height: 26 }, Zone { x: 380, y: 300, width: 100, height: 60 }]),
+            ] {
+                let area = Rounding.bounds(of: zones, margin: margin, width: wide, height: high)
+                both("\(name), \(scale)", texture, within: gles.isFine ? 3 : 6) { $0.blur(zones, in: area, scale: scale) }
+            }
+        }
+
+        for progress in [0.1, 0.4, 0.7, 0.95] {
+            let (from, tile) = (Compare.box(-30, -20, wide, high), Compare.box(400, 310, 40, 40))
+            // The GPU draws it more smoothly, so that it has no sharp edges here.
+            both("a window on its way, \(progress)", texture, within: 4, isSoft: true) { canvas in
+                let picture = canvas.picture(scale: 1)
+                Compare.fill(canvas, Compare.box(0, 0, wide, high), 0xff20_3040)
+                canvas.draw(picture, in: Funnel(from: from, tile: tile, progress: progress), clip: .null)
+            }
+        }
+    }
+
+    /// Does the same on both, over the same picture: no pixel may be further
+    /// apart than `limit`, of 255, but in a soft one for one in a hundred, at an edge.
+    mutating fn both(_ name: String, _ texture: Texture, within limit: Int, isSoft: Bool = false, _ act: (any Canvas) -> ()) {
+        let (wide, high) = (Int(Compare.width), Int(Compare.height))
+        unsafe {
+            let pixels = pixman_image_get_data(image)
+            let others = RawPtr<U32>.allocate(count: wide * high)
+            defer {
+                others.deallocate()
+            }
+
+            for y in 0..<high {
+                for x in 0..<wide {
+                    let isLight = (x / 24 + y / 24) % 2 == 0
+                    let (red, green, blue) = (U32(x * 255 / wide), U32(y * 255 / high), isLight && !isSoft ? 220 as U32 : 40)
+                    pixels.store(0xff00_0000 | red << 16 | green << 8 | blue, at: y * wide + x)
+                    others.initialize(to: 0xff00_0000 | blue << 16 | green << 8 | red, at: y * wide + x)
+                }
+            }
+
+            texture.use()
+            glTexSubImage2D(GLenum(GL_TEXTURE_2D), 0, 0, 0, Compare.width, Compare.height, GLenum(GL_RGBA), GLenum(GL_UNSIGNED_BYTE), others.cast(to: Opaque.self))
+            act(PixmanCanvas(image))
+            act(GlesCanvas(gles, width: Compare.width, height: Compare.height))
+            glReadPixels(0, 0, Compare.width, Compare.height, GLenum(GL_RGBA), GLenum(GL_UNSIGNED_BYTE), others.cast(to: Opaque.self))
+            var (worst, sum, beyond) = (0, 0, 0)
+            for at in 0..<wide * high {
+                let (one, other) = (pixels.load(at: at), others.load(at: at))
+                var most = 0
+                for (shift, its) in [(16, 0), (8, 8), (0, 16)] as (U32, U32)[] {
+                    let apart = Int(one >> shift & 0xff) - Int(other >> its & 0xff)
+                    most = max(most, apart < 0 ? -apart : apart)
+                }
+
+                worst = max(worst, most)
+                sum += most
+                beyond += most > limit ? 1 : 0
+            }
+
+            let isGood = beyond <= (isSoft ? wide * high / 100 : 0)
+            isSame = isSame && isGood
+            say("\(isGood ? "same" : "DIFFERENT"): \(name): at most \(worst), \(sum * 1000 / (wide * high)) thousandths in the middle, \(beyond) beyond \(limit)")
+        }
+    }
+
+    static fn fill(_ canvas: any Canvas, _ box: wlr_box, _ color: U32) {
+        for part in pieces(of: box, in: .null, width: width, height: height) {
+            if let canvas = canvas as? PixmanCanvas {
+                unsafe {
+                    let pixels = pixman_image_get_data(canvas.image)
+                    for y in Int(part.y)..<Int(part.y + part.height) {
+                        for x in Int(part.x)..<Int(part.x + part.width) {
+                            pixels.store(color, at: y * Int(width) + x)
+                        }
+                    }
+                }
+            } else {
+                glEnable(GLenum(GL_SCISSOR_TEST))
+                glScissor(part.x, part.y, part.width, part.height)
+                glClearColor(CFloat(color >> 16 & 0xff) / 255, CFloat(color >> 8 & 0xff) / 255, CFloat(color & 0xff) / 255, 1)
+                glClear(GLbitfield(GL_COLOR_BUFFER_BIT))
+                glDisable(GLenum(GL_SCISSOR_TEST))
+            }
+        }
+    }
+}

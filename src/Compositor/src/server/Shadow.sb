@@ -74,6 +74,9 @@ final class Shadow {
 
     /// How far below the window it lies.
     let drop: CInt
+
+    /// How dark it is where it is darkest, of 255.
+    let strength: Int
     let tree: RawPtr<wlr_scene_tree>
     var pieces: RawPtr<wlr_scene_buffer>[] = []
 
@@ -93,6 +96,7 @@ final class Shadow {
         self.style = style
         self.blur = blur
         self.drop = drop
+        self.strength = strength
         unsafe {
             tree = wlr_scene_tree_create(parent)
             wlr_scene_node_lower_to_bottom(tree.cast(to: wlr_scene_node.self))
@@ -104,6 +108,19 @@ final class Shadow {
             }
 
             // The pieces hold it from here.
+            wlr_buffer_drop(picture)
+        }
+    }
+
+    /// Draws it again, for a renderer that has not seen it: wlroots keeps no
+    /// picture that it gave to one.
+    fn renew() {
+        unsafe {
+            let picture = Shadow.picture(blur: Int(blur), strength: strength)
+            for piece in pieces {
+                wlr_scene_buffer_set_buffer(piece, picture)
+            }
+
             wlr_buffer_drop(picture)
         }
     }

@@ -1,0 +1,156 @@
+module Main
+
+import Sable.Interop
+import Wlroots
+
+/// What draws, and what it draws on.
+struct Renderer {
+    let renderer: RawPtr<wlr_renderer>
+    let allocator: RawPtr<wlr_allocator>
+
+    /// What of it is there to listen to.
+    let inner: RawPtr<wlr_renderer>
+
+    /// As it is called in the journal.
+    let name: String
+
+    /// The GPU's where the screen has one that can do all that is asked of it,
+    /// else the processor's, which every machine has.
+    static fn make(for backend: RawPtr<wlr_backend>, _ rounding: Rounding, mayUseGpu: Bool) throws(StartError) -> Renderer {
+        if mayUseGpu, let gpu = gpu(for: backend, rounding) { return gpu }
+        unsafe {
+            let plain = wlr_pixman_renderer_create()
+            if plain.isNull {
+                throw StartError { message: "no renderer" }
+            }
+
+            guard let made = with(plain, none, for: backend, rounding) else {
+                throw StartError { message: "no allocator" }
+            }
+
+            return made
+        }
+    }
+
+    /// wlroots says no where there is only a program that stands in for a GPU,
+    /// unless WLR_RENDERER_ALLOW_SOFTWARE is 1: ours for the processor is quicker.
+    static fn gpu(for backend: RawPtr<wlr_backend>, _ rounding: Rounding) -> Renderer? {
+        unsafe {
+            let device = wlr_backend_get_drm_fd(backend)
+            if device < 0 { return none }
+            let plain = wlr_gles2_renderer_create_with_drm_fd(device)
+            if plain.isNull { return none }
+            let egl = wlr_gles2_renderer_get_egl(plain)
+            let display = wlr_egl_get_display(egl)
+            var drawn: Gles? = none
+            if eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, wlr_egl_get_context(egl)) != 0 {
+                drawn = Gles.make()
+                _ = eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT)
+            }
+
+            guard let gles = drawn else {
+                wlr_renderer_destroy(plain)
+                return none
+            }
+
+            return with(plain, gles, for: backend, rounding)
+        }
+    }
+
+    /// Takes `plain` over, whatever comes of it.
+    static unsafe fn with(_ plain: RawPtr<wlr_renderer>, _ gles: Gles?, for backend: RawPtr<wlr_backend>, _ rounding: Rounding) -> Renderer? {
+        unsafe {
+            let renderer = rounding.around(plain, gles)
+            let allocator = wlr_allocator_autocreate(backend, renderer)
+            if allocator.isNull {
+                wlr_renderer_destroy(renderer)
+                return none
+            }
+
+            return Renderer { renderer: renderer, allocator: allocator, inner: plain, name: gles.map { "the GPU, \($0.name)" } ?? "the processor" }
+        }
+    }
+
+    fn destroy() {
+        unsafe {
+            wlr_allocator_destroy(allocator)
+            wlr_renderer_destroy(renderer)
+        }
+    }
+}
+
+extension Compositor {
+    /// A GPU that is reset takes all with it that it was given. It cannot be
+    /// replaced while that is being said, but right after.
+    fn watchRenderer() {
+        unsafe {
+            lost = Listener(drawing.inner.pointer(to: \.events.lost), [weak self] { _ in
+                say("the GPU was reset")
+                self?.soon([weak self] { self?.renewRenderer() })
+            })
+        }
+    }
+
+    /// Has another renderer draw all there is. No client ends with the old one, but
+    /// what they gave to that is gone: a window is clear until its application
+    /// draws it again, for which Wayland has no way to ask.
+    fn renewRenderer() {
+        guard let made = try? Renderer.make(for: backend, rounding, mayUseGpu: mayUseGpu) else {
+            say("there is no other renderer")
+            unsafe {
+                wl_display_terminate(display)
+            }
+
+            return
+        }
+
+        // Its picture is the old one's.
+        for flight in flights {
+            let window = flight.window
+            ground(window)
+            unsafe {
+                wlr_scene_node_set_enabled(window.node, window.isUp)
+            }
+        }
+
+        let old = drawing
+        drawing = made
+        watchRenderer()
+        unsafe {
+            for screen in screens {
+                watches[screen.output.address]?.times.forget()
+                _ = wlr_output_init_render(screen.output, made.allocator, made.renderer)
+            }
+
+            wlr_compositor_set_renderer(compositor, made.renderer)
+        }
+
+        old.destroy()
+        for window in windows {
+            window.shadow?.renew()
+        }
+
+        showCursorAnew()
+        drawGlassAnew()
+        say("drawn by \(made.name)")
+    }
+
+    /// Once all is done that is being done.
+    fn soon(_ act: @escaping () -> ()) {
+        unsafe {
+            let held = RawPtr<() -> ()>.allocate(count: 1)
+            held.initialize(to: act)
+            _ = wl_event_loop_add_idle(wl_display_get_event_loop(display), cFunction(actSoon), held.cast(to: Opaque.self))
+        }
+    }
+}
+
+fn actSoon(_ data: RawPtr<Opaque>) {
+    unsafe {
+        let held = data.cast(to: (() -> ()).self)
+        let act = held.load()
+        held.deinitialize()
+        held.deallocate()
+        act()
+    }
+}

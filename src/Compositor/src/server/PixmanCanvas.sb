@@ -1,0 +1,373 @@
+module Main
+
+import Sable.Interop
+import Sable.Math
+import Wlroots
+
+/// What the processor draws on.
+final class PixmanCanvas: Canvas {
+    /// How much of each pixel of an upper left corner is the window's, of 255,
+    /// by how many quarters of a pixel more than one there are to a unit.
+    static let covers: U32[][] = (4...16).map { makeCover(F64(Rounding.radius * $0) / 4) }.toArray()
+
+    let image: RawPtr<pixman_image_t>
+    let width: CInt
+    let height: CInt
+
+    var size: (CInt, CInt) => (width, height)
+
+    init(_ image: RawPtr<pixman_image_t>) {
+        self.image = image
+        unsafe {
+            width = pixman_image_get_width(image)
+            height = pixman_image_get_height(image)
+        }
+    }
+
+    fn round(_ window: wlr_box, scale: F64, clip: RawPtr<pixman_region32>, _ draw: () -> ()) {
+        var kept: U32[] = []
+        PixmanCanvas.eachPixel(of: window, on: image, scale: scale) { pixel, _ in
+            unsafe {
+                kept.append(pixel.load())
+            }
+        }
+
+        draw()
+        var next = 0
+        PixmanCanvas.eachPixel(of: window, on: image, scale: scale) { pixel, cover in
+            unsafe {
+                pixel.store(PixmanCanvas.mix(pixel.load(), kept[next], cover))
+                next += 1
+            }
+        }
+    }
+
+    fn blur(_ zones: Zone[], in area: wlr_box, scale: F64) {
+        unsafe {
+            let stride = Int(pixman_image_get_stride(image)) / 4
+            let start = pixman_image_get_data(image).advanced(by: Int(area.y) * stride + Int(area.x))
+            let small = SmallPicture(of: start, stride: stride, width: Int(area.width), height: Int(area.height), scale: Int(F64(Glass.scale) * scale))
+            small.blur()
+            small.saturate()
+            for zone in zones {
+                small.draw(on: start, stride: stride, x: Int(zone.x - area.x), y: Int(zone.y - area.y), width: Int(zone.width), height: Int(zone.height))
+            }
+
+            small.free()
+        }
+    }
+
+    fn clear() {
+        unsafe {
+            let pixels = pixman_image_get_data(image)
+            for at in 0..<Int(height) * Int(pixman_image_get_stride(image)) / 4 {
+                pixels.store(0, at: at)
+            }
+        }
+    }
+
+    fn picture(scale: F64) -> Picture {
+        var all = wlr_box()
+        all.width = width
+        all.height = height
+        PixmanCanvas.eachPixel(of: all, on: image, scale: scale) { pixel, cover in
+            unsafe {
+                pixel.store(PixmanCanvas.mix(pixel.load(), 0, cover))
+            }
+        }
+
+        var made: U32[] = []
+        let (width, height) = (Int(width), Int(height))
+        made.reserveCapacity(width * height)
+        unsafe {
+            let pixels = pixman_image_get_data(image)
+            let stride = Int(pixman_image_get_stride(image)) / 4
+            for y in 0..<height {
+                for x in 0..<width {
+                    made.append(pixels.load(at: y * stride + x))
+                }
+            }
+        }
+
+        return Picture(width: width, height: height, pixels: made)
+    }
+
+    fn draw(_ picture: Picture, in funnel: Funnel, clip: RawPtr<pixman_region32>) {
+        var all = wlr_box()
+        all.width = width
+        all.height = height
+        for piece in pieces(of: all, in: clip, width: width, height: height) {
+            draw(picture, in: funnel, piece)
+        }
+    }
+
+    fn draw(_ its: Picture, in funnel: Funnel, _ box: wlr_box) {
+        let (from, tile, top, bottom) = (funnel.from, funnel.tile, funnel.top, funnel.bottom)
+        let (width, height) = (its.width, its.height)
+        guard bottom - top >= 1 else { return }
+        unsafe {
+            let pixels = pixman_image_get_data(image)
+            let stride = Int(pixman_image_get_stride(image)) / 4
+            its.pixels.withPointer { picture in
+                unsafe {
+                    for row in Int(box.y)..<Int(box.y + box.height) {
+                        let middle = F64(row) + 0.5
+                        if middle < top || middle >= bottom {
+                            continue
+                        }
+
+                        let bend = Flight.smooth((middle - F64(from.y)) / funnel.depth) * funnel.squeeze
+                        let left = Flight.between(from.x, tile.x, bend)
+                        let right = Flight.between(from.x + from.width, tile.x + tile.width, bend)
+                        let (first, end) = (Int(left.floor()), Int(right.ceiling()))
+                        let source = picture.advanced(by: Int((middle - top) / (bottom - top) * F64(height)) * width)
+                        // How far one pixel is in the picture, in 65,536ths.
+                        let step = Int(F64(width) * 65_536.0 / (right - left))
+                        let start = first > Int(box.x) ? first : Int(box.x)
+                        let stop = end < Int(box.x + box.width) ? end : Int(box.x + box.width)
+                        var at = Int((F64(start) + 0.5 - left) * F64(step))
+                        let line = pixels.advanced(by: row * stride)
+                        for column in start..<(stop > start ? stop : start) {
+                            let place = at < 0 ? 0 : at >> 16
+                            let pixel = source.load(at: place < width ? place : width - 1)
+                            at += step
+                            // An edge has the part of its pixel that is its own.
+                            var part = funnel.strength
+                            if column == first {
+                                part *= F64(first + 1) - left
+                            } else if column == end - 1 {
+                                part *= right - F64(end - 1)
+                            }
+
+                            if part >= 1 && pixel >> 24 == 255 {
+                                line.store(pixel, at: column)
+                            } else {
+                                line.store(PixmanCanvas.over(line.load(at: column), pixel, U32(Int(part * 256))), at: column)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    static fn makeCover(_ radius: F64) -> U32[] {
+        var made: U32[] = []
+        let count = Int(radius.ceiling())
+        for y in 0..<count {
+            for x in 0..<count {
+                let (across, down) = (max(radius - F64(x) - 0.5, 0), max(radius - F64(y) - 0.5, 0))
+                let inside = radius - (across * across + down * down).squareRoot() + 0.5
+                made.append(inside <= 0 ? 0 : inside >= 1 ? 255 : U32(Int(inside * 255.0 + 0.5)))
+            }
+        }
+
+        return made
+    }
+
+    /// Calls `act` with each pixel of a window's corners that is not all its
+    /// own, and how much of it is. One with no room for four has none.
+    static fn eachPixel(of box: wlr_box, on target: RawPtr<pixman_image_t>, scale: F64, _ act: (RawPtr<U32>, U32) -> ()) {
+        let (radius, covers) = (Int((F64(Rounding.radius) * scale).ceiling()), covers[Int(scale * 4) - 4])
+        unsafe {
+            let pixels = pixman_image_get_data(target)
+            let stride = Int(pixman_image_get_stride(target)) / 4
+            let (width, height) = (Int(pixman_image_get_width(target)), Int(pixman_image_get_height(target)))
+            let (left, top) = (Int(box.x), Int(box.y))
+            if Int(box.width) < 2 * radius || Int(box.height) < 2 * radius {
+                return
+            }
+
+            let (right, bottom) = (left + Int(box.width) - 1, top + Int(box.height) - 1)
+            for down in 0..<radius {
+                for across in 0..<radius {
+                    let cover = covers[down * radius + across]
+                    if cover == 255 {
+                        continue
+                    }
+
+                    for (x, y) in [(left + across, top + down), (right - across, top + down), (left + across, bottom - down), (right - across, bottom - down)] {
+                        if x >= 0 && x < width && y >= 0 && y < height {
+                            act(pixels.advanced(by: y * stride + x), cover)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    static fn mix(_ new: U32, _ old: U32, _ cover: U32) -> U32 {
+        var made: U32 = 0
+        for shift in [0, 8, 16, 24] as U32[] {
+            made |= (((new >> shift) & 0xFF) * cover + ((old >> shift) & 0xFF) * (255 - cover) + 127) / 255 << shift
+        }
+
+        return made
+    }
+
+    /// A pixel whose colors are times its alpha over another, `part` of 256.
+    static fn over(_ under: U32, _ pixel: U32, _ part: U32) -> U32 {
+        let ends = ((pixel & 0x00ff_00ff) &* part >> 8) & 0x00ff_00ff
+        let rest = ((pixel >> 8 & 0x00ff_00ff) &* part) & 0xff00_ff00
+        let left = 256 &- (rest >> 24)
+        let underEnds = ((under & 0x00ff_00ff) &* left >> 8) & 0x00ff_00ff
+        let underRest = ((under >> 8 & 0x00ff_00ff) &* left) & 0xff00_ff00
+        // Each stays below 256: what is over takes no more than it leaves.
+        return (ends | rest) &+ (underEnds | underRest)
+    }
+}
+
+/// A part of the output at a quarter of its size or less, with 6 bits after the point:
+/// three numbers to a pixel, blue first.
+struct SmallPicture {
+    let width: Int
+    let height: Int
+
+    /// How many pixels of the output one of its own is across.
+    let scale: Int
+    let values: RawPtr<I32>
+    let other: RawPtr<I32>
+
+    init(of start: RawPtr<U32>, stride: Int, width full: Int, height fullHeight: Int, scale: Int) {
+        self.scale = scale
+        width = (full + scale - 1) / scale
+        height = (fullHeight + scale - 1) / scale
+        unsafe {
+            values = .allocate(count: width * height * 3)
+            other = .allocate(count: width * height * 3)
+            for y in 0..<height {
+                let row = start.advanced(by: y * scale * stride)
+                let down = y * scale + scale < fullHeight ? scale : fullHeight - y * scale
+                for x in 0..<width {
+                    let across = x * scale + scale < full ? scale : full - x * scale
+                    // Blue and red are added in one number, with room between.
+                    var (ends, middle) = (0 as U32, 0 as U32)
+                    for line in 0..<down {
+                        let from = row.advanced(by: line &* stride &+ x &* scale)
+                        for at in 0..<across {
+                            let pixel = from.load(at: at)
+                            ends = ends &+ (pixel & 0x00ff_00ff)
+                            middle = middle &+ (pixel >> 8 & 0xff)
+                        }
+                    }
+
+                    let count = U32(down &* across)
+                    let at = (y &* width &+ x) &* 3
+                    values.initialize(to: I32((ends & 0xffff) &* 64 / count), at: at)
+                    values.initialize(to: I32(middle &* 64 / count), at: at &+ 1)
+                    values.initialize(to: I32((ends >> 16) &* 64 / count), at: at &+ 2)
+                    other.initialize(to: 0, at: at)
+                    other.initialize(to: 0, at: at &+ 1)
+                    other.initialize(to: 0, at: at &+ 2)
+                }
+            }
+        }
+    }
+
+    fn free() {
+        unsafe {
+            values.deallocate()
+            other.deallocate()
+        }
+    }
+
+    fn blur() {
+        for _ in 0..<3 {
+            SmallPicture.spread(values, into: other, lines: height, line: width * 3, count: width, step: 3)
+            SmallPicture.spread(other, into: values, lines: width, line: 3, count: height, step: width * 3)
+        }
+    }
+
+    // Each value the mean of those around it along its line; what is beyond an
+    // end is as the end is.
+    static fn spread(_ from: RawPtr<I32>, into: RawPtr<I32>, lines: Int, line: Int, count: Int, step: Int) {
+        let reach = Glass.reach
+        // Divides by how many they are: exact for all there can be.
+        let part = I32(65_536 / (2 * reach + 1) + 1)
+        unsafe {
+            for number in 0..<lines {
+                for channel in 0..<3 {
+                    let source = from.advanced(by: number &* line &+ channel)
+                    let target = into.advanced(by: number &* line &+ channel)
+                    let first = source.load()
+                    let last = source.load(at: (count &- 1) &* step)
+                    var sum = first &* I32(reach &+ 1)
+                    for ahead in 1...reach {
+                        sum = sum &+ (ahead < count ? source.load(at: ahead &* step) : last)
+                    }
+
+                    for at in 0..<count {
+                        target.store((sum &* part &+ 32_768) >> 16, at: at &* step)
+                        let (ahead, behind) = (at &+ reach &+ 1, at &- reach)
+                        sum = sum &+ (ahead < count ? source.load(at: ahead &* step) : last)
+                        sum = sum &- (behind >= 0 ? source.load(at: behind &* step) : first)
+                    }
+                }
+            }
+        }
+    }
+
+    /// 1.8 times as far from gray, as CSS's `saturate(1.8)` has it.
+    fn saturate() {
+        unsafe {
+            for at in 0..<width * height {
+                let (blue, green, red) = (values.load(at: at * 3), values.load(at: at * 3 + 1), values.load(at: at * 3 + 2))
+                let gray = (red * 218 + green * 732 + blue * 74) / 1024
+                for (channel, value) in [blue, green, red].enumerated() {
+                    let made = gray + (value - gray) * 9 / 5
+                    values.store(made < 0 ? 0 : made > 255 * 64 ? 255 * 64 : made, at: at * 3 + channel)
+                }
+            }
+        }
+    }
+
+    /// Draws a zone of it at its full size, smoothly.
+    fn draw(on start: RawPtr<U32>, stride: Int, x left: Int, y top: Int, width across: Int, height down: Int) {
+        // The two pixels here that the middle of one there is between, and how
+        // far to the second, in eighths.
+        fn place(_ at: Int, _ count: Int) -> (Int, Int, I32) {
+            let halves = 2 &* at &+ 1 &- scale
+            let before = halves < 0 ? 0 : halves / (2 &* scale)
+            let next = before + 1 < count ? before + 1 : count - 1
+            return (before < count ? before : count - 1, next, halves < 0 ? 0 : I32(halves % (2 &* scale) &* 4 / scale))
+        }
+
+        unsafe {
+            // Between two rows first, as far across as the zone goes: blue and
+            // red in one number, with room between, and green in another.
+            let row = RawPtr<U32>.allocate(count: width * 2)
+            defer {
+                row.deallocate()
+            }
+
+            for x in 0..<width * 2 {
+                row.initialize(to: 0, at: x)
+            }
+
+            let (from, _, _) = place(left, width)
+            let (_, to, _) = place(left + across - 1, width)
+            for y in top..<top + down {
+                let (above, below, low) = place(y, height)
+                for x in from...to {
+                    let upper = values.advanced(by: (above &* width &+ x) &* 3)
+                    let lower = values.advanced(by: (below &* width &+ x) &* 3)
+                    // 0 to 255 in eighths, 11 bits.
+                    let blue = U32((upper.load() &* (8 &- low) &+ lower.load() &* low) >> 6)
+                    let green = U32((upper.load(at: 1) &* (8 &- low) &+ lower.load(at: 1) &* low) >> 6)
+                    let red = U32((upper.load(at: 2) &* (8 &- low) &+ lower.load(at: 2) &* low) >> 6)
+                    row.store(blue | red << 16, at: x &* 2)
+                    row.store(green, at: x &* 2 &+ 1)
+                }
+
+                let line = start.advanced(by: y * stride)
+                for x in left..<left + across {
+                    let (before, after, far) = place(x, width)
+                    let near = 8 &- U32(far)
+                    let ends = (row.load(at: before &* 2) &* near &+ row.load(at: after &* 2) &* U32(far) &+ 0x0020_0020) >> 6
+                    let middle = (row.load(at: before &* 2 &+ 1) &* near &+ row.load(at: after &* 2 &+ 1) &* U32(far) &+ 32) >> 6
+                    line.store(0xff00_0000 | ends & 0x00ff_00ff | middle << 8, at: x)
+                }
+            }
+        }
+    }
+}

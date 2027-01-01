@@ -16,11 +16,12 @@ for profile in dev release; do
     program=target/$profile/jinx-compositor client=target/$profile/compositor-test-client
     PROTOCOLS=$1 tests/layout.sh "$program"
     tests/keypad.sh "$program"
+    "$program" --compare
     # More than once: a client may ask for the keyboard late.
     for _ in 1 2 3 4 5; do
         # Each has a compositor of its own. Not all at once: their pictures are
         # in /dev/shm, of which a container has 64 MB.
-        for group in 'windows pointer touch desktop minimize focus status layers requests' 'blur scale fraction fit spaces switch places'; do
+        for group in 'windows pointer touch desktop minimize focus status layers requests frames' 'blur scale fraction fit spaces switch places'; do
             running=()
             for test in $group; do
                 "tests/$test.sh" "$program" "$client" & running+=($!)

@@ -218,187 +218,19 @@ extension Rounding {
 
     /// Blurs what is on the output behind a surface, right before the surface
     /// is drawn there; nothing where none of its zones are drawn this time.
-    fn blur(behind place: wlr_box, clip: RawPtr<pixman_region32>, on target: RawPtr<pixman_image_t>) {
+    fn blur(behind place: wlr_box, clip: RawPtr<pixman_region32>, on canvas: any Canvas) {
         guard let zones = glasses.first(where: { $0.0.x == place.x && $0.0.y == place.y && $0.0.width == place.width && $0.0.height == place.height })?.1 else {
             return
         }
 
-        unsafe {
-            let (width, height) = (pixman_image_get_width(target), pixman_image_get_height(target))
-            if !clip.isNull && !Rounding.touches(clip, Rounding.bounds(of: zones, margin: 0, width: width, height: height)) {
-                return
-            }
-
-            let area = Rounding.bounds(of: zones, margin: Glass.margin(scale), width: width, height: height)
-            if area.width <= 0 || area.height <= 0 {
-                return
-            }
-
-            let stride = Int(pixman_image_get_stride(target)) / 4
-            let start = pixman_image_get_data(target).advanced(by: Int(area.y) * stride + Int(area.x))
-            let small = SmallPicture(of: start, stride: stride, width: Int(area.width), height: Int(area.height), scale: Int(F64(Glass.scale) * scale))
-            small.blur()
-            small.saturate()
-            for zone in zones {
-                small.draw(on: start, stride: stride, x: Int(zone.x - area.x), y: Int(zone.y - area.y), width: Int(zone.width), height: Int(zone.height))
-            }
-
-            small.free()
-        }
-    }
-}
-
-/// A part of the output at a quarter of its size or less, with 6 bits after the point:
-/// three numbers to a pixel, blue first.
-struct SmallPicture {
-    let width: Int
-    let height: Int
-
-    /// How many pixels of the output one of its own is across.
-    let scale: Int
-    let values: RawPtr<I32>
-    let other: RawPtr<I32>
-
-    init(of start: RawPtr<U32>, stride: Int, width full: Int, height fullHeight: Int, scale: Int) {
-        self.scale = scale
-        width = (full + scale - 1) / scale
-        height = (fullHeight + scale - 1) / scale
-        unsafe {
-            values = .allocate(count: width * height * 3)
-            other = .allocate(count: width * height * 3)
-            for y in 0..<height {
-                let row = start.advanced(by: y * scale * stride)
-                let down = y * scale + scale < fullHeight ? scale : fullHeight - y * scale
-                for x in 0..<width {
-                    let across = x * scale + scale < full ? scale : full - x * scale
-                    // Blue and red are added in one number, with room between.
-                    var (ends, middle) = (0 as U32, 0 as U32)
-                    for line in 0..<down {
-                        let from = row.advanced(by: line &* stride &+ x &* scale)
-                        for at in 0..<across {
-                            let pixel = from.load(at: at)
-                            ends = ends &+ (pixel & 0x00ff_00ff)
-                            middle = middle &+ (pixel >> 8 & 0xff)
-                        }
-                    }
-
-                    let count = U32(down &* across)
-                    let at = (y &* width &+ x) &* 3
-                    values.initialize(to: I32((ends & 0xffff) &* 64 / count), at: at)
-                    values.initialize(to: I32(middle &* 64 / count), at: at &+ 1)
-                    values.initialize(to: I32((ends >> 16) &* 64 / count), at: at &+ 2)
-                    other.initialize(to: 0, at: at)
-                    other.initialize(to: 0, at: at &+ 1)
-                    other.initialize(to: 0, at: at &+ 2)
-                }
-            }
-        }
-    }
-
-    fn free() {
-        unsafe {
-            values.deallocate()
-            other.deallocate()
-        }
-    }
-
-    fn blur() {
-        for _ in 0..<3 {
-            SmallPicture.spread(values, into: other, lines: height, line: width * 3, count: width, step: 3)
-            SmallPicture.spread(other, into: values, lines: width, line: 3, count: height, step: width * 3)
-        }
-    }
-
-    // Each value the mean of those around it along its line; what is beyond an
-    // end is as the end is.
-    static fn spread(_ from: RawPtr<I32>, into: RawPtr<I32>, lines: Int, line: Int, count: Int, step: Int) {
-        let reach = Glass.reach
-        // Divides by how many they are: exact for all there can be.
-        let part = I32(65_536 / (2 * reach + 1) + 1)
-        unsafe {
-            for number in 0..<lines {
-                for channel in 0..<3 {
-                    let source = from.advanced(by: number &* line &+ channel)
-                    let target = into.advanced(by: number &* line &+ channel)
-                    let first = source.load()
-                    let last = source.load(at: (count &- 1) &* step)
-                    var sum = first &* I32(reach &+ 1)
-                    for ahead in 1...reach {
-                        sum = sum &+ (ahead < count ? source.load(at: ahead &* step) : last)
-                    }
-
-                    for at in 0..<count {
-                        target.store((sum &* part &+ 32_768) >> 16, at: at &* step)
-                        let (ahead, behind) = (at &+ reach &+ 1, at &- reach)
-                        sum = sum &+ (ahead < count ? source.load(at: ahead &* step) : last)
-                        sum = sum &- (behind >= 0 ? source.load(at: behind &* step) : first)
-                    }
-                }
-            }
-        }
-    }
-
-    /// 1.8 times as far from gray, as CSS's `saturate(1.8)` has it.
-    fn saturate() {
-        unsafe {
-            for at in 0..<width * height {
-                let (blue, green, red) = (values.load(at: at * 3), values.load(at: at * 3 + 1), values.load(at: at * 3 + 2))
-                let gray = (red * 218 + green * 732 + blue * 74) / 1024
-                for (channel, value) in [blue, green, red].enumerated() {
-                    let made = gray + (value - gray) * 9 / 5
-                    values.store(made < 0 ? 0 : made > 255 * 64 ? 255 * 64 : made, at: at * 3 + channel)
-                }
-            }
-        }
-    }
-
-    /// Draws a zone of it at its full size, smoothly.
-    fn draw(on start: RawPtr<U32>, stride: Int, x left: Int, y top: Int, width across: Int, height down: Int) {
-        // The two pixels here that the middle of one there is between, and how
-        // far to the second, in eighths.
-        fn place(_ at: Int, _ count: Int) -> (Int, Int, I32) {
-            let halves = 2 &* at &+ 1 &- scale
-            let before = halves < 0 ? 0 : halves / (2 &* scale)
-            let next = before + 1 < count ? before + 1 : count - 1
-            return (before < count ? before : count - 1, next, halves < 0 ? 0 : I32(halves % (2 &* scale) &* 4 / scale))
+        let (width, height) = canvas.size
+        if !clip.isNull && !Rounding.touches(clip, Rounding.bounds(of: zones, margin: 0, width: width, height: height)) {
+            return
         }
 
-        unsafe {
-            // Between two rows first, as far across as the zone goes: blue and
-            // red in one number, with room between, and green in another.
-            let row = RawPtr<U32>.allocate(count: width * 2)
-            defer {
-                row.deallocate()
-            }
-
-            for x in 0..<width * 2 {
-                row.initialize(to: 0, at: x)
-            }
-
-            let (from, _, _) = place(left, width)
-            let (_, to, _) = place(left + across - 1, width)
-            for y in top..<top + down {
-                let (above, below, low) = place(y, height)
-                for x in from...to {
-                    let upper = values.advanced(by: (above &* width &+ x) &* 3)
-                    let lower = values.advanced(by: (below &* width &+ x) &* 3)
-                    // 0 to 255 in eighths, 11 bits.
-                    let blue = U32((upper.load() &* (8 &- low) &+ lower.load() &* low) >> 6)
-                    let green = U32((upper.load(at: 1) &* (8 &- low) &+ lower.load(at: 1) &* low) >> 6)
-                    let red = U32((upper.load(at: 2) &* (8 &- low) &+ lower.load(at: 2) &* low) >> 6)
-                    row.store(blue | red << 16, at: x &* 2)
-                    row.store(green, at: x &* 2 &+ 1)
-                }
-
-                let line = start.advanced(by: y * stride)
-                for x in left..<left + across {
-                    let (before, after, far) = place(x, width)
-                    let near = 8 &- U32(far)
-                    let ends = (row.load(at: before &* 2) &* near &+ row.load(at: after &* 2) &* U32(far) &+ 0x0020_0020) >> 6
-                    let middle = (row.load(at: before &* 2 &+ 1) &* near &+ row.load(at: after &* 2 &+ 1) &* U32(far) &+ 32) >> 6
-                    line.store(0xff00_0000 | ends & 0x00ff_00ff | middle << 8, at: x)
-                }
-            }
+        let area = Rounding.bounds(of: zones, margin: Glass.margin(scale), width: width, height: height)
+        if area.width > 0 && area.height > 0 {
+            canvas.blur(zones, in: area, scale: scale)
         }
     }
 }

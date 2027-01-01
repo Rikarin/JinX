@@ -1,123 +1,58 @@
 # shellcheck shell=bash
-# Mesa, built for exactly one driver: lavapipe.
+# Mesa: what drives a GPU for a program that draws with GL, which the compositor
+# is where there is one.
 #
-# ---------------------------------------------------------------------------
-# What changed since Phase 4 said there would be no Mesa
-# ---------------------------------------------------------------------------
+# EGL, GLES 2 and gbm, and no Vulkan: lavapipe is a recipe of its own. No driver
+# here needs LLVM. Each GPU has a driver of its own, and these are of what JinX
+# runs on so far: a virtual machine.
 #
-# base/recipes/wlroots/recipe.sh argues at length that Mesa has no place in an
-# image whose only GPU is a virtio-gpu with no render node, and that argument is
-# still correct *about the compositor*. wlroots is unchanged: it still
-# composites through pixman into DRM dumb buffers, it still links no EGL, and
-# its check still fails if that changes.
+#   virgl      the GPU of the host, where QEMU lends it
+#   softpipe   none at all. It is slow, and the compositor draws by itself rather
+#              than use it; it is for trying what is drawn with a GPU without one
 #
-# What is new is a second consumer with a different requirement: an application
-# that draws with Vulkan needs an ICD to start at all. lavapipe is the ICD that
-# needs no GPU: it JITs shaders to machine code and rasterizes on the processor. The premise "no render node, therefore no
-# Mesa" turns out to have been "no render node, therefore no *hardware* Mesa".
-#
-# So: one gallium driver, one Vulkan driver, one window system, and no GL.
-#
-# ---------------------------------------------------------------------------
-# The llvm-config problem, which is the interesting part of this recipe
-# ---------------------------------------------------------------------------
-#
-# Mesa finds LLVM by running `llvm-config` and believing what it says. In a
-# cross build there are two of them and both answers are wrong:
-#
-#   the container's        right architecture to *run*, wrong everything else —
-#                          it reports /opt/jinx/toolchain, which is the build
-#                          machine's LLVM, and Mesa would link the image against it
-#   the sysroot's          right answers, wrong machine — it is a target binary
-#                          and the build machine cannot execute it
-#
-# Meson searches the machine file first and PATH second, so leaving this alone
-# means silently getting the first one. The shim below is the third option: run
-# the *target's* llvm-config under qemu-user, then rewrite the /usr paths it
-# reports into sysroot paths, which is precisely the translation a cross build
-# needs and the only thing the target binary gets wrong. It is handed to meson
-# through a second cross file rather than by putting it on PATH, so that the
-# substitution is visible in the build log instead of being a search-order
-# accident.
+# The drivers of the machines that #9 is to name belong here too, each for the
+# architecture it is found on.
 
-# Not built unless asked for, with scripts/build.sh --with-lavapipe.
-RECIPE_OPTIONAL=1
 RECIPE_SOURCE="mesa"
-RECIPE_DEPENDS="glibc-runtime llvm-runtime llvm-target libdrm wayland \
-                wayland-protocols glslang expat zlib zstd"
+RECIPE_DEPENDS="glibc-runtime llvm-runtime libdrm wayland wayland-protocols \
+                wayland-scanner zlib zstd"
 
 jinx_build() {
-    local qemu
-    case "$JINX_ARCH" in
-        arm64)  qemu='qemu-aarch64-static' ;;
-        x86_64) qemu='qemu-x86_64-static'  ;;
-        *) echo "mesa: unknown architecture '$JINX_ARCH'" >&2; return 1 ;;
-    esac
-
-    # See the header. Bash rather than sh for pipefail: without it the shim
-    # reports success when llvm-config segfaults under emulation, and meson
-    # reads an empty --libs as "LLVM has no components".
-    local shim="$BUILDDIR/jinx-llvm-config"
-    cat > "$shim" <<SHIM
-#!/usr/bin/env bash
-set -o pipefail
-"$qemu" -L "$SYSROOT" "$SYSROOT/usr/bin/llvm-config" "\$@" | sed 's|/usr/|$SYSROOT/usr/|g'
-SHIM
-    chmod +x "$shim"
-
-    # Prove it before meson depends on it: a shim that cannot run produces a
-    # "LLVM not found" three hundred lines into a configure log.
-    local reported
-    reported="$("$shim" --version)" \
-        || { echo 'mesa: the llvm-config shim does not run — is qemu-user present?' >&2; return 1; }
-    echo "==> target llvm-config reports $reported"
-
-    cat > "$BUILDDIR/llvm-cross.ini" <<INI
-[binaries]
-llvm-config = '$shim'
-INI
-
     meson setup "$BUILDDIR" "$SRCDIR" \
         --cross-file "$MESON_CROSS" \
-        --cross-file "$BUILDDIR/llvm-cross.ini" \
         --native-file "$MESON_NATIVE" \
         --prefix=/usr \
         --buildtype=release \
+        -Dgallium-drivers=virgl,softpipe \
+        -Dvulkan-drivers=[] \
+        -Dllvm=disabled \
+        `# The compositor may not make memory that is written and then run.` \
+        -Dexecmem=false \
         \
-        `# One driver, and gallium-drivers is deliberately empty. The swrast` \
-        `# Vulkan driver *is* the llvmpipe rasterizer with a Vulkan frontend` \
-        `# on it, and Mesa's own meson knows that: with_any_llvmpipe is` \
-        `# "gallium llvmpipe OR swrast vk", so naming llvmpipe here as well` \
-        `# would add a Gallium GL driver that nothing in this image can reach.` \
-        -Dgallium-drivers=[] \
-        -Dvulkan-drivers=swrast \
-        -Dllvm=enabled \
-        -Dshared-llvm=enabled \
-        \
-        `# No GL, and this is the wlroots argument surviving intact: the` \
-        `# compositor cannot use a GL renderer without a render node, so an` \
-        `# OpenGL that only Mesa's own tests would exercise is dead weight in` \
-        `# an immutable image. Applications ask for Vulkan and get Vulkan.` \
-        -Dopengl=false \
+        -Degl=enabled \
+        -Dgles2=enabled \
+        -Dgbm=enabled \
+        `# GLES is a part of it.` \
+        -Dopengl=true \
         -Dgles1=disabled \
-        -Dgles2=disabled \
-        -Degl=disabled \
+        `# There is no X server, and no second GL to choose between.` \
         -Dglx=disabled \
         -Dglvnd=disabled \
-        -Dgbm=disabled \
-        \
-        `# One window system, for the loader's reason: there is no X server.` \
         -Dplatforms=wayland \
+        -Degl-native-platform=drm \
         \
-        `# Everything optional, answered. Left on auto these follow whatever` \
-        `# happens to be in the sysroot when this recipe runs.` \
+        `# What is drawn at a start was compiled at an earlier one.` \
+        -Dshader-cache=enabled \
+        -Dzstd=enabled \
+        `# Workarounds for single applications, none of which is here.` \
+        -Dxmlconfig=disabled \
+        -Dexpat=disabled \
         -Dvideo-codecs=[] \
         -Dgallium-va=disabled \
         -Dgallium-rusticl=false \
         -Dlibunwind=disabled \
         -Dlmsensors=disabled \
         -Dvalgrind=disabled \
-        -Dzstd=enabled \
         -Dbuild-tests=false
 
     meson compile -C "$BUILDDIR" -j "$JOBS"
@@ -125,43 +60,18 @@ INI
 }
 
 jinx_check() {
-    local icd="$DESTDIR/usr/share/vulkan/icd.d"
-    local manifest
-    manifest="$(find "$icd" -name 'lvp_icd.*.json' -print -quit 2>/dev/null)"
-    [ -n "$manifest" ] \
-        || { echo 'mesa: no lavapipe ICD manifest — the loader would find no driver' >&2; return 1; }
+    local lib machine header needed
+    case "$JINX_ARCH" in arm64) machine=AArch64 ;; x86_64) machine=X86-64 ;; esac
+    for lib in libEGL.so.1 libGLESv2.so.2 libgbm.so.1; do
+        [ -e "$DESTDIR/usr/lib/$lib" ] || { echo "mesa: $lib missing" >&2; return 1; }
+        header="$(llvm-readelf --file-header "$DESTDIR/usr/lib/$lib")"
+        [[ "$header" == *"$machine"* ]] || { echo "mesa: $lib is not $machine" >&2; return 1; }
+    done
 
-    # The manifest names the library by a path the *target* resolves, so the
-    # check is that the named file exists in the staging tree, not that some
-    # libvulkan_lvp.so does.
-    local named
-    named="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["ICD"]["library_path"])' "$manifest")"
-    case "$named" in
-        /*) named="$DESTDIR$named" ;;
-        *)  named="$icd/$named" ;;
-    esac
-    [ -e "$named" ] \
-        || { echo "mesa: the ICD manifest names $named, which was not installed" >&2; return 1; }
-
-    # ⚠ The failure this recipe exists to prevent. If the llvm-config shim had
-    # not worked, meson would have found the *container's* LLVM and linked
-    # lavapipe against a build-machine library — which produces a driver that
-    # loads on the developer's machine and not in the image.
-    llvm-readelf --dynamic "$named" | grep -q 'libLLVM' \
-        || { echo "mesa: $named does not link libLLVM — lavapipe was built without a JIT" >&2; return 1; }
-
-    local want
-    case "$JINX_ARCH" in
-        arm64)  want='AArch64' ;;
-        x86_64) want='X86-64'  ;;
-    esac
-    llvm-readelf --file-header "$named" | grep -q "$want" \
-        || { echo "mesa: $named is not $want" >&2; return 1; }
-
-    # And the converse of the no-GL decision, so that a future -Dopengl=true
-    # has to be a deliberate edit rather than something that drifts in.
-    if [ -e "$DESTDIR/usr/lib/libGL.so.1" ] || [ -e "$DESTDIR/usr/lib/libEGL.so.1" ]; then
-        echo 'mesa: a GL library was installed — see the header for why there is none' >&2
-        return 1
-    fi
+    # The drivers, and what of them gbm looks for by its name.
+    [ -e "$DESTDIR/usr/lib/gbm/dri_gbm.so" ] || { echo 'mesa: gbm has no back end' >&2; return 1; }
+    lib="$(find "$DESTDIR/usr/lib" -maxdepth 1 -name 'libgallium*.so')"
+    [ -n "$lib" ] || { echo 'mesa: no drivers' >&2; return 1; }
+    needed="$(llvm-readelf --needed-libs "$lib")"
+    [[ "$needed" != *libLLVM* ]] || { echo 'mesa: links LLVM, which the image does not have' >&2; return 1; }
 }

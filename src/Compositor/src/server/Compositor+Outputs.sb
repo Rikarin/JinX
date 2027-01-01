@@ -116,13 +116,22 @@ extension Compositor {
             let watch = Watch()
             watches[output.address] = watch
             watch.listeners = [
-                Listener(output.pointer(to: \.events.frame), [weak self] { _ in
+                Listener(output.pointer(to: \.events.frame), [weak self, weak watch] { _ in
+                    let start = monotonicTime()
                     unsafe {
                         self?.turnSails(on: output)
                         self?.placeFlights(on: output)
                         self?.placeWindows(on: output)
                         self?.placeGlass(on: shown)
-                        _ = wlr_scene_output_commit(shown, .null)
+                        // Where nothing has changed there is no frame to measure.
+                        if wlr_scene_output_needs_frame(shown) {
+                            watch?.times.measure(since: start, refresh: output.load().refresh) { options in
+                                unsafe {
+                                    _ = wlr_scene_output_commit(shown, options)
+                                }
+                            }
+                        }
+
                         self?.keepFlying(on: output)
                         var now = monotonicTime()
                         Memory.withPointer(to: &now) { time in
@@ -150,15 +159,34 @@ extension Compositor {
         }
     }
 
+    /// At SIGHUP it says how long the frames took since it was asked last.
+    fn answerSignals(_ loop: RawPtr<wl_event_loop>) {
+        unsafe {
+            let act = RawPtr<SignalAct>.allocate(count: 1)
+            act.initialize(to: SignalAct { act: [weak self] { _ in
+                guard let self else { return }
+                for screen in self.screens {
+                    if let times = self.watches[screen.output.address]?.times {
+                        say("frames of \(self.name(of: screen.output)): \(times.said())")
+                    }
+                }
+            } })
+
+            _ = wl_event_loop_add_signal(loop, 1, cFunction(actOnSignal), act.cast(to: Opaque.self))
+        }
+    }
+
     /// For the tests: a screen is plugged in at SIGUSR1, and the last pulled out
-    /// at SIGUSR2.
+    /// at SIGUSR2. At SIGALRM it is as if the GPU had been reset.
     fn plugOnSignals(_ loop: RawPtr<wl_event_loop>) {
         unsafe {
             let act = RawPtr<SignalAct>.allocate(count: 1)
             act.initialize(to: SignalAct { act: [weak self] { signal in
                 guard let self, let last = self.screens.last?.output else { return }
                 unsafe {
-                    if signal == 10 {
+                    if signal == 14 {
+                        self.renewRenderer()
+                    } else if signal == 10 {
                         _ = wlr_headless_add_output(last.load().backend, 640, 480)
                     } else {
                         wlr_output_destroy(last)
@@ -166,7 +194,7 @@ extension Compositor {
                 }
             } })
 
-            for signal in [10 as CInt, 12] { // SIGUSR1, SIGUSR2
+            for signal in [10 as CInt, 12, 14] { // SIGUSR1, SIGUSR2, SIGALRM
                 _ = wl_event_loop_add_signal(loop, signal, cFunction(actOnSignal), act.cast(to: Opaque.self))
             }
         }

@@ -1,0 +1,395 @@
+module Main
+
+import Sable.Interop
+import Sable.Math
+import Sable.Text
+import Wlroots
+
+/// What is drawn with a GPU, beside what wlroots draws with it: programs for it,
+/// and the pictures they go by way of. All of it belongs to the context of
+/// wlroots' renderer, which is current during a pass.
+final class Gles {
+    /// What drives the GPU, as it calls itself.
+    let name: String
+    let corner: Program
+    let crop: Program
+    let shrink: Program
+    let spread: Program
+    let zone: Program
+    let funnel: Program
+
+    /// Whether the blur can be computed with more than 8 bits to a color. With 8
+    /// it has steps that show where a color changes slowly.
+    let isFine: Bool
+
+    /// Whether it says how long it takes to draw.
+    let hasClock: Bool
+
+    // Under the corners, under glass, and that getting smaller and blurred.
+    let under: Texture
+    let seen: Texture
+    let small: Texture[]
+    let target: GLuint
+
+    /// Textures that nobody has any more. They cannot go when that is found out,
+    /// for the context is not current then.
+    var unused: GLuint[] = []
+
+    /// None where the context cannot do it, which is said.
+    static fn make() -> Gles? {
+        do {
+            return try Gles()
+        } catch {
+            say("the GPU is not used: \(error.message)")
+            return none
+        }
+    }
+
+    init() throws(StartError) {
+        fn text(_ name: Int) -> String {
+            let said = glGetString(GLenum(name))
+            return unsafe { said.isNull ? "" : CStr.viewing(said.cast(to: CChar.self)).string }
+        }
+
+        name = text(GL_RENDERER)
+        let extensions = text(GL_EXTENSIONS).split(separator: ' ').map { "\($0)" }.toArray()
+        isFine = ["GL_EXT_color_buffer_half_float", "GL_OES_texture_half_float", "GL_OES_texture_half_float_linear"].allSatisfy { extensions.contains($0) }
+        hasClock = extensions.contains("GL_EXT_disjoint_timer_query")
+        corner = try Program(Shaders.corner)
+        crop = try Program(Shaders.crop)
+        shrink = try Program(Shaders.shrink)
+        spread = try Program(Shaders.spread)
+        zone = try Program(Shaders.zone)
+        funnel = try Program(Shaders.funnel)
+        under = Texture(GL_RGB)
+        seen = Texture(GL_RGB)
+        small = (0..<3).map { _ in Texture(GL_RGBA) }.toArray()
+        var made: GLuint = 0
+        Memory.withPointer(to: &made) { made in
+            unsafe {
+                glGenFramebuffers(1, made)
+            }
+        }
+
+        target = made
+        for texture in small {
+            texture.isFine = isFine
+        }
+    }
+
+    fn sweep() {
+        if unused.isEmpty { return }
+        unused.withPointer { names in
+            unsafe {
+                glDeleteTextures(GLsizei(unused.count), names)
+            }
+        }
+
+        unused = []
+    }
+}
+
+/// A picture that the GPU has, which grows to what is asked of it.
+final class Texture {
+    let name: GLuint
+    let format: Int
+    var isFine = false
+    var width: CInt = 0
+    var height: CInt = 0
+
+    /// Who takes it once it is unused; the ones that stay have none.
+    weak var owner: Gles? = none
+
+    init(_ format: Int) {
+        self.format = format
+        var made: GLuint = 0
+        Memory.withPointer(to: &made) { made in
+            unsafe {
+                glGenTextures(1, made)
+            }
+        }
+
+        name = made
+        use()
+        for (what, value) in [(GL_TEXTURE_MIN_FILTER, GL_LINEAR), (GL_TEXTURE_MAG_FILTER, GL_LINEAR), (GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE), (GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE)] {
+            glTexParameteri(GLenum(GL_TEXTURE_2D), GLenum(what), GLint(value))
+        }
+    }
+
+    deinit {
+        owner?.unused.append(name)
+    }
+
+    fn use() {
+        glBindTexture(GLenum(GL_TEXTURE_2D), name)
+    }
+
+    /// Has it be as large as this at least, and used.
+    fn fit(_ width: CInt, _ height: CInt) {
+        use()
+        if width <= self.width && height <= self.height { return }
+        self.width = max(width, self.width)
+        self.height = max(height, self.height)
+        // GL_HALF_FLOAT_OES
+        let type = isFine ? 0x8D61 : GL_UNSIGNED_BYTE
+        unsafe {
+            glTexImage2D(GLenum(GL_TEXTURE_2D), 0, GLint(format), self.width, self.height, 0, GLenum(format), GLenum(type), .null)
+        }
+    }
+
+    /// Takes a part of what is drawn on.
+    fn copy(x: CInt, y: CInt, width: CInt, height: CInt, toX: CInt = 0, toY: CInt = 0) {
+        use()
+        glCopyTexSubImage2D(GLenum(GL_TEXTURE_2D), 0, toX, toY, x, y, width, height)
+    }
+}
+
+/// A program for the GPU: what color each pixel of some boxes gets.
+final class Program {
+    let name: GLuint
+    var places: [String: GLint] = [:]
+
+    init(_ fragment: String) throws(StartError) {
+        name = glCreateProgram()
+        for (kind, source) in [(GL_VERTEX_SHADER, Shaders.vertex), (GL_FRAGMENT_SHADER, Shaders.precision + fragment)] {
+            let shader = glCreateShader(GLenum(kind))
+            source.withCString { source in
+                unsafe {
+                    var text = source.pointer
+                    Memory.withPointer(to: &text) { text in
+                        unsafe {
+                            glShaderSource(shader, 1, text, .null)
+                        }
+                    }
+                }
+            }
+
+            glCompileShader(shader)
+            var isMade: GLint = 0
+            Memory.withPointer(to: &isMade) { isMade in
+                unsafe {
+                    glGetShaderiv(shader, GLenum(GL_COMPILE_STATUS), isMade)
+                }
+            }
+
+            if isMade == 0 {
+                throw StartError { message: "a shader does not compile: \(Program.log(shader))" }
+            }
+
+            glAttachShader(name, shader)
+            glDeleteShader(shader)
+        }
+
+        "place".withCString { place in
+            unsafe {
+                glBindAttribLocation(name, 0, place.pointer)
+            }
+        }
+
+        glLinkProgram(name)
+        var isLinked: GLint = 0
+        Memory.withPointer(to: &isLinked) { isLinked in
+            unsafe {
+                glGetProgramiv(name, GLenum(GL_LINK_STATUS), isLinked)
+            }
+        }
+
+        if isLinked == 0 {
+            throw StartError { message: "a shader does not link" }
+        }
+    }
+
+    static fn log(_ shader: GLuint) -> String {
+        unsafe {
+            let text = RawPtr<CChar>.allocate(count: 1024)
+            text.initialize(to: 0)
+            defer {
+                text.deallocate()
+            }
+
+            glGetShaderInfoLog(shader, 1024, .null, text)
+            return CStr.viewing(text).string
+        }
+    }
+
+    fn place(_ uniform: String) -> GLint {
+        if let known = places[uniform] { return known }
+        let found = uniform.withCString { uniform in
+            unsafe {
+                return glGetUniformLocation(name, uniform.pointer)
+            }
+        }
+
+        places[uniform] = found
+        return found
+    }
+
+    fn use() {
+        glUseProgram(name)
+    }
+
+    fn set(_ uniform: String, _ x: F64) {
+        glUniform1f(place(uniform), GLfloat(x))
+    }
+
+    fn set(_ uniform: String, _ x: F64, _ y: F64) {
+        glUniform2f(place(uniform), GLfloat(x), GLfloat(y))
+    }
+
+    fn set(_ uniform: String, _ box: wlr_box) {
+        glUniform4f(place(uniform), GLfloat(box.x), GLfloat(box.y), GLfloat(box.width), GLfloat(box.height))
+    }
+
+    /// Draws boxes on what is as large as `width` and `height`.
+    fn draw(_ boxes: wlr_box[], width: CInt, height: CInt) {
+        if boxes.isEmpty { return }
+        set("size", F64(width), F64(height))
+        var corners: CFloat[] = []
+        corners.reserveCapacity(boxes.count * 12)
+        for box in boxes {
+            let (left, top) = (CFloat(box.x), CFloat(box.y))
+            let (right, bottom) = (CFloat(box.x + box.width), CFloat(box.y + box.height))
+            corners.append(contentsOf: [left, top, right, top, left, bottom, right, top, right, bottom, left, bottom])
+        }
+
+        glEnableVertexAttribArray(0)
+        corners.withPointer { corners in
+            unsafe {
+                glVertexAttribPointer(0, 2, GLenum(GL_FLOAT), GLboolean(GL_FALSE), 0, corners.cast(to: Opaque.self))
+                glDrawArrays(GLenum(GL_TRIANGLES), 0, GLsizei(boxes.count * 6))
+            }
+        }
+
+        glDisableVertexAttribArray(0)
+    }
+}
+
+/// In GLSL for OpenGL ES 2. Where a pixel is, `gl_FragCoord` says: its middle, from
+/// the upper left corner, since wlroots draws upside down.
+enum Shaders {
+    static let vertex: String = """
+    attribute vec2 place;
+    uniform vec2 size;
+    void main() {
+        gl_Position = vec4(place / size * 2.0 - 1.0, 0.0, 1.0);
+    }
+    """
+
+    // Places need more than the 10 bits that are sure otherwise.
+    static let precision: String = """
+    #ifdef GL_FRAGMENT_PRECISION_HIGH
+    precision highp float;
+    #else
+    precision mediump float;
+    #endif
+
+    """
+
+    /// How much of a pixel is a window's, whose corners are round.
+    static let inside: String = """
+    uniform vec4 window;
+    uniform float radius;
+    float inside(vec2 at) {
+        vec2 from = at - window.xy;
+        vec2 far = max(vec2(radius) - min(from, window.zw - from), 0.0);
+        return clamp(radius - length(far) + 0.5, 0.0, 1.0);
+    }
+
+    """
+
+    /// What was under a corner, as far as it is not the window's.
+    static let corner: String = inside + """
+    uniform sampler2D under;
+    uniform vec2 under_size;
+    uniform vec2 shift;
+    void main() {
+        float left = 1.0 - inside(gl_FragCoord.xy);
+        gl_FragColor = vec4(texture2D(under, (gl_FragCoord.xy + shift) / under_size).rgb * left, left);
+    }
+    """
+
+    /// By how much to take what is there.
+    static let crop: String = inside + """
+    void main() {
+        gl_FragColor = vec4(inside(gl_FragCoord.xy));
+    }
+    """
+
+    /// The mean of `count` pixels along an axis, of those there are.
+    static let shrink: String = """
+    uniform sampler2D from;
+    uniform vec2 from_size;
+    uniform vec2 axis;
+    uniform float count;
+    uniform float limit;
+    void main() {
+        vec2 across = gl_FragCoord.xy * (1.0 - axis);
+        float start = floor(dot(gl_FragCoord.xy, axis)) * count;
+        vec4 sum = vec4(0.0);
+        float number = 0.0;
+        for (int i = 0; i < 16; i++) {
+            float at = start + float(i);
+            if (float(i) >= count || at >= limit) break;
+            sum += texture2D(from, (across + axis * (at + 0.5)) / from_size);
+            number += 1.0;
+        }
+        gl_FragColor = sum / number;
+    }
+    """
+
+    /// Each pixel the mean of itself and the five on either side; what is beyond an
+    /// edge is as the edge is. `vivid` is as CSS's `saturate()` has it.
+    static let spread: String = """
+    uniform sampler2D from;
+    uniform vec2 from_size;
+    uniform vec2 axis;
+    uniform vec2 limit;
+    uniform float vivid;
+    vec3 pixel(vec2 at) {
+        return texture2D(from, clamp(at, vec2(0.5), limit - 0.5) / from_size).rgb;
+    }
+    void main() {
+        vec3 sum = pixel(gl_FragCoord.xy);
+        for (int i = 1; i <= 5; i++) {
+            vec2 far = axis * float(i);
+            sum += pixel(gl_FragCoord.xy + far) + pixel(gl_FragCoord.xy - far);
+        }
+        sum /= 11.0;
+        float gray = dot(sum, vec3(0.213, 0.715, 0.072));
+        gl_FragColor = vec4(clamp(gray + (sum - gray) * vivid, 0.0, 1.0), 1.0);
+    }
+    """
+
+    /// A small picture at its full size, smoothly.
+    static let zone: String = """
+    uniform sampler2D from;
+    uniform vec2 from_size;
+    uniform vec2 corner;
+    uniform vec2 limit;
+    uniform float scale;
+    void main() {
+        vec2 at = clamp((gl_FragCoord.xy - corner) / scale, vec2(0.5), limit - 0.5);
+        gl_FragColor = vec4(texture2D(from, at / from_size).rgb, 1.0);
+    }
+    """
+
+    static let funnel: String = """
+    uniform sampler2D picture;
+    uniform vec4 from;
+    uniform vec4 tile;
+    uniform vec2 edges;
+    uniform float squeeze;
+    uniform float depth;
+    uniform float strength;
+    void main() {
+        vec2 at = gl_FragCoord.xy;
+        if (at.y < edges.x || at.y >= edges.y) discard;
+        float bend = smoothstep(0.0, 1.0, (at.y - from.y) / depth) * squeeze;
+        float left = mix(from.x, tile.x, bend);
+        float right = mix(from.x + from.z, tile.x + tile.z, bend);
+        float part = clamp(min(at.x - left, right - at.x) + 0.5, 0.0, 1.0) * strength;
+        vec2 place = vec2((at.x - left) / (right - left), (at.y - edges.x) / (edges.y - edges.x));
+        gl_FragColor = texture2D(picture, place) * part;
+    }
+    """
+}

@@ -49,8 +49,26 @@ wlroots draws nothing but rectangles, so the compositor has a renderer around
 wlroots' own: it keeps the pixels behind a window's corners, lets the window be
 drawn, and puts them back outside of the curve. wlroots must then draw what is
 hidden behind windows too, which about doubles the time a frame takes, to
-0.7 ms with five windows on a screen of 1280 by 720. A renderer that uses a GPU
-will need a way of its own.
+0.7 ms with five windows on a screen of 1280 by 720. A GPU does the same in a way
+of its own.
+
+**The compositor draws with the GPU where there is one,** with GLES 2, and else
+with the processor, through pixman. It finds out by itself, and its journal says
+which. A program that stands in for a GPU is not one: ours for the processor is
+quicker. GLES and not Vulkan, since round corners, glass and the animations are
+drawn in the middle of what wlroots draws, and only GLES draws at once. Both ways
+draw the same picture, by two sets of code that `jinx-compositor --compare` draws
+with and compares; a change to the look of one is a change to both. After a reset
+of the GPU the compositor makes another renderer. No application ends, but windows
+and the desktop are clear until their programs draw them again
+([#151](https://github.com/Rikarin/JinX/issues/151)).
+
+**99 of 100 frames take at most half the time there is for one:** 8 ms at 60 Hz and
+4 ms at 120 Hz, from when the screen asks for a frame until it is drawn. The other
+half is for an application to answer in. This is for real machines; none has been
+measured yet. The compositor counts what each frame took, by the GPU's own clock
+where it has one, and says it in the journal at
+`systemctl kill -s HUP jinx-compositor`.
 
 For now Anbu's windows do this with what every Wayland compositor has: Platform
 draws the bar and its buttons and asks for a move or a resize at a press, which
@@ -804,10 +822,12 @@ in `base/sources.json`.
 project's own release build. What ships in the image is built from source,
 against JinX's glibc.
 
-**No Vulkan driver by default.** The compositor composites through pixman and
-Anbu can draw in software, so an image for a machine without a GPU needs neither
-lavapipe nor the LLVM library it brings. `scripts/build.sh --with-lavapipe` adds
-them. Drivers for real GPUs are a separate matter.
+**Mesa brings GL for the compositor, and no Vulkan driver by default.** Anbu can draw
+in software, so an image needs neither lavapipe nor the LLVM library it brings;
+`scripts/build.sh --with-lavapipe` adds them. Mesa's drivers are for the GPU that
+QEMU lends a virtual machine, and softpipe, to try things with. Those of real GPUs
+come with the machines that [#9](https://github.com/Rikarin/JinX/issues/9) is to
+name.
 
 ## Conformance
 

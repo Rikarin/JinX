@@ -7,6 +7,7 @@ import Wlroots
 
 /// The listeners of one object, let go of together.
 final class Watch {
+    let times: FrameTimes = FrameTimes()
     var listeners: Listener[] = [] // sable:allow unused_internal: each hears for as long as it is kept
 }
 
@@ -30,7 +31,14 @@ final class Compositor {
 
     /// The seat's devices, by way of seatd; null where there is no screen.
     let session: RawPtr<wlr_session>
-    let renderer: RawPtr<wlr_renderer>
+    var drawing: Renderer
+    var renderer: RawPtr<wlr_renderer> => drawing.renderer
+    var allocator: RawPtr<wlr_allocator> => drawing.allocator
+    let compositor: RawPtr<wlr_compositor>
+    let mayUseGpu: Bool
+
+    /// Hears when the GPU is lost.
+    var lost: Listener? = none // sable:allow unused_internal: it hears for as long as it is kept
     let rounding = Rounding()
 
     /// What is behind which surface is blurred, by the surface's address.
@@ -38,7 +46,6 @@ final class Compositor {
 
     /// The outputs to draw whole, since one of them has another region.
     var newGlass: [Int: Bool] = [:]
-    let allocator: RawPtr<wlr_allocator>
     let scene: RawPtr<wlr_scene>
     let layout: RawPtr<wlr_output_layout>
     let sceneLayout: RawPtr<wlr_scene_output_layout>
@@ -146,9 +153,10 @@ final class Compositor {
     /// How many pixels they have to a unit, where that was said.
     let wantedScale: F64?
 
-    init(testing: Bool, shellCgroup: String, size: (I32, I32)?, scale: F64?) throws(StartError) {
+    init(testing: Bool, shellCgroup: String, size: (I32, I32)?, scale: F64?, mayUseGpu: Bool) throws(StartError) {
         self.size = size
         wantedScale = scale
+        self.mayUseGpu = mayUseGpu
         self.testing = testing
         self.shellCgroup = shellCgroup
         hasTouch = testing
@@ -169,20 +177,9 @@ final class Compositor {
                 throw StartError { message: "no screen, or no seat to open it with" }
             }
 
-            let plain = wlr_pixman_renderer_create()
-            if plain.isNull {
-                throw StartError { message: "no renderer" }
-            }
-
-            renderer = rounding.around(plain)
-
-            _ = wlr_renderer_init_wl_display(renderer, display)
-            allocator = wlr_allocator_autocreate(backend, renderer)
-            if allocator.isNull {
-                throw StartError { message: "no allocator" }
-            }
-
-            _ = wlr_compositor_create(display, 6, renderer)
+            drawing = try .make(for: backend, rounding, mayUseGpu: mayUseGpu)
+            _ = wlr_renderer_init_wl_display(drawing.renderer, display)
+            compositor = wlr_compositor_create(display, 6, drawing.renderer)
             _ = wlr_subcompositor_create(display)
             _ = wlr_data_device_manager_create(display)
             _ = wlr_single_pixel_buffer_manager_v1_create(display)
@@ -222,6 +219,9 @@ final class Compositor {
                 _ = wl_event_loop_add_signal(loop, signal, cFunction(stopOnSignal), display.cast(to: Opaque.self))
             }
 
+            answerSignals(loop)
+            watchRenderer()
+            say("drawn by \(drawing.name)")
             if testing {
                 plugOnSignals(loop)
             }
@@ -292,8 +292,13 @@ final class Compositor {
 
             wlr_xcursor_manager_destroy(cursorImages)
             wlr_cursor_destroy(cursor)
-            wlr_allocator_destroy(allocator)
-            wlr_renderer_destroy(renderer)
+            lost = none
+            // They have a clock of the GPU's.
+            for (_, watch) in watches {
+                watch.times.forget()
+            }
+
+            drawing.destroy()
             wlr_backend_destroy(backend)
             wl_display_destroy(display)
         }

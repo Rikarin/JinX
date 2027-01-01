@@ -97,35 +97,7 @@ final class Flight {
     static fn between(_ from: CInt, _ to: CInt, _ part: F64) -> F64 => F64(from) + F64(to - from) * part
 
     /// Draws it on an output whose upper left corner is at `x` and `y`.
-    fn draw(on target: RawPtr<pixman_image_t>, clip: RawPtr<pixman_region32>, x: CInt, y: CInt, scale: F64) {
-        unsafe {
-            var whole = pixman_box32()
-            whole.x2 = pixman_image_get_width(target)
-            whole.y2 = pixman_image_get_height(target)
-            if clip.isNull {
-                draw(on: target, whole, x, y, scale)
-                return
-            }
-
-            var count: CInt = 0
-            let boxes = Memory.withPointer(to: &count) { count in
-                unsafe {
-                    return pixman_region32_rectangles(clip, count)
-                }
-            }
-
-            for at in 0..<Int(count) {
-                var box = boxes.load(at: at)
-                box.x1 = box.x1 > 0 ? box.x1 : 0
-                box.y1 = box.y1 > 0 ? box.y1 : 0
-                box.x2 = box.x2 < whole.x2 ? box.x2 : whole.x2
-                box.y2 = box.y2 < whole.y2 ? box.y2 : whole.y2
-                draw(on: target, box, x, y, scale)
-            }
-        }
-    }
-
-    fn draw(on target: RawPtr<pixman_image_t>, _ box: pixman_box32, _ x: CInt, _ y: CInt, _ scale: F64) {
+    fn draw(on canvas: any Canvas, clip: RawPtr<pixman_region32>, x: CInt, y: CInt, scale: F64) {
         fn placed(_ given: wlr_box) -> wlr_box {
             var moved = given
             moved.x -= x
@@ -133,72 +105,7 @@ final class Flight {
             return Rounding.times(moved, scale)
         }
 
-        let (from, tile) = (placed(from), placed(tile))
-        // The sides are drawn in first, then the lower edge arrives, and last
-        // the upper one.
-        let squeeze = Flight.smooth(progress / 0.45)
-        let top = Flight.between(from.y, tile.y, Flight.smooth((progress - 0.2) / 0.8))
-        let bottom = Flight.between(from.y + from.height, tile.y + tile.height, Flight.smooth(progress / 0.7))
-        // It is lost in the tile at the end.
-        let strength = progress < 0.85 ? 1.0 : (1 - progress) / 0.15
-        let depth = tile.y > from.y ? F64(tile.y - from.y) : 1.0
-        let (width, height) = (picture.width, picture.height)
-        guard bottom - top >= 1 else { return }
-        unsafe {
-            let pixels = pixman_image_get_data(target)
-            let stride = Int(pixman_image_get_stride(target)) / 4
-            picture.pixels.withPointer { picture in
-                unsafe {
-                    for row in Int(box.y1)..<Int(box.y2) {
-                        let middle = F64(row) + 0.5
-                        if middle < top || middle >= bottom {
-                            continue
-                        }
-
-                        let bend = Flight.smooth((middle - F64(from.y)) / depth) * squeeze
-                        let left = Flight.between(from.x, tile.x, bend)
-                        let right = Flight.between(from.x + from.width, tile.x + tile.width, bend)
-                        let (first, end) = (Int(left.floor()), Int(right.ceiling()))
-                        let source = picture.advanced(by: Int((middle - top) / (bottom - top) * F64(height)) * width)
-                        // How far one pixel is in the picture, in 65,536ths.
-                        let step = Int(F64(width) * 65_536.0 / (right - left))
-                        let start = first > Int(box.x1) ? first : Int(box.x1)
-                        let stop = end < Int(box.x2) ? end : Int(box.x2)
-                        var at = Int((F64(start) + 0.5 - left) * F64(step))
-                        let line = pixels.advanced(by: row * stride)
-                        for column in start..<(stop > start ? stop : start) {
-                            let place = at < 0 ? 0 : at >> 16
-                            let pixel = source.load(at: place < width ? place : width - 1)
-                            at += step
-                            // An edge has the part of its pixel that is its own.
-                            var part = strength
-                            if column == first {
-                                part *= F64(first + 1) - left
-                            } else if column == end - 1 {
-                                part *= right - F64(end - 1)
-                            }
-
-                            if part >= 1 && pixel >> 24 == 255 {
-                                line.store(pixel, at: column)
-                            } else {
-                                line.store(Flight.over(line.load(at: column), pixel, U32(Int(part * 256))), at: column)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    /// A pixel whose colors are times its alpha over another, `part` of 256.
-    static fn over(_ under: U32, _ pixel: U32, _ part: U32) -> U32 {
-        let ends = ((pixel & 0x00ff_00ff) &* part >> 8) & 0x00ff_00ff
-        let rest = ((pixel >> 8 & 0x00ff_00ff) &* part) & 0xff00_ff00
-        let left = 256 &- (rest >> 24)
-        let underEnds = ((under & 0x00ff_00ff) &* left >> 8) & 0x00ff_00ff
-        let underRest = ((under >> 8 & 0x00ff_00ff) &* left) & 0xff00_ff00
-        // Each stays below 256: what is over takes no more than it leaves.
-        return (ends | rest) &+ (underEnds | underRest)
+        canvas.draw(picture, in: Funnel(from: placed(from), tile: placed(tile), progress: progress), clip: clip)
     }
 }
 
@@ -211,13 +118,6 @@ struct Portrait {
     let y: CInt
     let window: wlr_box
     let scale: F64
-}
-
-/// What a window looked like.
-struct Picture {
-    let pixels: U32[]
-    let width: Int
-    let height: Int
 }
 
 fn portray(_ surface: RawPtr<wlr_surface>, _ x: CInt, _ y: CInt, _ data: RawPtr<Opaque>) {
@@ -273,14 +173,12 @@ extension Compositor {
 
             let pass = wlr_renderer_begin_buffer_pass(innerOf(renderer), buffer, .null)
             guard !pass.isNull else { return none }
-            let image = wlr_pixman_renderer_get_buffer_image(innerOf(renderer), buffer)
-            let pixels = pixman_image_get_data(image)
-            let stride = Int(pixman_image_get_stride(image)) / 4
-            let (width, height) = (Int(its.width), Int(its.height))
-            for at in 0..<height * stride {
-                pixels.store(0, at: at)
+            defer {
+                _ = wlr_render_pass_submit(pass)
             }
 
+            guard let canvas = canvas(on: renderer, buffer) else { return none }
+            canvas.clear()
             let inside = window.toplevel.load().base.load().geometry
             var walk = Portrait { pass: pass, x: box.x - inside.x, y: box.y - inside.y, window: its, scale: scale }
             Memory.withPointer(to: &walk) { walk in
@@ -289,25 +187,7 @@ extension Compositor {
                 }
             }
 
-            var all = wlr_box()
-            all.width = its.width
-            all.height = its.height
-            Rounding.eachPixel(of: all, on: image, scale: scale) { pixel, cover in
-                unsafe {
-                    pixel.store(Rounding.mix(pixel.load(), 0, cover))
-                }
-            }
-
-            var made: U32[] = []
-            made.reserveCapacity(width * height)
-            for y in 0..<height {
-                for x in 0..<width {
-                    made.append(pixels.load(at: y * stride + x))
-                }
-            }
-
-            _ = wlr_render_pass_submit(pass)
-            return Picture { pixels: made, width: width, height: height }
+            return canvas.picture(scale: scale)
         }
     }
 

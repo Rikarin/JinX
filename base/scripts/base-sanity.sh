@@ -176,6 +176,10 @@ done
 # when one is missing.
 log 'Graphics stack'
 for essential in usr/lib/libwlroots-0.19.so \
+                 usr/lib/libEGL.so.1 \
+                 usr/lib/libGLESv2.so.2 \
+                 usr/lib/libgbm.so.1 \
+                 usr/lib/gbm/dri_gbm.so \
                  usr/lib/libwayland-client.so.0 \
                  usr/lib/libwayland-cursor.so.0 \
                  usr/lib/libxkbcommon.so.0 \

@@ -14,6 +14,7 @@ fn say(_ line: String) {
 fn main() -> Int {
     var socket: String? = none
     var testing = false
+    var mayUseGpu = true
     var shellCgroup = "/system.slice/jinx-shell.service"
     var size: (I32, I32)? = none
     var scale: F64? = none
@@ -24,7 +25,9 @@ fn main() -> Int {
             case "--socket" where !arguments.isEmpty => socket = arguments.remove(at: 0)
             // For the tests: what lets a client type, point and look at the
             // screen, which no client may do otherwise.
-            case "--testing"                               => testing = true
+            case "--testing" => testing = true
+            // Has the processor draw, whatever there is.
+            case "--no-gpu"                                => mayUseGpu = false
             case "--shell-cgroup" where !arguments.isEmpty => shellCgroup = arguments.remove(at: 0)
             // A virtual screen prefers what its window is, which changes.
             case "--size" where !arguments.isEmpty => {
@@ -55,8 +58,10 @@ fn main() -> Int {
                 print(Keymap.keypad())
                 return 0
             }
+            // And whether a GPU draws what the processor does.
+            case "--compare" => return Compare.run()
             case _ => {
-                say("usage: jinx-compositor [--socket <name>] [--shell-cgroup <path>] [--size <width>x<height>] [--scale <number>] [--testing | --layout | --keypad]")
+                say("usage: jinx-compositor [--socket <name>] [--shell-cgroup <path>] [--size <width>x<height>] [--scale <number>] [--no-gpu] [--testing | --layout | --keypad | --compare]")
                 return 2
             }
         }
@@ -67,7 +72,7 @@ fn main() -> Int {
     }
 
     do {
-        let compositor = try Compositor(testing: testing, shellCgroup: shellCgroup, size: size, scale: scale)
+        let compositor = try Compositor(testing: testing, shellCgroup: shellCgroup, size: size, scale: scale, mayUseGpu: mayUseGpu)
         let name = try compositor.start(socket)
         say("socket \(name)")
         Systemd.notify("READY=1\nSTATUS=on \(name)")

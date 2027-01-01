@@ -300,6 +300,6 @@ three write the full console to `out/serial-<arch>.log`.
 The VM gets a `virtio-gpu-pci` device even though QEMU runs with `-display
 none`: the guest needs a DRM device to modeset, and the host being headless
 does not change that. What the host *cannot* provide is a GL context, so there
-is no virgl and therefore no render node — which is the reason the compositor
-composites in software. See
-[`base/recipes/wlroots/recipe.sh`](../base/recipes/wlroots/recipe.sh).
+is no virgl, and the compositor draws with the processor, as it does on any
+machine without a GPU. What it would draw with one is compared with that by
+`jinx-compositor --compare`, which `--graphics-check` runs.

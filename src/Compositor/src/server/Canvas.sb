@@ -1,0 +1,115 @@
+module Main
+
+import Sable.Interop
+import Sable.Math
+import Wlroots
+
+/// What a frame is drawn on, for all that wlroots' renderers do not do. There is
+/// one for the processor and one for a GPU, and both make the same picture:
+/// `--compare` shows that.
+///
+/// All places are in its pixels, and a clip is what of it is drawn this time.
+protocol Canvas {
+    var size: (CInt, CInt) { get }
+
+    /// Has `draw` draw over the corners of a window, and puts back what was
+    /// there before outside of their curve.
+    fn round(_ window: wlr_box, scale: F64, clip: RawPtr<pixman_region32>, _ draw: () -> ())
+
+    /// Blurs what was drawn so far in the zones, which takes in what is around
+    /// them as far as the area goes.
+    fn blur(_ zones: Zone[], in area: wlr_box, scale: F64)
+
+    /// Draws a picture drawn in to a funnel.
+    fn draw(_ picture: Picture, in funnel: Funnel, clip: RawPtr<pixman_region32>)
+
+    /// Makes all of it clear.
+    fn clear()
+
+    /// What was drawn so far, without what is outside of a window's corners
+    /// that is as large as it is.
+    fn picture(scale: F64) -> Picture
+}
+
+/// What a window looked like.
+final class Picture {
+    let width: Int
+    let height: Int
+
+    /// By who made it: one of the two.
+    let pixels: U32[]
+    let texture: Texture?
+
+    init(width: Int, height: Int, pixels: U32[] = [], texture: Texture? = none) {
+        self.width = width
+        self.height = height
+        self.pixels = pixels
+        self.texture = texture
+    }
+}
+
+/// The shape of a window on its way into the dock: its wide end is where the
+/// window was, and its narrow one is the tile.
+struct Funnel {
+    let from: wlr_box
+    let tile: wlr_box
+
+    /// Its upper edge and its lower one.
+    let top: F64
+    let bottom: F64
+
+    /// How far its sides are drawn in, of 1, and over what height.
+    let squeeze: F64
+    let depth: F64
+
+    /// How much there is to see of it, of 1.
+    let strength: F64
+
+    init(from: wlr_box, tile: wlr_box, progress: F64) {
+        self.from = from
+        self.tile = tile
+        // The sides are drawn in first, then the lower edge arrives, and last
+        // the upper one.
+        squeeze = Flight.smooth(progress / 0.45)
+        top = Flight.between(from.y, tile.y, Flight.smooth((progress - 0.2) / 0.8))
+        bottom = Flight.between(from.y + from.height, tile.y + tile.height, Flight.smooth(progress / 0.7))
+        // It is lost in the tile at the end.
+        strength = progress < 0.85 ? 1.0 : (1 - progress) / 0.15
+        depth = tile.y > from.y ? F64(tile.y - from.y) : 1.0
+    }
+}
+
+/// The parts of a box that are in a clip, which may be none, and on a canvas.
+fn pieces(of box: wlr_box, in clip: RawPtr<pixman_region32>, width: CInt, height: CInt) -> wlr_box[] {
+    fn cut(_ left: CInt, _ top: CInt, _ right: CInt, _ bottom: CInt) -> wlr_box? {
+        var made = wlr_box()
+        made.x = max(box.x, left)
+        made.y = max(box.y, top)
+        made.width = min(box.x + box.width, right) - made.x
+        made.height = min(box.y + box.height, bottom) - made.y
+        return made.width > 0 && made.height > 0 ? made : none
+    }
+
+    guard !clip.isNull else {
+        return cut(0, 0, width, height).map { [$0] } ?? []
+    }
+
+    var made: wlr_box[] = []
+    unsafe {
+        var count: CInt = 0
+        let boxes = Memory.withPointer(to: &count) { count in
+            unsafe {
+                return pixman_region32_rectangles(clip, count)
+            }
+        }
+
+        for at in 0..<Int(count) {
+            let its = boxes.load(at: at)
+            if let piece = cut(max(its.x1, 0), max(its.y1, 0), min(its.x2, width), min(its.y2, height)) {
+                made.append(piece)
+            }
+        }
+    }
+
+    return made
+}

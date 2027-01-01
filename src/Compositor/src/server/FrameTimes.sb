@@ -1,0 +1,124 @@
+module Main
+
+import Sable.Interop
+import Sable.Math
+import Wlroots
+
+/// How long the frames of one screen took, from when it asked for one until it was
+/// drawn: by the GPU where that draws and says so, else by the processor. Kept as
+/// how many took how long, which costs the same for an hour as for a second.
+final class FrameTimes {
+    /// In microseconds, and how many steps there are: what took longer than all
+    /// of them is in the last.
+    static let step: I64 = 50
+    static let count: Int = 2000
+
+    var counts: Int[] = (0..<count).map { _ in 0 }.toArray()
+    var number: Int = 0
+    var late: Int = 0
+    var longest: I64 = 0
+
+    /// What wlroots asks the GPU with.
+    let timer: RawPtr<wlr_scene_timer>
+    var isAsked = false
+
+    /// When the frame began that the GPU was asked about, and what it took of the
+    /// processor.
+    var began: timespec = timespec()
+    var own: I64 = 0
+
+    init() {
+        unsafe {
+            timer = .allocate(count: 1)
+            timer.initialize(to: wlr_scene_timer())
+        }
+    }
+
+    deinit {
+        unsafe {
+            wlr_scene_timer_finish(timer)
+            timer.deallocate()
+        }
+    }
+
+    /// Draws a frame, and counts it once it is known what it took: the GPU's are
+    /// known by the next.
+    fn measure(since start: timespec, refresh: CInt, _ draw: (RawPtr<wlr_scene_output_state_options>) -> ()) {
+        settle(refresh)
+        unsafe {
+            var options = wlr_scene_output_state_options()
+            options.timer = timer
+            Memory.withPointer(to: &options) { draw($0) }
+            began = start
+            own = FrameTimes.since(start)
+            isAsked = true
+            if timer.load().render_timer.isNull {
+                settle(refresh)
+            }
+        }
+    }
+
+    fn settle(_ refresh: CInt) {
+        if !isAsked { return }
+        isAsked = false
+        unsafe {
+            var drawn: I64 = 0
+            if !timer.load().render_timer.isNull {
+                // Below 0 where the GPU is at it still.
+                let said = wlr_scene_timer_get_duration_ns(timer)
+                drawn = said < 0 ? FrameTimes.since(began) : said / 1000
+            }
+
+            add(drawn > own ? drawn : own, refresh: refresh)
+        }
+    }
+
+    static fn since(_ start: timespec) -> I64 {
+        let now = monotonicTime()
+        return I64((now.tv_sec - start.tv_sec) * 1_000_000 + (now.tv_nsec - start.tv_nsec) / 1000)
+    }
+
+    /// A screen without a rate of its own is taken for one of 60 Hz.
+    fn add(_ took: I64, refresh: CInt) {
+        let at = Int(took / FrameTimes.step)
+        counts[at < FrameTimes.count ? at : FrameTimes.count - 1] += 1
+        number += 1
+        longest = took > longest ? took : longest
+        late += took > 1_000_000_000 / I64(refresh > 0 ? refresh : 60_000) ? 1 : 0
+    }
+
+    /// The time that so many of 100 stayed within.
+    fn within(_ part: Int) -> I64 {
+        var sum = 0
+        for (at, count) in counts.enumerated() {
+            sum += count
+            if sum * 100 >= number * part {
+                return at == FrameTimes.count - 1 ? longest : min(I64(at + 1) * FrameTimes.step, longest)
+            }
+        }
+
+        return longest
+    }
+
+    static fn named(_ time: I64) -> String => "\(time / 1000).\(time / 100 % 10) ms"
+
+    /// Says them, and starts anew.
+    fn said() -> String {
+        defer {
+            counts = (0..<FrameTimes.count).map { _ in 0 }.toArray()
+            (number, late, longest) = (0, 0, 0)
+        }
+
+        if number == 0 { return "no frames" }
+        return "\(number) frames, half within \(FrameTimes.named(within(50))), 99 of 100 within \(FrameTimes.named(within(99))), the longest \(FrameTimes.named(longest)), \(late) late"
+    }
+
+    /// Before its renderer goes.
+    fn forget() {
+        isAsked = false
+        unsafe {
+            wlr_scene_timer_finish(timer)
+            timer.store(wlr_scene_timer())
+        }
+    }
+}

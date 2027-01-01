@@ -156,7 +156,7 @@ args=(
     # nothing to run on without one. No virgl: that would need the *host* to
     # have a GL context, and the host is a container built on the promise that
     # the Mac needs nothing installed — so the guest gets a KMS device with
-    # dumb buffers and composites in software. See base/recipes/wlroots.
+    # dumb buffers and the compositor draws with the processor.
     -device virtio-gpu-pci,id=screen
     # A keyboard and a pointer, so libinput has something to enumerate. Without
     # them the only input device in the machine is the ACPI power button, and
@@ -636,6 +636,13 @@ if [ "$check" -eq 1 ]; then
             await 'COMPOSITOR-SYSTEM-running' 300 || verdict="$verdict system-running"
             await 'COMPOSITOR-IS-active' 60       || verdict="$verdict compositor-started"
             await 'output [^ ]* [0-9]*x[0-9]*' 60 || verdict="$verdict output"
+            # There is no GPU, which it has to find out by itself.
+            await 'drawn by the processor' 60 || verdict="$verdict renderer"
+            # What it would draw with one, by a program that stands in for it.
+            # shellcheck disable=SC2016
+            type_line 'm=COMPARED; jinx-compositor --compare && echo "$m-SAME" || echo "$m-NOT"'
+            await 'COMPARED-[SN]' 300 || true
+            await 'COMPARED-SAME' 5 || verdict="$verdict gpu-picture"
             # shellcheck disable=SC2016
             type_line 'drew() { [[ $(journalctl _PID=$(systemctl show -P MainPID jinx-shell) -o cat --no-pager) == *wallpaper*" on "* ]]; }; m=SHELL; until drew; do sleep 1; done; echo "$m-DREW"'
             await 'SHELL-DREW' 180 || verdict="$verdict wallpaper"
@@ -705,6 +712,11 @@ if [ "$check" -eq 1 ]; then
             type_line 'm=AFTER; systemctl kill -s KILL held; systemctl restart jinx-wl-demo; echo "$m-CRASH-$(systemctl show -P NRestarts jinx-compositor)-$(systemctl is-active jinx-compositor)"'
             await 'AFTER-CRASH-0-active' 180    || verdict="$verdict compositor-survives"
             await_count 'JINX-WL-DEMO-OK' 2 60  || verdict="$verdict client-after-crash"
+
+            # How long its frames took, for whoever reads the console: how
+            # quick an emulated machine is says nothing about a real one.
+            type_line 'systemctl kill -s HUP jinx-compositor; sleep 1; journalctl -u jinx-compositor -o cat --no-pager | grep "^frames of"'
+            await '^frames of [^ ]*: [1-9][0-9]* frames, half within' 60 || verdict="$verdict frame-times"
 
             # The same program in another unit is not the shell.
             type_line 'systemd-run --unit=impostor --uid=jinx -p StandardOutput=journal+console -E XDG_RUNTIME_DIR=/run/user/1000 -E WAYLAND_DISPLAY=wayland-0 jinx-shell'

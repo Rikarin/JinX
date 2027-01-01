@@ -1,10 +1,9 @@
 # shellcheck shell=bash
 # pixman — pixel manipulation.
 #
-# On most systems this is the fallback nobody exercises. On JinX it is the
-# renderer: the compositor composites through wlroots' pixman renderer into DRM
-# dumb buffers, because the VM's virtio-gpu offers no render node to accelerate
-# against. See base/recipes/wlroots/recipe.sh.
+# On most systems this is the fallback nobody exercises. On JinX it is what the
+# compositor draws with wherever there is no GPU, as in most virtual machines.
+# See base/recipes/wlroots/recipe.sh.
 #
 # The SIMD backends therefore matter. They are asked for explicitly rather than
 # left to autodetection, so that a rootfs is the same whatever the build

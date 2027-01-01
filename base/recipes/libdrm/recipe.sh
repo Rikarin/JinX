@@ -4,7 +4,7 @@
 # Modesetting, connector and CRTC enumeration, and the dumb-buffer ioctls the
 # compositor draws into. Every one of the per-vendor helper libraries this can
 # build (intel, amdgpu, nouveau, ...) is a GPU-specific command-submission
-# helper, and JinX submits no GPU commands yet — the generic core is the
+# helper, for a GPU that no image supports yet — the generic core is the
 # whole of what virtio-gpu needs.
 
 RECIPE_SOURCE="libdrm"
@@ -15,8 +15,8 @@ jinx_build() {
         --cross-file "$MESON_CROSS" \
         --prefix=/usr \
         --buildtype=release \
-        `# Vendor backends: none. They are needed by Mesa drivers, and there` \
-        `# is no hardware Mesa in the image yet.` \
+        `# Vendor backends: none. The Mesa drivers there are need none of` \
+        `# them.` \
         -Dintel=disabled \
         -Dradeon=disabled \
         -Damdgpu=disabled \

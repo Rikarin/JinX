@@ -4,22 +4,23 @@ import Sable.Interop
 import Sable.Math
 import Wlroots
 
-/// The renderer the compositor draws with: wlroots' own for the CPU, which knows
-/// nothing of curves, with the corners of every window made round as it is
-/// drawn. What a window is drawn over is kept where its corners are, and put
-/// back outside of the curve. No client has a say in it, or knows of it.
-///
-/// One that draws with a GPU has to do this its own way.
+/// The renderer the compositor draws with: one of wlroots', which know nothing
+/// of curves, with the corners of every window made round as it is drawn. What a
+/// window is drawn over is kept where its corners are, and put back outside of
+/// the curve. No client has a say in it, or knows of it.
 struct RoundRenderer {
     var base: wlr_renderer
     let inner: RawPtr<wlr_renderer>
+
+    /// What draws the rest by the GPU; none where the processor draws.
+    let gles: Gles?
     let rounding: Rounding
 }
 
 struct RoundPass {
     var base: wlr_render_pass
     let inner: RawPtr<wlr_render_pass>
-    let target: RawPtr<pixman_image_t>
+    let canvas: any Canvas
     let rounding: Rounding
 }
 
@@ -31,10 +32,6 @@ final class Rounding {
     /// A scale is a number of quarters, so that what is drawn here in blocks and
     /// curves is of whole pixels.
     static let largestScale: F64 = 4
-
-    /// How much of each pixel of an upper left corner is the window's, of 255,
-    /// by how many quarters of a pixel more than one there are to a unit.
-    static let covers: U32[][] = (4...16).map { makeCover(F64(radius * $0) / 4) }.toArray()
 
     /// Of the output that is drawn. All below is in its pixels.
     var scale: F64 = 1
@@ -56,73 +53,13 @@ final class Rounding {
         return surfaces.last { $0.0.x == place.x && $0.0.y == place.y && $0.0.width == place.width && $0.0.height == place.height }?.1
     }
 
-    /// Has `draw` draw what lies at `place`, and puts back what was there
-    /// before outside of its window's corners.
-    fn round(_ place: wlr_box, on target: RawPtr<pixman_image_t>, _ draw: () -> ()) {
-        guard let window = window(drawnAt: place) else {
+    /// Has `draw` draw what lies at `place`, without what is outside of its
+    /// window's corners.
+    fn round(_ place: wlr_box, on canvas: any Canvas, clip: RawPtr<pixman_region32>, _ draw: () -> ()) {
+        if let window = window(drawnAt: place) {
+            canvas.round(window, scale: scale, clip: clip, draw)
+        } else {
             draw()
-            return
-        }
-
-        var kept: U32[] = []
-        Rounding.eachPixel(of: window, on: target, scale: scale) { pixel, _ in
-            unsafe {
-                kept.append(pixel.load())
-            }
-        }
-
-        draw()
-        var next = 0
-        Rounding.eachPixel(of: window, on: target, scale: scale) { pixel, cover in
-            unsafe {
-                pixel.store(Rounding.mix(pixel.load(), kept[next], cover))
-                next += 1
-            }
-        }
-    }
-
-    static fn makeCover(_ radius: F64) -> U32[] {
-        var made: U32[] = []
-        let count = Int(radius.ceiling())
-        for y in 0..<count {
-            for x in 0..<count {
-                let (across, down) = (max(radius - F64(x) - 0.5, 0), max(radius - F64(y) - 0.5, 0))
-                let inside = radius - (across * across + down * down).squareRoot() + 0.5
-                made.append(inside <= 0 ? 0 : inside >= 1 ? 255 : U32(Int(inside * 255.0 + 0.5)))
-            }
-        }
-
-        return made
-    }
-
-    /// Calls `act` with each pixel of a window's corners that is not all its
-    /// own, and how much of it is. One with no room for four has none.
-    static fn eachPixel(of box: wlr_box, on target: RawPtr<pixman_image_t>, scale: F64, _ act: (RawPtr<U32>, U32) -> ()) {
-        let (radius, covers) = (Int((F64(radius) * scale).ceiling()), covers[Int(scale * 4) - 4])
-        unsafe {
-            let pixels = pixman_image_get_data(target)
-            let stride = Int(pixman_image_get_stride(target)) / 4
-            let (width, height) = (Int(pixman_image_get_width(target)), Int(pixman_image_get_height(target)))
-            let (left, top) = (Int(box.x), Int(box.y))
-            if Int(box.width) < 2 * radius || Int(box.height) < 2 * radius {
-                return
-            }
-
-            let (right, bottom) = (left + Int(box.width) - 1, top + Int(box.height) - 1)
-            for down in 0..<radius {
-                for across in 0..<radius {
-                    let cover = covers[down * radius + across]
-                    if cover == 255 {
-                        continue
-                    }
-
-                    for (x, y) in [(left + across, top + down), (right - across, top + down), (left + across, bottom - down), (right - across, bottom - down)] {
-                        if x >= 0 && x < width && y >= 0 && y < height {
-                            act(pixels.advanced(by: y * stride + x), cover)
-                        }
-                    }
-                }
-            }
         }
     }
 
@@ -190,15 +127,6 @@ final class Rounding {
         }
     }
 
-    static fn mix(_ new: U32, _ old: U32, _ cover: U32) -> U32 {
-        var made: U32 = 0
-        for shift in [0, 8, 16, 24] as U32[] {
-            made |= (((new >> shift) & 0xFF) * cover + ((old >> shift) & 0xFF) * (255 - cover) + 127) / 255 << shift
-        }
-
-        return made
-    }
-
     static let renderer: RawPtr<wlr_renderer_impl> = makeRenderer()
     static let pass: RawPtr<wlr_render_pass_impl> = makePass()
 
@@ -211,6 +139,7 @@ final class Rounding {
             made.get_drm_fd = cFunction(roundDevice)
             made.texture_from_buffer = cFunction(roundTexture)
             made.begin_buffer_pass = cFunction(roundBegin)
+            made.render_timer_create = cFunction(roundTimer)
             let place = RawPtr<wlr_renderer_impl>.allocate(count: 1)
             place.initialize(to: made)
             return place
@@ -230,10 +159,10 @@ final class Rounding {
     }
 
     /// Takes `inner` over: it goes with the one this gives.
-    fn around(_ inner: RawPtr<wlr_renderer>) -> RawPtr<wlr_renderer> {
+    fn around(_ inner: RawPtr<wlr_renderer>, _ gles: Gles?) -> RawPtr<wlr_renderer> {
         unsafe {
             let made = RawPtr<RoundRenderer>.allocate(count: 1)
-            made.initialize(to: RoundRenderer { base: wlr_renderer(), inner: inner, rounding: self })
+            made.initialize(to: RoundRenderer { base: wlr_renderer(), inner: inner, gles: gles, rounding: self })
             let renderer = made.cast(to: wlr_renderer.self)
             wlr_renderer_init(renderer, Rounding.renderer, inner.load().render_buffer_caps)
             return renderer
@@ -266,6 +195,15 @@ fn roundDevice(_ renderer: RawPtr<wlr_renderer>) -> CInt {
     }
 }
 
+/// The GPU's own clock, for how long it draws. None where it has none, and the
+/// processor is done when it says so.
+fn roundTimer(_ renderer: RawPtr<wlr_renderer>) -> RawPtr<wlr_render_timer> {
+    unsafe {
+        let whole = renderer.cast(to: RoundRenderer.self).load()
+        return whole.gles?.hasClock == true ? wlr_render_timer_create(whole.inner) : .null
+    }
+}
+
 fn roundTexture(_ renderer: RawPtr<wlr_renderer>, _ buffer: RawPtr<wlr_buffer>) -> RawPtr<wlr_texture> {
     unsafe {
         return wlr_texture_from_buffer(innerOf(renderer), buffer)
@@ -289,12 +227,29 @@ fn roundBegin(_ renderer: RawPtr<wlr_renderer>, _ buffer: RawPtr<wlr_buffer>, _ 
             return .null
         }
 
+        guard let canvas = canvas(on: renderer, buffer) else {
+            _ = wlr_render_pass_submit(inner)
+            return .null
+        }
+
         let made = RawPtr<RoundPass>.allocate(count: 1)
-        let target = wlr_pixman_renderer_get_buffer_image(whole.inner, buffer)
-        made.initialize(to: RoundPass { base: wlr_render_pass(), inner: inner, target: target, rounding: whole.rounding })
+        made.initialize(to: RoundPass { base: wlr_render_pass(), inner: inner, canvas: canvas, rounding: whole.rounding })
         let pass = made.cast(to: wlr_render_pass.self)
         wlr_render_pass_init(pass, Rounding.pass)
         return pass
+    }
+}
+
+/// What a buffer is drawn on that a pass of wlroots' was begun for.
+fn canvas(on renderer: RawPtr<wlr_renderer>, _ buffer: RawPtr<wlr_buffer>) -> (any Canvas)? {
+    unsafe {
+        let whole = renderer.cast(to: RoundRenderer.self).load()
+        if let gles = whole.gles {
+            return GlesCanvas(gles, width: buffer.load().width, height: buffer.load().height)
+        }
+
+        let image = wlr_pixman_renderer_get_buffer_image(whole.inner, buffer)
+        return image.isNull ? none : PixmanCanvas(image)
     }
 }
 
@@ -313,13 +268,13 @@ fn roundAddRect(_ pass: RawPtr<wlr_render_pass>, _ options: RawPtr<wlr_render_re
         let whole = pass.cast(to: RoundPass.self).load()
         let box = options.load().box
         if let (_, flight, x, y) = whole.rounding.flights.first(where: { $0.0.x == box.x && $0.0.y == box.y && $0.0.width == box.width && $0.0.height == box.height }) {
-            flight.draw(on: whole.target, clip: options.load().clip, x: x, y: y, scale: whole.rounding.scale)
+            flight.draw(on: whole.canvas, clip: options.load().clip, x: x, y: y, scale: whole.rounding.scale)
             return
         }
 
-        whole.rounding.round(box, on: whole.target) {
+        whole.rounding.round(box, on: whole.canvas, clip: options.load().clip) {
             unsafe {
-                whole.rounding.blur(behind: options.load().box, clip: options.load().clip, on: whole.target)
+                whole.rounding.blur(behind: options.load().box, clip: options.load().clip, on: whole.canvas)
                 wlr_render_pass_add_rect(whole.inner, options)
             }
         }
@@ -329,9 +284,9 @@ fn roundAddRect(_ pass: RawPtr<wlr_render_pass>, _ options: RawPtr<wlr_render_re
 fn roundAddTexture(_ pass: RawPtr<wlr_render_pass>, _ options: RawPtr<wlr_render_texture_options>) {
     unsafe {
         let whole = pass.cast(to: RoundPass.self).load()
-        whole.rounding.round(options.load().dst_box, on: whole.target) {
+        whole.rounding.round(options.load().dst_box, on: whole.canvas, clip: options.load().clip) {
             unsafe {
-                whole.rounding.blur(behind: options.load().dst_box, clip: options.load().clip, on: whole.target)
+                whole.rounding.blur(behind: options.load().dst_box, clip: options.load().clip, on: whole.canvas)
                 Rounding.draw(options, on: whole.inner)
             }
         }

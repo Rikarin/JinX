@@ -5,11 +5,9 @@
 # Why an image with no GPU needs a compiler in it
 # ---------------------------------------------------------------------------
 #
-# Phase 4 shipped no Mesa on the argument that wlroots' GL renderer wants a DRM
-# render node the VM tier cannot supply, and composited through pixman instead.
-# That argument still holds for the compositor. It does not hold for
-# applications that draw with Vulkan and nothing else, which need an ICD
-# whether or not there is a GPU. Anbu is not one of them: it can draw in
+# The compositor draws by itself where there is no GPU. Applications that draw
+# with Vulkan and nothing else cannot: they need an ICD whether or not there is
+# one. Anbu is not one of them: it can draw in
 # software, which is why this is optional.
 #
 # The ICD that runs without one is Mesa's lavapipe, and lavapipe is a compiler:
@@ -25,7 +23,7 @@
 # The compiler in the build container is prebuilt; this is not. It has to link
 # against JinX's own glibc and libc++, so it is built from the pinned source, for
 # one target machine, as a library and nothing else: no clang, no lld, no tools
-# beyond the llvm-config the Mesa recipe interrogates.
+# beyond the llvm-config the lavapipe recipe interrogates.
 
 # Not built unless asked for, with scripts/build.sh --with-lavapipe.
 RECIPE_OPTIONAL=1

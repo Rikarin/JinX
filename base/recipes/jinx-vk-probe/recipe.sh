@@ -14,7 +14,7 @@
 # Not built unless asked for, with scripts/build.sh --with-lavapipe.
 RECIPE_OPTIONAL=1
 RECIPE_SOURCE=""
-RECIPE_DEPENDS="wayland wayland-protocols wayland-scanner vulkan-headers vulkan-loader mesa"
+RECIPE_DEPENDS="wayland wayland-protocols wayland-scanner vulkan-headers vulkan-loader lavapipe"
 
 jinx_build() {
     local protocol_dir xdg_shell

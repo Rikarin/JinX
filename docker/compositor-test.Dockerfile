@@ -18,6 +18,8 @@ RUN apt-get update -qq \
       `# what wlroots needs` \
       libwayland-dev wayland-protocols libdrm-dev libpixman-1-dev libxkbcommon-dev \
       libinput-dev libseat-dev libudev-dev libdisplay-info-dev hwdata xkb-data \
+      `# and what draws as a GPU would` \
+      libegl-dev libgles-dev libgbm-dev libegl-mesa0 libgl1-mesa-dri \
       `# the clients of the test` \
       foot foot-terminfo fonts-dejavu-core grim wtype unzip \
       `# the settings, and a bus for their test` \
@@ -36,7 +38,7 @@ COPY base/sources.json ${JINX_SOURCES_MANIFEST}
 RUN archive=$(jinx-fetch wlroots) \
  && mkdir /tmp/wlroots && tar xf "$archive" -C /tmp/wlroots --strip-components=1 \
  && CC=clang meson setup /tmp/build /tmp/wlroots --prefix=/usr --libdir=lib --buildtype=release \
-      -Dwerror=false -Drenderers=[] -Dallocators=[] -Dbackends=drm,libinput -Dsession=enabled \
+      -Dwerror=false -Drenderers=gles2 -Dallocators=gbm -Dbackends=drm,libinput -Dsession=enabled \
       -Dxwayland=disabled -Dexamples=false -Dcolor-management=disabled \
       -Dlibliftoff=disabled -Dxcb-errors=disabled \
  && ninja -C /tmp/build install && ldconfig && rm -rf /tmp/build /tmp/wlroots "$archive"

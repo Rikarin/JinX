@@ -6,7 +6,7 @@
 
 RECIPE_SOURCE=""
 RECIPE_SABLE="Compositor ProtocolScanner Wire"
-RECIPE_DEPENDS="glibc-runtime llvm-runtime jinx-libraries wlroots wayland wayland-protocols \
+RECIPE_DEPENDS="glibc-runtime llvm-runtime jinx-libraries wlroots mesa wayland wayland-protocols \
                 wayland-scanner jinx-protocols libxkbcommon pixman \
                 xkeyboard-config seatd"
 
