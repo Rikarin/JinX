@@ -58,6 +58,18 @@ done
 wait "$lazy" || fail 'the application failed'
 says shell '^menus of the desktop: 0$'
 
+# A press on the other display closes it too. (The pointer's places are of 1280,
+# and the displays are 1920 wide together.)
+kill -USR1 "$compositor"
+says shell '^wallpaper harbor of 12:00 on HEADLESS-2'
+first() { grim -o HEADLESS-1 -t ppm "$work/first.ppm" 2>> "$work/said-grim"; }
+"$client" pointer 17,14 down up
+wait_for 'first; [ "$(pixel first 60 100)" != $bare ]'
+"$client" pointer 1066,300 down up
+wait_for 'first; [ "$(pixel first 60 100)" = $bare ]'
+kill -USR2 "$compositor"
+wait_for 'grep -q "gone$" "$log"'
+
 # The room below the bar is a window's again: a click there is not the bar's.
 "$client" window > "$work/said-window" 2>&1 &
 says window '^drawn 300x200'
@@ -111,6 +123,13 @@ wtype -k Down -k Return
 says lazy '^chosen 2'
 times lazy '^closed' 1
 kill "$lazy"
+
+# With the last window in the dock the desktop is active, as with it closed.
+times shell '^menus of typed' 3
+desktops=$(grep -c '^menus of the desktop' "$work/said-shell")
+wtype -M logo m -m logo
+times shell '^menus of the desktop' $((desktops + 1))
+[ "$(grep '^menus of' "$work/said-shell" | tail -n 1)" = 'menus of the desktop: 0' ] || fail 'the desktop is not active'
 
 stop
 echo 'menus: opened, chosen from and closed, over the desktop protocol'
