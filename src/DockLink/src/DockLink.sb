@@ -1,0 +1,103 @@
+/// The dock on the session's bus.
+module DockLink
+
+import DBus
+import Sable.Concurrency
+public import Sable.Time
+public import Services
+
+/// Answers for the dock on the session's bus and follows its settings, on threads
+/// of its own. What is heard waits in channels until the shell's next turn.
+@immutable
+public final class DockLink {
+    /// How the user wants it, each time that is another.
+    public let settings: Channel<DockSettings> = Channel()
+    public let board: DockBoard
+    let wake: @Sendable () -> ()
+    let said: @Sendable (String) -> ()
+
+    /// The bus, while there is one.
+    let bus: Mutex<Connection?> = Mutex(none)
+
+    /// `wake` has the shell take another turn, and `said` is for its log.
+    public init(wake: @escaping @Sendable () -> (), said: @escaping @Sendable (String) -> ()) {
+        self.wake = wake
+        self.said = said
+        board = DockBoard(wake)
+    }
+
+    /// Stays on the bus. The session's may come after the shell, and go: it is
+    /// asked for again after `pause`.
+    public fn begin(pause: Duration = .seconds(2)) {
+        _ = Task.detached {
+            var last = ""
+            while true {
+                do {
+                    let connection = try await Connection.session()
+                    last = ""
+                    try await self.attend(connection)
+                } catch {
+                    let why = "\(error)"
+                    if why != last { self.said("the dock is not on the bus: \(why)") }
+                    last = why
+                }
+
+                self.bus.withLock { $0 = none }
+                self.board.clear()
+                try? await Task.sleep(for: pause)
+            }
+        }
+    }
+
+    /// Serves a connection for as long as it is there.
+    public async fn attend(_ connection: Connection) throws {
+        defer {
+            connection.close()
+        }
+
+        let name = "org.freedesktop.DBus"
+        let gone = try await connection.signals(from: name, "/org/freedesktop/DBus", name, "NameOwnerChanged")
+        let board = board
+        _ = Task.detached {
+            for await one in gone {
+                if let said = try? one.values(), said.count == 3, said[2].text == "", let owner = said[0].text { board.leave(owner) }
+            }
+        }
+
+        connection.serve(DockTilesServer(board))
+        try await connection.take(name: DockTilesServer.bus)
+        bus.withLock { $0 = connection }
+        _ = Task.detached {
+            do {
+                try await DockSettings.follow(connection) { self.hear($0) }
+            } catch {
+                self.said("how the dock is to be is not known: \(error)")
+            }
+        }
+
+        await connection.untilClosed()
+    }
+
+    fn hear(_ next: DockSettings) {
+        settings.trySend(next)
+        wake()
+    }
+
+    /// The user wants it otherwise, by the dock's own menu.
+    public fn change(_ now: DockSettings, to next: DockSettings) {
+        let values = next.values(besides: now)
+        guard !values.isEmpty, let connection = bus.withLock({ $0 }) else { return }
+        _ = Task.detached {
+            do {
+                try await SettingsClient(connection).write(DesktopSettings.domain, values)
+            } catch {
+                self.said("the dock stays as it is: \(error)")
+            }
+        }
+    }
+
+    /// The user chose an entry that an application has in the menu of its tile.
+    public fn choose(_ id: U32, of application: String) {
+        if let connection = bus.withLock({ $0 }) { board.choose(id, of: application, on: connection) }
+    }
+}

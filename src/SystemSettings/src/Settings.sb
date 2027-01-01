@@ -3,6 +3,7 @@ module SystemSettingsApp
 import JinX
 import Platform
 import Readings
+import Sable.Concurrency
 
 /// One thing that is known of the computer.
 @derive(Equatable)
@@ -35,6 +36,12 @@ public final class Settings {
     let problem: Signal<String> = Signal("")
     public let users: Users
 
+    /// How the dock is, whoever changed it, and why it did not become otherwise.
+    public let dock: Signal<DockSettings> = Signal(DockSettings())
+    let heardDock: Channel<DockSettings> = Channel()
+    let dockProblem: Signal<String> = Signal("")
+    let setDock: (DockSettings, DockSettings, @escaping (SystemError?) -> ()) -> ()
+
     /// What is known of the machine, of the system and of the displays, a line
     /// for each thing.
     let machine: Signal<Fact[]> = Signal([])
@@ -45,8 +52,9 @@ public final class Settings {
     /// Has the desktop become dark or light, and says why it did not.
     let setDark: (Bool, @escaping (SystemError?) -> ()) -> ()
 
-    init(_ users: Users, setDark: @escaping (Bool, @escaping (SystemError?) -> ()) -> ()) {
+    init(_ users: Users, setDark: @escaping (Bool, @escaping (SystemError?) -> ()) -> (), setDock: @escaping (DockSettings, DockSettings, @escaping (SystemError?) -> ()) -> ()) {
         self.users = users
+        self.setDock = setDock
         self.setDark = setDark
     }
 
@@ -79,6 +87,21 @@ public final class Settings {
         setDark(dark, [weak self] { problem in
             guard let self else { return }
             self.problem.value = problem.map { Users.sentence($0) } ?? ""
+        })
+    }
+
+    /// Has the dock be otherwise, which is shown at once: a slider is not to wait.
+    public fn change(_ how: (inout DockSettings) -> ()) {
+        let now = dock.peek()
+        var next = now
+        how(&next)
+        if next == now { return }
+        dock.value = next
+        dockProblem.value = ""
+        setDock(now, next, [weak self] { problem in
+            guard let self, let problem else { return }
+            self.dock.value = now
+            self.dockProblem.value = Users.sentence(problem)
         })
     }
 

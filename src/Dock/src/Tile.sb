@@ -2,6 +2,8 @@ module Dock
 
 import Anbu
 import Anbu.Controls
+import Sable.Math
+import Services
 
 /// An application, a folder, or a window that is minimized, in the dock.
 final class Tile: Control {
@@ -47,6 +49,54 @@ final class Tile: Control {
         let letter = Element("dock-letter")
         letter.text = String(Dock.name(of: application).prefix(1))
         return letter
+    }
+
+    // What its application says of itself, each only where there is something.
+    weak var badge: Element? = none
+    weak var bar: Element? = none
+
+    /// Shows a badge and how far something is.
+    fn show(_ state: DockState?) {
+        let text = state?.badge ?? ""
+        if text.isEmpty {
+            badge?.removeFromParent()
+            badge = none
+        } else {
+            if badge == none {
+                let made = Element("dock-badge")
+                append(made)
+                badge = made
+            }
+
+            if badge!.text != text { badge!.text = text }
+        }
+
+        let part = state?.progress ?? -1
+        if part < 0 {
+            bar?.removeFromParent()
+            bar = none
+        } else {
+            if bar == none {
+                let made = Element("dock-progress")
+                made.append(Element("dock-done"))
+                append(made)
+                bar = made
+            }
+
+            bar!.children[0].setStyle("width", "\(min(1, part) * 100)%")
+        }
+    }
+
+    /// Has what is written on it as large as it is itself.
+    fn scale(to size: F64) {
+        if children[0].tag == "dock-letter" { children[0].setStyle("font-size", "\(size * 0.43)px") }
+        if let badge {
+            badge.setStyle("font-size", "\(size * 0.2)px")
+            badge.setStyle("height", "\(size * 0.34)px")
+            badge.setStyle("min-width", "\(size * 0.34)px")
+            badge.setStyle("border-radius", "\(size * 0.17)px")
+            badge.setStyle("padding", "0px \(size * 0.09)px")
+        }
     }
 
     override var accessibleRole: AccessibleRole => .Button

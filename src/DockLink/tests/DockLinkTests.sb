@@ -1,0 +1,96 @@
+module DockLinkTests
+
+import DBus
+import DBusTesting
+import DockLink
+import Sable.Concurrency
+import Sable.Testing
+import Services
+
+/// The settings of the desktop, in memory.
+actor Store: Settings {
+    nonisolated let changed: Signal<SettingsChange> = Signal()
+    var values: [String: Variant] = [DesktopSettings.dockPosition: .Text("left")]
+
+    async fn domains() throws -> String[] => [DesktopSettings.domain]
+    async fn declare(_ domain: String, _ settings: SettingDeclaration[]) throws { }
+    async fn reset(_ domain: String, _ names: String[]) throws { }
+    async fn list(_ domain: String) throws -> SettingState[] => DockSettings.declarations.map { SettingState { declaration: $0, value: self.values[$0.name] ?? $0.standard, layer: .User } }.toArray()
+
+    async fn write(_ domain: String, _ values: [String: Variant]) throws {
+        for (name, value) in values {
+            self.values[name] = value
+        }
+
+        changed.send(SettingsChange { domain: domain, values: values })
+    }
+}
+
+fn state(_ badge: String, _ progress: F64 = -1, _ items: DockItem[] = []) -> DockState => DockState { badge: badge, progress: progress, items: items }
+fn item(_ id: U32, isEnabled: Bool = true) -> DockItem => DockItem { id: id, title: "Entry \(id)", isEnabled: isEnabled, isTicked: false }
+
+@test(timeout: .seconds(20))
+async fn whatAnApplicationSaysIsThereForAsLongAsItIs() throws {
+    let bus = try TestBus.start()
+    let turns = Channel<Bool>()
+    let link = DockLink(wake: { turns.trySend(true) }, said: { _ in })
+    let connection = try await Connection.open(bus.address)
+    let task = Task.detached { try? await link.attend(connection) }
+    // The link is there once it has read how the dock is to be, or knows that nobody says.
+    let (chess, notes) = (try await Connection.open(bus.address), try await Connection.open(bus.address))
+    while (try? await DockTilesClient(chess).show("io.jinx.Chess", state("3", 0.5, [item(1), item(2, isEnabled: false)]))) == none { }
+    try await DockTilesClient(notes).show("io.jinx.Notes", state("far too long", 7))
+    expect(link.board.states["io.jinx.Chess"] == state("3", 0.5, [item(1), item(2, isEnabled: false)]))
+    expect(link.board.states["io.jinx.Notes"] == state("far to", 1))
+
+    // What is chosen is told to that one alone.
+    let (its, others) = (try await DockTilesClient(chess).chosen.values(), try await DockTilesClient(notes).chosen.values())
+    link.choose(2, of: "io.jinx.Chess")
+    link.choose(9, of: "io.jinx.Chess")
+    link.choose(1, of: "io.jinx.Chess")
+    let heard = await its.receive()
+    expect(heard == DockChoice { application: "io.jinx.Chess", id: 1 })
+    try await DockTilesClient(notes).show("io.jinx.Notes", state(""))
+    expect(others.tryReceive() == none && link.board.states["io.jinx.Notes"] == none)
+
+    while turns.tryReceive() != none { }
+    chess.close()
+    while link.board.states["io.jinx.Chess"] != none {
+        _ = await turns.receive()
+    }
+
+    expect(link.board.states.isEmpty)
+    notes.close()
+    connection.close()
+    _ = await task.value
+    await bus.stop()
+}
+
+@test(timeout: .seconds(20))
+async fn theDockIsAsTheSettingsHaveIt() throws {
+    let bus = try TestBus.start()
+    let store = Store()
+    let other = try await Connection.open(bus.address)
+    other.serve(SettingsServer(store))
+    try await other.take(name: SettingsServer.bus)
+    let link = DockLink(wake: { }, said: { _ in })
+    let connection = try await Connection.open(bus.address)
+    let task = Task.detached { try? await link.attend(connection) }
+    var now = await link.settings.receive()!
+    expect(now.position == .Left && now.size == 56 && now.isMagnified)
+    var next = now
+    next.isHiding = true
+    next.size = 64
+    link.change(now, to: next)
+    now = await link.settings.receive()!
+    expect(now == next)
+    // What is none of its is nothing to it, and what is out of its limits is held.
+    try await store.write(DesktopSettings.domain, [DesktopSettings.appearance: .Text("dark")])
+    try await store.write(DesktopSettings.domain, [DesktopSettings.dockSize: .Long(900)])
+    now = await link.settings.receive()!
+    expect(now.size == 96 && now.isHiding)
+    connection.close()
+    _ = await task.value
+    other.close()
+    await bus.stop()
+}

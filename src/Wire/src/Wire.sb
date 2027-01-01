@@ -119,6 +119,9 @@ public final class Connection {
     /// All that was heard.
     public var events: Event[] = []
 
+    /// The open files that came among the arguments, in their order.
+    public var files: OwnedFd[] = []
+
     /// The xdg_wm_base bound, whose pings are answered.
     public var wmBase: U32 = 0
 
@@ -191,7 +194,7 @@ public final class Connection {
 
             try await flush()
 
-            let more = try await stream.read(upTo: 65536)
+            let more = try await stream.read(upTo: 65536, descriptors: &files)
             if more.isEmpty {
                 throw ClientError("the compositor closed the connection")
             }

@@ -14,13 +14,29 @@ enum Views { }
 public fn views() -> AppViews {
     let icons = IconSet.standard()
     icons.include(SymbolLibrary.material, prefix: "mdi-")
-    return AppViews(Views.markupFiles(), code: Views.markupCode(), components: Views.markupComponents(), types: ControlTypes.registry(icons: icons))
+    var types = ControlTypes.registry(icons: icons)
+    // What a screen reader says of a control whose caption is beside it: Anbu
+    // has no such directive yet (https://github.com/SableLang/Anbu/issues/6431).
+    types.register(directive: MarkupDirective("name", String.self) { target, name in
+        let label = Element("label")
+        label.text = name
+        target.labeledBy = label
+        return MarkupAction(update: { next in label.text = next }, destroy: { target.labeledBy = none })
+    })
+
+    return AppViews(Views.markupFiles(), code: Views.markupCode(), components: Views.markupComponents(), types: types)
 }
 
 /// The window on this computer.
 public fn start(_ app: App) {
     let wake = app.platform.waker
-    let settings = build(app, wake: { wake.wake() }, people: { try await SystemPeople.open() }, setDark: { try await SystemAppearance.setDark($0) })
+    let settings = build(app, wake: { wake.wake() }, people: { try await SystemPeople.open() }, setDark: { try await SystemAppearance.setDark($0) }, setDock: { try await SystemDock.change($0, to: $1) })
+    let docks = settings.heardDock
+    SystemDock.follow { next in
+        docks.trySend(next)
+        wake.wake()
+    }
+
     settings.machine.value = Settings.facts(of: .read(.machine))
     // What the user has room in: where the home is, the application's too.
     let drive = Environment.homeDirectory.flatMap { try? DriveInfo.of($0) } ?? (try? DriveInfo.of("/"))
@@ -41,12 +57,14 @@ public fn start(_ app: App) {
 @discardable
 public fn build(
     _ app: App, wake: @escaping @Sendable () -> (), people: @escaping @Sendable async () throws -> any People,
-    setDark: @escaping @Sendable async (Bool) throws -> ()) -> Settings {
+    setDark: @escaping @Sendable async (Bool) throws -> (), setDock: @escaping @Sendable async (DockSettings, DockSettings) throws -> ()) -> Settings {
     let errands = Errands(wake)
     let users = Users(errands, open: people)
-    let settings = Settings(users) { isDark, then in
+    let settings = Settings(users, setDark: { isDark, then in
         errands.run({ try await setDark(isDark) }, then: then)
-    }
+    }, setDock: { now, next, then in
+        errands.run({ try await setDock(now, next) }, then: then)
+    })
 
     users.asks = { person, then in ask(app, person, then) }
     app.reopened = { given in
@@ -60,6 +78,10 @@ public fn build(
     app.frame = { _ in
         errands.turn()
         settings.isDark.value = app.isDark
+        while let next = settings.heardDock.tryReceive() {
+            settings.dock.value = next
+        }
+
         if settings.pane.peek() == .About {
             let displays = Settings.facts(of: app.platform.displays.displays)
             if displays != settings.displays.peek() { settings.displays.value = displays }
@@ -73,7 +95,7 @@ fn addCommands(_ app: App, _ settings: Settings) {
     for (at, pane) in Pane.all.enumerated() {
         let command = EditorCommand("view.\(pane.word)", title: pane.title, run: { settings.open(pane) })
         command.checked = { settings.pane.peek() == pane }
-        app.add(command, KeyChord([KeyCode.Number1, .Number2, .Number3, .Number4, .Number5][at], .Control), to: "View")
+        app.add(command, KeyChord([KeyCode.Number1, .Number2, .Number3, .Number4, .Number5, .Number6][at], .Control), to: "View")
     }
 
     let back = EditorCommand("view.back", title: "Back", run: { settings.back() })

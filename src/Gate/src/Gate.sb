@@ -24,6 +24,7 @@ public struct GateRules: Sendable {
 
     static let glances = "io.jinx.Glances"
     static let search = "io.jinx.Search"
+    static let dock = "io.jinx.Dock"
 
     /// Answered at the gate.
     static let documents = "io.jinx.Documents"
@@ -59,7 +60,7 @@ public struct GateRules: Sendable {
     var services: String[] {
         get {
             if !isSystem {
-                return [[GateRules.bus, GateRules.settings, GateRules.portal, GateRules.search], hasAllFiles ? [GateRules.glances] : []].flatMap { $0 }.toArray()
+                return [[GateRules.bus, GateRules.settings, GateRules.portal, GateRules.search, GateRules.dock], hasAllFiles ? [GateRules.glances] : []].flatMap { $0 }.toArray()
             }
 
             return changesSystem ? [GateRules.bus, GateRules.about, GateRules.accounts, GateRules.approval] : [GateRules.bus, GateRules.about]
@@ -73,10 +74,12 @@ public struct GateRules: Sendable {
         let what = Verdict.Refused("\(message.destination) \(message.interface).\(message.member)")
         if isSystem && message.destination != GateRules.bus { return toService(message) }
         match message.destination {
-            case "org.freedesktop.DBus"              => return message.interface == GateRules.bus ? toBus(message) : what
-            case "io.jinx.Settings"                  => return message.path == "/io/jinx/Settings" ? toSettings(message) : what
-            case "org.freedesktop.portal.Desktop"    => return toPortal(message)
-            case "io.jinx.Search"                    => return message.path == "/io/jinx/Search" && message.interface == GateRules.search ? toSearch(message) : what
+            case "org.freedesktop.DBus"           => return message.interface == GateRules.bus ? toBus(message) : what
+            case "io.jinx.Settings"               => return message.path == "/io/jinx/Settings" ? toSettings(message) : what
+            case "org.freedesktop.portal.Desktop" => return toPortal(message)
+            case "io.jinx.Search"                 => return message.path == "/io/jinx/Search" && message.interface == GateRules.search ? toSearch(message) : what
+            // Its own tile, and no other's.
+            case "io.jinx.Dock"                      => return message.path == "/io/jinx/Dock" && message.interface == GateRules.dock && message.member == "Show" && first(message) == application ? .Passes : what
             case "io.jinx.Glances" where hasAllFiles => return message.path == "/io/jinx/Glances" && message.interface == GateRules.glances && message.member == "Look" ? .Passes : what
             case _                                   => return what
         }
@@ -171,8 +174,10 @@ public struct GateRules: Sendable {
                 return isHeard(domain) ? .Passes : .Dropped
             }
             case "org.freedesktop.portal.Settings" => return .Passes
-            case "org.freedesktop.portal.Request"  => return message.destination == name ? .Passes : .Dropped
-            case _                                 => return .Dropped
+            // What the user chose of one, which nobody else has to know.
+            case "io.jinx.Dock"                   => return message.destination == name ? .Passes : .Dropped
+            case "org.freedesktop.portal.Request" => return message.destination == name ? .Passes : .Dropped
+            case _                                => return .Dropped
         }
     }
 

@@ -9,6 +9,7 @@ import Platform.Wayland
 import Sable.Drawing
 import Sable.IO
 import Sable.Math.Geometry
+import Services
 import Theme
 import Dock
 import TopBar
@@ -27,7 +28,7 @@ final class DeskPart {
     let thumbnails: Thumbnails
     var shown: FolderItem[]? = none
 
-    init(on whole: WaylandPlatform, _ display: Int, _ applications: Applications, places: Places) throws {
+    init(on whole: WaylandPlatform, _ display: Int, _ applications: Applications, places: Places, _ settings: DockSettings) throws {
         platform = ScreenPlatform(whole)
         var place = WindowOptions(title: "desktop")
         place.displayIndex = display
@@ -48,10 +49,24 @@ final class DeskPart {
             _ = try images.add(encoded: bytes, named: FilePath(path).stem ?? path)
         }
 
-        desktop = Desktop(in: application.document, places: places, top: TopBar.height, bottom: Dock.reserved)
+        desktop = Desktop(in: application.document, places: places, taken: DeskPart.taken(by: settings))
         application.begin()
         window.show()
         install(applications)
+    }
+
+    /// What is no place for icons: a dock that hides is over them while it is seen.
+    static fn taken(by settings: DockSettings) -> DeskEdges {
+        var taken = DeskEdges()
+        taken.top = TopBar.height
+        let size = settings.isHiding ? 0 : Dock.reserved(settings)
+        match settings.position {
+            case .Bottom => taken.bottom = size
+            case .Left   => taken.left = size
+            case .Right  => taken.right = size
+        }
+
+        return taken
     }
 
     /// Takes the applications that are there now, for the icons of their files.

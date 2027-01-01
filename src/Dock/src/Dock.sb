@@ -4,8 +4,10 @@ import Anbu
 import Anbu.Controls
 import Anbu.Input
 import Sable.Drawing
+public import Sable.IO.{ FilePath }
 import Sable.Math
 import Sable.Time
+public import Services
 import Theme
 
 /// A window, as the compositor tells of it.
@@ -49,18 +51,33 @@ public struct DockFolder: Sendable {
     }
 }
 
-/// The dock at the bottom of a screen: the applications that are kept in it;
+/// What of the dock takes files that are let go over it.
+@derive(Equatable, Debug)
+public union DockTarget: Sendable {
+    /// An application, by its id, which opens them.
+    Application(String)
+
+    /// A folder, by its path, into which they go.
+    Folder(String)
+    Trash
+}
+
+/// The dock at an edge of a screen: the applications that are kept in it;
 /// behind a line others that run and those that were opened last; and behind
 /// another the windows that are minimized, folders, and the Trash.
 ///
-/// It is in a document as wide as the screen, with room above it for what it
+/// It is in a document as long as that edge, with room beside it for what it
 /// opens. It says what is to be done, and is told what there is.
+///
+/// What is counted along the edge is from the left at the bottom, and from the
+/// top at a side.
 public final class Dock {
-    /// How much of the screen windows keep clear of.
-    public static let reserved: Int = 74
+    /// How deep its document is, for the tiles that swell and for menus.
+    public static let depth: Int = 640
 
-    /// How high its document is, for the tiles that swell and for menus.
-    public static let height: Int = 640
+    /// How much of the screen it covers at rest, which windows keep clear of where
+    /// it does not hide.
+    public static fn reserved(_ settings: DockSettings) -> Int => settings.size + 2 * margin + 2 * inset - 2
 
     /// Its look, for a document that has that of 'Look'.
     public static let sheet: String = #embed("Dock.css")
@@ -105,10 +122,24 @@ public final class Dock {
     /// Other folders are in it now, or in another order.
     public var keptFolders: (String[]) -> () = { _ in }
 
-    // Of a tile at rest and right under the pointer, with the room beside its
-    // picture; and how far around the pointer they swell.
-    static let size: F64 = 56
-    static let largest: F64 = 92
+    /// Files are held over something that could take them, with what they are as
+    /// far as that is known yet: whether it does.
+    public var takes: (DockTarget, FilePath[]) -> Bool = { _, _ in false }
+
+    /// Files were let go over something that takes them; with Option, to be copied.
+    public var gives: (DockTarget, FilePath[], Bool) -> () = { _, _, _ in }
+
+    /// An application's own entry in the menu of its tile was chosen.
+    public var chosen: (String, U32) -> () = { _, _ in }
+
+    /// The user wants the dock otherwise, by its own menu.
+    public var changed: (DockSettings) -> () = { _ in }
+
+    // From the edge of the screen to the glass, and from that to a tile.
+    static let margin: Int = 6
+    static let inset: Int = 4
+
+    // How far around the pointer the tiles swell.
     static let reach: F64 = 170
     static let line: F64 = 13
     static let padding: F64 = 6
@@ -128,8 +159,11 @@ public final class Dock {
     // What a folder's tile has for an application, before its path.
     static let folder: String = "dock:folder:"
 
-    // How far above the dock a tile is taken out of it.
-    static let away: F32 = 90
+    // How far beside the dock a tile is taken out of it.
+    static let away: F64 = 90
+
+    // The least that a tile gets where there are too many for the screen.
+    static let smallest: F64 = 20
 
     let document: Document
     let strip: Strip
@@ -159,6 +193,25 @@ public final class Dock {
     var leaving: String? = none
 
     var tiles: Tile[] = []
+
+    // What applications say of themselves.
+    var states: [String: DockState] = [:]
+
+    /// How the user wants it.
+    public private(set) var settings = DockSettings()
+
+    // How much of it is out of the screen, from 0 to 1, where it hides; and what
+    // the pointer touches for it to come back.
+    var hiding: F64 = 0
+    let edge: Element = Element("dock-edge")
+    var isAtEdge = false
+
+    // How long the edge of the screen was as the tiles were made to fit.
+    var fitted: F64 = 0
+
+    // What files are held over, or that they are held over the dock at all.
+    var target: Tile? = none
+    var isHeldOver = false
 
     // Behind those that are kept, and before what is no application.
     let separator: Element = Element("dock-line")
@@ -197,10 +250,41 @@ public final class Dock {
         strip = Strip()
         menu = Menu()
         document.root.append(strip)
+        // Above the tiles, which would take the pointer from it as they come.
+        document.root.append(edge)
+        EventRouter.addHandler(PointerEvent.self, on: edge, [weak self] { _, event in
+            if event.args.phase == .Move { self?.reveal(true) }
+        })
+
+        EventRouter.addHandler(PointerEvent.self, on: edge, strategy: .Direct, [weak self] { _, event in
+            if event.args.phase == .Leave { self?.reveal(false) }
+        })
+
+        // Of other programs; the desktop's own come by `hold` and `give`.
+        EventRouter.addHandler(DragOverEvent.self, on: document.root, [weak self] { _, event in
+            guard let self, event.args.kind == none else { return }
+            _ = self.hold(event.args.files, at: event.args.hasLeft ? none : event.args.point)
+            event.handled = true
+        })
+
+        EventRouter.addHandler(DropEvent.self, on: document.root, [weak self] { _, event in
+            guard let self, event.args.kind == none, !event.args.files.isEmpty else { return }
+            _ = self.give(event.args.files, at: event.args.point, copies: event.args.modifiers.contains(.Alt))
+            event.handled = true
+        })
+
+        EventRouter.addHandler(PointerEvent.self, on: strip, [weak self] { _, event in
+            // Beside the tiles, as on a line.
+            if event.args.phase == .Down && event.args.button == .Secondary && !event.handled {
+                self?.openOwnMenu()
+                event.handled = true
+            }
+        })
+
         strip.frame = [weak self] { now in self?.swell(now) ?? false }
         EventRouter.addHandler(PointerEvent.self, on: strip, handledToo: true, [weak self] { _, event in
             if event.args.phase == .Move || event.args.phase == .Down {
-                self?.point(at: event.args.x)
+                self?.point(at: event.args.x, event.args.y)
             }
         })
 
@@ -292,6 +376,46 @@ public final class Dock {
         change(recent: recent.filter { $0 != application })
     }
 
+    /// Takes how the user wants it.
+    public fn apply(_ next: DockSettings) {
+        if next == settings { return }
+        closeMenu()
+        if next.position != settings.position {
+            isPointed = false
+            strength = 0
+            hiding = 0
+            drop()
+            for style in ["width", "height", "margin-left", "margin-top", "left", "right", "bottom"] {
+                strip.removeStyle(style)
+            }
+
+            for line in [separator, last] {
+                line.removeStyle("width")
+                line.removeStyle("height")
+            }
+
+            for (position, name) in [(DockPosition.Left, "left"), (.Right, "right")] {
+                document.root.removeClass(name)
+                if next.position == position { document.root.addClass(name) }
+            }
+        }
+
+        settings = next
+        arrange()
+        document.requestFrames(for: strip)
+    }
+
+    /// Shows what applications say of themselves on their tiles.
+    public fn show(states: [String: DockState]) {
+        if states == self.states { return }
+        self.states = states
+        for tile in tiles where tile.isApplication {
+            tile.show(states[tile.application])
+        }
+
+        arrange()
+    }
+
     /// Shows the windows there are, in the order they were active in, and which
     /// applications have something in the bar. One that has only that runs in
     /// the background: its tile says so where it is kept, and it gets none for it.
@@ -359,7 +483,7 @@ public final class Dock {
             let tile = tiles.first(where: { $0.application == "\(Dock.folder)\(path)" }) else { return }
         looked = none
         let shown = files.prefix(Fan.most).toArray()
-        let made = Fan(tile, shown, more: files.count - shown.count, folder: folder, chosen: [weak self] { chosen in
+        let made = Fan(tile, shown, more: files.count - shown.count, folder: folder, settings, chosen: [weak self] { chosen in
             if let self {
                 self.closeFan()
                 self.opens(chosen)
@@ -368,6 +492,7 @@ public final class Dock {
 
         fan = made
         document.root.append(made.element)
+        made.show()
         isPointed = false
         name(none)
         document.requestFrames(for: strip)
@@ -398,7 +523,7 @@ public final class Dock {
     /// Where there is glass.
     public fn glass() -> Rect[] {
         var parts: Rect[] = []
-        if !tiles.isEmpty {
+        if !tiles.isEmpty && hiding < 1 {
             Glass.round(Glass.cells(of: strip.bounds), corner: Dock.corner, into: &parts)
         }
 
@@ -406,7 +531,7 @@ public final class Dock {
             // Moved to the middle of its tile as it is drawn, which its bounds
             // do not tell.
             var its = label.bounds
-            its.x = tile.x + (tile.width - its.width) / 2
+            if isUpright { its.y = tile.y + (tile.height - its.height) / 2 } else { its.x = tile.x + (tile.width - its.width) / 2 }
             Glass.round(Glass.cells(of: its), corner: Dock.labelCorner, into: &parts)
         }
 
@@ -438,37 +563,86 @@ public final class Dock {
         return all
     }
 
-    /// Where the Trash is, down to the edge of the screen; none where there is
-    /// none.
-    public var trashPlace: Rect? => trashTile.map { tile in
-        var its = Glass.cells(of: tile.bounds)
-        its.height = Dock.height - its.y
-        return its
+    /// Files from outside the dock are held at a point, or nowhere over it any
+    /// more: what takes them there is lit, and has its name.
+    public fn hold(_ files: FilePath[], at point: PointF?) -> DockTarget? {
+        if dragged != none { return none }
+        let isOver = point.map { away($0.x, $0.y) <= (hiding == 1 ? 2 : F64(Dock.reserved(settings))) } ?? false
+        if isOver != isHeldOver {
+            isHeldOver = isOver
+            document.requestFrames(for: strip)
+        }
+
+        let tile = point.flatMap { at in
+            tiles.first { isOver && reaches($0, at.x, at.y) }
+        }
+
+        let found = tile.flatMap { target(of: $0) }.flatMap { takes($0, files) ? $0 : none }
+        let lit = found == none ? none : tile
+        if lit !== target {
+            target?.mark("takes", false)
+            target = lit
+            lit?.mark("takes", true)
+            name(lit)
+        }
+
+        return found
     }
 
-    /// Whether something from outside the dock is held over the Trash, which
-    /// takes it.
-    public fn light(trash isLit: Bool) {
-        if dragged == none { trashTile?.mark("takes", isLit) }
+    /// Files are let go at a point: whether something there takes them.
+    public fn give(_ files: FilePath[], at point: PointF, copies: Bool) -> Bool {
+        let found = hold(files, at: point)
+        _ = hold([], at: none)
+        guard let its = found else { return false }
+        gives(its, files, copies)
+        return true
     }
 
-    /// Where a press is for it: on the dock, down to the edge of the screen,
+    fn target(of tile: Tile) -> DockTarget? {
+        if tile.isTrash { return .Trash }
+        if let folder = folder(of: tile) { return .Folder(folder.path) }
+        return tile.isApplication && installed.contains(tile.application) ? .Application(tile.application) : none
+    }
+
+    // Whether a point is on a tile, or between it and the edge of the screen.
+    fn reaches(_ tile: Tile, _ x: F32, _ y: F32) -> Bool {
+        let (its, at) = (tile.bounds, along(x, y))
+        if at < begin(its) || at >= begin(its) + length(its) { return false }
+        return away(x, y) <= away(settings.position == .Left ? its.x + its.width : its.x, its.y)
+    }
+
+    /// Where a press is for it: on the dock, as far as the edge of the screen,
     /// and on the tiles as large as they are. All of it for as long as a menu
-    /// is open or a tile is dragged.
+    /// is open or a tile is dragged, and only the edge while it hides.
     public fn touched() -> Rect[]? {
         if isOpen || dragged != none {
             return none
         }
 
         guard !tiles.isEmpty else { return [] }
-        var whole = Glass.cells(of: strip.bounds)
-        whole.height = Dock.height - whole.y
-        var parts = [whole]
+        var parts: Rect[] = []
+        if settings.isHiding {
+            let (width, height) = (Int(document.width), Int(document.height))
+            match settings.position {
+                case .Bottom => parts.append(Rect(x: 0, y: height - 2, width: width, height: 2))
+                case .Left   => parts.append(Rect(x: 0, y: 0, width: 2, height: height))
+                case .Right  => parts.append(Rect(x: width - 2, y: 0, width: 2, height: height))
+            }
+
+            if hiding == 1 { return parts }
+        }
+
+        let whole = toEdge(Glass.cells(of: strip.bounds))
+        parts.append(whole)
         for tile in tiles {
             let its = Glass.cells(of: tile.bounds)
-            if its.y < whole.y {
-                parts.append(its)
+            let isOver = match settings.position {
+                case .Bottom => its.y < whole.y
+                case .Left   => its.x + its.width > whole.x + whole.width
+                case .Right  => its.x < whole.x
             }
+
+            if isOver { parts.append(its) }
         }
 
         return parts
@@ -572,6 +746,7 @@ public final class Dock {
             let isInBar = tile.window == none && inBar.contains(tile.application)
             tile.mark("running", !its.isEmpty || tile.window == none && tile.application == desktop)
             tile.mark("background", its.isEmpty && isInBar)
+            if tile.isApplication { tile.show(states[tile.application]) }
             if !its.isEmpty || isInBar {
                 tile.mark("launching", false)
             }
@@ -666,10 +841,59 @@ public final class Dock {
         }
     }
 
+    // Along the edge of the screen that it is at, and away from that.
+
+    var isUpright: Bool => settings.position != .Bottom
+    fn along(_ x: F32, _ y: F32) -> F64 => F64(isUpright ? y : x)
+    fn begin(_ its: RectF) -> F64 => F64(isUpright ? its.y : its.x)
+    fn length(_ its: RectF) -> F64 => F64(isUpright ? its.height : its.width)
+    var room: F64 => F64(isUpright ? document.height : document.width)
+
+    fn away(_ x: F32, _ y: F32) -> F64 => match settings.position {
+        case .Bottom => F64(document.height - y)
+        case .Left   => F64(x)
+        case .Right  => F64(document.width - x)
+    }
+
+    // The same, and what is between it and the edge.
+    fn toEdge(_ place: Rect) -> Rect {
+        var its = place
+        match settings.position {
+            case .Bottom => its.height = Int(document.height) - its.y
+            case .Left => {
+                its.width += its.x
+                its.x = 0
+            }
+            case .Right => its.width = Int(document.width) - its.x
+        }
+
+        return its
+    }
+
     // Tiles, and what lies between them.
 
-    var rest: F64[] => strip.children.map { child in
-        (child as? Tile).map { Dock.size * $0.share } ?? Dock.line
+    // Of a tile at rest with the room beside its picture: as the user wants it, or
+    // what there is room for.
+    var size: F64 {
+        get {
+            let wanted = F64(settings.size)
+            let count = F64(tiles.count)
+            let free = room - 2 * F64(Dock.margin) - 2 * Dock.padding - F64(strip.children.count - tiles.count) * Dock.line
+            if count == 0 || free <= 0 { return wanted }
+            return max(Dock.smallest, min(wanted, (free / count).rounded(.Down)))
+        }
+    }
+
+    // And right under the pointer.
+    var largest: F64 => settings.isMagnified ? max(size, F64(settings.largest)) : size
+
+    var rest: F64[] {
+        get {
+            let size = size
+            return strip.children.map { child in
+                (child as? Tile).map { size * $0.share } ?? Dock.line
+            }.toArray()
+        }
     }
 
     // What is left of a way after a time, as something that slows down.
@@ -684,12 +908,24 @@ public final class Dock {
         return all
     }
 
-    // Where the first tile begins at rest, from the middle and from the left.
+    // Where the first tile begins at rest, from the middle and from the start.
     // The strip is placed by the former, which no width of the window changes.
     var offset: F64 => -(width(of: rest) / 2).rounded(.Up)
-    var start: F64 => F64(document.width) / 2 + offset
+    var start: F64 => room / 2 + offset
 
-    fn point(at x: F32) {
+    // The pointer is at the edge of the screen, which brings the dock where it
+    // hides, or no longer.
+    fn reveal(_ isThere: Bool) {
+        if isThere != isAtEdge {
+            isAtEdge = isThere
+            document.requestFrames(for: strip)
+        }
+    }
+
+    // Whether it stays for as long as this does.
+    var isWanted: Bool => !settings.isHiding || isPointed || isAtEdge || isHeldOver || isOpen || dragged != none || looked != none
+
+    fn point(at x: F32, _ y: F32) {
         if isOpen {
             return
         }
@@ -697,13 +933,13 @@ public final class Dock {
         isPointed = true
         // From where the tiles are now to where that was at rest.
         var before = 0.0
-        var now = F64(strip.bounds.x) + Dock.padding
-        let at = F64(x)
+        var now = begin(strip.bounds) + Dock.padding
+        let at = along(x, y)
         var place = start + at - now
         let sizes = rest
         for (index, child) in strip.children.enumerated() {
             let size = sizes[index]
-            let its = F64(child.bounds.width)
+            let its = length(child.bounds)
             let into = at - now
             if into >= its {
                 place = start + before + size + into - its
@@ -770,6 +1006,13 @@ public final class Dock {
 
         let passed = (before.map { now - $0 } ?? .zero).inSeconds
         var isGoing = carry(passed)
+        let aim: F64 = isWanted ? 0 : 1
+        if hiding != aim {
+            let part = passed / 0.2
+            hiding = aim > hiding ? min(aim, hiding + part) : max(aim, hiding - part)
+            isGoing = isGoing || hiding != aim
+        }
+
         arrange()
         if let fan, fan.step(passed) { isGoing = true }
         if let its = closingFan {
@@ -852,17 +1095,32 @@ public final class Dock {
 
     fn arrange() {
         let shares = strip.children.map { ($0 as? Tile)?.share ?? 1 }
-        let made = Swell(strip.children.map { $0 is Tile ? Dock.size : Dock.line }, shares: shares, at: pointer - start, to: Dock.largest, reach: Dock.reach, strength: strength)
+        let whole = size
+        fitted = room
+        let made = Swell(strip.children.map { $0 is Tile ? whole : Dock.line }, shares: shares, at: pointer - start, to: largest, reach: Dock.reach, strength: strength)
         for (index, child) in strip.children.enumerated() where child is Tile {
             let size = made.sizes[index]
             child.setStyle("width", "\(size)px")
             child.setStyle("height", "\(size)px")
             let tile = child as Tile
             if tile.share < 1 { child.setStyle("padding", "\(4 * tile.share)px") } else { child.removeStyle("padding") }
-            if tile.slide != 0 { child.setStyle("translate", "\(tile.slide)px 0px") } else { child.removeStyle("translate") }
+            if tile.slide != 0 { child.setStyle("translate", isUpright ? "0px \(tile.slide)px" : "\(tile.slide)px 0px") } else { child.removeStyle("translate") }
+            tile.scale(to: size)
         }
 
-        strip.setStyle("margin-left", "\(offset + made.shift - Dock.padding)px")
+        // All of it goes out, and what is as large as its tiles with it.
+        let deep = whole + 2 * F64(Dock.inset)
+        let at = F64(Dock.margin) - hiding * (deep + 2 * F64(Dock.margin))
+        strip.setStyle(isUpright ? "margin-top" : "margin-left", "\(offset + made.shift - Dock.padding)px")
+        strip.setStyle(isUpright ? "width" : "height", "\(deep)px")
+        strip.setStyle(settings.position == .Bottom ? "bottom" : settings.position == .Left ? "left" : "right", "\(at)px")
+        for line in [separator, last] {
+            line.setStyle(isUpright ? "width" : "height", "\(max(8, whole - 12))px")
+        }
+
+        edge.setStyle(isUpright ? "width" : "height", "\(hiding == 1 ? 2 : Dock.margin)px")
+        edge.removeStyle(isUpright ? "height" : "width")
+        edge.setStyle("display", settings.isHiding ? "block" : "none")
     }
 
     // Moving a tile.
@@ -874,10 +1132,10 @@ public final class Dock {
                 closeFan()
                 if dragged !== tile { lift(tile, event) }
                 menu.close()
-                point(at: event.x)
+                point(at: event.x, event.y)
                 name(none)
                 carried?.hold(at: F64(event.x), F64(event.y))
-                isOut = F64(event.y) < F64(Dock.height) - F64(Dock.reserved) - F64(Dock.away)
+                isOut = away(event.x, event.y) > F64(Dock.reserved(settings)) + Dock.away
                 if !isOut { move(tile) }
                 // It takes what is let go over it, and says so before.
                 trashTile?.mark("takes", isOverTrash(event) && canTakeOut(tile))
@@ -898,7 +1156,7 @@ public final class Dock {
 
     var trashTile: Tile? => tiles.last { $0.isTrash }
 
-    fn isOverTrash(_ event: DragEvent) -> Bool => trashTile.map { !isOut && under === $0 && event.y >= $0.bounds.y } ?? false
+    fn isOverTrash(_ event: DragEvent) -> Bool => trashTile.map { !isOut && under === $0 && reaches($0, event.x, event.y) } ?? false
 
     // It is at the pointer, and where it was is room for it.
     fn lift(_ tile: Tile, _ event: DragEvent) {
@@ -964,7 +1222,7 @@ public final class Dock {
         }
 
         guard installed.contains(tile.application) else { return }
-        let to = max(0, Int(((pointer - start) / Dock.size).rounded(.Down)))
+        let to = max(0, Int(((pointer - start) / size).rounded(.Down)))
         if !wasPinned && to >= pinned.count {
             if pinned.contains(tile.application) {
                 // Before it is none that is kept, so that its tile stays.
@@ -990,7 +1248,7 @@ public final class Dock {
         guard let from = shownFolders.firstIndex(where: { tile.application == "\(Dock.folder)\($0.path)" }),
             let first = tiles.firstIndex(where: { $0.isFolder }) else { return }
         let begin = start + width(of: rest.prefix(strip.children.firstIndex { $0 === tiles[first] } ?? 0).toArray())
-        let to = Int(((pointer - begin) / Dock.size).rounded(.Down))
+        let to = Int(((pointer - begin) / size).rounded(.Down))
         let at = max(0, min(to, shownFolders.count - 1))
         if at == from { return }
         var order = shownFolders
@@ -1067,6 +1325,7 @@ public final class Dock {
             menu.addSeparator()
         }
 
+        if tile.window == none { addItems(of: tile.application) }
         if tile.window == none && tile.application == desktop {
             addDesktop(its)
             open(at: tile)
@@ -1119,11 +1378,63 @@ public final class Dock {
         open(at: tile)
     }
 
-    fn open(at tile: Tile) {
+    // What the application itself has in it, while it runs.
+    fn addItems(of application: String) {
+        guard let items = states[application]?.items, !items.isEmpty else { return }
+        for item in items {
+            if item.title.isEmpty {
+                menu.addSeparator()
+                continue
+            }
+
+            let id = item.id
+            let made = add(item.title, [weak self] {
+                if let self { self.chosen(application, id) }
+            })
+
+            made.isDisabled = !item.isEnabled
+            if item.isTicked {
+                made.toggle = .CheckBox
+                made.isChecked = true
+            }
+        }
+
+        menu.addSeparator()
+    }
+
+    // The dock's own, as of what is in it: how it is.
+    fn openOwnMenu() {
+        closeFan()
+        menu.close()
+        menu.clearItems()
+        add(settings.isHiding ? "Turn Hiding Off" : "Turn Hiding On", [weak self] { self?.change { $0.isHiding = !$0.isHiding } })
+        add(settings.isMagnified ? "Turn Magnification Off" : "Turn Magnification On", [weak self] { self?.change { $0.isMagnified = !$0.isMagnified } })
+        let positions = menu.addSubmenu("Position on Screen")
+        for (title, position) in [("Left", DockPosition.Left), ("Bottom", .Bottom), ("Right", .Right)] {
+            let item = positions.addItem(title)
+            item.toggle = .CheckBox
+            item.isChecked = settings.position == position
+            EventRouter.addHandler(ClickEvent.self, on: item, [weak self] { _, _ in
+                self?.change { $0.position = position }
+            })
+        }
+
+        menu.addSeparator()
+        ask("Dock Settings…", .DockSettings)
+        if let under { open(at: under) } else { open(at: separator.document == none ? last : separator) }
+    }
+
+    fn change(_ how: (inout DockSettings) -> ()) {
+        var next = settings
+        how(&next)
+        changed(next)
+    }
+
+    fn open(at place: Element) {
         name(none)
-        menu.placement = .Top
+        menu.placement = settings.position == .Bottom ? .Top : settings.position == .Left ? .Right : .Left
         menu.gap = 10
-        menu.open(at: tile)
+        menu.open(at: place)
     }
 
     fn ask(_ label: String, _ what: DesktopRequest) {
@@ -1186,6 +1497,10 @@ public final class Dock {
         if isPointed && !menu.isOpen && !strip.state.contains(.Hover) {
             leave()
         }
+
+        // The screen has another size than they were made to fit.
+        if fitted != room { arrange() }
+        if hiding != (isWanted ? 0 : 1) { document.requestFrames(for: strip) }
     }
 }
 

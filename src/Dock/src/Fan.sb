@@ -6,6 +6,7 @@ import Anbu.Input
 import Anbu.Symbols
 import Sable.Drawing
 import Sable.Math
+import Services
 
 /// Something in a folder of the dock.
 @derive(Equatable)
@@ -27,6 +28,9 @@ public struct DockFile: Sendable {
 /// bow, the first the lowest, and the folder itself on top. They come out of the
 /// tile one after the other, and go back into it. The folder has an arrow, as it
 /// leads on.
+///
+/// Beside a dock at a side of the screen they are in a column, as far as that
+/// reaches from the tile to the other end of the screen.
 final class Fan {
     /// How many of a folder's there is room for.
     static let most: Int = 8
@@ -43,6 +47,7 @@ final class Fan {
     static let back: F64 = 0.16
 
     let tile: Tile
+    let settings: DockSettings
     let element: Element = Element("dock-fan")
     var items: FanItem[] = []
 
@@ -50,8 +55,9 @@ final class Fan {
     var seconds: F64 = 0
     var isClosing = false
 
-    init(_ tile: Tile, _ files: DockFile[], more: Int, folder: DockFolder, chosen: @escaping (String) -> ()) {
+    init(_ tile: Tile, _ files: DockFile[], more: Int, folder: DockFolder, _ settings: DockSettings, chosen: @escaping (String) -> ()) {
         self.tile = tile
+        self.settings = settings
         for file in files {
             items.append(FanItem(file.name, Picture(source: file.art)))
         }
@@ -66,8 +72,6 @@ final class Fan {
 
             element.append(item)
         }
-
-        show()
     }
 
     // On glass of its own.
@@ -99,17 +103,32 @@ final class Fan {
         return 1 + 2.1 * left * left * left + 1.1 * left * left
     }
 
+    /// Places them, once they are in the document.
     fn show() {
         let its = tile.bounds
         let from = (x: F64(its.x + its.width / 2), y: F64(its.y + its.height / 2))
-        let foot = F64(Dock.height - Dock.reserved) - Fan.gap - Fan.size / 2
         for (index, item) in items.enumerated() {
             let part = isClosing ? 1 - min(1, seconds / Fan.back) : max(0, min(1, (seconds - Fan.later * F64(index)) / Fan.time))
             let far = isClosing ? part : Fan.eased(part)
-            // The higher, the further to the right.
-            let bow = F64(index * index) * 0.9
-            item.place(x: from.x + bow * far, y: from.y + (foot - F64(index) * Fan.step - from.y) * far, size: Fan.size * (0.4 + 0.6 * far), opacity: min(1, part * 2), isOut: !isClosing && part * 2 >= 1)
+            let to = place(of: index, from)
+            item.place(x: from.x + (to.x - from.x) * far, y: from.y + (to.y - from.y) * far, size: Fan.size * (0.4 + 0.6 * far), opacity: min(1, part * 2), isOut: !isClosing && part * 2 >= 1, isAtLeft: settings.position == .Left)
         }
+    }
+
+    // Where the middle of its picture is once it is out.
+    fn place(of index: Int, _ from: (x: F64, y: F64)) -> (x: F64, y: F64) {
+        let (width, height) = (F64(element.document?.width ?? 0), F64(element.document?.height ?? 0))
+        let deep = F64(Dock.reserved(settings)) + Fan.gap + Fan.size / 2
+        if settings.position == .Bottom {
+            // The higher, the further to the right.
+            return (x: from.x + F64(index * index) * 0.9, y: height - deep - F64(index) * Fan.step)
+        }
+
+        let (least, most) = (Fan.size / 2 + 8, height - Fan.size / 2 - 8)
+        let step = from.y > height / 2 ? -Fan.step : Fan.step
+        let end = from.y + step * F64(items.count - 1)
+        let shift = max(least, min(most, end)) - end
+        return (x: settings.position == .Left ? deep : width - deep, y: max(least, min(most, from.y + shift + step * F64(index))))
     }
 
     /// Where the glass of the names is, of those that are out.
@@ -144,13 +163,13 @@ final class FanItem: Control {
     override var accessibleRole: AccessibleRole => .Button
     override var nativeAccessibleName: String? => name.text
 
-    // By the middle of its picture, which is at its right end.
-    fn place(x: F64, y: F64, size whole: F64, opacity: F64, isOut: Bool) {
+    // By the middle of its picture, which is at the end towards the dock.
+    fn place(x: F64, y: F64, size whole: F64, opacity: F64, isOut: Bool, isAtLeft: Bool) {
         let size = whole * share
         self.isOut = isOut
         // On the way it is over the tile, whose clicks are not its own.
         setStyle("pointer-events", isOut ? "auto" : "none")
-        setStyle("right", "calc(100% - \(x + size / 2)px)")
+        if isAtLeft { setStyle("left", "\(x - size / 2)px") } else { setStyle("right", "calc(100% - \(x + size / 2)px)") }
         setStyle("top", "\(y - Fan.size / 2)px")
         setStyle("opacity", "\(opacity)")
         picture.setStyle("width", "\(size)px")

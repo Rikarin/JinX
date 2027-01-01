@@ -35,13 +35,16 @@ fn shown(_ items: FolderItem[] = three, places: Places = Places()) -> (TestDocum
         _ = try? ui.document.images.add(encoded: bytes, named: FilePath(path).stem ?? path)
     }
 
-    let desktop = Desktop(in: ui.document, places: places, top: 28, bottom: 74)
+    var taken = DeskEdges()
+    taken.top = 28
+    taken.bottom = 74
+    let desktop = Desktop(in: ui.document, places: places, taken: taken)
     let said = Said()
     said.desktop = desktop
     fn names(_ files: FilePath[]) -> String => files.map { $0.fileName! }.joined(separator: " ")
     desktop.opens = { said.lines.append("open \(names($0))") }
     desktop.puts = { said.lines.append("\($2 ? "copy" : "move") \(names($0)) to \($1.fileName!)") }
-    desktop.trashes = { said.lines.append("trash \(names($0))") }
+    desktop.gives = { said.lines.append("\($2 ? "copy" : "give") \(names($0)) at \(Int($1.y))") }
     desktop.renames = { said.lines.append("rename \($0.fileName!) to \($1)") }
     desktop.menus = { _ in said.lines.append("menu") }
     desktop.kept = { said.places = $0 }
@@ -197,11 +200,14 @@ fn aFrameSelectsWhatItReaches() {
 }
 
 @test
-fn oneIsDraggedToAPlaceIntoAFolderAndToTheTrash() {
+fn oneIsDraggedToAPlaceIntoAFolderAndToTheDock() {
     let (ui, desktop, said) = shown()
-    desktop.isTrash = { $0.y > 500 }
     var isLit = false
-    desktop.lightsTrash = { isLit = $0 }
+    desktop.holds = { files, point in
+        isLit = !files.isEmpty && (point?.y ?? 0) > 500
+        return isLit
+    }
+
     fn drag(_ from: (F32, F32), _ to: (F32, F32), looks: () -> () = { }) {
         ui.movePointer(x: from.0, y: from.1)
         ui.press()
@@ -223,7 +229,19 @@ fn oneIsDraggedToAPlaceIntoAFolderAndToTheTrash() {
     drag(at(ui, "a.txt"), at(ui, "Things"))
     expect(said.lines == ["move a.txt to Things"], "\(said.lines)")
     drag(at(ui, "b.txt"), (300, 530)) { expect(isLit) }
-    expect(said.lines.last == "trash b.txt" && !isLit, "\(said.lines)")
+    expect(said.lines.last == "give b.txt at 530" && !isLit, "\(said.lines)")
+}
+
+@test
+fn theyKeepClearOfADockAtASide() {
+    let (ui, desktop, _) = shown()
+    let before = at(ui, "a.txt")
+    var taken = desktop.taken
+    taken.bottom = 0
+    taken.right = 74
+    desktop.taken = taken
+    turn(ui, desktop)
+    expect(at(ui, "a.txt") == (before.0 - 74, before.1), "\(before) \(at(ui, "a.txt"))")
 }
 
 @test

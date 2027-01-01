@@ -1,0 +1,83 @@
+module DockLink
+
+import DBus
+import Sable.Concurrency
+public import Services
+
+/// What applications say on their tiles, for as long as they are on the bus.
+@immutable
+public final class DockBoard: DockTiles {
+    /// More than that is on no tile.
+    static let letters: Int = 6
+    static let entries: Int = 40
+
+    struct Said {
+        let application: String
+
+        /// By the name of its connection, which the bus gives.
+        let owner: String
+        let state: DockState
+    }
+
+    /// The one that spoke last is last.
+    let all: Mutex<Said[]> = Mutex([])
+    let changed: @Sendable () -> ()
+
+    public let chosen: Signal<DockChoice> = Signal()
+
+    /// `changed` is called on whatever thread the bus is heard on.
+    public init(_ changed: @escaping @Sendable () -> ()) {
+        self.changed = changed
+    }
+
+    /// By application. One that runs twice has what was said last.
+    public var states: [String: DockState] {
+        get {
+            var states: [String: DockState] = [:]
+            for said in all.withLock({ $0 }) {
+                states[said.application] = said.state
+            }
+
+            return states
+        }
+    }
+
+    public async fn show(_ application: String, _ state: DockState) throws {
+        let owner = Caller.current?.name ?? ""
+        var held = state
+        held.badge = String(state.badge.prefix(DockBoard.letters))
+        held.items = state.items.prefix(DockBoard.entries).toArray()
+        // What is no number is no progress.
+        held.progress = state.progress >= 0 ? state.progress > 1 ? 1 : state.progress : -1
+        let said = Said { application: application, owner: owner, state: held }
+        all.withLock { all in
+            all.removeAll { $0.application == application && $0.owner == owner }
+            if !held.isEmpty { all.append(said) }
+        }
+
+        changed()
+    }
+
+    /// A connection has left the bus, and what it said with it.
+    public fn leave(_ owner: String) {
+        let isOther = all.withLock { all in
+            let before = all.count
+            all.removeAll { $0.owner == owner }
+            return all.count != before
+        }
+
+        if isOther { changed() }
+    }
+
+    /// Nobody is there any more.
+    public fn clear() {
+        all.withLock { $0 = [] }
+        changed()
+    }
+
+    /// The user chose an entry of an application, which alone is told.
+    fn choose(_ id: U32, of application: String, on connection: Connection) {
+        guard let said = all.withLock({ $0.last { $0.application == application } }), said.state.items.contains(where: { $0.id == id && $0.isEnabled }) else { return }
+        chosen.send(DockChoice { application: application, id: id }, to: .named(said.owner, on: connection))
+    }
+}

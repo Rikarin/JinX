@@ -1,0 +1,64 @@
+@component DockPane
+@tag dock-pane
+@param settings: Settings
+<!-- How the dock is. -->
+<style>
+    :host { @apply flex flex-col grow min-h-0 px-5 gap-2; }
+    dock-row { @apply flex items-center gap-3 py-2 border-b border-line; min-height: 44px; }
+    dock-row.last { border-width: 0px; }
+    dock-name { @apply grow; }
+    dock-slider { @apply flex flex-col; }
+    dock-ends { @apply flex justify-between text-[11px] text-muted; }
+</style>
+<settings-card>
+    <dock-row>
+        <dock-name>Size</dock-name>
+        <dock-slider>
+            <Slider class="w-56" use:name="Size" minimum="32" maximum="96" value="@F64(settings.dock.value.size)" change:value="@size"/>
+            <dock-ends><dock-end>Small</dock-end><dock-end>Large</dock-end></dock-ends>
+        </dock-slider>
+    </dock-row>
+    <dock-row>
+        <dock-name>Magnification</dock-name>
+        <dock-slider>
+            <Slider class="w-56" use:name="Magnification" minimum="48" maximum="128" isDisabled="@(!settings.dock.value.isMagnified)" value="@F64(settings.dock.value.largest)" change:value="@largest"/>
+            <dock-ends><dock-end>Small</dock-end><dock-end>Large</dock-end></dock-ends>
+        </dock-slider>
+        <Switch use:name="Magnify under the pointer" isChecked="@settings.dock.value.isMagnified" change:isChecked="@magnify"/>
+    </dock-row>
+    <dock-row>
+        <dock-name>Position on screen</dock-name>
+        <SegmentedControl value="@settings.dock.value.position.word" use:name="Position on screen" change:value="@place">
+            <Segment label="Left" value="left"/>
+            <Segment label="Bottom" value="bottom"/>
+            <Segment label="Right" value="right"/>
+        </SegmentedControl>
+    </dock-row>
+    <dock-row class="last">
+        <dock-name>Automatically hide and show the dock</dock-name>
+        <Switch use:name="Automatically hide and show the dock" isChecked="@settings.dock.value.isHiding" change:isChecked="@hide"/>
+    </dock-row>
+</settings-card>
+<pane-problem>@settings.dockProblem.value</pane-problem>
+
+@code {
+    fn size(_ value: F64) {
+        settings.change { $0.size = Int(value.rounded()) }
+    }
+
+    fn largest(_ value: F64) {
+        settings.change { $0.largest = Int(value.rounded()) }
+    }
+
+    fn magnify(_ isOn: Bool) {
+        settings.change { $0.isMagnified = isOn }
+    }
+
+    fn place(_ word: String) {
+        if let position = DockPosition.all.first(where: { $0.word == word }) { settings.change { $0.position = position } }
+    }
+
+    fn hide(_ isOn: Bool) {
+        settings.change { $0.isHiding = isOn }
+    }
+}

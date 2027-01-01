@@ -85,6 +85,14 @@ public fn build(_ app: App) {
     app.add(large, to: "View")
     app.add(EditorCommand("view.controls", title: "Every Control", run: { app.openWindow("Controls", width: 720, "ui/controls.axml", "hello", hello) }), KeyChord(.E, .Control), to: "View")
 
+    // All that the dock shows of an application, to be looked at.
+    app.add(EditorCommand("dock.badge", title: "Count on the Dock", run: { app.dock.badge = "\(((try? Int.parse(app.dock.badge)) ?? 0) + 1)" }), to: "View")
+    app.add(EditorCommand("dock.progress", title: "Progress on the Dock", run: { app.dock.progress = (app.dock.progress ?? 0) >= 1 ? none : (app.dock.progress ?? 0) + 0.25 }), to: "View")
+    app.dock.add(app.commands.command("dock.badge")!)
+    app.dock.add(EditorCommand("dock.clear", title: "Clear the Badge", run: { app.dock.badge = "" }))
+    app.dock.separate()
+    app.dock.add(large)
+
     app.add(EditorCommand("view.charts", title: "Every Chart", run: { app.openWindow("Charts", width: 900, "ui/charts.axml", "hello", hello) }), KeyChord(.R, .Control), to: "View")
 
     app.started = { running in

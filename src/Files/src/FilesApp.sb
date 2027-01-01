@@ -93,6 +93,7 @@ public fn build(_ app: App, _ files: Files, recent: RecentFolders? = none, begin
         files.thumbnails?.turn()
         glancing?.turn()
         work = showWork(app, files, work)
+        app.dock.progress = files.work.long.first?.worker.progress.fraction
         refuse(running, drag.map { $0.isRunning && !$0.isTaken } ?? false)
         if files.title != title {
             title = files.title
@@ -214,6 +215,7 @@ fn addCommands(_ app: App, _ files: Files, _ glancing: Glancing?) {
     let shift = KeyModifiers.Control | .Shift
     let option = KeyModifiers.Control | .Alt
     add("file.window", "New Window", KeyChord(.N, .Control), to: "File") { app.openAnother(files.folder) }
+    app.dock.add(app.commands.command("file.window")!)
     add("file.tab", "New Tab", KeyChord(.T, .Control), to: "File") { files.addTab() }
     add("file.folder", "New Folder", KeyChord(.N, shift), to: "File", if: { files.canPut }) { files.newFolder() }
     app.separate(in: "File")

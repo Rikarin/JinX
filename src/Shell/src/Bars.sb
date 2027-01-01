@@ -5,6 +5,7 @@ import Anbu.Input
 import Bundle
 import Desktop
 import Dock
+import DockLink
 import FileWork
 import Folders
 import Platform
@@ -33,6 +34,10 @@ final class Bars {
     /// Those of hidden applications.
     var hidden: U32[] = []
     var docks: [U32: DockPart] = [:]
+    let dockLink: DockLink
+
+    /// How the user wants the dock.
+    var look = DockSettings()
     var switchers: [U32: SwitcherPart] = [:]
     var status: StatusItem[] = []
 
@@ -68,6 +73,8 @@ final class Bars {
         let waker = platform.waker
         trash = TrashWatch(.ofUser()) { waker.wake() }
         folders = DockFolders { waker.wake() }
+        dockLink = DockLink(wake: { waker.wake() }, said: { say($0) })
+        dockLink.begin()
         applications.follow { waker.wake() }
         deskFiles = DeskFiles { waker.wake() }
         workWindow = WorkWindow(on: platform, deskFiles.work)
@@ -109,7 +116,7 @@ final class Bars {
 
         for display in displays where desks[display.id] == none {
             do {
-                let desk = try DeskPart(on: platform, display.index, applications, places: Places(deskList.flatMap { try? File.read($0) } ?? ""))
+                let desk = try DeskPart(on: platform, display.index, applications, places: Places(deskList.flatMap { try? File.read($0) } ?? ""), look)
                 listen(to: desk, of: display.id)
                 desks[display.id] = desk
             } catch {
@@ -127,9 +134,17 @@ final class Bars {
 
         for display in displays where docks[display.id] == none {
             do {
-                let dock = try DockPart(on: platform, display.index, link, applications)
+                let dock = try DockPart(on: platform, display.index, link, applications, look)
                 dock.dock.show(windows, inBar: inBar, hidden: hidden)
+                dock.dock.show(states: dockLink.board.states)
                 dock.dock.quit = [weak self] { application in self?.quit(application) }
+                dock.dock.takes = [weak self] { target, files in self?.isTaken(files, by: target) ?? false }
+                dock.dock.gives = [weak self] { target, files, copies in self?.give(files, to: target, copies: copies) }
+                dock.dock.chosen = [weak self] { application, id in self?.dockLink.choose(id, of: application) }
+                dock.dock.changed = [weak self] { next in
+                    if let self { self.dockLink.change(self.look, to: next) }
+                }
+
                 dock.changed = [weak self, weak dock] {
                     if let self {
                         for other in self.docks.values where other !== dock {
@@ -414,7 +429,6 @@ final class Bars {
         desktop.puts = [weak self] { files, folder, copies in self?.deskFiles.put(files, in: folder, copies: copies) }
         desktop.glances = [weak self] { self?.chose(46) }
         desktop.leavesGlance = [weak self] { self?.glanceWindow.leave() ?? false }
-        desktop.trashes = [weak self] { files in self?.deskFiles.toTrash(files) }
         desktop.renames = [weak self] { file, name in self?.deskFiles.rename(file, to: name) }
         desktop.kept = [weak self] { places in self?.keep(places) }
         desktop.menus = [weak self, weak desktop] { point in
@@ -427,14 +441,65 @@ final class Bars {
             bar.top.open(entries, at: point)
         }
 
-        // The dock is at the bottom of the same screen, in a window of its own.
-        desktop.isTrash = [weak self, weak desk] { point in
-            guard let place = self?.docks[display]?.dock.trashPlace, let desk else { return false }
-            let y = point.y - F32(desk.window.size.y) + F32(Dock.height)
-            return point.x >= F32(place.x) && point.x < F32(place.x + place.width) && y >= F32(place.y)
+        // The dock is at the same screen, in a window of its own.
+        desktop.holds = [weak self] { files, point in
+            guard let dock = self?.docks[display] else { return false }
+            let from = dock.corner
+            return dock.dock.hold(files, at: point.map { PointF(x: $0.x - F32(from.x), y: $0.y - F32(from.y)) }) != none
         }
 
-        desktop.lightsTrash = [weak self] { isLit in self?.docks[display]?.dock.light(trash: isLit) }
+        desktop.gives = [weak self] { files, point, copies in
+            guard let dock = self?.docks[display] else { return }
+            let from = dock.corner
+            _ = dock.dock.give(files, at: PointF(x: point.x - F32(from.x), y: point.y - F32(from.y)), copies: copies)
+        }
+    }
+
+    // What is over the dock. Of what another program drags it is not known yet
+    // what it is, and then it is enough that there is something.
+    fn isTaken(_ files: FilePath[], by target: DockTarget) -> Bool {
+        match target {
+            case .Trash => return true
+            case .Folder(let path) => {
+                let into = FilePath(path)
+                return !files.contains { $0 == into || $0.parent == into }
+            }
+            case .Application(let id) => {
+                guard let bundle = applications.all.first(where: { $0.info.identifier == id }) else { return false }
+                let isFiles = id == DesktopMenus.application
+                if files.isEmpty { return isFiles || !bundle.info.documentTypes.isEmpty }
+                if isFiles {
+                    return files.allSatisfy { Directory.exists($0) }
+                }
+
+                return applications.openers(of: files).contains { $0.info.identifier == id }
+            }
+            case _ => return false
+        }
+    }
+
+    fn give(_ files: FilePath[], to target: DockTarget, copies: Bool) {
+        match target {
+            case .Trash               => deskFiles.toTrash(files)
+            case .Folder(let path)    => deskFiles.put(files, in: FilePath(path), copies: copies)
+            case .Application(let id) => open(files, with: applications.all.first { $0.info.identifier == id })
+            case _                    => ()
+        }
+    }
+
+    /// Has every dock, and the icons beside it, as the user wants it.
+    fn apply(_ next: DockSettings) {
+        if next == look { return }
+        look = next
+        for dock in docks.values {
+            dock.apply(next)
+        }
+
+        for desk in desks.values {
+            desk.desktop.taken = DeskPart.taken(by: next)
+        }
+
+        say("dock at the \(next.position.word), \(next.size)\(next.isMagnified ? " to \(next.largest)" : "")\(next.isHiding ? ", hiding" : "")")
     }
 
     fn keep(_ places: Places) {
@@ -652,7 +717,13 @@ final class Bars {
         }
 
         let shown = folders.shown
+        while let next = dockLink.settings.tryReceive() {
+            apply(next)
+        }
+
+        let states = dockLink.board.states
         for dock in docks.values {
+            dock.dock.show(states: states)
             dock.dock.show(folders: shown)
             dock.dock.showTrash(isFull: trash.isFull)
             wantsFrames = dock.turn() || wantsFrames

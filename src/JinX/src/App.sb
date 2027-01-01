@@ -43,6 +43,9 @@ public final class App {
     public let commands: CommandRegistry = CommandRegistry()
     let keys: KeyMap = KeyMap()
 
+    /// Its tile in the dock.
+    public let dock: AppDock
+
     /// What the user has chosen, from one start to the next.
     public let preferences: Preferences
 
@@ -159,6 +162,7 @@ public final class App {
         self.views = views
         self.platform = platform
         self.kind = kind
+        dock = AppDock(commands)
         self.preferences = preferences ?? Preferences()
         options.title = name
         options.application = name
@@ -225,12 +229,16 @@ public final class App {
         let app = App(id, kind, views: views, preferences: Preferences(of: id), on: platform)
         app.one = one
         app.recent = { await $0.asked() }
+        let waker = platform.waker
+        let tile = DockTileLink(id) { waker.wake() }
+        app.dock.link = tile
         app.options.read(given)
         app.found = App.found(in: given)
         app.arguments = given.filter { !$0.hasPrefix("-") }
         // It disposes the platform.
         let code = UiApplication.run(app.hooked(build)) { _ in platform }
         app.ended()
+        tile.close()
         app.preferences.close()
         app.one?.close()
         return code
@@ -575,6 +583,7 @@ public final class App {
         filing?.turn()
         markActive(application)
         frame(application)
+        dock.turn(in: document)
         // Those that the user closed, and those that the application just did.
         for opened in beside where opened.window.isClosed {
             opened.closed()

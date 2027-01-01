@@ -18,7 +18,7 @@ let icon: String = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'><r
 
 /// One of Files, Notes and Paint, all kept, on a screen 800 wide.
 fn shown() -> (TestDocument, Dock, Said) {
-    let ui = TestDocument(width: 800, height: F32(Dock.height))
+    let ui = TestDocument(width: 800, height: F32(Dock.depth))
     ControlTheme.install(in: ui.document)
     for sheet in Look.sheets(with: Dock.sheet) {
         ui.load(sheet)
@@ -194,7 +194,7 @@ fn whatIsOnlyInTheBarRunsInTheBackground() {
 fn itIsInTheMiddleOfAnyWidth() {
     let (ui, _, _) = shown()
     expect(middle(ui, 1).0 == 400)
-    ui.document.resize(width: 1280, height: F32(Dock.height))
+    ui.document.resize(width: 1280, height: F32(Dock.depth))
     ui.run(.Layout)
     expect(middle(ui, 1).0 == 640)
 }
@@ -366,7 +366,7 @@ fn itsMenuKeepsAndQuits() {
         expect(dock.isOpen && dock.touched() == none)
         let menu = ui.query("menu").single() as! Menu
         let its = menu.bounds
-        expect(its.y >= 0 && its.y + its.height <= F32(Dock.height - 60))
+        expect(its.y >= 0 && its.y + its.height <= F32(Dock.depth - 60))
         let item = menu.items.first { $0.label == label }!.bounds
         ui.click(x: item.x + item.width / 2, y: item.y + item.height / 2)
         ui.run(.Layout)

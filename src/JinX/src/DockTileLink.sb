@@ -1,0 +1,69 @@
+module JinX
+
+import Sable.Concurrency
+import Services
+
+/// What an application says on its tile, told to the dock on the session's bus
+/// beside the frame loop, and again to a dock that was started anew.
+@immutable
+final class DockTileLink {
+    let application: String
+    let wake: @Sendable () -> ()
+
+    /// The entries that the user chose.
+    let chosen: Channel<U32> = Channel()
+
+    /// The last there is; none before the first, for which the bus is not asked.
+    let last: Mutex<DockState?> = Mutex(none)
+    let steps: Channel<Bool> = Channel()
+    let bus: Mutex<Connection?> = Mutex(none)
+
+    init(_ application: String, wake: @escaping @Sendable () -> ()) {
+        self.application = application
+        self.wake = wake
+    }
+
+    fn tell(_ state: DockState) {
+        let isFirst = last.withLock { last in
+            let isFirst = last == none
+            last = state
+            return isFirst
+        }
+
+        steps.trySend(true)
+        if isFirst {
+            _ = Task.detached { await self.run() }
+        }
+    }
+
+    async fn run() {
+        // A desktop without a dock is none to complain about.
+        guard let connection = try? await Connection.session() else { return }
+        bus.withLock { $0 = connection }
+        let client = DockTilesClient(connection, patience: .seconds(5))
+        let name = "org.freedesktop.DBus"
+        guard let choices = try? await client.chosen.values(), let owners = try? await connection.signals(from: name, "/org/freedesktop/DBus", name, "NameOwnerChanged") else { return }
+        let (application, chosen, steps) = (application, chosen, steps)
+        _ = Task.detached {
+            for await choice in choices where choice.application == application {
+                chosen.trySend(choice.id)
+                self.wake()
+            }
+        }
+
+        _ = Task.detached {
+            for await owner in owners {
+                if let said = try? owner.values(), said.count == 3, said[0].text == "io.jinx.Dock", said[2].text != "" { steps.trySend(true) }
+            }
+        }
+
+        for await _ in steps {
+            if let state = last.withLock({ $0 }) { try? await client.show(application, state) }
+        }
+    }
+
+    fn close() {
+        steps.close()
+        bus.withLock { $0?.close() }
+    }
+}

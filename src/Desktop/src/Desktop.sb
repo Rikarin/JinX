@@ -28,7 +28,6 @@ public final class Desktop {
 
     /// Files are to go into one of the folders here, or with Option a copy.
     public var puts: (FilePath[], FilePath, Bool) -> () = { _, _, _ in }
-    public var trashes: (FilePath[]) -> () = { _ in }
     public var renames: (FilePath, String) -> () = { _, _ in }
 
     /// The menu is to be opened at a point: that of what is selected, or of the
@@ -38,10 +37,12 @@ public final class Desktop {
     /// The icons are at other places, to be kept.
     public var kept: (Places) -> () = { _ in }
 
-    /// Whether the dock's Trash is at a point; and it is told whether files are
-    /// held over it. The pointer is this window's until it lets go.
-    public var isTrash: (PointF) -> Bool = { _ in false }
-    public var lightsTrash: (Bool) -> () = { _ in }
+    /// Whether something of the dock takes files that are held at a point; at none
+    /// they are held no more. The pointer is this window's until it lets go.
+    public var holds: (FilePath[], PointF?) -> Bool = { _, _ in false }
+
+    /// They were let go over that; with Option, to be copied.
+    public var gives: (FilePath[], PointF, Bool) -> () = { _, _, _ in }
 
     static let cell: F32 = 112
     static let margin: F32 = 8
@@ -49,9 +50,18 @@ public final class Desktop {
     let document: Document
     let field: Element = Element("desk-icons")
 
-    // What the bar and the dock take of the screen.
-    let top: F32
-    let bottom: F32
+    /// What the bar and the dock take of the screen.
+    public var taken: DeskEdges {
+        didSet {
+            if taken != oldValue {
+                place()
+                draw()
+            }
+        }
+    }
+
+    var top: F32 => F32(taken.top)
+    var bottom: F32 => F32(taken.bottom)
 
     var items: FolderItem[] = []
     var icons: DeskIcon[] = []
@@ -71,7 +81,7 @@ public final class Desktop {
     // The icons that are dragged, and the folder they are over.
     var held: (names: String[], shown: Element)? = none
     var target: DeskIcon? = none
-    var isOverTrash = false
+    var isOverDock = false
 
     // The name that is typed; and what was in it as something else was pressed,
     // which is taken with the next frame.
@@ -79,11 +89,10 @@ public final class Desktop {
     var left: String? = none
     var toName: String? = none
 
-    public init(in document: Document, places: Places = Places(), top: Int, bottom: Int) {
+    public init(in document: Document, places: Places = Places(), taken: DeskEdges) {
         self.document = document
         self.places = places
-        self.top = F32(top)
-        self.bottom = F32(bottom)
+        self.taken = taken
         document.root.append(field)
         listen()
     }
@@ -127,7 +136,7 @@ public final class Desktop {
         }
     }
 
-    var grid: Grid => Grid(columns: max(1, Int((size.0 - 2 * Desktop.margin) / Desktop.cell)), rows: max(1, Int((size.1 - top - bottom - Desktop.margin) / Desktop.cell)))
+    var grid: Grid => Grid(columns: max(1, Int((size.0 - F32(taken.left) - F32(taken.right) - 2 * Desktop.margin) / Desktop.cell)), rows: max(1, Int((size.1 - top - bottom - Desktop.margin) / Desktop.cell)))
 
     // Gives each its place on this screen. What the user chose is kept as it is,
     // for the screen that has room for it.
@@ -157,7 +166,7 @@ public final class Desktop {
         }
     }
 
-    fn corner(of cell: Cell) -> PointF => PointF(x: size.0 - Desktop.margin - F32(cell.column + 1) * Desktop.cell, y: top + Desktop.margin + F32(cell.row) * Desktop.cell)
+    fn corner(of cell: Cell) -> PointF => PointF(x: size.0 - F32(taken.right) - Desktop.margin - F32(cell.column + 1) * Desktop.cell, y: top + Desktop.margin + F32(cell.row) * Desktop.cell)
 
     // The corner of an icon: that of its cell, or where it was let go, as far as
     // this screen reaches.
@@ -166,7 +175,7 @@ public final class Desktop {
         return cells[name].map { corner(of: $0) }
     }
 
-    fn within(_ point: PointF) -> PointF => PointF(x: max(0, min(point.x, size.0 - Desktop.cell)), y: max(top, min(point.y, size.1 - bottom - Desktop.cell)))
+    fn within(_ point: PointF) -> PointF => PointF(x: max(F32(taken.left), min(point.x, size.0 - F32(taken.right) - Desktop.cell)), y: max(top, min(point.y, size.1 - bottom - Desktop.cell)))
 
     fn draw() {
         for icon in icons {
@@ -414,9 +423,9 @@ public final class Desktop {
         guard let held else { return }
         held.shown.setStyle("translate", "\(event.totalX)px \(event.totalY)px")
         let point = event.point
-        isOverTrash = event.phase != .Canceled && isTrash(point)
-        lightsTrash(isOverTrash && event.phase.isRunning)
-        let under = isOverTrash ? none : icon(at: point)
+        let files = items.filter { held.names.contains($0.name) }.map { $0.path }.toArray()
+        isOverDock = event.phase != .Canceled && holds(files, point)
+        let under = isOverDock ? none : icon(at: point)
         target = under.flatMap { $0.item.opens && !held.names.contains($0.item.name) ? $0 : none }
         if event.phase.isRunning {
             draw()
@@ -424,13 +433,12 @@ public final class Desktop {
         }
 
         let names = held.names
-        let files = items.filter { held.names.contains($0.name) }.map { $0.path }.toArray()
         let into = target
-        let isTaken = isOverTrash
+        let isTaken = isOverDock
         endDrag()
         if event.phase == .Canceled { return }
         if isTaken {
-            trashes(files)
+            gives(files, point, event.modifiers.contains(.Alt))
         } else if let into {
             puts(files, into.item.path, event.modifiers.contains(.Alt))
         } else if places.order == none && places.isFree {
@@ -455,7 +463,7 @@ public final class Desktop {
             let at = within(PointF(x: from.x + across, y: from.y + down))
             places.spots[name] = Spot(Desktop.whole(size.0 - at.x), Desktop.whole(at.y))
             let wanted = Cell(
-                min(max(0, Desktop.whole((size.0 - Desktop.margin - at.x) / Desktop.cell) - 1), grid.columns - 1),
+                min(max(0, Desktop.whole((size.0 - F32(taken.right) - Desktop.margin - at.x) / Desktop.cell) - 1), grid.columns - 1),
                 min(max(0, Desktop.whole((at.y - top - Desktop.margin) / Desktop.cell)), grid.rows - 1)
             )
             now[name] = grid.free(near: wanted, now.values.toArray()) ?? wanted
@@ -470,8 +478,8 @@ public final class Desktop {
         held?.shown.removeFromParent()
         held = none
         target = none
-        isOverTrash = false
-        lightsTrash(false)
+        isOverDock = false
+        _ = holds([], none)
         draw()
     }
 

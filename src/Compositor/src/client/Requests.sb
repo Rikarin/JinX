@@ -1,6 +1,7 @@
 module Main
 
 import Wire
+import Sable.Interop
 import Sable.IO
 
 /// A window of 300 by 200 that does one of the things applications do beside
@@ -11,8 +12,8 @@ import Sable.IO
 /// 'opener' says a token for each press, by which another may be activated, and
 /// 'opened' reads one and is activated by it, or tries with one it has made
 /// itself where the line is empty. 'source' is dragged from, and 'target' is
-/// dropped on.
-async fn requests(_ part: String) throws {
+/// dropped on; 'files' is dragged from as well, with the files of these paths.
+async fn requests(_ part: String, paths: String[] = []) throws {
     let client = try await Connection.open()
     let seat = try await client.bind("wl_seat")
     let hand = client.newId()
@@ -48,13 +49,13 @@ async fn requests(_ part: String) throws {
             scale = client.newId()
             client.send(scales, 1, Arguments().number(scale).number(its.0))
         }
-        case "source", "target" => {
+        case "source", "target", "files" => {
             let manager = try await client.bind("wl_data_device_manager", version: 3)
             device = client.newId()
             client.send(manager, 1, Arguments().number(device).number(seat))
             source = client.newId()
             client.send(manager, 0, Arguments().number(source))
-            client.send(source, 0, Arguments().text("text/plain"))
+            client.send(source, 0, Arguments().text(part == "files" ? "text/uri-list" : "text/plain"))
             client.send(source, 2, Arguments().number(1))
         }
         case _ => ()
@@ -109,17 +110,24 @@ async fn requests(_ part: String) throws {
                     client.send(token, 0, Arguments().number(event.number(0)).number(seat))
                     client.send(token, 2, Arguments().number(its.0))
                     client.send(token, 3)
-                } else if part == "source" {
+                } else if part == "source" || part == "files" {
                     client.send(device, 0, Arguments().number(source).number(its.0).number(0).number(event.number(0)))
                 }
 
                 try await client.sync()
             }
-            case (token, 0) where token != 0   => tell("token \(event.text(0))")
-            case (held, 0) where held != 0     => tell("held")
-            case (held, 1) where held != 0     => tell("let go")
-            case (moves, 0) where moves != 0   => tell("moved \(fixed(event.number(2))),\(fixed(event.number(3)))")
-            case (scale, 0) where scale != 0   => tell("scale \(event.number(0))")
+            case (token, 0) where token != 0 => tell("token \(event.text(0))")
+            case (held, 0) where held != 0   => tell("held")
+            case (held, 1) where held != 0   => tell("let go")
+            case (moves, 0) where moves != 0 => tell("moved \(fixed(event.number(2))),\(fixed(event.number(3)))")
+            case (scale, 0) where scale != 0 => tell("scale \(event.number(0))")
+            case (source, 1) where source != 0 => {
+                let pipe = FileHandle.owning(try client.files[0].duplicate(), path: "what is dragged")
+                client.files = []
+                try pipe.write(paths.map { "file://\($0)\r\n" }.joined(separator: "").utf8.toArray())
+                pipe.close()
+                tell("files given \(paths)")
+            }
             case (source, 2) where source != 0 => tell("drag canceled")
             case (source, 3) where source != 0 => tell("drag dropped")
             case (device, 0) where device != 0 => offer = event.number(0)

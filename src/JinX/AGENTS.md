@@ -102,6 +102,11 @@ as wide as the item says and as high as what is in it. Its menu, Settings and
 Quit, is made for it. It runs once: started again, as by its tile in the dock,
 the one that runs shows its settings, or what `app.reopened` does.
 
+What is worth a look at the dock goes on the application's tile: `app.dock.badge`
+for a count that waits for the user, `app.dock.progress` for what takes long, and
+`app.dock.add` for a command that makes sense without a window in front, such as
+New Window.
+
 **An application with one window for all** (`src/SystemSettings`) says so to
 `App.run` by `runsOnce: true`. Another start comes to the one that runs, which
 hears its arguments by `app.reopened`: `--pane=users` is how a link opens a part

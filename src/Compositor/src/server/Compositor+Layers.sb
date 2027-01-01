@@ -194,8 +194,9 @@ extension Compositor {
             }
 
             screen.free = screen.area
-            // What takes room comes first, and the uppermost before it.
-            let own = parts.filter { $0.output == screen.output }.sorted(by: { $0.layer > $1.layer })
+            // What takes room comes first, and the uppermost before it. The bar is
+            // as wide as the screen, with the dock at a side below it.
+            let own = parts.filter { $0.output == screen.output }.sorted(by: { $0.layer != $1.layer ? $0.layer > $1.layer : $0.name == "bar" && $1.name != "bar" })
             for takesRoom in [true, false] {
                 for part in own where (part.state.exclusive_zone > 0) == takesRoom {
                     place(part, in: &screen)

@@ -136,6 +136,29 @@ fn aFileIsAskedForAtThePortal() {
 }
 
 @test
+fn itsTileIsItsOwn() {
+    fn dock(_ member: String) -> Message => .call("io.jinx.Dock", "/io/jinx/Dock", "io.jinx.Dock", member)
+    let state = DockState { badge: "9", progress: -1, items: [] }
+    expect(isLet(dock("Show").with("io.jinx.Chess").with(state)))
+    for other in ["io.jinx.Files", "io.jinx.Chess2", "io.jinx", ""] {
+        expect(!isLet(dock("Show").with(other).with(state)), other)
+    }
+
+    expect(!isLet(dock("Show")) && !isLet(dock("Chosen").with("io.jinx.Chess")))
+    var elsewhere = dock("Show").with("io.jinx.Chess").with(state)
+    elsewhere.path = "/other"
+    expect(!isLet(elsewhere))
+
+    // What was chosen of another's.
+    var chosen = Message.signal("/io/jinx/Dock", "io.jinx.Dock", "Chosen").with(DockChoice { application: "io.jinx.Chess", id: 1 })
+    expect(GateRules("io.jinx.Chess").incoming(chosen, for: ":1.5") == .Dropped)
+    chosen.destination = ":1.6"
+    expect(GateRules("io.jinx.Chess").incoming(chosen, for: ":1.5") == .Dropped)
+    chosen.destination = ":1.5"
+    expect(GateRules("io.jinx.Chess").incoming(chosen, for: ":1.5") == .Passes)
+}
+
+@test
 fn itHearsWhatIsForIt() {
     let rules = GateRules("io.jinx.Chess")
     fn hears(_ message: Message) -> Bool => rules.incoming(message, for: ":1.5") == .Passes

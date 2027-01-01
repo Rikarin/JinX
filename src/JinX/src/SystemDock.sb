@@ -1,0 +1,35 @@
+module JinX
+
+import Sable.IO
+public import Services.{ DockPosition, DockSettings }
+import Services
+
+/// How the user wants the dock. An application's own tile in it is `App.dock`.
+public enum SystemDock {
+    /// Tells it, and again each time it is changed by whoever, on a thread of its
+    /// own; nothing where there is no such desktop.
+    ///
+    /// ```sable ignore
+    /// SystemDock.follow { settings in heard.trySend(settings) }
+    /// ```
+    public static fn follow(_ told: @escaping @Sendable (DockSettings) -> ()) {
+        _ = Task.detached {
+            do {
+                try await DockSettings.follow(try await Connection.session(), told)
+            } catch {
+                Console.writeErrorLine("how the dock is to be is not known: \(error)")
+            }
+        }
+    }
+
+    /// Has it be otherwise. What is the same in both is not written.
+    public static async fn change(_ now: DockSettings, to next: DockSettings) throws {
+        let connection = try await Connection.session()
+        defer {
+            connection.close()
+        }
+
+        let values = next.values(besides: now)
+        if !values.isEmpty { try await SettingsClient(connection).write(DesktopSettings.domain, values) }
+    }
+}

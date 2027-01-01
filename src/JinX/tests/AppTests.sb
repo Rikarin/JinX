@@ -562,3 +562,33 @@ fn whatWasOpenedBeforeIsInTheMenu() {
     trial.turn(until: { labels().isEmpty })
     trial.end()
 }
+
+@test
+fn itsTileIsToldWhatItShows() {
+    var said: String[] = []
+    let trial = AppTrial { app in
+        let open = EditorCommand("window.new", title: "New Window", run: { said.append("new") })
+        let sound = EditorCommand("sound", title: "Sound", run: { said.append("sound") })
+        sound.checked = { true }
+        sound.enablement = { false }
+        app.add(open, to: "File")
+        app.dock.add(open)
+        app.dock.separate()
+        app.dock.add(sound)
+    }
+
+    let dock = trial.app.dock
+    expect(dock.state.badge.isEmpty && dock.state.progress < 0)
+    dock.badge = "3"
+    dock.progress = 0.5
+    let state = dock.state
+    expect(state.badge == "3" && state.progress == 0.5)
+    expect(state.items.map { "\($0.id) \($0.title) \($0.isEnabled) \($0.isTicked)" } == ["0 New Window true false", "1  false false", "2 Sound false true"])
+    // What cannot run now does not, and what is no entry is nothing.
+    for id in [U32(0), 1, 2, 9] {
+        dock.choose(id, in: trial.app.document)
+    }
+
+    expect(said == ["new"])
+    trial.end()
+}

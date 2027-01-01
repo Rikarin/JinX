@@ -126,7 +126,7 @@ extension Compositor {
         for screen in screens {
             let isFull = space(on: screen.output) != none
             for part in parts where part.output == screen.output && part.layer == 2 {
-                let wants = isFull && screen.has(x, y) && isReached(part, on: screen, y)
+                let wants = isFull && screen.has(x, y) && isReached(part, on: screen, x, y)
                 if part.isRevealed != wants {
                     part.isRevealed = wants
                     unsafe {
@@ -139,8 +139,17 @@ extension Compositor {
         }
     }
 
-    fn isReached(_ part: DesktopPart, on screen: Screen, _ y: CInt) -> Bool {
-        let isAtEdge = part.name == "bar" ? y <= screen.area.y : part.name == "dock" && y >= screen.area.y + screen.area.height - 1
+    fn isReached(_ part: DesktopPart, on screen: Screen, _ x: CInt, _ y: CInt) -> Bool {
+        // The dock is at the bottom, or at one side from the top to there.
+        let (isLeft, isRight) = ((part.state.anchor & 4) != 0, (part.state.anchor & 8) != 0)
+        let isAtEdge = match part.name {
+            case "bar"                           => y <= screen.area.y
+            case "dock" where isLeft && !isRight => x <= screen.area.x
+            case "dock" where isRight && !isLeft => x >= screen.area.x + screen.area.width - 1
+            case "dock"                          => y >= screen.area.y + screen.area.height - 1
+            case _                               => false
+        }
+
         if isAtEdge { return true }
         if !part.isRevealed { return false }
         if part.name == "bar" && (desktop.isOpen || y < screen.free.y || windows.contains(where: { $0.isPanel && $0.isShown })) {

@@ -1,0 +1,16 @@
+import Sable.Build
+
+// What the dock has to do with the session's bus: what applications say on their
+// tiles, and how the user wants it. Apart from the shell for its tests.
+
+let manifest = Package {
+    name: "dock-link",
+    version: "0.1.0",
+    publish: false,
+    targets: [.library(path: "src/DockLink.sb")],
+    dependencies: [
+        .path("dbus", "../DBus"),
+        .path("services", "../Services"),
+    ],
+    devDependencies: [.path("dbus-testing", "../DBusTesting")],
+}

@@ -1,0 +1,268 @@
+module DockTests
+
+import Anbu
+import Anbu.Controls
+import Anbu.Input
+import Anbu.Testing
+import Dock
+import Sable.Drawing
+import Sable.IO.{ FilePath }
+import Sable.Math
+import Sable.Testing
+import Services
+
+/// At a side of a screen that is 600 high below the bar.
+fn aside(_ position: DockPosition) -> (TestDocument, Dock, Said) {
+    let (ui, dock, said) = shown()
+    ui.document.resize(width: F32(Dock.depth), height: 600)
+    var settings = DockSettings()
+    settings.position = position
+    dock.apply(settings)
+    dock.showTrash(isFull: false)
+    ui.run(.Layout)
+    return (ui, dock, said)
+}
+
+fn tiles(_ ui: TestDocument) -> RectF[] => ui.query("dock-tile").elements.map { $0.bounds }.toArray()
+
+fn wait(_ ui: TestDocument) {
+    ui.advance(frames: 40, every: 0.016)
+    ui.run(.Layout)
+}
+
+fn press(_ label: String, _ ui: TestDocument) {
+    let menus = ui.query("menu").elements.compactMap { $0 as? Menu }
+    let item = menus.flatMap { $0.items }.first { $0.label == label }!.bounds
+    ui.click(x: item.x + item.width / 2, y: item.y + item.height / 2)
+    ui.run(.Layout)
+}
+
+@test
+fn itIsAtEitherSideOfTheScreen() {
+    for position in [DockPosition.Left, .Right] {
+        let (ui, dock, said) = aside(position)
+        let all = tiles(ui)
+        // Below each other, around the middle, and as far from the edge as at the bottom.
+        expect(all.count == 4 && (1..<4).allSatisfy { all[$0].x == all[0].x && all[$0].y >= all[$0 - 1].y + all[$0 - 1].height }, "\(all)")
+        expect((all[0].y + all[3].y + all[3].height - 600).abs() <= 2, "\(all)")
+        let far = position == .Left ? all[0].x : F32(Dock.depth) - all[0].x - all[0].width
+        expect(far >= 6 && far <= 14, "\(far)")
+        // Down to the edge of the screen, which is where a pointer is thrown.
+        let place = dock.touched()![0]
+        expect(position == .Left ? place.x == 0 && place.width == 70 : place.x + place.width == Dock.depth && place.width == 70, "\(place)")
+
+        // They swell into the screen, and the name is on that side.
+        let (x, y) = middle(ui, 1)
+        ui.movePointer(x: x, y: y)
+        wait(ui)
+        let (tile, label) = (tiles(ui)[1], ui.query("dock-label").elements[1].bounds)
+        expect(tile.width > 85 && tile.y < y && tile.y + tile.height > y, "\(tile)")
+        expect(position == .Left ? tile.x == all[1].x && label.x >= tile.x + tile.width : tile.x + tile.width == all[1].x + all[1].width && label.x + label.width <= tile.x, "\(tile) \(label)")
+        ui.click(x: x, y: y)
+        expect(said.lines == ["launch io.jinx.Notes"])
+
+        // The menu is beside it.
+        ui.click(x: x, y: y, button: .Secondary)
+        ui.run(.Layout)
+        let menu = ui.query("menu").elements[0].bounds
+        expect(position == .Left ? menu.x >= tile.x + tile.width : menu.x + menu.width <= tile.x, "\(menu)")
+        ui.pressKey(.Escape)
+    }
+}
+
+@test
+fn aTileIsMovedAlongASideAndTakenOutOfIt() {
+    let (ui, _, said) = aside(.Left)
+    let (x, from) = middle(ui, 0)
+    let (_, to) = middle(ui, 2)
+    ui.drag(fromX: x, fromY: from, toX: x, toY: to)
+    wait(ui)
+    expect(names(ui) == ["Notes", "Paint", "Files", "Trash"] && said.lines.last == "kept Notes Paint Files", "\(names(ui)) \(said.lines)")
+    ui.pointerLeaves()
+    wait(ui)
+    let (_, second) = middle(ui, 1)
+    let (_, trash) = middle(ui, 3)
+    ui.drag(fromX: x, fromY: second, toX: x, toY: trash)
+    wait(ui)
+    expect(names(ui) == ["Notes", "Files", "Trash"] && said.lines.last == "kept Notes Files")
+}
+
+@test
+fn aFolderOpensBesideADockAtASide() {
+    for position in [DockPosition.Left, .Right] {
+        let (ui, dock, _) = aside(position)
+        dock.show(folders: [DockFolder("/me/Downloads", "Downloads", isFull: true)])
+        ui.run(.Layout)
+        let (x, y) = middle(ui, 3)
+        ui.click(x: x, y: y)
+        dock.open(folder: "/me/Downloads", (0..<8).map { DockFile("/me/Downloads/\($0)", "\($0).txt", art: "none") }.toArray())
+        wait(ui)
+        let its = ui.query("fan-item").elements.map { $0.bounds }.toArray()
+        expect(its.count == 9 && its.allSatisfy { $0.y >= 0 && $0.y + $0.height <= 600 }, "\(its)")
+        expect(its.allSatisfy { position == .Left ? $0.x >= 74 : $0.x + $0.width <= F32(Dock.depth - 74) }, "\(its)")
+    }
+}
+
+@test
+fn tilesAreAsLargeAsIsWantedAndAsThereIsRoomFor() {
+    let (ui, dock, _) = shown()
+    var settings = DockSettings()
+    settings.size = 80
+    settings.isMagnified = false
+    dock.apply(settings)
+    ui.run(.Layout)
+    expect(tiles(ui).allSatisfy { $0.width == 80 } && Dock.reserved(settings) == 98)
+    let (x, y) = middle(ui, 1)
+    ui.movePointer(x: x, y: y)
+    wait(ui)
+    expect(tiles(ui).allSatisfy { $0.width == 80 })
+    ui.pointerLeaves()
+    // Three of 80 and the ends of the glass are more than that.
+    ui.document.resize(width: 200, height: F32(Dock.depth))
+    dock.settle()
+    ui.run(.Layout)
+    let all = tiles(ui)
+    expect(all[0].width < 64 && all[0].x >= 6 && all[2].x + all[2].width <= 194, "\(all)")
+}
+
+@test
+fn oneThatHidesComesWithThePointerAtTheEdge() {
+    for position in DockPosition.all {
+        let (ui, dock, _) = aside(position)
+        if position == .Bottom { ui.document.resize(width: 800, height: F32(Dock.depth)) }
+        var settings = dock.settings
+        settings.isHiding = true
+        dock.apply(settings)
+        wait(ui)
+        let (width, height) = (ui.document.width, ui.document.height)
+        fn isSeen() -> Bool => tiles(ui).contains { $0.x < width && $0.x + $0.width > 0 && $0.y < height }
+        expect(!isSeen() && dock.glass().isEmpty, "\(position) \(tiles(ui))")
+        // All else is for the windows.
+        let places = dock.touched()!
+        expect(places.count == 1 && min(places[0].width, places[0].height) == 2, "\(places)")
+        let edge = match position {
+            case .Bottom => (width / 2, height - 1)
+            case .Left   => (F32(1), height / 2)
+            case .Right  => (width - 1, height / 2)
+        }
+
+        ui.movePointer(x: edge.0, y: edge.1)
+        wait(ui)
+        expect(isSeen() && dock.touched()!.count > 1, "\(position) \(edge) \(ui.query("dock-edge").elements[0].bounds) \(ui.document.hitTest(at: PointF(x: edge.0, y: edge.1))?.tag ?? "-")")
+        // It stays for as long as the pointer is on it, and its menu is open.
+        let (x, y) = middle(ui, 1)
+        ui.movePointer(x: x, y: y)
+        wait(ui)
+        expect(isSeen())
+        ui.click(x: x, y: y, button: .Secondary)
+        ui.pointerLeaves()
+        wait(ui)
+        expect(isSeen())
+        ui.pressKey(.Escape)
+        dock.settle()
+        wait(ui)
+        expect(!isSeen(), "\(position)")
+    }
+}
+
+@test
+fn filesAreTakenByWhatOpensThem() {
+    let (ui, dock, said) = shown()
+    dock.showTrash(isFull: false)
+    dock.show(folders: [DockFolder("/me/Downloads", "Downloads", isFull: false)])
+    ui.run(.Layout)
+    dock.takes = { target, files in
+        target != .Application("io.jinx.Paint") && (files.isEmpty || files.allSatisfy { $0.pathExtension == "txt" })
+    }
+
+    dock.gives = { target, files, copies in
+        said.lines.append("\(target) \(files.map { "\($0)" }.joined(separator: " ")) \(copies)")
+    }
+
+    let text = [FilePath("/me/a.txt"), FilePath("/me/b.txt")]
+    fn at(_ index: Int) -> PointF {
+        let (x, y) = middle(ui, index)
+        return PointF(x: x, y: y)
+    }
+
+    fn lit() -> Int[] => (0..<5).filter { ui.query("dock-tile").elements[$0].hasClass("takes") }.toArray()
+    expect(dock.hold(text, at: at(1)) == .Application("io.jinx.Notes") && lit() == [1])
+    expect(ui.query("dock-tile").elements[1].hasClass("pointed"))
+    // One that opens no such file is not lit, and takes none.
+    expect(dock.hold(text, at: at(2)) == none && lit().isEmpty)
+    expect(dock.hold([FilePath("/me/a.png")], at: at(1)) == none && lit().isEmpty)
+    expect(!dock.give([FilePath("/me/a.png")], at: at(1), copies: false) && said.lines.isEmpty)
+    expect(dock.hold(text, at: PointF(x: 400, y: 100)) == none)
+    expect(dock.give(text, at: at(1), copies: false) && dock.give(text, at: at(3), copies: true) && dock.give(text, at: at(4), copies: false))
+    expect(said.lines == ["DockTarget.Application(\"io.jinx.Notes\") /me/a.txt /me/b.txt false", "DockTarget.Folder(\"/me/Downloads\") /me/a.txt /me/b.txt true", "DockTarget.Trash /me/a.txt /me/b.txt false"], "\(said.lines)")
+    expect(lit().isEmpty)
+
+    // What another program drags comes as an event, and its files only at the end.
+    said.lines = []
+    let place = at(1)
+    ui.document.dispatch(DragOverEvent(x: place.x, y: place.y), on: none)
+    expect(lit() == [1])
+    var dropped = DropEvent(x: place.x, y: place.y)
+    dropped.files = text
+    ui.document.dispatch(dropped, on: none)
+    expect(said.lines.count == 1 && lit().isEmpty, "\(said.lines)")
+}
+
+@test
+fn anApplicationSaysWhatIsOnItsTile() {
+    let (ui, dock, said) = shown()
+    dock.chosen = { said.lines.append("chosen \($0) \($1)") }
+    dock.show([DockWindow(id: 1, "io.jinx.Notes", "Shopping")])
+    let items = [
+        DockItem { id: 1, title: "New Note", isEnabled: true, isTicked: false },
+        DockItem { id: 2, title: "", isEnabled: true, isTicked: false },
+        DockItem { id: 3, title: "Pinned", isEnabled: false, isTicked: true },
+    ]
+    dock.show(states: ["io.jinx.Notes": DockState { badge: "12", progress: 0.25, items: items }])
+    ui.run(.Layout)
+    let tile = tiles(ui)[1]
+    let badge = ui.query("dock-badge").single()
+    expect(badge.text == "12" && badge.bounds.x >= tile.x + tile.width / 2 && badge.bounds.y < tile.y + tile.height / 2 && badge.bounds.x + badge.bounds.width <= tile.x + tile.width + 1, "\(badge.bounds) \(tile)")
+    let (whole, part) = (ui.query("dock-progress").single().bounds, ui.query("dock-done").single().bounds)
+    expect((part.width - whole.width / 4).abs() < 1, "\(part) \(whole)")
+
+    let (x, y) = middle(ui, 1)
+    ui.click(x: x, y: y, button: .Secondary)
+    ui.run(.Layout)
+    let menu = ui.query("menu").elements[0] as! Menu
+    expect(menu.items.map { $0.label } == ["Shopping", "New Note", "Pinned", "Keep in Dock", "Quit"], "\(menu.items.map { $0.label })")
+    expect(menu.items[2].isDisabled && menu.items[2].isChecked)
+    press("New Note", ui)
+    expect(said.lines == ["chosen io.jinx.Notes 1"])
+
+    dock.show(states: [:])
+    ui.run(.Layout)
+    expect(ui.query("dock-badge").elements.isEmpty && ui.query("dock-progress").elements.isEmpty)
+}
+
+@test
+fn itsOwnMenuIsBesideTheTiles() {
+    let (ui, dock, said) = shown()
+    dock.showTrash(isFull: false)
+    ui.run(.Layout)
+    dock.changed = { next in
+        said.lines.append("\(next.position.word) \(next.isMagnified) \(next.isHiding)")
+        dock.apply(next)
+    }
+
+    dock.request = {
+        if $0 == .DockSettings { said.lines.append("settings") }
+    }
+
+    for label in ["Turn Hiding On", "Turn Hiding Off", "Turn Magnification Off", "Dock Settings…"] {
+        let line = ui.query("dock-line").single().bounds
+        ui.movePointer(x: line.x, y: line.y + line.height / 2)
+        ui.click(x: line.x, y: line.y + line.height / 2, button: .Secondary)
+        ui.run(.Layout)
+        press(label, ui)
+        dock.settle()
+        wait(ui)
+    }
+
+    expect(said.lines == ["bottom true true", "bottom true false", "bottom false false", "settings"], "\(said.lines)")
+}

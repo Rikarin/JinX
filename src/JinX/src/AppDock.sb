@@ -1,0 +1,78 @@
+module JinX
+
+import Anbu
+import Anbu.Controls
+import Services
+
+/// The application's tile in the dock: a badge in its corner, how far it is with
+/// something, and entries in the tile's menu. All of it is gone once the
+/// application is.
+///
+/// ```sable ignore
+/// app.dock.badge = unread == 0 ? "" : "\(unread)"
+/// app.dock.progress = copying?.fraction
+/// app.dock.add(EditorCommand("window.new", title: "New Window", run: { app.openAnother() }))
+/// ```
+public final class AppDock {
+    /// A number or a few letters; empty for none. Six are shown at most.
+    public var badge: String = ""
+
+    /// From 0 to 1, for what takes long enough to be looked for there.
+    public var progress: F64? = none
+
+    // None is a line.
+    var entries: String?[] = []
+    let commands: CommandRegistry
+
+    /// Who tells the dock; nobody in a trial.
+    var link: DockTileLink? = none
+    var told: DockState = AppDock.nothing
+    static let nothing = DockState { badge: "", progress: -1, items: [] }
+
+    init(_ commands: CommandRegistry) {
+        self.commands = commands
+    }
+
+    /// Adds a command to the tile's menu, which may be one of the application's
+    /// menus as well. It is gray where it cannot run, and ticked where it is on.
+    public fn add(_ command: EditorCommand) {
+        if commands.command(command.id) == none { commands.add(command) }
+        entries.append(command.id)
+    }
+
+    /// A line between what was added and what will be.
+    public fn separate() {
+        entries.append(none)
+    }
+
+    /// What the tile shows now.
+    public var state: DockState {
+        get {
+            var items: DockItem[] = []
+            for (at, id) in entries.enumerated() {
+                let command = id.flatMap { commands.command($0) }
+                items.append(DockItem { id: U32(at), title: command?.title ?? "", isEnabled: command?.canExecute ?? false, isTicked: command?.isChecked ?? false })
+            }
+
+            return DockState { badge: badge, progress: progress ?? -1, items: items }
+        }
+    }
+
+    /// Called in each frame.
+    fn turn(in document: Document) {
+        while let id = link?.chosen.tryReceive() {
+            choose(id, in: document)
+        }
+
+        let now = state
+        if now != told {
+            told = now
+            link?.tell(now)
+        }
+    }
+
+    /// The user chose an entry, by its place among them.
+    package fn choose(_ id: U32, in document: Document) {
+        if Int(id) < entries.count, let command = entries[Int(id)] { commands.execute(command, in: document) }
+    }
+}

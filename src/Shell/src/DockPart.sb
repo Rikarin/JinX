@@ -10,6 +10,7 @@ import Sable.Concurrency
 import Sable.Drawing
 import Sable.IO
 import Sable.Math.Geometry
+import Services
 import Theme
 
 /// One display's dock.
@@ -28,6 +29,7 @@ final class DockPart {
 
     // Where the compositor was told that windows are.
     var places: [U32: Rect] = [:]
+    var toldFrom: Int2 = .zero
 
     // The pictures of what is in its folders, once one was opened.
     var formats: FormatArt? = none
@@ -39,7 +41,7 @@ final class DockPart {
     /// Other applications are kept in it.
     var changed: () -> () = { }
 
-    init(on whole: WaylandPlatform, _ display: Int, _ link: DesktopLink?, _ applications: Applications) throws {
+    init(on whole: WaylandPlatform, _ display: Int, _ link: DesktopLink?, _ applications: Applications, _ settings: DockSettings) throws {
         self.whole = whole
         self.display = display
         self.link = link
@@ -47,8 +49,10 @@ final class DockPart {
         platform = ScreenPlatform(whole)
         var place = WindowOptions(title: "dock")
         place.displayIndex = display
-        place.size = Int2(0, Dock.height as I32)
-        window = try whole.create(place, layer: WaylandLayer(level: .Top, edges: WaylandLayer.Edges.Bottom | .Left | .Right, reserved: Dock.reserved, keyboard: .Asked, isTransparent: true))
+        // As long as the edge that it is at.
+        place.size = Int2(Dock.depth as I32, Dock.depth as I32)
+        place.acceptsDrops = true
+        window = try whole.create(place, layer: DockPart.place(settings))
 
         var options = UiApplicationOptions()
         options.title = "dock"
@@ -61,6 +65,7 @@ final class DockPart {
         application.host.opensPopups = false
         dock = Dock(in: application.document)
         dock.desktop = DesktopMenus.application
+        dock.apply(settings)
         install()
         let art = FileArt.pictures
         fn picture(_ name: String) -> U8[] => art.first { FilePath($0.path).stem == name }!.bytes
@@ -96,6 +101,7 @@ final class DockPart {
                 case .Open(let folder) => _ = applications.open(files, [folder])
                 case .OpenTrash        => _ = applications.open(files, ["\(TrashWatch.folder)"])
                 case .EmptyTrash       => _ = applications.open(files, ["--empty-trash", "\(TrashWatch.folder)"])
+                case .DockSettings     => _ = applications.open(Bars.settings, ["--pane=dock"])
                 case .Hide => {
                     link?.desktop.hideApplication(application: files)
                     link?.flush()
@@ -112,6 +118,31 @@ final class DockPart {
         dock.close = { id in
             link?.desktop.closeWindow(id: id)
             link?.flush()
+        }
+    }
+
+    static fn place(_ settings: DockSettings) -> WaylandLayer {
+        let edges = match settings.position {
+            case .Bottom => WaylandLayer.Edges.Bottom | .Left | .Right
+            case .Left   => WaylandLayer.Edges.Left | .Top | .Bottom
+            case .Right  => WaylandLayer.Edges.Right | .Top | .Bottom
+        }
+
+        return WaylandLayer(level: .Top, edges: edges, reserved: settings.isHiding ? 0 : Dock.reserved(settings), keyboard: .Asked, isTransparent: true)
+    }
+
+    /// The user wants it otherwise.
+    fn apply(_ settings: DockSettings) {
+        dock.apply(settings)
+        window.layer = DockPart.place(settings)
+    }
+
+    /// Where its window begins on the screen.
+    var corner: Int2 {
+        get {
+            guard display < whole.displays.displays.count else { return .zero }
+            let area = whole.displays.displays[display].bounds
+            return Int2(dock.settings.position == .Right ? area.width as I32 - window.size.x : 0, area.height as I32 - window.size.y)
         }
     }
 
@@ -164,16 +195,18 @@ final class DockPart {
     fn tellPlaces() {
         guard let link, display < whole.displays.displays.count else { return }
         let area = whole.displays.displays[display].bounds
+        let from = corner
         var now: [U32: Rect] = [:]
         for (window, place) in dock.places() where place.width > 0 && place.height > 0 {
             now[window] = place
-            if places[window] != place {
-                link.desktop.setTile(id: window, x: I32(area.x) + I32(place.x), y: I32(area.y + area.height) - I32(Dock.height - place.y), width: I32(place.width), height: I32(place.height))
+            if places[window] != place || from != toldFrom {
+                link.desktop.setTile(id: window, x: I32(area.x) + from.x + I32(place.x), y: I32(area.y) + from.y + I32(place.y), width: I32(place.width), height: I32(place.height))
             }
         }
 
-        if now != places {
+        if now != places || from != toldFrom {
             places = now
+            toldFrom = from
             link.flush()
         }
     }

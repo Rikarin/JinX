@@ -5,8 +5,6 @@ root { font-size: 13px; }
 dock-strip {
     position: absolute;
     left: 50%;
-    bottom: 6px;
-    height: 64px;
     padding: 0px 6px 4px 6px;
     flex-direction: row;
     align-items: flex-end;
@@ -18,7 +16,14 @@ dock-strip {
 /* The light along its top is stronger than that of other glass. */
 :root { --dock: rgba(255, 255, 255, 0.4); --dock-highlight: rgba(255, 255, 255, 0.5); }
 @media (prefers-color-scheme: dark) { :root { --dock: rgba(46, 46, 49, 0.45); --dock-highlight: rgba(255, 255, 255, 0.1); } }
+:root.left dock-strip, :root.right dock-strip { left: auto; top: 50%; flex-direction: column; }
+:root.left dock-strip { padding: 6px 0px 6px 4px; align-items: flex-start; }
+:root.right dock-strip { padding: 6px 4px 6px 0px; align-items: flex-end; }
 dock-strip.empty { display: none; }
+/* Where the pointer brings a dock that hides. */
+dock-edge { display: none; position: absolute; left: 0px; right: 0px; bottom: 0px; }
+:root.left dock-edge { right: auto; top: 0px; }
+:root.right dock-edge { left: auto; top: 0px; }
 dock-tile { position: relative; flex-shrink: 0; padding: 4px; }
 dock-tile > image, dock-letter { width: 100%; height: 100%; }
 dock-tile.window { padding: 9px; }
@@ -48,10 +53,43 @@ dock-light {
     border-radius: 2px;
     background-color: var(--glass-text);
 }
+:root.left dock-light { left: -2px; bottom: 50%; margin: 0px 0px -2px 0px; }
+:root.right dock-light { left: auto; right: -2px; bottom: 50%; margin: 0px 0px -2px 0px; }
 dock-tile.running > dock-light { display: block; }
 /* It runs, and has no window. */
 dock-tile.background > dock-light { display: block; opacity: 0.45; }
-dock-line { width: 1px; height: 44px; margin: 0px 6px 6px 6px; background-color: var(--glass-edge); }
+dock-line { flex-shrink: 0; width: 1px; margin: 0px 6px 6px 6px; background-color: var(--glass-edge); }
+:root.left dock-line { height: 1px; margin: 6px 0px 6px 6px; }
+:root.right dock-line { height: 1px; margin: 6px 6px 6px 0px; }
+
+/* What an application says on its tile. */
+dock-badge {
+    display: flex;
+    position: absolute;
+    right: 0px;
+    top: 0px;
+    align-items: center;
+    justify-content: center;
+    background-color: var(--badge);
+    box-shadow: 0px 1px 2px rgba(0, 0, 0, 0.35);
+    color: #ffffff;
+    font-weight: 500;
+    white-space: nowrap;
+}
+:root { --badge: #ff3b30; }
+@media (prefers-color-scheme: dark) { :root { --badge: #ff453a; } }
+dock-progress {
+    position: absolute;
+    left: 16%;
+    right: 16%;
+    bottom: 16%;
+    height: 10%;
+    overflow: hidden;
+    border-radius: 4px;
+    background-color: rgba(0, 0, 0, 0.55);
+    box-shadow: 0px 0px 0px 1px rgba(255, 255, 255, 0.55);
+}
+dock-done { display: block; height: 100%; border-radius: 4px; background-color: var(--accent); }
 dock-label {
     display: none;
     position: absolute;
@@ -73,10 +111,17 @@ dock-label {
     box-shadow: inset 0px 0px 0px 0.5px var(--glass-edge), inset 0px 1px 0px var(--dock-highlight), 0px 2px 8px rgba(0, 0, 0, 0.3);
 }
 dock-tile.pointed > dock-label { display: block; }
+:root.left dock-label, :root.right dock-label { bottom: auto; top: 50%; margin: 0px 8px; translate: 0px -50%; }
+:root.left dock-label { left: 100%; }
+:root.right dock-label { left: auto; right: 100%; }
 
 /* While an application starts. One that shows no window stops all the same. */
 dock-tile.launching > image, dock-tile.launching > dock-letter { animation: hop 0.35s ease-out 24 alternate; }
 @keyframes hop { from { translate: 0px 0px; } to { translate: 0px -22px; } }
+:root.left dock-tile.launching > image, :root.left dock-tile.launching > dock-letter { animation-name: hop-right; }
+:root.right dock-tile.launching > image, :root.right dock-tile.launching > dock-letter { animation-name: hop-left; }
+@keyframes hop-right { from { translate: 0px 0px; } to { translate: 22px 0px; } }
+@keyframes hop-left { from { translate: 0px 0px; } to { translate: -22px 0px; } }
 @media (prefers-reduced-motion: reduce) { dock-tile.launching > image, dock-tile.launching > dock-letter { animation: none; opacity: 0.6; } }
 
 /* A window is seen to fly there first (jinx_desktop_v1.set_tile). */
@@ -86,6 +131,8 @@ dock-tile.window > image, dock-tile.window > dock-letter { animation: arrive 0.4
 /* What is in a folder, above it. */
 fan-item { position: absolute; display: flex; flex-direction: row; align-items: center; justify-content: flex-end; gap: 10px; height: 48px; cursor: default; }
 fan-item > image { flex-shrink: 0; }
+/* The names are on the side away from the dock. */
+:root.left fan-item { flex-direction: row-reverse; }
 fan-name {
     max-width: 260px;
     overflow: hidden;

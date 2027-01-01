@@ -8,20 +8,22 @@ import Services
 public enum Pane {
     General
     Appearance
+    Dock
     Users
     About
     Storage
 
     /// Those beside each other in the sidebar, a group each.
-    static let groups: Pane[][] = [[.General, .Appearance], [.Users]]
+    static let groups: Pane[][] = [[.General, .Appearance, .Dock], [.Users]]
 
     /// Those that General leads to.
     static let general: Pane[] = [.About, .Storage]
-    static let all: Pane[] = [.General, .Appearance, .Users, .About, .Storage]
+    static let all: Pane[] = [.General, .Appearance, .Dock, .Users, .About, .Storage]
 
     var title: String => match self {
         case .General    => "General"
         case .Appearance => "Appearance"
+        case .Dock       => "Desktop & Dock"
         case .Users      => "Users"
         case .About      => "About"
         case .Storage    => "Storage"
@@ -31,11 +33,12 @@ public enum Pane {
     public var parent: Pane? => Pane.general.contains(self) ? .General : none
 
     /// What a link calls it: `--pane=users`.
-    var word: String => title.lowercased()
+    var word: String => self == .Dock ? "dock" : title.lowercased()
 
     var icon: String => match self {
         case .General    => "mdi-cog"
         case .Appearance => "mdi-theme-light-dark"
+        case .Dock       => "mdi-dock-bottom"
         case .Users      => "mdi-account-multiple"
         case .About      => "mdi-information-outline"
         case .Storage    => "mdi-harddisk"

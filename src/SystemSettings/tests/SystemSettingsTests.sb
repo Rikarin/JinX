@@ -77,16 +77,20 @@ final class Trial {
     let house: Household
     let settings: Settings
     let dark: Mutex<Bool[]> = Mutex([])
+    let docks: Mutex<DockSettings[]> = Mutex([])
 
     init(isGiven: Bool = true) {
         let house = Household([jinx, ada, grace], isGiven: isGiven)
         self.house = house
-        let dark = dark
+        let (dark, docks) = (dark, docks)
         var made: Settings? = none
         base = AppTrial(.InsetWindow(Int2(760, 540)), views: views()) { app in
             let waker = app.platform.waker
             made = build(app, wake: { waker.wake() }, people: { house }, setDark: { isDark in
                 dark.withLock { $0.append(isDark) }
+            }, setDock: { now, next in
+                if next.size == 96 { throw SystemError("the disk is full") }
+                docks.withLock { $0.append(next) }
             })
         }
 
@@ -139,7 +143,7 @@ final class Trial {
 @test
 fn aPaneIsFoundByWhatIsInIt() {
     let trial = Trial()
-    expect(trial.all("settings-row").count == 3)
+    expect(trial.all("settings-row").count == 4)
     trial.base.type("passw", into: trial.base.first("search-box"))
     expect(trial.settings.found.map { $0.0 } == [.Users] && trial.settings.found[0].1 == ["Change password"], "\(trial.settings.found)")
     trial.base.press(.Enter, .None)
@@ -172,7 +176,7 @@ fn generalLeadsToOthersAndBack() {
     trial.base.choose("View", "General")
     trial.base.turn()
     let links = trial.all("link-row")
-    expect(links.count == 2 && trial.all("settings-row").count == 3)
+    expect(links.count == 2 && trial.all("settings-row").count == 4)
     trial.base.click("Storage")
     expect(trial.settings.pane.peek() == .Storage)
     trial.base.choose("View", "Back")
@@ -199,6 +203,29 @@ fn theLookIsAskedForAndShownAsTheDesktopHasIt() {
     trial.end()
 }
 
+// Text that markup puts in is in an element of its own.
+fn words(in element: Element) -> String => element.children.reduce(element.text) { $0 + words(in: $1) }
+
+@test
+fn theDockIsAsItIsSaidHere() {
+    let trial = Trial()
+    trial.base.choose("View", "Desktop & Dock")
+    expect(trial.settings.pane.peek() == .Dock && trial.all("dock-row").count == 4)
+    (trial.all("segment").first { ($0 as! Segment).value == "left" }! as! Segment).activate()
+    trial.base.turn()
+    trial.settings.change { $0.isHiding = true }
+    trial.base.turn { trial.docks.withLock { $0.count == 2 } }
+    let last = trial.docks.withLock { $0.last! }
+    expect(last.position == .Left && last.isHiding && last.size == 56)
+    // What did not come to be is not shown either.
+    trial.settings.change { $0.size = 96 }
+    expect(trial.settings.dock.peek().size == 96)
+    trial.base.turn { trial.settings.dock.peek().size != 96 }
+    trial.base.turn()
+    expect(trial.settings.dock.peek() == last && words(in: trial.all("pane-problem").first!).contains("disk is full"), "\(words(in: trial.all("pane-problem").first!))")
+    trial.end()
+}
+
 @test
 fn whatIsLockedCannotBeChanged() {
     let trial = Trial(isGiven: false)
@@ -218,7 +245,7 @@ fn whatIsUnlockedIsLockedWithTheWindow() {
     var made: Settings? = none
     let base = AppTrial(.InsetWindow(Int2(760, 540)), views: views()) { app in
         let waker = app.platform.waker
-        made = build(app, wake: { waker.wake() }, people: { Household([ada], isGiven: true, gone: gone) }, setDark: { _ in })
+        made = build(app, wake: { waker.wake() }, people: { Household([ada], isGiven: true, gone: gone) }, setDark: { _ in }, setDock: { _, _ in })
     }
 
     let settings = made!

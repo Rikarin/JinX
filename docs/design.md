@@ -430,6 +430,26 @@ that ends with it, and the shell and the compositor stand for the rest. Its menu
 in the dock has what works without a window too. It has the folders the user was
 in last from a list (`RecentFolders`) that Files writes and the shell reads.
 
+**How the dock is, is a setting of the desktop:** at the bottom, the left or the
+right, how large its tiles are, how large the one under the pointer gets and whether
+it grows at all, and whether the dock hides. They are `dock.*` of `io.jinx.Desktop`,
+the page Desktop & Dock of System Settings and the menu of a press beside the tiles
+change them, and the shell follows them while it runs. Where there are more tiles
+than the edge has room for, all are smaller. One that hides keeps no room from the
+windows, and comes as the pointer touches its edge.
+
+**An application says on its tile what it has to say** by `App.dock`: a badge, how
+far it is with something, and entries in the tile's menu. The shell answers for that
+at `io.jinx.Dock` on the session's bus. What was said is gone with the connection that
+said it, an entry that is chosen is told to that one alone, and the gate lets an
+application speak for its own tile and no other.
+
+**Files are let go over the dock:** an application that opens them opens them, a
+folder takes them as Files would, and the Trash throws them away. What would take
+them is lit. The desktop's own icons are dragged within the shell, which knows at
+once what they are. Of what another program drags the files are known only as they
+are let go; until then every application that opens anything is lit.
+
 **Folders are in the dock beside the Trash,** where they stay as windows come and
 go; Downloads is there until the user takes it out, and the shell makes it. A click
 has what is in one come up out of its tile, in a bow as on a Mac: the eight that

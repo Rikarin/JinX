@@ -1,0 +1,144 @@
+module Services
+
+import DBus
+
+/// An entry that an application has in the menu of its tile. One without a title
+/// is a line between others.
+@record
+@derive(Equatable)
+public struct DockItem: Sendable {
+    /// What the application knows it by.
+    public var id: U32
+    public var title: String
+    public var isEnabled: Bool
+    public var isTicked: Bool
+}
+
+/// What an application shows on its tile in the dock.
+@record
+@derive(Equatable)
+public struct DockState: Sendable {
+    /// A few letters or a number in its corner; empty for none.
+    public var badge: String
+
+    /// How far it is with something that takes long, from 0 to 1; less than 0 for
+    /// nothing.
+    public var progress: F64
+    public var items: DockItem[]
+
+    /// Whether there is nothing in it.
+    public var isEmpty: Bool => badge.isEmpty && progress < 0 && items.isEmpty
+}
+
+/// An entry that the user chose in the menu of a tile.
+@record
+@derive(Equatable)
+public struct DockChoice: Sendable {
+    public var application: String
+    public var id: U32
+}
+
+/// The dock, for the applications that have something to show on their tile. What
+/// one showed is gone with it. The shell answers, and knows nothing any more once
+/// it was started again: an application then says it again.
+@service("io.jinx.Dock", name: "io.jinx.Dock", path: "/io/jinx/Dock", version: 1)
+public protocol DockTiles: Sendable {
+    /// All of it, in place of what was there. The gate lets an application speak
+    /// for itself alone.
+    fn show(_ application: String, _ state: DockState) async throws
+
+    /// Told to the application whose tile it is, and nobody else.
+    var chosen: Signal<DockChoice> { get }
+}
+
+/// The edge of the screen that the dock is at.
+@derive(Equatable)
+public enum DockPosition: Sendable {
+    Bottom
+    Left
+    Right
+
+    /// As the setting has it.
+    public var word: String => match self {
+        case .Bottom => "bottom"
+        case .Left   => "left"
+        case .Right  => "right"
+    }
+
+    public static let all: DockPosition[] = [.Bottom, .Left, .Right]
+}
+
+/// How the user wants the dock: settings of the desktop.
+@derive(Equatable)
+public struct DockSettings: Sendable {
+    public var position: DockPosition = .Bottom
+
+    /// Of a tile, and of the one under the pointer where they are magnified.
+    public var size: Int = 56
+    public var largest: Int = 92
+    public var isMagnified: Bool = true
+
+    /// Whether it is seen only with the pointer at its edge.
+    public var isHiding: Bool = false
+
+    public init() { }
+
+    /// Of values of the desktop's settings. What is not among them is as `self`
+    /// has it.
+    public fn with(_ values: [String: Variant]) -> DockSettings {
+        var its = self
+        if let word = values[DesktopSettings.dockPosition]?.text, let at = DockPosition.all.first(where: { $0.word == word }) { its.position = at }
+        if let size = values[DesktopSettings.dockSize]?.number { its.size = DockSettings.held(size, DockSettings.sizes) }
+        if let largest = values[DesktopSettings.dockLargest]?.number { its.largest = DockSettings.held(largest, DockSettings.largests) }
+        if let isMagnified = values[DesktopSettings.dockMagnified]?.isTrue { its.isMagnified = isMagnified }
+        if let isHiding = values[DesktopSettings.dockHiding]?.isTrue { its.isHiding = isHiding }
+        return its
+    }
+
+    /// What of them is another than in others, as the settings have it.
+    public fn values(besides others: DockSettings) -> [String: Variant] {
+        var values: [String: Variant] = [:]
+        if position != others.position { values[DesktopSettings.dockPosition] = .Text(position.word) }
+        if size != others.size { values[DesktopSettings.dockSize] = .Long(size) }
+        if largest != others.largest { values[DesktopSettings.dockLargest] = .Long(largest) }
+        if isMagnified != others.isMagnified { values[DesktopSettings.dockMagnified] = .Flag(isMagnified) }
+        if isHiding != others.isHiding { values[DesktopSettings.dockHiding] = .Flag(isHiding) }
+        return values
+    }
+
+    /// Tells how they are, and again each time that is other, for as long as the
+    /// connection is there.
+    public static async fn follow(_ connection: Connection, _ told: @escaping @Sendable (DockSettings) -> ()) throws {
+        let store = SettingsClient(connection)
+        // Before it is read, or a change in between is missed.
+        let changes = try await store.changed.values()
+        var values: [String: Variant] = [:]
+        for state in try await store.list(DesktopSettings.domain) {
+            values[state.declaration.name] = state.value
+        }
+
+        var now = DockSettings().with(values)
+        told(now)
+        for await change in changes where change.domain == DesktopSettings.domain {
+            let next = now.with(change.values)
+            if next != now {
+                now = next
+                told(next)
+            }
+        }
+    }
+
+    static fn held(_ value: Int, _ limits: ClosedRange<Int>) -> Int => value < limits.lowerBound ? limits.lowerBound : value > limits.upperBound ? limits.upperBound : value
+
+    public static let sizes: ClosedRange<Int> = 32...96
+    public static let largests: ClosedRange<Int> = 48...128
+
+    /// For the settings service, which declares them.
+    public static let declarations: SettingDeclaration[] = [
+        SettingDeclaration { name: DesktopSettings.dockPosition, standard: .Text("bottom"), limits: [], choices: DockPosition.all.map { $0.word }, summary: "The edge of the screen that the dock is at" },
+        SettingDeclaration { name: DesktopSettings.dockSize, standard: .Long(56), limits: [32, 96], choices: [], summary: "How large the tiles of the dock are" },
+        SettingDeclaration { name: DesktopSettings.dockMagnified, standard: .Flag(true), limits: [], choices: [], summary: "Whether the tiles of the dock grow under the pointer" },
+        SettingDeclaration { name: DesktopSettings.dockLargest, standard: .Long(92), limits: [48, 128], choices: [], summary: "How large the tile under the pointer gets" },
+        SettingDeclaration { name: DesktopSettings.dockHiding, standard: .Flag(false), limits: [], choices: [], summary: "Whether the dock is seen only with the pointer at its edge" },
+    ]
+}
