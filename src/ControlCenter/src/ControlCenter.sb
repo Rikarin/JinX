@@ -1,0 +1,159 @@
+/// The control center.
+module ControlCenter
+
+import Anbu
+import Anbu.Controls
+import Anbu.Input
+import Anbu.Symbols
+public import Players
+import Sable.Drawing
+import Theme
+
+/// What the user does in it.
+@derive(Equatable)
+public union ControlDeed {
+    /// Do Not Disturb is to be on, or off.
+    Quiet(Bool)
+
+    /// The desktop is to be dark, or light.
+    Dark(Bool)
+
+    /// The dock is to hide until it is wanted, or to stay.
+    HideDock(Bool)
+
+    /// A player is to do something, by its name on the bus.
+    Play(String, PlayerDeed)
+
+    /// The application of a player is wanted.
+    Open(Player)
+}
+
+/// A panel below the bar, at the right, with a tile for each thing. What this machine
+/// has not is not there.
+public final class ControlCenter {
+    /// The look of it, for a document that has that of 'Look'.
+    public static let sheet: String = #embed("ControlCenter.css")
+    static let corner: Int = 18
+
+    // More of them would be a list, and no control.
+    static let mostPlayers: Int = 3
+
+    public var does: (ControlDeed) -> () = { _ in }
+
+    /// The user is done with it.
+    public var left: () -> () = { }
+
+    /// The name among the document's pictures of what a player plays; none without one.
+    public var picture: (Player) -> String? = { _ in none }
+
+    let shade: Element = Element("control-shade")
+    let panel: Element = Element("control-panel")
+    let quiet: ControlTile
+    let dark: ControlTile
+    let dock: ControlTile
+    let list: Element = Element("control-players")
+    var players: Player[] = []
+
+    public init(in document: Document) {
+        quiet = ControlTile("Do Not Disturb", "weather-night")
+        dark = ControlTile("Dark Mode", "theme-light-dark")
+        dock = ControlTile("Hide Dock", "dock-bottom")
+        for row in [[quiet], [dark, dock]] {
+            let line = Element("control-row")
+            for tile in row {
+                line.append(tile.root)
+            }
+
+            panel.append(line)
+        }
+
+        panel.append(list)
+        shade.append(panel)
+        document.root.append(shade)
+        quiet.turned = [weak self] { isOn in self?.does?(.Quiet(isOn)) }
+        dark.turned = [weak self] { isOn in self?.does?(.Dark(isOn)) }
+        dock.turned = [weak self] { isOn in self?.does?(.HideDock(isOn)) }
+        EventRouter.addHandler(PointerEvent.self, on: shade, [weak self] { _, event in
+            guard let self, event.args.phase == .Down, event.source === self.shade else { return }
+            event.handled = true
+            self.left()
+        })
+
+        EventRouter.addHandler(KeyEvent.self, on: document.root, [weak self] { _, event in
+            if event.args.phase == .Down && event.args.key == .Escape {
+                event.handled = true
+                self?.left?()
+            }
+        })
+
+        fill()
+    }
+
+    public fn show(isQuiet: Bool) => quiet.show(isQuiet)
+    public fn show(isDark: Bool) => dark.show(isDark)
+
+    public fn show(hidesDock: Bool) => dock.show(hidesDock)
+
+    public fn show(_ players: Player[]) {
+        let first = players.prefix(ControlCenter.mostPlayers).toArray()
+        if first == self.players { return }
+        self.players = first
+        fill()
+    }
+
+    fn fill() {
+        for old in list.children {
+            old.removeFromParent()
+        }
+
+        for player in players {
+            list.append(tile(of: player))
+        }
+
+        list.setStyle("display", players.isEmpty ? "none" : "flex")
+    }
+
+    fn tile(of player: Player) -> Element {
+        let (root, words, title, by, keys) = (Element("player-tile"), Element("player-words"), Element("player-title"), Element("player-artist"), Element("player-keys"))
+        if let name = picture(player) {
+            root.append(Picture(source: name))
+        } else {
+            let blank = Element("player-none")
+            blank.append(ControlTile.icon("music"))
+            root.append(blank)
+        }
+
+        title.text = player.title.isEmpty ? player.name : player.title
+        by.text = player.artist.isEmpty && !player.title.isEmpty ? player.name : player.artist
+        words.append(title)
+        words.append(by)
+        EventRouter.addHandler(PointerEvent.self, on: words, [weak self] { _, event in
+            guard event.args.phase == .Down, event.args.button == .Primary else { return }
+            event.handled = true
+            self?.does?(.Open(player))
+        })
+
+        let turn = player.isPlaying ? PlayerDeed.Pause : .Play
+        for (name, label, deed, isThere) in [
+            ("skip-previous", "Previous", PlayerDeed.Previous, player.hasPrevious),
+            (player.isPlaying ? "pause" : "play", player.isPlaying ? "Pause" : "Play", turn, player.canTurn),
+            ("skip-next", "Next", PlayerDeed.Next, player.hasNext),
+        ] where isThere {
+            let key = IconButton(label: label, classes: ["variant-subtle"])
+            key.append(ControlTile.icon(name))
+            EventRouter.addHandler(ClickEvent.self, on: key, [weak self] { _, _ in self?.does?(.Play(player.id, deed)) })
+            keys.append(key)
+        }
+
+        root.append(words)
+        root.append(keys)
+        return root
+    }
+
+    /// Where there is glass.
+    public fn glass() -> Rect[] {
+        var parts: Rect[] = []
+        Glass.round(Glass.cells(of: panel.bounds), corner: ControlCenter.corner, into: &parts)
+        return parts
+    }
+}

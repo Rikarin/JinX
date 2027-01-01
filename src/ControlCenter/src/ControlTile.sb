@@ -1,0 +1,44 @@
+module ControlCenter
+
+import Anbu
+import Anbu.Controls
+import Anbu.Symbols
+
+/// Something that is on or off: its sign in a circle, which is blue while it is on.
+final class ControlTile {
+    let root: Button
+    let state: Element = Element("control-state")
+
+    /// It is to be on, or off. What it shows is what it was told after that.
+    var turned: (Bool) -> () = { _ in }
+    var isOn: Bool = false
+
+    init(_ name: String, _ sign: String) {
+        root = Button(label: name, classes: ["control-tile"])
+        let (circle, words) = (Element("control-sign"), Element("control-words"))
+        circle.append(ControlTile.icon(sign))
+        // Above its state, and not beside it.
+        root.labelPart.removeFromParent()
+        words.append(root.labelPart)
+        words.append(state)
+        root.append(circle)
+        root.append(words)
+        EventRouter.addHandler(ClickEvent.self, on: root, [weak self] { _, _ in
+            if let self { self.turned(!self.isOn) }
+        })
+
+        show(false)
+    }
+
+    fn show(_ isOn: Bool) {
+        self.isOn = isOn
+        state.text = isOn ? "On" : "Off"
+        if isOn { root.addClass("on") } else { root.removeClass("on") }
+    }
+
+    static fn icon(_ name: String) -> Icon {
+        let icon = Icon()
+        icon.art = SymbolLibrary.material.art(named: name)
+        return icon
+    }
+}

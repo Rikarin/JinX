@@ -23,7 +23,7 @@ fn statusItemsAreAtTheRight() {
     ui.run(.Layout)
     // The last one leftmost, behind every menu.
     expect(titles(ui) == ["JinX", "Hello", "File", "Edit", "Window", "Help", "Music", "42%"], "\(titles(ui))")
-    let clock = ui.query("clock").single().bounds
+    let clock = ui.query("controls").single().bounds
     let last = ui.query(".status").elements[1].bounds
     expect(last.x > 500 && last.x + last.width <= clock.x && clock.x - (last.x + last.width) < 12, "\(last) \(clock)")
     // One without a text shows its icon alone.

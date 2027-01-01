@@ -1,0 +1,14 @@
+import Sable.Build
+
+// What plays on this machine: the programs on the session's bus that speak MPRIS
+// (`org.mpris.MediaPlayer2`), as every player on Linux does. Nothing is drawn here;
+// src/ControlCenter does.
+
+let manifest = Package {
+    name: "players",
+    version: "0.1.0",
+    publish: false,
+    targets: [.library(path: "src/Players.sb")],
+    dependencies: [.path("dbus", "../DBus")],
+    devDependencies: [.path("dbus-testing", "../DBusTesting")],
+}

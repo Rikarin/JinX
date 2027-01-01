@@ -1,0 +1,16 @@
+import Sable.Build
+
+// What is changed often, behind one sign in the bar: a tile for each thing that this
+// machine has. Nothing here knows of a screen, a compositor or the bus.
+
+let manifest = Package {
+    name: "control-center",
+    version: "0.1.0",
+    publish: false,
+    targets: [.library(path: "src/ControlCenter.sb")],
+    dependencies: [
+        .path("players", "../Players"),
+        .path("theme", "../Theme"),
+        .git("anbu", "https://github.com/SableLang/Anbu", rev: "36a0f0d666687f18330882df87947d1a476167ce"),
+    ],
+}

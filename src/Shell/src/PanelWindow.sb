@@ -1,0 +1,66 @@
+module Main
+
+import Platform
+import Platform.Ui
+import Platform.Wayland
+import Sable.Collections
+import Sable.Drawing
+import Sable.Math.Geometry
+import Theme
+
+/// A window of glass over all others: of the notifications and of the control center.
+final class PanelWindow {
+    let platform: ScreenPlatform
+    let window: WaylandWindow
+    let application: UiApplication
+    var shade: Shade = Shade()
+
+    /// Those that are among the pictures by now.
+    var shown: Set<String> = Set()
+
+    init(on whole: WaylandPlatform, _ display: Int, _ title: String, _ size: Int2, _ layer: WaylandLayer, sheet: String) throws {
+        platform = ScreenPlatform(whole)
+        var place = WindowOptions(title: title)
+        place.displayIndex = display
+        place.size = size
+        window = try whole.create(place, layer: layer)
+        var options = UiApplicationOptions()
+        options.title = title
+        options.renderer = .Software
+        options.clock = [platform] { platform.asked }
+        options.ground = Color(r: 0, g: 0, b: 0, a: 0)
+        options.styles = Look.sheets(with: sheet)
+        options.editingKeymap = .MacOs
+        application = UiApplication(options, platform: platform, window: window)
+        _ = try application.document.images.add(encoded: Applications.plain, named: "art-application")
+        application.begin()
+        shade.follow(application.document)
+    }
+
+    fn picture(_ name: String, _ bytes: U8[]) -> String? {
+        if shown.contains(name) { return name }
+        if (try? application.document.images.add(encoded: bytes, named: name)) == none { return none }
+        shown.insert(name)
+        return name
+    }
+
+    /// Whether the compositor closes it.
+    fn take(_ event: PlatformEvent) -> Bool {
+        if event.kind == .WindowCloseRequested && event.windowId == window.id { return true }
+        if event.windowId == window.id || event.windowId == 0 { platform.waiting.append(event) }
+        return false
+    }
+
+    fn blur(_ parts: Rect[]) {
+        let isFrosted = window.blur(behind: parts)
+        let root = application.document.root
+        if isFrosted != root.hasClass("frosted") {
+            if isFrosted { root.addClass("frosted") } else { root.removeClass("frosted") }
+        }
+    }
+
+    fn end() {
+        _ = application.end()
+        window.dispose()
+    }
+}

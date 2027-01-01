@@ -58,6 +58,7 @@ final class Bars {
     let glanceWindow: GlanceWindow
     var search: SearchPart? = none
     let notices: NoticePart
+    let controls: ControlPart
 
     /// Whether the user is asked something that comes before all else.
     var isBusy: () -> Bool = { false }
@@ -82,6 +83,7 @@ final class Bars {
         workWindow = WorkWindow(on: platform, deskFiles.work)
         glanceWindow = GlanceWindow(on: platform)
         notices = NoticePart(on: platform, applications, home: Environment.variables()["HOME"])
+        controls = ControlPart(on: platform, notices.link)
         deskList = Environment.variables()["STATE_DIRECTORY"].map { "\($0)/desktop" }
         do {
             link = try DesktopLink(waker: platform.waker)
@@ -90,7 +92,8 @@ final class Bars {
         }
 
         notices.opensSettings = [weak self] { self?.openSettings("notifications") }
-        notices.opens = [weak self] { application in self?.bring(application) }
+        notices.opens = [weak self] { application in _ = self?.bring(application) }
+        controls.opens = [weak self] { application in self?.bring(application) ?? false }
         deskFiles.tells = [weak self] { title, text in self?.first?.top.show(problem: title, text) }
         deskFiles.art = [weak self] { path in self?.desk?.art(of: path) ?? "art-document" }
         deskFiles.made = [weak self] { name in self?.desk?.desktop.rename(whenThere: name) }
@@ -200,7 +203,16 @@ final class Bars {
                 bar.top.show(recent: applications.recent)
                 bar.top.show(status: status)
                 bar.top.arranged = [weak self] { items in self?.arrange(items) }
-                bar.top.pressedClock = [weak self] { self?.notices.toggle(on: display) }
+                bar.top.pressedClock = [weak self] {
+                    self?.controls.close()
+                    self?.notices.toggle(on: display)
+                }
+
+                bar.top.pressedControls = [weak self] {
+                    self?.notices.close()
+                    self?.controls.toggle(on: display)
+                }
+
                 bar.top.powered = [weak self] { request in self?.leave(request) }
                 bar.top.insisted = [weak self] { request in self?.ask(request) }
                 bar.top.launched = [weak self] { application in _ = self?.applications.open(application) }
@@ -241,14 +253,15 @@ final class Bars {
         showRecent()
     }
 
-    /// Has an application come to the front, or opens it.
-    fn bring(_ application: String) {
+    /// Has an application come to the front, or opens it. Whether there is such a one.
+    fn bring(_ application: String) -> Bool {
         if let link, let window = windows.last(where: { $0.application == application }) {
             link.desktop.activateWindow(id: window.id)
             link.flush()
-        } else if applications.bundles[application] != none {
-            _ = applications.open(application)
+            return true
         }
+
+        return applications.bundles[application] != none && applications.open(application)
     }
 
     fn showRecent() {
@@ -377,6 +390,7 @@ final class Bars {
         glanceWindow.ask(at: now)
         search?.platform.asked = now
         notices.ask(at: now)
+        controls.ask(at: now)
     }
 
     fn take(_ event: PlatformEvent) {
@@ -384,8 +398,13 @@ final class Bars {
         glanceWindow.take(event)
         search?.take(event)
         notices.take(event)
+        controls.take(event)
         let isPress = event.kind == .MouseButtonDown || event.kind == .TouchDown
-        if isPress && (all.values.contains { $0.window.id == event.windowId } || docks.values.contains { $0.window.id == event.windowId }) { notices.close() }
+        if isPress && (all.values.contains { $0.window.id == event.windowId } || docks.values.contains { $0.window.id == event.windowId }) {
+            notices.close()
+            controls.close()
+        }
+
         for (id, bar) in all {
             if event.kind == .WindowCloseRequested && event.windowId == bar.window.id {
                 // The compositor closes one as its display goes.
@@ -727,6 +746,7 @@ final class Bars {
             if next.application != active.application || next.isDesktop != active.isDesktop {
                 search?.isClosing = true
                 notices.close()
+                controls.close()
             }
 
             let isSame = next.serial == active.serial
@@ -774,10 +794,13 @@ final class Bars {
         }
 
         wantsFrames = notices.turn(now) || wantsFrames
+        controls.hidesDock = look.isHiding
+        wantsFrames = controls.turn() || wantsFrames
         refresh()
         let isQuiet = notices.link.board.settings.isQuiet
         for (id, bar) in all {
             bar.top.show(isQuiet: isQuiet, isOpen: notices.side?.display == id)
+            bar.top.show(controlsAreOpen: controls.side?.display == id)
             bar.top.show(time: time)
             wantsFrames = bar.turn() || wantsFrames
         }

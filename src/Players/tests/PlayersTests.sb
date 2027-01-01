@@ -1,0 +1,183 @@
+module PlayersTests
+
+import DBus
+import DBusTesting
+import Players
+import Sable.Concurrency
+import Sable.Testing
+import Sable.Time
+
+let prefix = "org.mpris.MediaPlayer2."
+
+/// One of the two interfaces of a player, as a program has it.
+@immutable
+final class Side: ServedInterface {
+    let name: String
+    let description: String = ""
+    let values: Mutex<[String: Variant]>
+    let asked: Channel<String>
+
+    init(_ name: String, _ values: [String: Variant], _ asked: Channel<String>) {
+        self.name = name
+        self.values = Mutex(values)
+        self.asked = asked
+    }
+
+    var properties: String[] => values.withLock { $0.keys.toArray() }
+
+    async fn answer(_ call: Message) throws -> Message {
+        asked.trySend(call.member)
+        return call.answer()
+    }
+
+    fn answered(_ call: Message) { }
+    async fn property(_ name: String) throws -> Variant? => values.withLock { $0[name] }
+    fn attach(to connection: Connection, at path: String) { }
+}
+
+/// A program that plays something.
+struct Jukebox {
+    let connection: Connection
+    let its: Side
+    let asked: Channel<String>
+
+    static async fn start(_ bus: TestBus, _ name: String, _ title: String, isPlaying: Bool = true) throws -> Jukebox {
+        let connection = try await Connection.open(bus.address)
+        let asked = Channel<String>()
+        let its = Side("org.mpris.MediaPlayer2.Player", [
+            "PlaybackStatus": .Text(isPlaying ? "Playing" : "Paused"), "CanControl": .Flag(true), "CanPause": .Flag(true), "CanPlay": .Flag(true), "CanGoNext": .Flag(true), "CanGoPrevious": .Flag(false),
+            "Metadata": Jukebox.about(title),
+        ], asked)
+        let path = ObjectPath.from("/org/mpris/MediaPlayer2")!
+        connection.serve(Side("org.mpris.MediaPlayer2", ["Identity": .Text("The \(name)"), "DesktopEntry": .Text("org.example.\(name)")], asked), at: path)
+        connection.serve(its, at: path)
+        try await connection.take(name: prefix + name)
+        return Jukebox(connection: connection, its: its, asked: asked)
+    }
+
+    static fn about(_ title: String) -> Variant {
+        let entries: [String: Variant] = ["xesam:title": .Text(title), "xesam:artist": .List("s", [.Text("Ada"), .Text("Grace")]), "mpris:artUrl": .Text("file:///a.png")]
+        return .List("{sv}", entries.map { Variant.Entry([.Text($0.0), .Within([$0.1])]) }.toArray())
+    }
+
+    fn change(_ name: String, _ value: Variant) {
+        its.values.withLock { $0[name] = value }
+        let others: String[] = []
+        connection.post(Message.signal("/org/mpris/MediaPlayer2", "org.freedesktop.DBus.Properties", "PropertiesChanged").with(its.name).with([name: value]).with(others))
+    }
+}
+
+/// A link on a bus, and a word each time something became otherwise.
+final class Trial {
+    let bus: TestBus
+    let link: PlayersLink
+    let served: Connection
+    let task: Task<()>
+    let news: Channel<Bool>
+
+    init(_ bus: TestBus, _ link: PlayersLink, _ served: Connection, _ task: Task<()>, _ news: Channel<Bool>) {
+        self.bus = bus
+        self.link = link
+        self.served = served
+        self.task = task
+        self.news = news
+    }
+
+    static async fn start(_ bus: TestBus) throws -> Trial {
+        let news = Channel<Bool>()
+        let link = PlayersLink(wake: { news.trySend(true) }, said: { _ in })
+        let served = try await Connection.open(bus.address)
+        return Trial(bus, link, served, Task.detached { _ = try? await link.attend(served) }, news)
+    }
+
+    async fn until(_ isSo: (Player[]) -> Bool) {
+        while !isSo(link.players) {
+            _ = await news.receive()
+        }
+    }
+
+    async fn end() {
+        served.close()
+        await task.value
+        await bus.stop()
+    }
+}
+
+@test(timeout: .seconds(20))
+async fn whatPlaysIsFollowedAndDoesAsItIsTold() throws {
+    let bus = try TestBus.start()
+    // One that was there before, and one that comes.
+    let old = try await Jukebox.start(bus, "Old", "First", isPlaying: false)
+    let trial = try await Trial.start(bus)
+    await trial.until { $0.count == 1 }
+    let first = trial.link.players[0]
+    expect(first.id == prefix + "Old" && first.application == "org.example.Old" && first.name == "The Old" && first.title == "First" && first.artist == "Ada, Grace")
+    expect(!first.isPlaying && first.canTurn && first.hasNext && !first.hasPrevious && first.picture == "file:///a.png")
+
+    let young = try await Jukebox.start(bus, "Young", "Second")
+    await trial.until { $0.count == 2 }
+    expect(trial.link.players.map { $0.title }.toArray() == ["Second", "First"])
+
+    // What is done to it elsewhere is seen, and what plays is first.
+    young.change("PlaybackStatus", .Text("Paused"))
+    await trial.until { !$0.contains { $0.isPlaying } }
+    old.change("Metadata", Jukebox.about("Third"))
+    await trial.until { $0.contains { $0.title == "Third" } }
+    old.change("PlaybackStatus", .Text("Playing"))
+    await trial.until { $0[0].title == "Third" && $0[0].isPlaying }
+
+    trial.link.tell(prefix + "Old", .Pause)
+    expect(await old.asked.receive() == "Pause")
+    // It did not pause, so it still plays.
+    expect(trial.link.players[0].isPlaying)
+    trial.link.tell(prefix + "Old", .Next)
+    expect(await old.asked.receive() == "Next")
+    expect(young.asked.tryReceive() == none)
+
+    old.change("PlaybackStatus", .Text("Stopped"))
+    await trial.until { $0.map { $0.title }.toArray() == ["Second"] }
+    young.connection.close()
+    await trial.until { $0.isEmpty }
+    old.connection.close()
+    await trial.end()
+}
+
+@test(timeout: .seconds(20))
+async fn oneThatGoesAndComesAgainIsFollowedAgain() throws {
+    let bus = try TestBus.start()
+    let trial = try await Trial.start(bus)
+    for title in ["One", "Two", "Three"] {
+        let its = try await Jukebox.start(bus, "Same", title)
+        await trial.until { $0.map { $0.title }.toArray() == [title] }
+        its.connection.close()
+        await trial.until { $0.isEmpty }
+    }
+
+    await trial.end()
+}
+
+@test(timeout: .seconds(20))
+async fn whatSaysNonsenseIsNotShownAndHarmsNobody() throws {
+    let bus = try TestBus.start()
+    let trial = try await Trial.start(bus)
+    let odd = try await Jukebox.start(bus, "Odd", "Odd")
+    await trial.until { $0.count == 1 }
+    odd.change("Metadata", .Text("none"))
+    await trial.until { $0.first?.title == "" }
+    odd.change("PlaybackStatus", .Long(7))
+    await trial.until { $0.isEmpty }
+    // So many names are no players.
+    var many: Jukebox[] = []
+    for index in 0..<20 {
+        many.append(try await Jukebox.start(bus, "N\(index)", "\(index)", isPlaying: false))
+    }
+
+    let good = trial.link.players.count
+    expect(good <= 16)
+    for one in many {
+        one.connection.close()
+    }
+
+    odd.connection.close()
+    await trial.end()
+}

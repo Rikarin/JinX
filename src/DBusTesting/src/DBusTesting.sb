@@ -77,7 +77,10 @@ public actor TestBus {
 
     /// Gives a name to another, or to nobody, and says so.
     public fn give(_ name: String, to owner: String) async {
-        let before = owners[name] ?? ""
+        await give(name, to: owner, before: owners[name] ?? "")
+    }
+
+    fn give(_ name: String, to owner: String, before: String) async {
         owners[name] = owner.isEmpty ? none : owner
         await tell(Message.signal("/org/freedesktop/DBus", "org.freedesktop.DBus", "NameOwnerChanged").with(name).with(before).with(owner), from: "org.freedesktop.DBus")
     }
@@ -101,8 +104,11 @@ public actor TestBus {
         var wire = Wire(guest.stream, passingFiles: guest.passesFiles)
         while let message = try await wire.nextMessage() {
             if message.kind == .Call && message.destination == "org.freedesktop.DBus" {
+                let before = owners
                 let answer = try own(message, of: guest)
                 await send(answer, from: "org.freedesktop.DBus", to: guest)
+                // One that was taken now is news to all.
+                if message.member == "RequestName", let name = (try message.values())[0].text, before[name] == none { await give(name, to: guest.name, before: "") }
             } else if message.kind == .Signal && message.destination.isEmpty {
                 await tell(message, from: guest.name)
             } else if let to = guests[owners[message.destination] ?? message.destination] {
@@ -132,6 +138,7 @@ public actor TestBus {
                 if owners[name] == guest.name { owners[name] = none }
                 return call.answer().with(U32(1))
             }
+            case "ListNames" => return call.answer().with(owners.keys.toArray())
             case "GetNameOwner" => {
                 guard let owner = owners[try call.value(String.self)] else { return call.refusal(ServiceError("org.freedesktop.DBus.Error.NameHasNoOwner", "")) }
                 return call.answer().with(owner)

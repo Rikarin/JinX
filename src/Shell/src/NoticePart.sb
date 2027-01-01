@@ -10,85 +10,6 @@ import Sable.Drawing
 import Sable.IO
 import Sable.Math.Geometry
 import Sable.Time
-import Theme
-
-/// A window of the notifications': for those that come, and for all that are kept.
-final class NoticeWindow {
-    let platform: ScreenPlatform
-    let window: WaylandWindow
-    let application: UiApplication
-    let applications: Applications
-    let folder: NoticeFolder?
-    var shade: Shade = Shade()
-
-    /// Those that are among the pictures by now.
-    var shown: Set<String> = Set()
-
-    init(on whole: WaylandPlatform, _ display: Int, _ title: String, _ size: Int2, _ layer: WaylandLayer, _ applications: Applications, _ folder: NoticeFolder?) throws {
-        self.applications = applications
-        self.folder = folder
-        platform = ScreenPlatform(whole)
-        var place = WindowOptions(title: title)
-        place.displayIndex = display
-        place.size = size
-        window = try whole.create(place, layer: layer)
-        var options = UiApplicationOptions()
-        options.title = title
-        options.renderer = .Software
-        options.clock = [platform] { platform.asked }
-        options.ground = Color(r: 0, g: 0, b: 0, a: 0)
-        options.styles = Look.sheets(with: NoticeCenter.sheet)
-        options.editingKeymap = .MacOs
-        application = UiApplication(options, platform: platform, window: window)
-        _ = try application.document.images.add(encoded: Applications.plain, named: "art-application")
-        application.begin()
-        shade.follow(application.document)
-    }
-
-    /// What a notification is shown with.
-    fn looks(_ names: @escaping (String) -> String) -> NoticeLooks {
-        var looks = NoticeLooks()
-        looks.name = names
-        looks.icon = [weak self] { application in
-            guard let self, let bytes = self.applications.icons[application] else { return "art-application" }
-            return self.picture("application:\(application)", bytes) ?? "art-application"
-        }
-
-        looks.picture = [weak self] { notice in
-            guard let self, notice.hasPicture, let bytes = self.folder?.bytes(of: notice.id) else { return none }
-            return self.picture("notice:\(notice.id):\(notice.time)", bytes)
-        }
-
-        return looks
-    }
-
-    fn picture(_ name: String, _ bytes: U8[]) -> String? {
-        if shown.contains(name) { return name }
-        if (try? application.document.images.add(encoded: bytes, named: name)) == none { return none }
-        shown.insert(name)
-        return name
-    }
-
-    /// Whether the compositor closes it.
-    fn take(_ event: PlatformEvent) -> Bool {
-        if event.kind == .WindowCloseRequested && event.windowId == window.id { return true }
-        if event.windowId == window.id || event.windowId == 0 { platform.waiting.append(event) }
-        return false
-    }
-
-    fn blur(_ parts: Rect[]) {
-        let isFrosted = window.blur(behind: parts)
-        let root = application.document.root
-        if isFrosted != root.hasClass("frosted") {
-            if isFrosted { root.addClass("frosted") } else { root.removeClass("frosted") }
-        }
-    }
-
-    fn end() {
-        _ = application.end()
-        window.dispose()
-    }
-}
 
 /// The notifications on the screens: those that come are on the first, and the center
 /// is where the clock was pressed.
@@ -102,8 +23,8 @@ final class NoticePart {
     var opens: (String) -> () = { _ in }
     var opensSettings: () -> () = { }
 
-    var corner: (window: NoticeWindow, banners: NoticeBanners)? = none
-    var side: (window: NoticeWindow, center: NoticeCenter, display: U32)? = none
+    var corner: (window: PanelWindow, banners: NoticeBanners)? = none
+    var side: (window: PanelWindow, center: NoticeCenter, display: U32)? = none
     var isClosing: Bool = false
     var hasKeys: Bool = false
 
@@ -124,6 +45,23 @@ final class NoticePart {
         }
 
         link.board.know(senders)
+    }
+
+    /// What a notification is shown with.
+    fn looks(in window: PanelWindow) -> NoticeLooks {
+        var looks = NoticeLooks()
+        looks.name = [link] { link.board.name(of: $0) }
+        looks.icon = [weak self, weak window] { application in
+            guard let self, let window, let bytes = self.applications.icons[application] else { return "art-application" }
+            return window.picture("application:\(application)", bytes) ?? "art-application"
+        }
+
+        looks.picture = [weak self, weak window] { notice in
+            guard let self, let window, notice.hasPicture, let bytes = self.link.board.folder?.bytes(of: notice.id) else { return none }
+            return window.picture("notice:\(notice.id):\(notice.time)", bytes)
+        }
+
+        return looks
     }
 
     static let edges: WaylandLayer.Edges = .Top | .Right | .Bottom
@@ -153,9 +91,9 @@ final class NoticePart {
         }
 
         do {
-            let window = try NoticeWindow(on: whole, display.index, "notifications", Int2(0, 0), WaylandLayer(level: .Overlay, edges: .All, reserved: 0, keyboard: .Always, isTransparent: true), applications, link.board.folder)
+            let window = try PanelWindow(on: whole, display.index, "notifications", Int2(0, 0), WaylandLayer(level: .Overlay, edges: .All, reserved: 0, keyboard: .Always, isTransparent: true), sheet: NoticeCenter.sheet)
             let center = NoticeCenter(in: window.application.document)
-            center.looks = window.looks([link] { link.board.name(of: $0) })
+            center.looks = looks(in: window)
             center.does = [weak self] { deed in self?.does(deed) }
             center.left = [weak self] { self?.isClosing = true }
             center.turned = [weak self] { self?.link.change { $0.isQuiet = !$0.isQuiet } }
@@ -199,9 +137,9 @@ final class NoticePart {
         if let corner { return corner.banners }
         guard let display = whole.displays.displays.first else { return none }
         do {
-            let window = try NoticeWindow(on: whole, display.index, "notification", Int2(I32(NoticeBanners.width), 0), NoticePart.layer(hasKeys: false), applications, link.board.folder)
+            let window = try PanelWindow(on: whole, display.index, "notification", Int2(I32(NoticeBanners.width), 0), NoticePart.layer(hasKeys: false), sheet: NoticeCenter.sheet)
             let banners = NoticeBanners(in: window.application.document)
-            banners.looks = window.looks([link] { link.board.name(of: $0) })
+            banners.looks = looks(in: window)
             banners.does = [weak self] { deed in self?.does(deed) }
             banners.expired = [link] { id in link.board.expire(id) }
             banners.decided = [link] { application, isAllowed in

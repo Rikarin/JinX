@@ -1,0 +1,82 @@
+/// The programs that play something, and how they are told to stop.
+module Players
+
+import DBus
+import Sable.Text
+
+/// A program that plays something or has paused it.
+@derive(Equatable)
+public struct Player: Sendable {
+    static let prefix = "org.mpris.MediaPlayer2."
+    static let path = "/org/mpris/MediaPlayer2"
+    static let root = "org.mpris.MediaPlayer2"
+    static let interface = "org.mpris.MediaPlayer2.Player"
+
+    // More than is ever seen of a title is no title.
+    static let longest: Int = 300
+
+    /// Its name on the bus.
+    public let id: String
+
+    /// The identifier of its application, as far as it says; empty where it does not.
+    public var application: String = ""
+    public var name: String = ""
+    public var title: String = ""
+    public var artist: String = ""
+
+    /// Where the picture of what plays is, as a link; empty for none.
+    public var picture: String = ""
+    public var isPlaying: Bool = false
+
+    /// Whether it can be paused, or played again.
+    public var canTurn: Bool = false
+    public var hasNext: Bool = false
+    public var hasPrevious: Bool = false
+
+    public init(_ id: String) {
+        self.id = id
+    }
+
+    /// Of its properties; none where it has nothing to play.
+    static fn of(_ id: String, _ root: Variant?, _ its: Variant) -> Player? {
+        let status = its["PlaybackStatus"]?.text
+        guard status == "Playing" || status == "Paused" else { return none }
+        fn line(_ text: String?) -> String => String((text ?? "").replacing("\n", with: " ").prefix(Player.longest))
+        var made = Player(id)
+        let about = its["Metadata"]
+        let (isControlled, isPlaying) = (its["CanControl"]?.isTrue ?? true, status == "Playing")
+        made.application = root?["DesktopEntry"]?.text ?? ""
+        made.name = line(root?["Identity"]?.text)
+        if made.name.isEmpty { made.name = String(id.dropFirst(Player.prefix.count)) }
+        made.title = line(about?["xesam:title"]?.text)
+        // A list, which some give as a text.
+        let artists = about?["xesam:artist"]
+        made.artist = line(artists?.text ?? artists?.held.compactMap { $0.text }.joined(separator: ", "))
+        made.picture = about?["mpris:artUrl"]?.text ?? ""
+        made.isPlaying = isPlaying
+        made.canTurn = isControlled && (its[isPlaying ? "CanPause" : "CanPlay"]?.isTrue ?? false)
+        made.hasNext = isControlled && (its["CanGoNext"]?.isTrue ?? false)
+        made.hasPrevious = isControlled && (its["CanGoPrevious"]?.isTrue ?? false)
+        return made
+    }
+}
+
+/// What a player can be told.
+@derive(Equatable)
+public enum PlayerDeed: Sendable {
+    Play
+    Pause
+    Next
+    Previous
+
+    /// To show its window.
+    Raise
+
+    var message: (interface: String, member: String) => match self {
+        case .Play     => (Player.interface, "Play")
+        case .Pause    => (Player.interface, "Pause")
+        case .Next     => (Player.interface, "Next")
+        case .Previous => (Player.interface, "Previous")
+        case .Raise    => (Player.root, "Raise")
+    }
+}

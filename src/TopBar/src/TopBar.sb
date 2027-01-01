@@ -3,6 +3,7 @@ module TopBar
 import Anbu
 import Anbu.Controls
 import Anbu.Input
+import Anbu.Symbols
 import Sable.Drawing
 import Sable.Math.Geometry
 import Theme
@@ -68,6 +69,9 @@ public final class TopBar {
     /// The clock was pressed, behind which the notifications are.
     public var pressedClock: () -> () = { }
 
+    /// The sign beside the clock was pressed, behind which the control center is.
+    public var pressedControls: () -> () = { }
+
     /// Something was chosen in the menu that 'open(_:at:)' opened.
     public var choseContext: (U32) -> () = { _ in }
 
@@ -88,6 +92,7 @@ public final class TopBar {
     /// Those of applications, as they are in the bar: the last one leftmost.
     var status: StatusPart[] = []
     var drag: StatusDrag? = none
+    let controls: Element = Element("controls")
     let clock: Element
     let clockText: Element = Element("clock-text")
 
@@ -170,6 +175,18 @@ public final class TopBar {
             self?.pressedClock?()
         })
 
+        let sign = Icon()
+        sign.art = SymbolLibrary.material.art(named: "tune-variant")
+        sign.label = "Control Center"
+        controls.append(sign)
+        EventRouter.addHandler(PointerEvent.self, on: controls, [weak self] { _, event in
+            guard event.args.phase == .Down, event.args.button == .Primary else { return }
+            event.handled = true
+            self?.close()
+            self?.pressedControls?()
+        })
+
+        strip.append(controls)
         strip.append(clock)
         document.root.append(strip)
         document.root.append(about)
@@ -402,6 +419,11 @@ public final class TopBar {
     public fn show(isQuiet: Bool, isOpen: Bool) {
         moon.setStyle("display", isQuiet ? "flex" : "none")
         if isOpen { clock.addClass("open") } else { clock.removeClass("open") }
+    }
+
+    /// Whether the control center is open.
+    public fn show(controlsAreOpen isOpen: Bool) {
+        if isOpen { controls.addClass("open") } else { controls.removeClass("open") }
     }
 
     /// Shows an application's name and menus. Those of the same menu bar as

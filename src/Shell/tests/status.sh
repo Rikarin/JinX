@@ -25,22 +25,22 @@ wait_for 'shot bare; [ "$(pixel bare 640 4)" != "$(pixel bare 640 40)" ] && [ "$
 says shell '^status items: 1'
 
 # On it, beside a clock that says Tue 29 Dec 12:00 whatever the day is (--time).
-at=1132
+at=1100
 # Either button opens a menu that is all an item has.
 "$client" pointer "$at,14" down2 up2
 says status '^about to show 0'
-wait_for 'differs 1150 60'
+wait_for 'differs 1118 60'
 wtype -s 60000 &
 "$client" pointer 640,500 down up
 says status '^closed'
-wait_for 'same 1150 60'
+wait_for 'same 1118 60'
 
 # The tick goes, and the text with it, so what is left is narrower.
 "$client" pointer "$at,14" down up
-wait_for 'differs 1150 60'
-"$client" pointer 1150,47 down up
+wait_for 'differs 1118 60'
+"$client" pointer 1118,47 down up
 says status '^chosen 1'
-wait_for 'same 1150 60'
+wait_for 'same 1118 60'
 
 kill -KILL "$item"
 says shell '^status items: 0'

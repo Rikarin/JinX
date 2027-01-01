@@ -1,0 +1,176 @@
+module Players
+
+import DBus
+import Sable.Collections
+import Sable.Concurrency
+public import Sable.Time
+
+/// Follows the players on the session's bus.
+@immutable
+public final class PlayersLink {
+    struct Watch {
+        let id: Int
+        var changes: Channel<Message>? = none
+    }
+
+    struct State {
+        var connection: Connection? = none
+        var watches: [String: Watch] = [:]
+        var players: Player[] = []
+        var count = 0
+    }
+
+    // Any program can take as many names as it likes.
+    static let most: Int = 16
+
+    let state: Mutex<State> = Mutex(State())
+    let wake: @Sendable () -> ()
+    let said: @Sendable (String) -> ()
+
+    /// `wake` is called when something is otherwise, on a thread of its own.
+    public init(wake: @escaping @Sendable () -> (), said: @escaping @Sendable (String) -> ()) {
+        self.wake = wake
+        self.said = said
+    }
+
+    /// Those that have something to play: first what plays, and of each what was heard
+    /// of last.
+    public var players: Player[] => state.withLock { state in
+        [state.players.filter { $0.isPlaying }, state.players.filter { !$0.isPlaying }].flatMap { $0 }.toArray()
+    }
+
+    /// Follows them from now on, and again where the bus was away.
+    public fn begin(pause: Duration = .seconds(2)) {
+        _ = Task.detached {
+            var last = ""
+            while true {
+                do {
+                    let connection = try await Connection.session()
+                    last = ""
+                    try await self.attend(connection)
+                } catch {
+                    let why = "\(error)"
+                    if why != last { self.said("what plays is not known: \(why)") }
+                    last = why
+                }
+
+                try? await Task.sleep(for: pause)
+            }
+        }
+    }
+
+    /// Follows those of one bus for as long as it is there.
+    public async fn attend(_ connection: Connection) throws {
+        defer {
+            connection.close()
+            state.withLock { state in
+                state.connection = none
+                state.watches = [:]
+                state.players = []
+            }
+
+            wake()
+        }
+
+        let name = "org.freedesktop.DBus"
+        // Before it is asked who is there, or one that comes in between is missed.
+        let owners = try await connection.signals(from: name, "/org/freedesktop/DBus", name, "NameOwnerChanged")
+        state.withLock { $0.connection = connection }
+        let names = try (await connection.ask(.call(name, "/org/freedesktop/DBus", name, "ListNames"))).value(String[].self)
+        for one in names where one.hasPrefix(Player.prefix) {
+            come(one, connection)
+        }
+
+        for await change in owners {
+            guard let said = try? change.values(), said.count == 3, let one = said[0].text, one.hasPrefix(Player.prefix) else { continue }
+            go(one)
+            if !(said[2].text ?? "").isEmpty { come(one, connection) }
+        }
+    }
+
+    fn come(_ name: String, _ connection: Connection) {
+        let given = state.withLock { state -> Int? in
+            if state.watches[name] != none || state.watches.count >= PlayersLink.most { return none }
+            state.count += 1
+            state.watches[name] = Watch(id: state.count)
+            return state.count
+        }
+
+        guard let id = given else { return }
+        _ = Task.detached {
+            do {
+                try await self.follow(name, id, connection)
+            } catch {
+                self.said("\(name) does not say what it plays: \(error)")
+            }
+        }
+    }
+
+    fn go(_ name: String) {
+        let watch = state.withLock { state in
+            let watch = state.watches[name]
+            state.watches[name] = none
+            state.players.removeAll { $0.id == name }
+            return watch
+        }
+
+        watch?.changes?.close()
+        if watch != none { wake() }
+    }
+
+    async fn follow(_ name: String, _ id: Int, _ connection: Connection) throws {
+        let changes = try await connection.signals(from: name, Player.path, "org.freedesktop.DBus.Properties", "PropertiesChanged")
+        // It may be gone already.
+        let isThere = state.withLock { state in
+            if state.watches[name]?.id != id { return false }
+            state.watches[name]?.changes = changes
+            return true
+        }
+
+        if !isThere {
+            changes.close()
+            return
+        }
+
+        try await read(name, id, connection)
+        while (await changes.receive()) != none {
+            // Once for all that came together: it is read whole.
+            while changes.tryReceive() != none { }
+            try await read(name, id, connection)
+        }
+    }
+
+    async fn read(_ name: String, _ id: Int, _ connection: Connection) throws {
+        async fn all(_ interface: String) throws -> Variant {
+            let answer = try await connection.ask(Message.call(name, Player.path, "org.freedesktop.DBus.Properties", "GetAll").with(interface))
+            guard let first = try answer.values().first else { throw BusError.Malformed("nothing was answered") }
+            return first
+        }
+
+        // One that does not say what it is can be told to stop all the same.
+        let player = Player.of(name, try? await all(Player.root), try await all(Player.interface))
+        let isNews = state.withLock { state in
+            guard state.watches[name]?.id == id else { return false }
+            let old = state.players.first { $0.id == name }
+            if old == player { return false }
+            state.players.removeAll { $0.id == name }
+            if let player { state.players.insert(player, at: 0) }
+            return true
+        }
+
+        if isNews { wake() }
+    }
+
+    /// Tells one to do something. That it did is heard from itself.
+    public fn tell(_ id: String, _ deed: PlayerDeed) {
+        guard let connection = state.withLock({ $0.connection }) else { return }
+        let (interface, member) = deed.message
+        _ = Task.detached {
+            do {
+                _ = try await connection.ask(.call(id, Player.path, interface, member))
+            } catch {
+                self.said("\(id) did not \(member): \(error)")
+            }
+        }
+    }
+}

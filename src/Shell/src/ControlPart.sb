@@ -1,0 +1,148 @@
+module Main
+
+import ControlCenter
+import DBus
+import Notices
+import Platform
+import Platform.Wayland
+import Players
+import Sable.Collections
+import Sable.Concurrency
+import Sable.IO
+import Sable.Math.Geometry
+import Services
+
+/// A setting of the desktop, and what it is to be.
+struct Wish: Sendable {
+    let name: String
+    let value: Variant
+}
+
+/// The control center on the screen whose sign was pressed, and what its tiles are
+/// of. One for which there is no service on this machine is not there.
+final class ControlPart {
+    let whole: WaylandPlatform
+    let link: PlayersLink
+    let notices: NoticeLink
+
+    /// The settings of the desktop that were asked for, in this order.
+    let asked: Channel<Wish> = Channel()
+
+    /// Whether the dock hides, as the desktop's settings say.
+    var hidesDock: Bool = false
+
+    /// An application is wanted, by its identifier. Whether there is one.
+    var opens: (String) -> Bool = { _ in false }
+    var side: (window: PanelWindow, center: ControlCenter, display: U32)? = none
+    var isClosing: Bool = false
+
+    init(on whole: WaylandPlatform, _ notices: NoticeLink) {
+        self.whole = whole
+        self.notices = notices
+        let waker = whole.waker
+        link = PlayersLink(wake: { waker.wake() }, said: { say($0) })
+        link.begin()
+        let asked = asked
+        _ = Task.detached {
+            while let wish = await asked.receive() {
+                do {
+                    try await ControlPart.write(wish)
+                } catch {
+                    say("\(wish.name) is not set: \(error)")
+                }
+            }
+        }
+    }
+
+    static async fn write(_ wish: Wish) throws {
+        let connection = try await Connection.session()
+        defer {
+            connection.close()
+        }
+
+        try await SettingsClient(connection).write(DesktopSettings.domain, [wish.name: wish.value])
+    }
+
+    /// Opens it on a screen, or closes it.
+    fn toggle(on display: DisplayInfo) {
+        if side != none {
+            isClosing = true
+            return
+        }
+
+        do {
+            let window = try PanelWindow(on: whole, display.index, "control center", Int2(0, 0), WaylandLayer(level: .Overlay, edges: .All, reserved: 0, keyboard: .Always, isTransparent: true), sheet: ControlCenter.sheet)
+            let center = ControlCenter(in: window.application.document)
+            center.does = [weak self] { deed in self?.does(deed) }
+            center.left = [weak self] { self?.isClosing = true }
+            center.picture = [weak window] { player in
+                guard let window else { return none }
+                if window.shown.contains(player.picture) { return player.picture }
+                guard let bytes = ControlPart.picture(player.picture) else { return none }
+                return window.picture(player.picture, bytes)
+            }
+
+            side = (window, center, display.id)
+            window.window.show()
+            say("control center on \(display.name)")
+        } catch {
+            say("no control center: \(error)")
+        }
+    }
+
+    fn close() {
+        if side != none { isClosing = true }
+    }
+
+    fn does(_ deed: ControlDeed) {
+        match deed {
+            case .Quiet(let isOn)        => notices.change { $0.isQuiet = isOn }
+            case .Dark(let isOn)         => asked.trySend(Wish(name: DesktopSettings.appearance, value: .Text(isOn ? "dark" : "light")))
+            case .HideDock(let isOn)     => asked.trySend(Wish(name: DesktopSettings.dockHiding, value: .Flag(isOn)))
+            case .Play(let id, let deed) => link.tell(id, deed)
+            case .Open(let player) => {
+                if !opens(player.application) { link.tell(player.id, .Raise) }
+                isClosing = true
+            }
+            case _ => ()
+        }
+    }
+
+    /// A picture that a player has as a file. Nothing is fetched from elsewhere for it.
+    static fn picture(_ link: String) -> U8[]? {
+        guard link.hasPrefix("file://"), let path = FileUrl.files(in: link.utf8.toArray()[0...]).files.first else { return none }
+        // A pipe would never end.
+        guard let about = try? File.metadata(path), about.isFile, about.size <= 8 << 20 else { return none }
+        return try? File.readBytes(path)
+    }
+
+    fn ask(at now: Instant) {
+        side?.window.platform.asked = now
+    }
+
+    fn take(_ event: PlatformEvent) {
+        if side?.window.take(event) ?? false { isClosing = true }
+    }
+
+    /// Whether it wants another frame.
+    fn turn() -> Bool {
+        if isClosing {
+            side?.window.end()
+            side = none
+            isClosing = false
+            say("control center closed")
+        }
+
+        guard let (window, center, _) = side else { return false }
+        window.shade.follow(window.application.document)
+        center.show(isQuiet: notices.board.settings.isQuiet)
+        center.show(isDark: window.shade.isDark ?? false)
+        center.show(hidesDock: hidesDock)
+        center.show(link.players)
+        // Laid out first, for what is drawn next to have its blur already.
+        window.application.document.update()
+        window.blur(center.glass())
+        window.application.turnFrame()
+        return window.application.document.wantsFrames
+    }
+}

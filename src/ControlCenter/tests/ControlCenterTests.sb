@@ -1,0 +1,97 @@
+module ControlCenterTests
+
+import Anbu
+import Anbu.Controls
+import Anbu.Input
+import Anbu.Testing
+import ControlCenter
+import Players
+import Sable.Testing
+import Theme
+
+final class Said {
+    var deeds: ControlDeed[] = []
+    var isLeft = false
+}
+
+fn shown() -> (TestDocument, ControlCenter, Said) {
+    let ui = TestDocument(width: 1000, height: 600)
+    ControlTheme.install(in: ui.document)
+    for sheet in Look.sheets(with: ControlCenter.sheet) {
+        ui.load(sheet)
+    }
+
+    let (center, said) = (ControlCenter(in: ui.document), Said())
+    center.does = { said.deeds.append($0) }
+    center.left = { said.isLeft = true }
+    return (ui, center, said)
+}
+
+fn press(_ ui: TestDocument, _ element: Element) {
+    ui.run(.Layout)
+    let its = element.bounds
+    ui.click(x: its.x + its.width / 2, y: its.y + its.height / 2)
+}
+
+fn player(_ id: String, _ title: String, isPlaying: Bool = true) -> Player {
+    var its = Player(id)
+    its.name = "Jukebox"
+    its.title = title
+    its.artist = "Ada"
+    its.isPlaying = isPlaying
+    its.canTurn = true
+    its.hasNext = true
+    return its
+}
+
+@test
+fn aTileAsksForTheOtherAndShowsWhatIs() {
+    let (ui, center, said) = shown()
+    let tiles = ui.query(".control-tile").elements
+    press(ui, tiles[0])
+    press(ui, tiles[1])
+    press(ui, tiles[2])
+    expect(said.deeds == [.Quiet(true), .Dark(true), .HideDock(true)])
+    // Nothing is otherwise before it is heard of.
+    expect(ui.query("control-state").elements.map { $0.text }.toArray() == ["Off", "Off", "Off"])
+    center.show(isQuiet: true)
+    center.show(isDark: true)
+    center.show(hidesDock: true)
+    expect(ui.query("control-state").elements.map { $0.text }.toArray() == ["On", "On", "On"] && tiles[0].hasClass("on"))
+    press(ui, tiles[1])
+    expect(said.deeds.last == .Dark(false) && !said.isLeft)
+}
+
+@test
+fn whatPlaysHasTheKeysThatItTakes() {
+    let (ui, center, said) = shown()
+    expect(ui.query("player-tile").elements.isEmpty)
+    center.show([player("a", "First"), player("b", "Second", isPlaying: false)])
+    expect(ui.query("player-title").elements.map { $0.text }.toArray() == ["First", "Second"])
+    let keys = ui.query("player-keys").elements[0].children
+    expect(keys.map { $0.accessibleName ?? "" }.toArray() == ["Pause", "Next"])
+    press(ui, keys[0])
+    press(ui, keys[1])
+    press(ui, ui.query("player-keys").elements[1].children[0])
+    expect(said.deeds == [.Play("a", .Pause), .Play("a", .Next), .Play("b", .Play)])
+    press(ui, ui.query("player-words").elements[1])
+    expect(said.deeds.last == .Open(player("b", "Second", isPlaying: false)))
+
+    // One that says nothing of what it plays has its own name.
+    center.show([player("a", "")])
+    expect(ui.query("player-title").single().text == "Jukebox")
+    center.show([])
+    expect(ui.query("player-tile").elements.isEmpty)
+}
+
+@test
+fn aPressBesideItAndEscapeEndIt() {
+    let (ui, center, said) = shown()
+    ui.run(.Layout)
+    expect(!center.glass().isEmpty)
+    ui.click(x: 100, y: 300)
+    expect(said.isLeft)
+    said.isLeft = false
+    ui.pressKey(.Escape)
+    expect(said.isLeft && said.deeds.isEmpty)
+}
