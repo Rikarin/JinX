@@ -593,6 +593,9 @@ final class Bars {
             }
 
             if case .SearchAsked(let output) = heard { search(on: output) }
+            if case .MenusAsked(let output) = heard {
+                all.values.first { $0.name == output }?.top.goToMenus()
+            }
 
             guard case .Menus(let next) = heard else { continue }
 
@@ -683,6 +686,9 @@ final class Bar {
     let link: DesktopLink?
     let applications: Applications
     let room: Int
+
+    /// The screen's.
+    let name: String
     var serial: U32 = 0
 
     /// The one that keys go to.
@@ -711,6 +717,7 @@ final class Bar {
         self.applications = applications
         platform = ScreenPlatform(whole)
         room = whole.displays.displays[display].bounds.height as Int
+        name = whole.displays.displays[display].name
         var place = WindowOptions(title: "bar")
         place.displayIndex = display
         place.size = Int2(0, TopBar.height as I32)
@@ -791,7 +798,7 @@ final class Bar {
             self?.tell { desktop, _ in desktop.closeStatusMenu(item: item) }
         }
 
-        let screen = whole.displays.displays[display].name
+        let screen = name
         top.pressedStatus = [weak self] { item, x in
             self?.tell { desktop, _ in desktop.pressStatus(item: item, output: screen, x: I32(x)) }
         }

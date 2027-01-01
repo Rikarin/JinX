@@ -71,6 +71,26 @@ fn theMenuOfAStatusItemIsItsApplications() {
 }
 
 @test
+fn theMenusAreGoneThroughWithTheKeysAlone() {
+    let (ui, top, said) = shown()
+    let bar = ui.query("menu-bar").single() as! MenuBar
+    top.goToMenus()
+    ui.run(.Layout)
+    expect(bar.items[0].menu.isOpen)
+    // Past the application's own menu to File, and down to its first item.
+    ui.pressKey(.Right)
+    ui.pressKey(.Right)
+    top.settle()
+    expect(bar.items[2].menu.isOpen && said.lines.last == "opened 1", "\(said.lines)")
+    ui.pressKey(.Enter)
+    top.settle()
+    expect(!top.isOpen && said.lines.contains { $0.hasPrefix("chosen") }, "\(said.lines)")
+    top.goToMenus()
+    top.goToMenus()
+    expect(!top.isOpen)
+}
+
+@test
 fn theKeysGoFromTheMenusToTheStatusItems() {
     let (ui, top, _) = shown()
     top.show(status: [battery()])

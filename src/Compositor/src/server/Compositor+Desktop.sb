@@ -293,6 +293,17 @@ extension Compositor: JinxDesktopV1Requests {
         closeMenus()
     }
 
+    /// Gives the bar of the active screen the keyboard, as a click in it does,
+    /// and has the shell open its menus.
+    fn goToMenus() {
+        guard let screen = activeScreen, let bar = parts.first(where: { $0.name == "bar" && $0.isShown && $0.output == screen.output }) else { return }
+        clickedPart = bar
+        giveKeyboard()
+        for shell in desktop.shells {
+            shell.sendMenusAsked(output: name(of: screen.output))
+        }
+    }
+
     fn closeMenus(_ object: JinxDesktopV1, serial: U32) {
         // The bar has the keyboard since it was clicked in, and is done with it:
         // it is the active window's again, or the desktop's.

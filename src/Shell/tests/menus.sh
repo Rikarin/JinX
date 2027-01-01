@@ -91,5 +91,26 @@ wait_for 'shot now; [ "$(pixel now 60 60)" = "$(pixel bare 60 60)" ]'
 wtype -p x hello -k Return
 wait_for '[ "$(cat "$work/typed" 2> /dev/null)" = hello ]'
 
+# Without the pointer: Control-F2 opens the first menu, the arrows go on to the
+# application's, and Return chooses there. Its window has the keyboard again.
+rm "$work/typed"
+foot --app-id=typed --window-size-pixels=300x200 sh -c 'read line; echo "$line" > "$0"' "$work/typed" 2> "$work/said-typed" &
+times shell '^menus of typed' 2
+wtype -M ctrl -k F2 -m ctrl
+wait_for 'shot now; [ "$(pixel now 60 60)" != "$(pixel bare 60 60)" ]'
+wtype -M ctrl -k F2 -m ctrl
+wait_for 'shot now; [ "$(pixel now 60 60)" = "$(pixel bare 60 60)" ]'
+"$client" lazy > "$work/said-lazy" 2>&1 & lazy=$!
+times shell '^menus of test.lazy: 1$' 2
+wtype -M ctrl -k F2 -m ctrl
+opened
+wtype -k Right -k Right
+says lazy '^about to show 1'
+its_opened
+wtype -k Down -k Return
+says lazy '^chosen 2'
+times lazy '^closed' 1
+kill "$lazy"
+
 stop
 echo 'menus: opened, chosen from and closed, over the desktop protocol'

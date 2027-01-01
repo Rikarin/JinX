@@ -700,6 +700,17 @@ public final class TopBar {
         context.menu.open(at: point, in: document)
     }
 
+    /// Opens the first menu with its first item chosen, for the keys to go on
+    /// from; or closes the one that is open.
+    public fn goToMenus() {
+        if isOpen {
+            close()
+            return
+        }
+
+        bar.items[0].menu.open(at: bar.items[0])
+    }
+
     /// Closes any menu, as when another application becomes active.
     public fn close() {
         bar.current?.close()

@@ -39,6 +39,9 @@ union Heard: Sendable {
     /// The keys to search were pressed, on this screen.
     SearchAsked(String)
 
+    /// The keys to go through the menus were pressed, on this screen.
+    MenusAsked(String)
+
     /// The applications to go to are to be shown on a screen, and which is
     /// chosen; and no longer.
     Switching(String[], String, Int)
@@ -61,18 +64,18 @@ final class DesktopLink {
         let heard = Channel<Heard>()
         self.heard = heard
         let (stream, object) = try Thread.blockOn {
-            let connection = try await Connection.open()
+            let connection = try await Wire.Connection.open()
             let object = try await connection.bind(JinxDesktopV1.name)
             try await connection.flush()
             return (connection.stream, object)
         }
 
         // Two halves of one connection: this one is only written to.
-        desktop = JinxDesktopV1 { connection: Connection(stream), object: object }
+        desktop = JinxDesktopV1 { connection: Wire.Connection(stream), object: object }
         _ = Thread.spawn(name: "desktop") {
             do {
                 try Thread.blockOn {
-                    let connection = Connection(stream)
+                    let connection = Wire.Connection(stream)
                     let desktop = JinxDesktopV1 { connection: connection, object: object }
                     var next = ActiveMenus()
                     var windows: DockWindow[] = []
@@ -163,6 +166,10 @@ final class DesktopLink {
                             }
                             case .SearchAsked(let output) => {
                                 heard.trySend(.SearchAsked(output))
+                                waker.wake()
+                            }
+                            case .MenusAsked(let output) => {
+                                heard.trySend(.MenusAsked(output))
                                 waker.wake()
                             }
                             case .Nothing => ()
