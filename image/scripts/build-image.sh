@@ -167,11 +167,13 @@ EOF
 # failure waiting for someone to press a key. Phase 7's updater writes
 # jinx-b.conf — with systemd-boot's boot-attempt counters in the filename —
 # at the same time it writes the slot.
+#
+# rootwait, since a USB stick is found some time after the kernel looks for it.
 cat > "$esp/loader/entries/jinx-a.conf" <<EOF
 title      JinX $version (slot A)
 version    $kernel_release
 linux      /jinx/a/vmlinuz
-options    root=PARTUUID=$ROOT_A_UUID ro rootfstype=ext4 $splash_args $console_args systemd.show_status=yes
+options    root=PARTUUID=$ROOT_A_UUID ro rootwait rootfstype=ext4 $splash_args $console_args systemd.show_status=yes
 EOF
 
 # The rescue entry. systemd's rescue target runs sulogin, which execs root's
@@ -181,7 +183,7 @@ cat > "$esp/loader/entries/jinx-a-rescue.conf" <<EOF
 title      JinX $version (slot A, rescue shell)
 version    $kernel_release
 linux      /jinx/a/vmlinuz
-options    root=PARTUUID=$ROOT_A_UUID ro rootfstype=ext4 console=tty0 $console_args systemd.unit=rescue.target
+options    root=PARTUUID=$ROOT_A_UUID ro rootwait rootfstype=ext4 console=tty0 $console_args systemd.unit=rescue.target
 EOF
 
 esp_img="$WORK/esp.img"

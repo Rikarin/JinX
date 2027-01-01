@@ -52,15 +52,16 @@ jobs:
           path: ${{ runner.temp }}/jinx-arm64.img.zst
           compression-level: 0
           retention-days: 3
-      # Each says what works, whatever became of the one before it.
+      # Each says what works, whatever became of the one before it. And each starts
+      # from another disk: NVMe and USB as in a real machine, and virtio.
       - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           trap 'cp out/serial-${{ matrix.arch }}.log out/serial-${{ matrix.arch }}-login.log' EXIT
-          ./scripts/run-vm.sh --arch ${{ matrix.arch }} --login-check
+          ./scripts/run-vm.sh --arch ${{ matrix.arch }} --disk nvme --login-check
       - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           trap 'cp out/serial-${{ matrix.arch }}.log out/serial-${{ matrix.arch }}-data.log' EXIT
-          ./scripts/run-vm.sh --arch ${{ matrix.arch }} --data-check
+          ./scripts/run-vm.sh --arch ${{ matrix.arch }} --disk usb --data-check
       - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           trap 'cp out/serial-${{ matrix.arch }}.log out/serial-${{ matrix.arch }}-graphics.log' EXIT

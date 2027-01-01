@@ -95,6 +95,11 @@ jinx_check() {
     local config="$DESTDIR/usr/lib/jinx/kernel-config" missing=''
     local required=(
         CONFIG_VIRTIO_BLK CONFIG_VIRTIO_PCI     # the VM's disk
+        CONFIG_BLK_DEV_SD CONFIG_USB_XHCI_PCI   # a USB stick
+        CONFIG_USB_STORAGE CONFIG_USB_UAS
+        CONFIG_BLK_DEV_NVME CONFIG_SATA_AHCI    # and the disks of a machine
+        CONFIG_MMC_BLOCK CONFIG_MMC_SDHCI_PCI
+        CONFIG_DRM_SIMPLEDRM                    # a screen without its driver
         CONFIG_DEVTMPFS_MOUNT                   # /dev before userspace
         CONFIG_CGROUPS CONFIG_SECCOMP_FILTER    # systemd will not start without
         CONFIG_DM_VERITY                        # the immutable base image

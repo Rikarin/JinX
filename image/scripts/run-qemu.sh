@@ -25,7 +25,7 @@
 
 set -euo pipefail
 
-arch="${1:?usage: run-qemu <arm64|x86_64> [--check|--login-check|--data-check|--graphics-check [seconds]] [qemu args...]}"
+arch="${1:?usage: run-qemu <arm64|x86_64> [--vnc] [--disk virtio|nvme|usb] [--check|--login-check|--data-check|--graphics-check [seconds]] [qemu args...]}"
 shift
 
 check=0
@@ -41,6 +41,19 @@ if [ "${1:-}" = '--vnc' ]; then
     vnc=1
     shift
 fi
+
+# How the disk is attached: virtio as in a virtual machine, or as in a real one.
+disk=virtio
+if [ "${1:-}" = '--disk' ]; then
+    disk="${2:-}"
+    shift 2
+fi
+case "$disk" in
+    virtio) disk_device=(-device virtio-blk-pci,drive=jinx-root,bootindex=0) ;;
+    nvme)   disk_device=(-device nvme,drive=jinx-root,serial=jinx,bootindex=0) ;;
+    usb)    disk_device=(-device qemu-xhci,id=stick -device usb-storage,bus=stick.0,drive=jinx-root,removable=on,bootindex=0) ;;
+    *)      echo "run-qemu: a disk is virtio, nvme or usb, and not '$disk'" >&2; exit 1 ;;
+esac
 
 case "${1:-}" in
     --check)          check=1; shift ;;
@@ -134,7 +147,7 @@ args=(
     # want a persistent mode to exercise A/B updates; it does not exist yet
     # because nothing has needed it.
     -drive "if=none,id=jinx-root,format=raw,snapshot=on,file=$image"
-    -device virtio-blk-pci,drive=jinx-root,bootindex=0
+    "${disk_device[@]}"
     -device virtio-rng-pci
     -netdev user,id=net0
     -device virtio-net-pci,netdev=net0
