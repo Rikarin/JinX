@@ -9,7 +9,7 @@
 # FontCollection.searchSystemFonts looks. The directory is Debian's layout.
 #
 # It has what Inter, the typeface of the interface, does not draw: more scripts
-# and signs. The rest is https://github.com/Rikarin/JinX/issues/28.
+# and signs. The rest is the noto-fonts recipe.
 
 RECIPE_SOURCE="dejavu-fonts"
 RECIPE_DEPENDS=""

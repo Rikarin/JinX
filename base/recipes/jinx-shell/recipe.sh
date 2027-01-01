@@ -7,7 +7,7 @@ RECIPE_SABLE="Shell SearchPanel CalculatorEngine Approval ApprovalDialog Bundle 
 # Platform opens the libraries it needs as it runs. The fonts are the ones
 # it looks for; DejaVu has the signs the others lack.
 RECIPE_DEPENDS="glibc-runtime llvm-runtime jinx-libraries wayland libxkbcommon \
-                jinx-protocols inter jetbrains-mono dejavu-fonts"
+                jinx-protocols inter jetbrains-mono dejavu-fonts noto-fonts"
 
 jinx_build() {
     jinx_sable_packages anbu=https://github.com/SableLang/Anbu \

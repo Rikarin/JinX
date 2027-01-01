@@ -6,7 +6,7 @@ RECIPE_SOURCE=""
 RECIPE_EXTRA_SOURCES="anbu platform"
 RECIPE_SABLE="Picker JinX Theme Folders Bundle Services DBus"
 # Platform opens the libraries it needs as it runs.
-RECIPE_DEPENDS="glibc-runtime llvm-runtime jinx-libraries wayland libxkbcommon dbus inter jetbrains-mono dejavu-fonts jinx-as-caller"
+RECIPE_DEPENDS="glibc-runtime llvm-runtime jinx-libraries wayland libxkbcommon dbus inter jetbrains-mono dejavu-fonts noto-fonts jinx-as-caller"
 
 jinx_build() {
     jinx_sable_packages anbu=https://github.com/SableLang/Anbu \

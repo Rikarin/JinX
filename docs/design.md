@@ -907,8 +907,11 @@ is [still to be written](https://github.com/Rikarin/JinX/issues/27).
 
 **The typeface is Inter, and JetBrains Mono for code,** as in Den; both may be
 shipped (SIL OFL 1.1). An application that names none gets them from Platform,
-which looks for them first. DejaVu stays behind them for the scripts and signs
-they lack.
+which looks for them first. Behind them is Noto, from which Platform
+has a face for each script they lack and the emoji in color (`noto-fonts`, under
+the same license), and DejaVu for signs. All of CJK is one file, which is mapped
+and not read. A script whose face Platform does not look for yet shows boxes
+([an issue there](https://github.com/SableLang/Platform/issues/2190)).
 
 **The system is immutable.** `/usr` is a read-only image, there are two slots of
 it, and an update replaces the other slot whole. Everything that changes is on

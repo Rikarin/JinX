@@ -333,7 +333,7 @@ fi
 # --- A font ---------------------------------------------------------------
 # Anbu parses TrueType itself and searches /usr/share/fonts; with nothing
 # there the interface lays out correctly and draws no text at all.
-for font in inter/Inter-Regular jetbrains-mono/JetBrainsMonoNL-Regular dejavu/DejaVuSans; do
+for font in inter/Inter-Regular jetbrains-mono/JetBrainsMonoNL-Regular dejavu/DejaVuSans noto/NotoSansArabic-Regular noto/NotoColorEmoji; do
     if [ -e "$ROOTFS/usr/share/fonts/truetype/$font.ttf" ]; then
         pass "${font##*/}.ttf is installed"
     else

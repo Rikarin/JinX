@@ -7,7 +7,7 @@ RECIPE_SABLE="Terminal JinX Theme Services DBus"
 # Platform opens the libraries it needs as it runs. The font is the one it
 # looks for. The shell and what describes the terminal to programs are the
 # user's to run.
-RECIPE_DEPENDS="glibc-runtime llvm-runtime jinx-libraries wayland libxkbcommon dbus jinx-bundle inter jetbrains-mono dejavu-fonts zsh ncurses"
+RECIPE_DEPENDS="glibc-runtime llvm-runtime jinx-libraries wayland libxkbcommon dbus jinx-bundle inter jetbrains-mono dejavu-fonts noto-fonts zsh ncurses"
 
 jinx_build() {
     jinx_sable_packages anbu=https://github.com/SableLang/Anbu \
