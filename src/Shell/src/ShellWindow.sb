@@ -20,20 +20,28 @@ final class ShellWindow {
     let page: Element = Element("own-page")
     let strip: Element = Element("own-strip")
     let inside: Element = Element("own-inside")
-    let width: I32
 
-    init(on whole: WaylandPlatform, _ title: String, width: F32, height: F32) throws {
+    /// Its height is that of what is in it.
+    var width: I32
+
+    /// Whether what is behind it is seen through it, blurred.
+    let isGlass: Bool
+
+    init(on whole: WaylandPlatform, _ title: String, width: F32, height: F32, isGlass: Bool = false) throws {
+        self.isGlass = isGlass
         self.width = I32(width)
         platform = ScreenPlatform(whole)
         var place = WindowOptions(title: title)
         place.size = Int2(I32(width), I32(height))
         place.isResizable = false
         place.titleBar = .Drawn
+        place.isTransparent = isGlass
         window = try whole.create(place)
         var options = UiApplicationOptions()
         options.title = title
         options.renderer = .Software
         options.clock = [platform] { platform.asked }
+        if isGlass { options.ground = Color(r: 0, g: 0, b: 0, a: 0) }
         options.styles = Look.sheets(with: ShellWindow.sheet)
         options.editingKeymap = .MacOs
         application = UiApplication(options, platform: platform, window: window)
@@ -41,6 +49,7 @@ final class ShellWindow {
             _ = try application.document.images.add(encoded: bytes, named: FilePath(path).stem ?? path)
         }
 
+        if isGlass { page.addClass("glass") }
         page.append(strip)
         page.append(inside)
         application.document.root.append(page)
@@ -67,6 +76,7 @@ final class ShellWindow {
 
     static let sheet: String = """
         own-page { display: flex; flex-direction: column; flex-grow: 1; background-color: var(--surface); color: var(--text); }
+        own-page.glass { background-color: var(--window-glass); }
         own-strip { display: flex; align-items: center; justify-content: center; flex-shrink: 0; height: 36px; padding: 0 80px; font-size: 13px; font-weight: 600; }
         own-inside { display: flex; flex-direction: column; }
         """
@@ -95,7 +105,10 @@ final class ShellWindow {
     fn fit() {
         application.document.update()
         let height = I32((page.children.map { $0.bounds.maxY }.max() ?? 0).rounded(.Up))
-        if height > 1 && height != window.size.y { window.size = Int2(width, height) }
+        if height > 1 && (height != window.size.y || width != window.size.x) { window.size = Int2(width, height) }
+        if isGlass {
+            if window.blur(behind: [Rect(x: 0, y: 0, width: Int(width), height: Int(height))]) { page.addClass("frosted") } else { page.removeClass("frosted") }
+        }
     }
 
     fn end() {

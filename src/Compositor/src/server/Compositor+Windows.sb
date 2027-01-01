@@ -124,7 +124,25 @@ extension Compositor {
         }
 
         leaveSize(to: window)
+        keepInSight(window)
         castShadow(of: window)
+    }
+
+    /// A window whose size is its application's alone, and which was all in sight,
+    /// stays so as it grows: it is moved out from under the dock.
+    fn keepInSight(_ window: Window) {
+        let (before, its) = (window.drawn, window.box)
+        window.drawn = (its.width, its.height)
+        guard window.isUp && !window.isPanel && window.fit == none && before.width > 0, its.width > before.width || its.height > before.height else { return }
+        let limits = unsafe { window.toplevel.load().current }
+        let isFixed = limits.min_width > 0 && limits.min_width == limits.max_width && limits.min_height == limits.max_height
+        guard isFixed, let free = screen(of: window)?.free, free.width > 0 else { return }
+        guard its.x >= free.x && its.y >= free.y && its.x + before.width <= free.x + free.width && its.y + before.height <= free.y + free.height else { return }
+        let x = max(free.x, min(its.x, free.x + free.width - its.width))
+        let y = max(free.y, min(its.y, free.y + free.height - its.height))
+        if x == its.x && y == its.y { return }
+        window.move(x: x, y: y)
+        say("window \(window.name) grew to \(its.width)x\(its.height), now at \(x),\(y)")
     }
 
     /// Asks for no size any more once the window has the one it was asked for:

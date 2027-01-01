@@ -45,12 +45,12 @@ final class GlanceWindow {
 
         guard let file = desk.desktop.selection.first else { return }
         do {
-            let window = try ShellWindow(on: whole, file.fileName ?? "", width: GlanceView.width, height: GlanceView.height)
+            let window = try ShellWindow(on: whole, file.fileName ?? "", width: 576, height: 328, isGlass: true)
             for (name, bytes) in desk.formats.pictures {
                 _ = try? window.application.document.images.add(encoded: bytes, named: String(name.dropLast(4)))
             }
 
-            open = (window, GlanceView(looks, strip: window.strip, page: window.inside))
+            open = (window, GlanceView(looks, ground: window.page, strip: window.strip, page: window.inside))
             shown = none
             follow(desk)
             let desktop = desk.desktop
@@ -66,6 +66,7 @@ final class GlanceWindow {
             }
 
             EventRouter.addHandler(Anbu.Input.KeyEvent.self, on: window.application.document.root, strategy: .Tunnel, hears)
+            if let view = open?.view { window.width = I32(view.width) }
             window.show()
         } catch {
             say("no window for what is in a file: \(error)")
@@ -90,6 +91,7 @@ final class GlanceWindow {
         guard let (window, view) = open else { return false }
         if let desk { follow(desk) }
         view.turn()
+        window.width = I32(view.width)
         return window.turn(shown?.fileName ?? "")
     }
 }

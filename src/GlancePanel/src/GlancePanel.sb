@@ -3,21 +3,32 @@ module GlancePanel
 import Anbu
 import Anbu.Controls
 import Anbu.Controls.Advanced
+import FileWork
 public import Folders
 import Glance
+import Sable.Concurrency
 import Sable.IO
 import Sable.Text
+import Sable.Time
 
 /// What is in the window: the file's name in the strip that has the window's
-/// buttons, what is seen of it, and a line of what there is to say.
+/// buttons, what is seen of it, and a line of what there is to say. A folder, and
+/// a file that nothing is seen of, has its icon on glass instead, with its name
+/// and what is known of it beside that.
 public final class GlanceView {
-    /// How large the window is, whatever is in it: it stays where it is as one goes
-    /// from file to file.
-    public static let width: F32 = 720
-    public static let height: F32 = 556
+    /// How wide the window is to be for what is in it now. It is as high as that is.
+    public var width: F32 => isPlain ? 576 : 720
     let looks: Looks
     let name: Element = Element("glance-name")
     let place: Element
+
+    // What all is in: glass, unless it is hidden.
+    let ground: Element
+    let zone: TimeZone
+
+    /// Whether there is only its icon.
+    public private(set) var isPlain: Bool = true
+    var counting: Counting? = none
     let line: Element = Element("glance-line")
     private(set) var item: FolderItem? = none
     var art: String = ""
@@ -25,27 +36,40 @@ public final class GlanceView {
     // What it shows was asked for, and is not there yet.
     var isAsked: Bool = false
 
-    public init(_ looks: Looks, strip: Element, page: Element) {
+    // Where it says how much is in a folder.
+    var facts: Element? = none
+
+    public init(_ looks: Looks, ground: Element, strip: Element, page: Element, zone: TimeZone = .system()) {
         self.looks = looks
+        self.ground = ground
+        self.zone = zone
         place = GlanceSight()
         strip.append(name)
         page.append(place)
         page.append(line)
     }
 
+    deinit {
+        counting?.isStopped.store(true)
+    }
+
     /// Of more than one the first is seen.
     public fn show(_ item: FolderItem, art: String) {
         if self.item == item { return }
+        // The first is as its kind most likely is, and any other as the one before
+        // it until it was looked at: a window does not change twice.
+        if self.item == none { isPlain = item.isFolder || art == "art-document" }
         self.item = item
+        count(item)
         self.art = art
-        name.text = item.name
         isAsked = !item.isFolder
         let there = isAsked ? looks.look(at: item) : .Nothing
-        if there == .Asked { put(none) } else { settle(there) }
+        if there == .Asked { put(none, isPlain: isPlain) } else { settle(there) }
     }
 
     /// Once in each frame.
     public fn turn() {
+        if let sum = counting?.take(), isPlain { facts?.text = Counting.text(sum) }
         guard isAsked, let item else { return }
         let there = looks.look(at: item)
         if there != .Asked { settle(there) }
@@ -53,11 +77,28 @@ public final class GlanceView {
 
     fn settle(_ found: Seen) {
         isAsked = false
-        if case .Found(let glance) = found { put(glance) } else { put(none) }
+        if case .Found(let glance) = found { put(glance, isPlain: false) } else { put(none, isPlain: true) }
+    }
+
+    fn count(_ item: FolderItem) {
+        counting?.isStopped.store(true)
+        counting = item.isFolder ? Counting(item.path, looks.wake) : none
     }
 
     // Without one it is the file's icon and what is known of every file.
-    fn put(_ glance: Glance?) {
+    fn put(_ glance: Glance?, isPlain: Bool) {
+        self.isPlain = isPlain
+        name.text = isPlain ? "" : item?.name ?? ""
+        line.setStyle("display", isPlain ? "none" : "flex")
+        facts = none
+        if isPlain {
+            place.addClass("plain")
+            ground.removeStyle("background-color")
+        } else {
+            place.removeClass("plain")
+            ground.setStyle("background-color", "var(--surface)")
+        }
+
         for child in place.children {
             place.remove(child)
         }
@@ -71,6 +112,7 @@ public final class GlanceView {
             let icon = Picture(source: art)
             icon.addClass("glance-icon")
             place.append(icon)
+            if isPlain { place.append(beside(item)) }
             return
         }
 
@@ -94,6 +136,19 @@ public final class GlanceView {
         }
     }
 
+    fn beside(_ item: FolderItem) -> Element {
+        let its = Element("glance-facts")
+        let of = item.isFolder ? "Counting…" : "\(item.kindText), \(item.sizeText)"
+        for (tag, text) in [("glance-title", item.name), ("glance-fact", of), ("glance-fact", "Last modified \(item.modified.zoned(in: zone).format(pattern: "d MMM yyyy 'at' HH:mm:ss"))")] {
+            let one = Element(tag)
+            one.text = text
+            its.append(one)
+        }
+
+        facts = its.children[1]
+        return its
+    }
+
     fn list(_ listed: Listed[]) -> Element {
         let list = VirtualizingPanel()
         list.makeRow = {
@@ -113,6 +168,26 @@ public final class GlanceView {
         list.itemCount = listed.count
         return list
     }
+}
+
+/// How much is in a folder, counted beside the frame loop: that takes as long as it
+/// takes.
+final class Counting {
+    let isStopped: Atomic<Bool> = Atomic(false)
+    let sums: Channel<(bytes: Int, items: Int)> = Channel()
+
+    init(_ path: FilePath, _ wake: @escaping @Sendable () -> ()) {
+        let (isStopped, sums) = (isStopped, sums)
+        _ = Thread.spawn {
+            let sum = Worker.measure(path, until: { isStopped.load() })
+            sums.trySend(sum)
+            wake()
+        }
+    }
+
+    fn take() -> (bytes: Int, items: Int)? => sums.tryReceive()
+
+    static fn text(_ sum: (bytes: Int, items: Int)) -> String => "\(FolderItem.sizeText(of: sum.bytes)), \(sum.items) \(sum.items == 1 ? "item" : "items")"
 }
 
 /// Where the file is seen.

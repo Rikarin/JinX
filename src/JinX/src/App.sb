@@ -637,10 +637,11 @@ public final class App {
     /// Opens a window beside the application's for a document of its views, as
     /// wide as is said and as high as what is in it. It has no title bar: the
     /// window's buttons are in the strip with the class `window-bar`, as in an
-    /// `AppKind.InsetWindow`. The title is what the desktop calls it.
+    /// `AppKind.InsetWindow`. The title is what the desktop calls it. With
+    /// `hasGlass` what has the class `window-glass` lets through what is behind it.
     @discardable
-    public fn openWindow(_ title: String, width: F32, _ view: String, _ name: String, _ model: any Any) -> (any Anbu.Window)? {
-        return openBeside(title, width: width, height: 400, isFitted: true) { page in
+    public fn openWindow(_ title: String, width: F32, _ view: String, _ name: String, _ model: any Any, hasGlass: Bool = false) -> (any Anbu.Window)? {
+        return openBeside(title, width: width, height: 400, isFitted: true, hasGlass: hasGlass) { page in
             let built = mount(view, name, model, in: page)
             return [weak self] {
                 if let built { self?.files?.unmount(built) }

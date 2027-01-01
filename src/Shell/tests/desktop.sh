@@ -188,5 +188,15 @@ wait_for "grep -q '^window io.jinx.Shell 720x556' '$log'"
 key Escape 0
 wait_for '[ "$(closed)" -gt "$before_it" ]'
 
+# Of a folder it is smaller. It is selected before Space is pressed: what is active
+# changes only after the window has closed.
+"$client" pointer 1000,500 down up
+wait_for 'same 1186 160'
+"$client" pointer 1216,186 down up
+wait_for 'differs 1186 160'
+key space 56
+wait_for "grep -q '^window io.jinx.Shell 576x328' '$log'"
+key Escape 0
+
 stop
 echo 'desktop: active after a press on it, with its menus, another wallpaper from there, Files by a shortcut, the files of the Desktop folder, and what is in one'

@@ -634,6 +634,9 @@ other programs share it.
 Files and on the desktop, and the arrows go from file to file; it is called Glance.
 Pictures, fonts and what applications have a program for are their own icons. The
 window is in who shows the files (`src/GlancePanel`), as that of the copies is.
+A folder, and a file that nothing is seen of, is its icon on glass, with its name, how
+much it is and when it was changed; that window is smaller, and one that grows by
+itself is moved out from under the dock.
 What it shows is made by `jinx-glances`, which the session's bus starts, and kept in
 `~/.cache/jinx-glances` until the file changes, 256 MB of it at most.
 

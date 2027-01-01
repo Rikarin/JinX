@@ -73,8 +73,9 @@ async fn pointer(_ steps: String[]) throws {
 /// With `takesTouch` it hears of fingers too, and with `isLarge` it asks to fill
 /// the screen, and does or no longer does at every second press that asks for a
 /// move. One with a name has that as its application id, and a zoom button at
-/// 48,8. The middle button has it make itself larger by 50.
-async fn window(takesTouch: Bool, isLarge: Bool = false, name: String? = none) throws {
+/// 48,8. The middle button has it make itself larger by 50. With `isFixed` nobody
+/// else may give it another size.
+async fn window(takesTouch: Bool, isLarge: Bool = false, isFixed: Bool = false, name: String? = none) throws {
     let client = try await Connection.open()
     let seat = try await client.bind("wl_seat")
     let compositor = try await client.bind("wl_compositor")
@@ -116,6 +117,14 @@ async fn window(takesTouch: Bool, isLarge: Bool = false, name: String? = none) t
     client.send(surface, 6)
 
     var size = (300, 200)
+    // No smaller and no larger than it is.
+    fn limit() {
+        for request in [U32(7), 8] where isFixed {
+            client.send(toplevel, request, Arguments().signed(I32(size.0)).signed(I32(size.1)))
+        }
+    }
+
+    limit()
     var isFull = false
     var presses = 0
     // From those that are kept: some came while a reply was waited for.
@@ -181,6 +190,7 @@ async fn window(takesTouch: Bool, isLarge: Bool = false, name: String? = none) t
                     }
                 } else if event.number(2) == 0x112 && event.number(3) == 1 {
                     size = (size.0 + 50, size.1 + 50)
+                    limit()
                     client.send(viewport, 2, Arguments().signed(I32(size.0)).signed(I32(size.1)))
                     client.send(surface, 6)
                     try await client.sync()

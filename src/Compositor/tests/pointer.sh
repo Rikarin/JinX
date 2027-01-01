@@ -260,6 +260,19 @@ kill -CONT "$dead"
 if wait "$dead"; then fail 'a client that did not read was kept for without end'; fi
 wait_for 'grep -q "^window closed, 0 left" <(tail -n 1 "$log")'
 
+# One that gives itself its size, and grows at the lower edge, is moved up.
+"$client" fixed > "$work/said-fixed" & fixed=$!
+wait_for 'grep -q "^drawn 300x200" "$work/said-fixed"'
+wait_for '[ "$(tail -n 1 "$log")" = "$(grep "^window ? 300x200 at" "$log" | tail -n 1)" ]'
+at=$(sed -n 's/^window ? 300x200 at //p' "$log" | tail -n 1)
+point $((at + 100)),$((at + 10)) down 200,400 up
+wait_for 'grep -q "^window ? moved to .*,390" "$log"'
+point 200,400 down 200,525 up
+wait_for 'grep -q "^window ? moved to .*,515" "$log"'
+point 200,600 down3 up3
+wait_for 'grep -q "^window ? grew to 350x250, now at 100,470" "$log"'
+kill "$fixed"
+
 stop
 
 # Only the tests may type, point and look at the screen.

@@ -31,9 +31,9 @@ public final class Glancing {
             return
         }
 
-        guard files.hasTargets, let window = app.openWindow("Glance", width: GlanceView.width, "ui/glance.axml", "files", files) else { return }
-        let page = window.surface.root.children[0]
-        opened = (window, GlanceView(looks, strip: page.children[0], page: page.children[1]))
+        guard files.hasTargets, let window = app.openWindow("Glance", width: 576, "ui/glance.axml", "files", files, hasGlass: true) else { return }
+        let ground = window.surface.root.children[0].children[0]
+        opened = (window, GlanceView(looks, ground: ground, strip: ground.children[0], page: ground.children[1]))
         version = -1
         let hears: (Element, RoutedEvent<Anbu.Input.KeyEvent>) -> () = [weak self] { _, event in
             guard let self, event.args.phase == .Down, event.args.modifiers == .None, self.key(event.args.key) else { return }
@@ -70,5 +70,12 @@ public final class Glancing {
         }
 
         view.turn()
+        // Its height is that of what is in it.
+        if window.bounds.width != view.width {
+            var its = window.bounds
+            its.width = view.width
+            var shown = window
+            shown.bounds = its
+        }
     }
 }

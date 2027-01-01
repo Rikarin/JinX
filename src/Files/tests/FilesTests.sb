@@ -1083,6 +1083,8 @@ fn whatIsInAFileIsSeenBySpaceAndTheArrows(_ look: Look) {
         expect(opened.glancing!.key(next))
         trial.turn(until: { text(of: page()).contains("c.txt") && all("code-editor", in: page()).isEmpty })
         expect(all("image", in: page()).count == 1)
+        expect(shown()!.view.isPlain && shown()!.window.bounds.width == 576)
+        expect(text(of: page()).contains("TXT file, ") && text(of: page()).contains("Last modified "), text(of: page()))
         expect(opened.glancing!.key(.Space))
         trial.turn()
         expect(shown() == none)

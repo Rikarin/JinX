@@ -1,5 +1,6 @@
 module GlancePanelTests
 
+import Anbu
 import DBus
 import DBusTesting
 import Folders
@@ -8,6 +9,8 @@ import GlancePanel
 import Sable.Concurrency
 import Sable.IO
 import Sable.Testing
+import Sable.Text
+import Sable.Time
 import Services
 
 /// A service that has the same of each file, but nothing of a "none".
@@ -39,4 +42,30 @@ fn aFileIsAskedForOverTheBus() async throws {
     expect(await Looks.asked("/home/none", false, on: bus.address) == none)
     service.close()
     await bus.stop()
+}
+
+fn text(of element: Element) -> String => element.children.isEmpty ? element.text : element.children.map { text(of: $0) }.joined(separator: "|")
+
+@test
+fn aFolderIsItsIconAndHowMuchIsInIt() async throws {
+    let made = try Temp.directory()
+    let folder = made.path.appending("fireworks")
+    try Directory.create(folder)
+    try File.write(folder.appending("one.txt"), "twelve bytes")
+    let (ground, strip, page) = (Element("ground"), Element("strip"), Element("page"))
+    let waking = AsyncSemaphore(0)
+    let view = GlanceView(Looks(isSmall: false, ask: { _, _ in none }, wake: { waking.release() }), ground: ground, strip: strip, page: page, zone: .utc)
+    view.show(FolderItem(folder, name: "fireworks", isFolder: true, modified: .unixEpoch, hasContent: true), art: "art-folder")
+    expect(view.isPlain && view.width == 576)
+    expect(text(of: page).contains("fireworks|Counting…|Last modified 1 Jan 1970 at 00:00:00"), text(of: page))
+    try await waking.acquire()
+    view.turn()
+    expect(text(of: page).contains("fireworks|12 bytes, 1 item|"), text(of: page))
+    expect(!text(of: strip).contains("fireworks"))
+
+    // Of a file nothing is known until it was looked at.
+    view.show(FolderItem(folder.appending("one.bin"), name: "one.bin", isFolder: false, size: 15000, modified: .unixEpoch), art: "art-document")
+    try await waking.acquire()
+    view.turn()
+    expect(view.isPlain && text(of: page).contains("one.bin|BIN file, 15 KB|"), text(of: page))
 }
