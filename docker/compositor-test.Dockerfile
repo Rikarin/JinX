@@ -22,6 +22,8 @@ RUN apt-get update -qq \
       libegl-dev libgles-dev libgbm-dev libegl-mesa0 libgl1-mesa-dri \
       `# the clients of the test` \
       foot foot-terminfo fonts-dejavu-core grim wtype unzip \
+      `# another toolkit, to copy and paste with` \
+      python3-gi gir1.2-gtk-4.0 \
       `# the settings, and a bus for their test` \
       libdbus-1-dev dbus-daemon dbus-bin libsqlite3-dev \
       `# what checks a password` \
