@@ -285,7 +285,8 @@ are those of the Desktop folder, on the first display.
 **The bar shows the active application's menus, and only passes on what is done
 with them.** It says which menu is about to be shown, so that the application
 can fill it in, and what was chosen; a tick moves when the application says so.
-An application is called by the last part of its id until its bundle has a name.
+An application is called what its bundle says, by the desktop and by itself, and
+without a bundle by the last part of its id.
 The bar is 28 pixels high and grows down over the screen while a menu is open,
 so that a press beside the menu closes it and reaches no window. What the
 system's menu cannot do yet is disabled in it. Its menus have the look of Den's:

@@ -1,0 +1,26 @@
+module JinXTests
+
+import Anbu
+import JinX
+import Platform.Headless
+import Sable.IO
+import Sable.Math.Geometry
+import Sable.Testing
+
+@test
+fn anApplicationIsCalledWhatItsBundleSays() throws {
+    let folder = "\(Environment.temporaryDirectory)/jinx-name-\(U64.random(in: 0...U64.max)).app"
+    try Directory.create("\(folder)/Contents", recursive: true)
+    defer {
+        try? Directory.remove(folder, recursive: true)
+    }
+
+    try File.write("\(folder)/Contents/Info.json", "{\"schema\": \"jinx.bundle/1\", \"identifier\": \"org.example.Pad\", \"name\": \"Little Notes\"}")
+    let app = App("org.example.Pad", .Window(Int2(400, 300)), bundle: folder, on: try HeadlessPlatform())
+    expect(app.name == "Little Notes" && app.hooked { _ in }.title == "Little Notes")
+    // What it starts is not called that, nor is one whose bundle is not there.
+    expect(App.name(of: "org.example.Other", in: folder) == "Other")
+    expect(App.name(of: "org.example.Pad", in: "\(folder)/gone") == "Pad" && App.name(of: "org.example.Pad", in: none) == "Pad")
+    try File.write("\(folder)/Contents/Info.json", "{\"identifier\": \"org.example.Pad\", \"name\": \"\"}")
+    expect(App.name(of: "org.example.Pad", in: folder) == "Pad")
+}
