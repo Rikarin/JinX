@@ -1,0 +1,119 @@
+module LoginPanel
+
+import Anbu
+import Anbu.Controls
+import Anbu.Input
+import Sable.Text
+
+/// What the login window asks where nobody has an account yet: who the computer is
+/// for. Their account is the first, and may change what the system is.
+final class FirstAccount {
+    let view: Element
+
+    /// A name to log in with, a full name and a password, which can be right.
+    var made: (String, String, String) -> () = { _, _, _ in }
+
+    let document: Document
+    let fullName: TextBox = TextBox(placeholder: "Full Name")
+    let name: TextBox = TextBox(placeholder: "Account Name")
+    let password: SecureTextBox = SecureTextBox(placeholder: "Password")
+    let again: SecureTextBox = SecureTextBox(placeholder: "Password Again")
+    let create: Button = Button("Create Account")
+    let word: Element = Element("login-word")
+
+    /// The account's name as it came from the full one; another was typed by hand.
+    var derived: String = ""
+    var isWaiting: Bool = false
+
+    init(in document: Document) {
+        self.document = document
+        view = Element("first-account")
+        let title = Element("first-title")
+        title.text = "Welcome to JinX"
+        let hint = Element("first-hint")
+        hint.text = "Create the account you will log in with."
+        for part in [title, hint] as Element[] {
+            view.append(part)
+        }
+
+        for box in fields {
+            let field = Element("login-field")
+            field.append(box)
+            view.append(field)
+        }
+
+        create.addClass("variant-primary")
+        view.append(word)
+        view.append(create)
+        EventRouter.addHandler(ValueChangedEvent<String>.self, on: fullName, [weak self] { _, _ in self?.derive() })
+        EventRouter.addHandler(ClickEvent.self, on: create, [weak self] { _, _ in self?.give() })
+    }
+
+    var fields: Element[] => [fullName, name, password, again]
+
+    /// As is usual, of the letters of the full name: "Ada Lovelace" is "adalovelace".
+    static fn name(of fullName: String) -> String {
+        let letters = fullName.lowercased().filter { ($0 >= 'a' && $0 <= 'z') || ($0 >= '0' && $0 <= '9') }
+        // Not with a digit first.
+        return String(letters.drop { $0 < 'a' }.prefix(31))
+    }
+
+    fn derive() {
+        if name.value != derived { return }
+        derived = FirstAccount.name(of: fullName.value)
+        name.value = derived
+    }
+
+    /// Return goes on to what is still empty, and then it is the button.
+    fn give() {
+        if isWaiting { return }
+        if password.value != again.value && !again.value.isEmpty {
+            again.value = ""
+            ask(again, "The two passwords are not the same.")
+        } else if let (field, why) = missing() {
+            ask(field, why)
+        } else {
+            settle(isWaiting: true)
+            word.text = ""
+            made(name.value.trimmed(), fullName.value.trimmed(), password.value)
+        }
+    }
+
+    /// The first field that nothing can be made of yet, and why where that is not seen.
+    fn missing() -> (Element, String)? {
+        let short = name.value.trimmed()
+        if fullName.value.trimmed().isEmpty { return (fullName, "") }
+        if short.isEmpty { return (name, "") }
+        if !FirstAccount.isName(short) { return (name, "An account name has small letters, digits, - and _, and a letter first.") }
+        if password.value.isEmpty { return (password, "") }
+        return again.value.isEmpty ? (again, "") : none
+    }
+
+    /// As jinx-accounts has it, which has the last word.
+    static fn isName(_ name: String) -> Bool =>
+        name.count <= 31 && (name.first.map { $0 >= 'a' && $0 <= 'z' } ?? false)
+        && name.allSatisfy { ($0 >= 'a' && $0 <= 'z') || ($0 >= '0' && $0 <= '9') || $0 == '-' || $0 == '_' }
+
+    fn fail(_ why: String) {
+        settle(isWaiting: false)
+        ask(name, why)
+    }
+
+    fn ask(_ field: Element, _ why: String) {
+        word.text = why
+        document.focus(field)
+    }
+
+    fn settle(isWaiting: Bool) {
+        self.isWaiting = isWaiting
+        for box in [fullName, name] {
+            box.isDisabled = isWaiting
+        }
+
+        for box in [password, again] {
+            box.isDisabled = isWaiting
+        }
+
+        create.isDisabled = isWaiting
+    }
+}

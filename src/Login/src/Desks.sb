@@ -23,6 +23,9 @@ public actor Desks: Login {
     let logger: Logger
     let accounts: @Sendable () throws -> Account[]
     let isRight: @Sendable async (String, String) -> Bool
+
+    /// Makes an administrator, by their name, their full name and their password.
+    let make: @Sendable async (String, String, String) throws -> ()
     let asker: @Sendable async () throws -> Asker
 
     /// The consoles, by whose desktop is on them.
@@ -35,11 +38,13 @@ public actor Desks: Login {
 
     public init(
         _ machine: any Machine, _ logger: Logger, accounts: @escaping @Sendable () throws -> Account[], check: @escaping @Sendable async (String, String) -> Bool,
+        make: @escaping @Sendable async (String, String, String) throws -> (),
         asker: @escaping @Sendable async () throws -> Asker = { try await Asker.current() }) {
         self.machine = machine
         self.logger = logger
         self.accounts = accounts
         isRight = check
+        self.make = make
         self.asker = asker
     }
 
@@ -64,6 +69,19 @@ public actor Desks: Login {
         guard try await check(name, password) else { return false }
         try await bring(person)
         return true
+    }
+
+    public async fn createFirst(_ name: String, _ fullName: String, _ password: String) throws {
+        guard case .User(Desks.window) = try await asker() else { throw refused("only the login window makes the first account") }
+        try await alone {
+            // Looked at where nothing else is done: of two who ask, one is the first.
+            guard try persons().isEmpty else { throw refused("there is an account already") }
+            try await make(name, fullName, password)
+        }
+
+        guard let person = try persons().first(where: { $0.name == name }) else { throw ServiceError(ServiceError.failed, "the account is not there") }
+        logger.log(.Info, "the first account", [field("user", name)])
+        try await bring(person)
     }
 
     public async fn unlock(_ password: String) throws -> Bool {

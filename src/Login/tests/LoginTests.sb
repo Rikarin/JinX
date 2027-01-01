@@ -89,11 +89,20 @@ final class Paper: Machine {
 @immutable
 final class Asking: Sendable {
     let who: Mutex<Asker> = Mutex(.System)
+    let accounts: Mutex<Account[]>
+
+    init(_ accounts: Account[] = everyone) {
+        self.accounts = Mutex(accounts)
+    }
 
     fn desks(_ machine: Paper) -> Desks => Desks(
-        machine, Logger("login"), accounts: { everyone }, check: { name, password in
+        machine, Logger("login"), accounts: [self] { accounts.withLock { $0 } }, check: { name, password in
             await Task.yield()
             return password == "\(name)'s"
+        }, make: [self] { name, fullName, password in
+            await Task.yield()
+            if password.isEmpty { throw ServiceError(ServiceError.invalidArguments, "empty") }
+            accounts.withLock { $0.append(Account { name: name, fullName: fullName, id: 1001, administrator: true, fixed: false }) }
         }, asker: [self] { who.withLock { $0 } })
 
     fn be(_ user: Int?) {
@@ -239,6 +248,31 @@ fn aSleepIsHeldUpUntilItIsLocked() async throws {
     await attending.value
     logind.close()
     await bus.stop()
+}
+
+@test
+fn theFirstAccountIsMadeOnceAndByTheLoginWindow() async throws {
+    let (machine, asking) = (Paper(), Asking(everyone.filter { $0.fixed }))
+    let desks = asking.desks(machine)
+    await desks.begin()
+    expect(try await desks.people().isEmpty)
+    _ = machine.said
+    for other in [none, 1000, 65534] as Int?[] {
+        asking.be(other)
+        expect(await refusal { try await desks.createFirst("eve", "Eve", "x") } == ServiceError.accessDenied)
+    }
+
+    asking.be(Desks.window)
+    expect(await refusal { try await desks.createFirst("ada", "Ada", "") } == ServiceError.invalidArguments)
+    expect(machine.said.isEmpty)
+    // Two at a time, of whom one is the first.
+    async let one = refusal { try await desks.createFirst("ada", "Ada", "x") }
+    async let two = refusal { try await desks.createFirst("eve", "Eve", "x") }
+    let answers = await [one, two]
+    expect(answers.filter { $0 == ServiceError.accessDenied }.count == 1, "\(answers)")
+    expect(try await desks.people().filter { $0.isLoggedIn }.count == 1)
+    expect(await refusal { try await desks.createFirst("bob", "Bob", "x") } == ServiceError.accessDenied)
+    expect(asking.accounts.withLock { $0.filter { one in one.id >= 1000 && one.id != 65534 }.count } == 1)
 }
 
 @test

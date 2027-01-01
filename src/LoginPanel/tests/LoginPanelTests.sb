@@ -12,6 +12,7 @@ import Theme
 final class Said {
     var given: String[] = []
     var wishes: LoginWish[] = []
+    var made: String[] = []
 }
 
 fn person(_ name: String, _ fullName: String, _ isLoggedIn: Bool = false) -> LoginPerson => LoginPerson { name: name, fullName: fullName, id: 1000, isLoggedIn: isLoggedIn }
@@ -25,6 +26,7 @@ fn shown(_ people: LoginPerson[], _ wishes: LoginWish[] = [.Restart, .ShutDown])
 
     let (panel, said) = (LoginPanel(in: ui.document, wishes: wishes), Said())
     panel.given = { name, password in said.given.append("\(name) \(password)") }
+    panel.made = { name, fullName, password in said.made.append("\(name), \(fullName), \(password)") }
     panel.wished = { said.wishes.append($0) }
     panel.show(people)
     ui.run(.Layout)
@@ -117,4 +119,40 @@ fn allOfItIsOnTheScreen() {
     let clock = ui.query("login-clock").single().bounds
     expect(clock.y + clock.height < ui.query("login-people").single().bounds.y)
     expect(!panel.glass().isEmpty)
+}
+
+@test
+fn theFirstAccountIsAskedForWhereThereIsNone() {
+    let (ui, panel, said) = shown([])
+    panel.welcome()
+    ui.run(.Layout)
+    expect(ui.query("login-who").elements.isEmpty && ui.query("login-field").elements.count == 4)
+    // Return goes from one to the next.
+    ui.type("Ada Lovelace")
+    let name = ui.query("textbox").elements[1] as! TextBox
+    expect(name.value == "adalovelace")
+    ui.pressKey(.Enter)
+    ui.type("secret")
+    ui.pressKey(.Enter)
+    ui.type("sacred")
+    ui.pressKey(.Enter)
+    expect(said.made.isEmpty && ui.query("login-word").single().text == "The two passwords are not the same.")
+    ui.type("secret")
+    ui.pressKey(.Enter)
+    ui.pressKey(.Enter)
+    expect(said.made == ["adalovelace, Ada Lovelace, secret"])
+    // One that was typed stays, whatever the full name becomes.
+    panel.fail("there is one already")
+    name.value = "Ada"
+    ui.pressKey(.Enter)
+    expect(said.made.count == 1 && ui.query("login-word").single().text.hasPrefix("An account name"))
+    name.value = "ada"
+    (ui.query("textbox").elements[0] as! TextBox).value = "Ada King"
+    ui.run(.Layout)
+    press(ui, ui.query("first-account > button").single())
+    expect(said.made.last == "ada, Ada King, secret")
+    // With someone there it is the login window.
+    panel.show([person("ada", "Ada King")])
+    ui.run(.Layout)
+    expect(ui.query("first-account").elements.isEmpty && ui.query("login-name").single().text == "Ada King")
 }

@@ -27,10 +27,15 @@ public final class LoginPanel {
 
     /// Someone gave a password, by the name they log in with.
     public var given: (String, String) -> () = { _, _ in }
+
+    /// Someone wants the first account: a name to log in with, a full one and a
+    /// password.
+    public var made: (String, String, String) -> () = { _, _, _ in }
     public var wished: (LoginWish) -> () = { _ in }
 
     let document: Document
     let shade: Element
+    let who: Element
     let day: Element
     let time: Element
     let row: Element
@@ -43,6 +48,9 @@ public final class LoginPanel {
     var people: LoginPerson[] = []
     var chosen: Int = 0
     var isWaiting: Bool = false
+
+    /// In place of who may come in, where that is nobody.
+    var first: FirstAccount? = none
 
     public init(in document: Document, wishes offered: LoginWish[]) {
         self.document = document
@@ -62,7 +70,7 @@ public final class LoginPanel {
         field.append(password)
         field.append(enter)
         LoginPanel.mark(enter, "arrow-right")
-        let who = Element("login-who")
+        who = Element("login-who")
         for part in [row, name, field, word] as Element[] {
             who.append(part)
         }
@@ -87,16 +95,16 @@ public final class LoginPanel {
                     // On one of the buttons it is that.
                     if event.source is ButtonBase && !(event.source === self.enter) { return }
                     event.handled = true
-                    self.give()
+                    if let first = self.first { first.give() } else { self.give() }
                 }
-                case .Escape => {
+                case .Escape where self.first == none => {
                     event.handled = true
                     self.clear()
                 }
                 // While there is no text to go through.
-                case .Left where self.password.value.isEmpty  => event.handled = self.step(-1)
-                case .Right where self.password.value.isEmpty => event.handled = self.step(1)
-                case _                                        => ()
+                case .Left where self.first == none && self.password.value.isEmpty  => event.handled = self.step(-1)
+                case .Right where self.first == none && self.password.value.isEmpty => event.handled = self.step(1)
+                case _                                                              => ()
             }
         })
 
@@ -106,6 +114,12 @@ public final class LoginPanel {
     /// Those who may come in. Whoever was chosen still is, if they are among them.
     public fn show(_ people: LoginPerson[]) {
         if people == self.people { return }
+        if let first {
+            first.view.removeFromParent()
+            self.first = none
+            shade.insert(who, at: 1)
+        }
+
         let before = self.people.isEmpty ? none : self.people[chosen].name
         self.people = people
         chosen = people.firstIndex { $0.name == before } ?? 0
@@ -126,6 +140,17 @@ public final class LoginPanel {
         apply()
     }
 
+    /// Nobody has an account: asks for the first, until there is someone to show.
+    public fn welcome() {
+        if first != none { return }
+        let asks = FirstAccount(in: document)
+        asks.made = [weak self] { name, fullName, password in self?.made?(name, fullName, password) }
+        who.removeFromParent()
+        shade.insert(asks.view, at: 1)
+        first = asks
+        document.focus(asks.fullName)
+    }
+
     public fn tell(_ now: ZonedDateTime) {
         set(day, now.format(pattern: "dddd, d MMMM"))
         set(time, now.format(pattern: "HH:mm"))
@@ -142,6 +167,11 @@ public final class LoginPanel {
 
     /// Something else went wrong, which is no fault of theirs.
     public fn fail(_ why: String) {
+        if let first {
+            first.fail(why)
+            return
+        }
+
         settle(isWaiting: false)
         set(word, why)
         shade.addClass("wrong")
@@ -160,8 +190,8 @@ public final class LoginPanel {
     /// Where there is glass.
     public fn glass() -> Rect[] {
         var parts: Rect[] = []
-        for (element, corner) in [(password as Element, 16)] {
-            Glass.round(Glass.cells(of: element.bounds), corner: corner, into: &parts)
+        for element in first?.fields ?? [password] {
+            Glass.round(Glass.cells(of: element.bounds), corner: 16, into: &parts)
         }
 
         return parts
@@ -210,7 +240,7 @@ public final class LoginPanel {
         }
 
         set(name, people.isEmpty ? "" : LoginPanel.name(of: people[chosen]))
-        document.focus(password)
+        if first == none { document.focus(password) }
     }
 
     fn set(_ element: Element, _ text: String) {

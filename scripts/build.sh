@@ -2,7 +2,7 @@
 # Builds JinX, in Docker. Nothing is compiled on the host.
 #
 #   scripts/build.sh <stage>... [--arch arm64|x86_64|all] [--verify]
-#                    [--with-lavapipe] [--signing <folder>]
+#                    [--with-lavapipe] [--for-people] [--signing <folder>]
 #                    [--progress plain|auto] [--no-cache]
 #
 # Stages, in order:
@@ -20,6 +20,10 @@
 # --with-lavapipe puts a software Vulkan driver and a program that tries it in
 # the image, for running applications that need Vulkan where there is no GPU. It
 # compiles LLVM, which takes long.
+#
+# --for-people leaves the account `jinx` and the password of root out of the image:
+# the login window asks for the first account. The checks that boot an image log in
+# as these, so they are for one without this.
 #
 # --signing has the image's applications signed by who is in the folder: root.pem,
 # developer.pem and developer.key, as `jinx-bundle identity` makes them. Without it
@@ -41,6 +45,7 @@ esac
 stages=''
 verify=0
 with=''
+people=0
 signing=''
 progress=auto
 extra=()
@@ -52,6 +57,7 @@ while [ $# -gt 0 ]; do
         --arch)      [ $# -gt 1 ] || die '--arch needs a value'; arches="$2"; shift ;;
         --verify)    verify=1 ;;
         --with-lavapipe) with='jinx-vk-probe' ;;
+        --for-people) people=1 ;;
         --signing)   [ $# -gt 1 ] || die '--signing needs a folder'; signing="$2"; shift ;;
         --progress)  [ $# -gt 1 ] || die '--progress needs a value'; progress="$2"; shift ;;
         --no-cache)  extra+=(--no-cache) ;;
@@ -206,9 +212,11 @@ for stage in host-tools toolchain base image; do
             image)
                 staged image image "jinx/image-$arch:dev" \
                     --build-arg "BASE_IMAGE=jinx/base-$arch:dev" \
+                    --build-arg "JINX_FOR_PEOPLE=$people" \
                     --build-arg "JINX_ARCH=$arch"
                 build image image-export '' \
                     --build-arg "BASE_IMAGE=jinx/base-$arch:dev" \
+                    --build-arg "JINX_FOR_PEOPLE=$people" \
                     --build-arg "JINX_ARCH=$arch" \
                     --output type=local,dest=out ;;
         esac

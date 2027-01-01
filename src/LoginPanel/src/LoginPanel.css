@@ -49,6 +49,7 @@ login-initials { font-size: 16px; font-weight: 600; text-shadow: none; }
 login-here { position: absolute; right: 0px; bottom: 0px; width: 12px; height: 12px; border-radius: 6px; border: 2px solid #ffffff; background-color: #34c759; }
 login-name { margin-top: 10px; font-size: 15px; font-weight: 600; }
 login-field { position: relative; display: flex; margin-top: 12px; width: 200px; text-shadow: none; }
+login-field > textbox, login-field > textbox:focus-visible, login-field > textbox:disabled,
 login-field > secure-textbox, login-field > secure-textbox:focus-visible, login-field > secure-textbox:disabled {
     flex-grow: 1;
     height: 32px;
@@ -62,7 +63,7 @@ login-field > secure-textbox, login-field > secure-textbox:focus-visible, login-
     color: #ffffff;
     caret-color: #ffffff;
 }
-:root.frosted login-field > secure-textbox { background-color: rgba(255, 255, 255, 0.16); }
+:root.frosted login-field > textbox, :root.frosted login-field > secure-textbox { background-color: rgba(255, 255, 255, 0.16); }
 login-field field-placeholder { color: rgba(255, 255, 255, 0.72); }
 login-field > icon-button, login-field > icon-button:hover:not(:disabled) {
     position: absolute;
@@ -84,6 +85,13 @@ login-field > icon-button, login-field > icon-button:hover:not(:disabled) {
 }
 login-field > icon-button > icon { width: 14px; height: 14px; }
 .waiting login-field { opacity: 0.6; }
+/* Before anyone has an account. */
+first-account { display: flex; flex-direction: column; align-items: center; margin-top: auto; text-shadow: 0px 1px 4px rgba(0, 0, 0, 0.4); }
+first-title { font-size: 26px; font-weight: 700; }
+first-hint { margin-top: 6px; margin-bottom: 8px; }
+first-account > login-field { width: 260px; margin-top: 10px; }
+first-account > login-field > secure-textbox { padding: 0px 14px; }
+first-account > button { align-self: center; min-width: 140px; margin-top: 6px; text-shadow: none; }
 login-word { height: 18px; margin-top: 10px; font-size: 12px; }
 login-wishes { display: flex; column-gap: 26px; margin-top: 46px; margin-bottom: 34px; }
 login-wishes > button, login-wishes > button:hover:not(:disabled), login-wishes > button:active:not(:disabled) {

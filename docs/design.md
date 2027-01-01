@@ -175,8 +175,15 @@ that by itself.
 password, for both kinds of account, and `pam_systemd` gives a session in logind
 and the user's own systemd. The second is optional, so root can log in to repair
 a system without logind. A program without a file there lets nobody in. PAM and
-what systemd has for both are 2.1 MB in the image. The image has the account
-`jinx` until there is a setup assistant (#84).
+what systemd has for both are 2.1 MB in the image.
+
+**An image for people has no account** (`scripts/build.sh image --for-people`).
+The login window asks for the first one then, a name and a password, and it is an
+administrator's. `jinx-login` makes it only for the login window and only while
+nobody can log in, and looks at both where nothing else is done, so that there is
+no second first one. Root has no password there. Every other image has the account
+`jinx` with that as its password, and root's is the same: for developing, and for
+the checks that boot one. What else a setup assistant asks is #84.
 
 **Everyone has a desktop of their own,** made of units of the system whose
 instance is the user's number: `jinx-session@` is the login that logind knows, on

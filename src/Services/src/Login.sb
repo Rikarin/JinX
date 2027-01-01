@@ -24,6 +24,10 @@ public protocol Login: Sendable {
     /// Only the login window asks. False is that the password is not theirs.
     fn logIn(_ name: String, _ password: String) async throws -> Bool
 
+    /// Makes the first account there is, of an administrator, and logs them in. Only
+    /// the login window asks, and only while nobody can log in.
+    fn createFirst(_ name: String, _ fullName: String, _ password: String) async throws
+
     /// Whether this is the caller's own password, for what locks their screen.
     fn unlock(_ password: String) async throws -> Bool
 

@@ -16,7 +16,11 @@ FROM ${BASE_IMAGE} AS image
 ARG JINX_ARCH=arm64
 ENV JINX_ARCH=${JINX_ARCH}
 
-COPY image/scripts/build-image.sh /usr/local/lib/jinx/scripts/
+# 1 for one without the preset account.
+ARG JINX_FOR_PEOPLE=0
+ENV JINX_FOR_PEOPLE=${JINX_FOR_PEOPLE}
+
+COPY image/scripts/build-image.sh image/scripts/no-preset.sh /usr/local/lib/jinx/scripts/
 
 # The intermediate partition images are a gigabyte of scratch that has no
 # business in a layer; only $JINX_OUT is kept.

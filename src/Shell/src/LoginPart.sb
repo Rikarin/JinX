@@ -29,6 +29,9 @@ final class LoginPart {
     var side: (window: PanelWindow, panel: LoginPanel)? = none
     var people: LoginPerson[] = []
 
+    /// Whether nobody has an account, as the login service said.
+    var isNew = false
+
     init(on whole: WaylandPlatform, _ computer: Computer) {
         self.whole = whole
         self.computer = computer
@@ -51,6 +54,13 @@ final class LoginPart {
                 self?.ask { login in try await login.logIn(name, password) ? .Done : .Refused }
             }
 
+            panel.made = [weak self] { name, fullName, password in
+                self?.ask { login in
+                    try await login.createFirst(name, fullName, password)
+                    return .Done
+                }
+            }
+
             panel.wished = [weak self] { wish in
                 match wish {
                     case .Sleep    => _ = self?.computer.ask(.Sleep)
@@ -61,6 +71,7 @@ final class LoginPart {
             }
 
             panel.show(people)
+            if isNew { panel.welcome() }
             side = (window, panel)
             window.window.show()
             say("login window on \(whole.displays.displays[0].name)")
@@ -101,7 +112,8 @@ final class LoginPart {
             match answer {
                 case .People(let people) => {
                     self.people = people
-                    side?.panel.show(people)
+                    isNew = people.isEmpty
+                    if isNew { side?.panel.welcome() } else { side?.panel.show(people) }
                     say("\(people.count) may log in")
                 }
                 case .Refused => {
@@ -110,7 +122,8 @@ final class LoginPart {
                 }
                 case .Done => say("logged in")
                 case .Failed(let why) => {
-                    side?.panel.fail("That did not work.")
+                    // What is wrong with an account is for who makes it to know.
+                    side?.panel.fail(isNew ? "That did not work: \(why)." : "That did not work.")
                     say("the login failed: \(why)")
                 }
             }

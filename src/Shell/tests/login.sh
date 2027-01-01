@@ -45,6 +45,24 @@ says window '^logged in'
 says service '^asked LogIn ada secret$'
 kill "$window"
 
+# Where nobody has an account it asks for the first, and Return goes from one field
+# to the next. (On a bus of its own, where the service knows of nobody.)
+dbus-daemon --session --nofork --nopidfile --address="unix:path=$work/new" > "$work/said-newbus" 2>&1 &
+wait_for '[ -S "$work/new" ]'
+DBUS_SYSTEM_BUS_ADDRESS=unix:path=$work/new DBUS_SESSION_BUS_ADDRESS=unix:path=$work/new python3 "$(dirname "$0")/login.py" new > "$work/said-first" 2>&1 &
+says first '^serves'
+DBUS_SYSTEM_BUS_ADDRESS=unix:path=$work/new "$2" --login --pictures "$3" --wallpaper harbor --time 12:00 > "$work/said-welcome" 2>&1 &
+window=$!
+says welcome '^0 may log in'
+if [ -n "${PICTURE:-}" ]; then sleep 1; grim "$PICTURE-first.png"; fi
+for word in Ada secret sacred secret; do
+    wtype -p x "$word"
+    press 28 Return
+done
+says welcome '^logged in'
+says first '^asked CreateFirst ada Ada secret$'
+kill "$window"
+
 # A desktop. The keys ask, and with what is open closed, one is logged out.
 "$2" --pictures "$3" --wallpaper harbor --time 12:00 > "$work/said-shell" 2>&1 &
 count service '^asked People' 2

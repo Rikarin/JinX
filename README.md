@@ -89,6 +89,7 @@ first build takes a while.
 ```sh
 scripts/build.sh all --verify      # this machine's architecture; --arch for another
 scripts/run-vm.sh                  # boot it; log in as jinx / jinx, leave with Ctrl-A X
+scripts/build.sh image --for-people   # one without that account: it asks for the first
 scripts/run-vm.sh --login-check    # boot it unattended and check the login shell
 scripts/run-vm.sh --graphics-check # the same, and look at a window on its screen
 ```

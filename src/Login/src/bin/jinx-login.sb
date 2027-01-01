@@ -19,7 +19,7 @@ async fn main() -> Int {
     if !arguments.isEmpty { return await ask(arguments) }
     await ServiceHost(.System).run { service in
         let records = Records()
-        let desks = Desks(LinuxMachine(), service.logger("login"), accounts: { try records.all() }, check: { await isRight($0, $1) })
+        let desks = Desks(LinuxMachine(), service.logger("login"), accounts: { try records.all() }, check: { await isRight($0, $1) }, make: { try await make($0, $1, $2) })
         service.serve(LoginServer(desks))
         // Not before: who is told that someone logged in may ask.
         service.onServed {
@@ -43,6 +43,16 @@ async fn main() -> Int {
             }
         }
     }
+}
+
+/// By the service that keeps the accounts, which lets root do so.
+async fn make(_ name: String, _ fullName: String, _ password: String) throws {
+    let connection = try await Connection.system()
+    defer {
+        connection.close()
+    }
+
+    _ = try await AccountsClient(connection).create(name, fullName, true, password)
 }
 
 /// Asks PAM, as `jinx-approval` does, by the same program.

@@ -37,14 +37,12 @@ JINX_CODENAME='Bootstrap'
 # It is deliberately a constant rather than a random value: the image is
 # reproducible, and an unpredictable password in an image nobody can log into
 # is worse than a well-known one in an image that is only ever booted in a VM.
-# Phase 8's installer is where a real credential gets set; until then this is
-# documented in the README rather than hidden here.
+# An image for people has neither this nor the account below: see
+# image/scripts/no-preset.sh.
 JINX_ROOT_PASSWORD="${JINX_ROOT_PASSWORD:-jinx}"
 
-# The first user account. It exists in the image rather than being created by a
-# setup assistant because there is no setup assistant until Phase 8, and an
-# image whose only account is root would leave the login
-# shell untestable — root deliberately keeps bash.
+# The account for developing and for the tests: an image whose only account is root
+# would leave the login shell untestable — root deliberately keeps bash.
 JINX_USER='jinx'
 JINX_USER_UID=1000
 JINX_USER_PASSWORD="${JINX_USER_PASSWORD:-jinx}"

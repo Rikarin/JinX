@@ -137,6 +137,16 @@ mkdir -p "$WORK" "$OUT"
 log "Assembling jinx-$JINX_ARCH.img (kernel $kernel_release, JinX $version)"
 
 # ---------------------------------------------------------------------------
+# An image for people has no account that everyone knows the password of: the
+# login window asks for the first one, and nobody logs in as root. What is in the
+# image otherwise is the base's, which is for developing and for the tests.
+# ---------------------------------------------------------------------------
+if [ "${JINX_FOR_PEOPLE:-0}" = 1 ]; then
+    step 'taking out the preset account'
+    /usr/local/lib/jinx/scripts/no-preset.sh "$ROOTFS"
+fi
+
+# ---------------------------------------------------------------------------
 # The ESP.
 # ---------------------------------------------------------------------------
 step 'staging the EFI system partition'
