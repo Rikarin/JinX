@@ -97,6 +97,7 @@ RUN jinx-try GlancePanel 'sable fmt --check' 'sable test --locked --offline'
 RUN jinx-try SearchPanel 'sable fmt --check' 'sable test --locked --offline'
 RUN jinx-try Files 'sable fmt --check' 'sable test --locked --offline'
 RUN jinx-try TextEdit 'sable fmt --check' 'sable test --locked --offline'
+RUN jinx-try Scanner 'sable fmt --check' 'sable test --locked --offline'
 RUN jinx-try Picker 'sable fmt --check' 'sable test --locked --offline'
 RUN jinx-try DBus 'sable fmt --check' 'sable test --locked --offline'
 RUN jinx-try DBusTesting 'sable fmt --check' 'sable test --locked --offline'
@@ -151,7 +152,8 @@ RUN jinx-try Shell './generate.sh /protocol && sable build --release --locked --
       'for _ in 1 2 3; do tests/sound.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Settings/target/release/jinx-settings /work/Compositor/target/release/compositor-test-client /work/Sound/target/release/jinx-sound; done' \
       'for _ in 1 2 3; do tests/wifi.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Settings/target/release/jinx-settings /work/Compositor/target/release/compositor-test-client /work/Network/target/release/jinx-network; done' \
       'for _ in 1 2 3; do tests/bluetooth.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Settings/target/release/jinx-settings /work/Compositor/target/release/compositor-test-client /work/Bluetooth/target/release/jinx-bluetooth; done' \
-      '(cd ../TextEdit && sable build --release --locked --offline) && for _ in 1 2 3; do tests/print.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Settings/target/release/jinx-settings /work/TextEdit/target/release/jinx-text-edit /work/PrintPanel/target/release/jinx-print-panel; done'
+      '(cd ../TextEdit && sable build --release --locked --offline) && for _ in 1 2 3; do tests/print.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Settings/target/release/jinx-settings /work/TextEdit/target/release/jinx-text-edit /work/PrintPanel/target/release/jinx-print-panel; done' \
+      '(cd ../Scanner && sable build --release --locked --offline) && for _ in 1 2 3; do tests/scan.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Scanner/target/release/jinx-scanner; done'
 # After all that has a window: with a driver for Vulkan those would draw by it.
 RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends libvulkan1 mesa-vulkan-drivers && rm -rf /var/lib/apt/lists/* \
  && jinx-try VulkanProbe 'sable fmt --check' \

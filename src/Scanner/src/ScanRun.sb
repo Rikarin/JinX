@@ -1,0 +1,113 @@
+module ScannerApp
+
+import Sable.Concurrency
+import Sable.Drawing
+import Sable.Net
+import Sable.Net.Http
+import Sable.Text
+
+/// One order at a scanner, whose pages come one after the other until there is none left.
+@immutable
+public final class ScanRun {
+    struct State {
+        var isCanceled: Bool = false
+        var job: Url? = none
+    }
+
+    let scanner: Escl
+    let order: ScanOrder
+    let state: Mutex<State> = Mutex(State())
+
+    public init(_ scanner: Escl, _ order: ScanOrder) {
+        self.scanner = scanner
+        self.order = order
+    }
+
+    var isCanceled: Bool => state.withLock { $0.isCanceled }
+
+    /// Gives each page as it comes. It ends without one where it was canceled.
+    public async fn run(_ page: @escaping @Sendable (ScannedPage) -> ()) throws {
+        do {
+            let job = try await begin()
+            if state.withLock({ state in
+                state.job = job
+                return state.isCanceled
+            }) {
+                end(job)
+                return
+            }
+
+            var (waits, count) = (0, 0)
+            while !isCanceled {
+                let answer = try await scanner.client.send(HttpRequest(.get, try Url.parse("\(job.href)/NextDocument")))
+                match answer.status.code {
+                    case 200 => {
+                        let bytes = try await answer.body.bytes(limit: Escl.mostBytes)
+                        guard let next = ScannedPage.read(bytes, resolution: order.resolution) else { throw ScanError(message: "The scanner sent something that is no picture.") }
+                        if isCanceled { return }
+                        (waits, count) = (0, count + 1)
+                        page(next)
+                    }
+                    // It is not ready yet.
+                    case 503 => {
+                        waits += 1
+                        if waits > Escl.mostWaits { throw ScanError(message: "The scanner is busy.") }
+                        try await Task.sleep(for: scanner.pause)
+                    }
+                    // There is no more.
+                    case 404, 410 => {
+                        if count == 0 && !isCanceled { throw ScanError(message: order.source == .Glass ? "The scanner sent no page." : "There is no paper in the feeder.") }
+                        return
+                    }
+                    case _ => throw ScanError(message: "The scanner stopped. Look whether paper is stuck in it.")
+                }
+            }
+        } catch let error as ScanError {
+            if !isCanceled { throw error }
+        } catch {
+            if !isCanceled { throw ScanError(message: "The connection to the scanner was lost.") }
+        }
+    }
+
+    async fn begin() throws -> Url {
+        let wanted = try scanner.root.resolve("ScanJobs")
+        let text = try order.xml()
+        for _ in 0..<Escl.mostWaits {
+            let answer = try await scanner.client.send(HttpRequest(.post, wanted, body: HttpBody(text: text, contentType: "text/xml")))
+            if answer.status.code == 503 && !isCanceled {
+                try await Task.sleep(for: scanner.pause)
+                continue
+            }
+
+            guard answer.status.code == 201, let place = answer.headers["Location"], let job = try? wanted.resolve(place) else {
+                throw ScanError(message: order.source == .Glass ? "The scanner does not take this." : "The scanner does not take this. There may be no paper in the feeder.")
+            }
+
+            // Of what it says only the path is used. Some name a host that is known to
+            // nobody else, and none may send this elsewhere.
+            var path = job.path
+            while path.hasSuffix("/") {
+                path = String(path.dropLast(1))
+            }
+
+            return try scanner.root.resolve(path)
+        }
+
+        throw ScanError(message: "The scanner is busy.")
+    }
+
+    /// Lets go of it: the scanner stops, and what comes still is not kept.
+    public fn cancel() {
+        let job = state.withLock { state in
+            state.isCanceled = true
+            return state.job
+        }
+
+        if let job { end(job) }
+    }
+
+    fn end(_ job: Url) {
+        let scanner = scanner
+        _ = Task.detached { _ = try? await scanner.client.send(HttpRequest(.delete, job)) }
+    }
+}

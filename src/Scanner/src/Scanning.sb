@@ -1,0 +1,214 @@
+module ScannerApp
+
+public import Anbu.Reactive
+public import JinX
+import Platform
+import Sable.Concurrency
+import Sable.Net.Http
+
+/// A page in the window, and the name of its picture there.
+@derive(Equatable)
+public struct HeldPage {
+    public let name: String
+    public let page: ScannedPage
+}
+
+/// What is heard of a scanner, on another thread.
+union ScanNews: Sendable {
+    Abilities(Int, ScannerAbilities)
+    Page(Int, ScannedPage)
+    Ended(Int)
+    Failed(Int, String)
+    Saved(String)
+}
+
+/// The scanners on the local network, how the next page is to be, and what was scanned.
+public final class Scanning {
+    public let found: NearbyServices
+
+    /// The one that is used, by its name; empty for none.
+    public let chosen: Signal<String> = Signal("")
+
+    /// None until it has said.
+    public let abilities: Signal<ScannerAbilities?> = Signal(none)
+    public let source: Signal<ScanSource> = Signal(.Glass)
+    public let paper: Signal<String> = Signal("A4")
+    public let resolution: Signal<Int> = Signal(300)
+    public let isColor: Signal<Bool> = Signal(true)
+    public let pages: Signal<HeldPage[]> = Signal([])
+
+    /// The page that is shown, by its name.
+    public let current: Signal<String> = Signal("")
+    public let isScanning: Signal<Bool> = Signal(false)
+    public let problem: Signal<String> = Signal("")
+    let network: any HttpHandler
+    let waker: PlatformWaker
+    let news: Channel<ScanNews> = Channel()
+    var shows: (ScannedPage, String) -> () = { _, _ in }
+    var forgets: (String) -> () = { _ in }
+    public var saves: () -> () = { }
+    var isSaving = false
+    var run: ScanRun? = none
+
+    // What is heard of one that is no longer used has another number.
+    var asked = 0
+    var number = 0
+    var made = 0
+
+    init(_ found: NearbyServices, by network: any HttpHandler, waker: PlatformWaker) {
+        self.found = found
+        self.network = network
+        self.waker = waker
+    }
+
+    public var scanner: NearbyService? => found.services.value.first { $0.name == chosen.value }
+
+    public var its: SourceAbilities? => abilities.value.flatMap { all in
+        all.sources.first { $0.source == source.value }
+    }
+
+    public var papers: Paper[] => its.map { Paper.those(of: $0) } ?? []
+    public var shown: HeldPage? => pages.value.first { $0.name == current.value }
+    public var canScan: Bool => its != none && !isScanning.value
+
+    /// What is said where there is no page.
+    public var hint: String {
+        get {
+            if found.isRefused.value { return "Scanner may not look for devices on the local network. That is changed in System Settings, in Privacy & Security." }
+            if found.services.value.isEmpty { return "No scanner is found. One has to be on, and in the same network as this computer." }
+            if isScanning.value { return "The page is being scanned…" }
+            return abilities.value == none ? "" : "Lay a page on the scanner and press Scan."
+        }
+    }
+
+    /// Once for each turn of the application.
+    fn turn() {
+        while let next = news.tryReceive() {
+            hear(next)
+        }
+
+        // The first that is found is used, and another once that is gone.
+        let all = found.services.peek()
+        if !isScanning.peek() && !all.contains(where: { $0.name == chosen.peek() }) {
+            if let first = all.first {
+                choose(first.name)
+            } else if !chosen.peek().isEmpty {
+                chosen.value = ""
+                abilities.value = none
+                asked += 1
+            }
+        }
+    }
+
+    public fn choose(_ name: String) {
+        if name == chosen.peek() || isScanning.peek() { return }
+        chosen.value = name
+        abilities.value = none
+        problem.value = ""
+        asked += 1
+        guard let service = scanner, let escl = Escl.of(service, by: network) else { return }
+        let (asked, news, waker) = (asked, news, waker)
+        _ = Task.detached {
+            do {
+                news.trySend(.Abilities(asked, try await escl.abilities()))
+            } catch {
+                news.trySend(.Failed(asked, (error as? ScanError)?.message ?? "The scanner does not answer."))
+            }
+
+            waker.wake()
+        }
+    }
+
+    public fn use(_ next: ScanSource) {
+        source.value = next
+        fit()
+    }
+
+    /// What was chosen stays where the source has it, and else is what is next to it.
+    fn fit() {
+        guard let its else { return }
+        if !papers.contains(where: { $0.title == paper.peek() }) { paper.value = papers[0].title }
+        let wanted = resolution.peek()
+        if !its.resolutions.contains(wanted) {
+            resolution.value = its.resolutions.last { $0 <= wanted } ?? its.resolutions[0]
+        }
+
+        if !its.hasColor || !its.hasGray { isColor.value = its.hasColor }
+    }
+
+    public fn scan() {
+        guard canScan, let its, let service = scanner, let escl = Escl.of(service, by: network), let paper = papers.first(where: { $0.title == paper.peek() }) else { return }
+        problem.value = ""
+        isScanning.value = true
+        number += 1
+        let run = ScanRun(escl, ScanOrder(from: its, paper, resolution: resolution.peek(), isColor: isColor.peek()))
+        self.run = run
+        let (number, news, waker) = (number, news, waker)
+        _ = Task.detached {
+            do {
+                try await run.run { page in
+                    news.trySend(.Page(number, page))
+                    waker.wake()
+                }
+
+                news.trySend(.Ended(number))
+            } catch {
+                news.trySend(.Failed(-number, (error as? ScanError)?.message ?? "Nothing was scanned."))
+            }
+
+            waker.wake()
+        }
+    }
+
+    /// Stops, and keeps the pages that came by then.
+    public fn cancel() {
+        run?.cancel()
+        run = none
+        number += 1
+        isScanning.value = false
+    }
+
+    public fn remove() {
+        guard let at = pages.peek().firstIndex(where: { $0.name == current.peek() }) else { return }
+        var rest = pages.peek()
+        let gone = rest.remove(at: at)
+        pages.value = rest
+        current.value = rest.isEmpty ? "" : rest[at < rest.count ? at : rest.count - 1].name
+        forgets(gone.name)
+    }
+
+    fn hear(_ next: ScanNews) {
+        match next {
+            case .Abilities(let of, let its) => {
+                if of != asked { return }
+                abilities.value = its
+                if !its.sources.contains(where: { $0.source == source.peek() }) { source.value = its.sources[0].source }
+                fit()
+            }
+            case .Page(let of, let page) => {
+                if of != number { return }
+                made += 1
+                let name = "scan-\(made)"
+                shows(page, name)
+                pages.value = [pages.peek(), [HeldPage { name: name, page: page }]].flatMap { $0 }.toArray()
+                current.value = name
+            }
+            case .Ended(let of) => {
+                if of == number { done() }
+            }
+            case .Failed(let of, let why) => {
+                if of == -number { done() } else if of != asked { return }
+                problem.value = why
+            }
+            case .Saved(let why) => {
+                isSaving = false
+                problem.value = why
+            }
+        }
+    }
+
+    fn done() {
+        run = none
+        isScanning.value = false
+    }
+}

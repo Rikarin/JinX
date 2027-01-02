@@ -1,0 +1,20 @@
+import Sable.Build
+
+// Scans what lies on a scanner on the local network, and keeps it as a PDF file or as
+// pictures. Without a driver: by eSCL, which those that print by AirPrint speak as well.
+
+let manifest = Package {
+    name: "scanner",
+    version: "0.1.0",
+    publish: false,
+    targets: [
+        // Apart from the program, so that the tests can build it.
+        .library(path: "src/ScannerApp.sb"),
+        .executable("jinx-scanner", path: "src/bin/jinx-scanner.sb"),
+    ],
+    generatorInputs: ["ui/"],
+    dependencies: [
+        .path("glance", "../Glance"),
+        .path("jinx", "../JinX"),
+    ],
+}

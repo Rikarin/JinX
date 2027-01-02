@@ -1,0 +1,17 @@
+@component ScannerRow
+@tag scanner-row
+@param scanning: Scanning
+@param name: String
+<!-- One of the scanners that are found. -->
+<style>
+    :host { @apply flex px-2.5; }
+    :host > button { @apply h-7 grow justify-start gap-2 text-fg; padding: 0px 8px; }
+    :host > button.here { @apply bg-mark font-semibold; }
+</style>
+<Button variant="subtle" class="@(scanning.chosen.value == name ? "here" : "")" icon="mdi-scanner" label="@name" on:click="@choose"/>
+
+@code {
+    fn choose() {
+        scanning.choose(name)
+    }
+}

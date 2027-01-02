@@ -1,0 +1,82 @@
+@component ScanOptions
+@tag scan-options
+@param scanning: Scanning
+<!-- How the next page is to be. -->
+<style>
+    :host { @apply flex flex-col shrink-0 gap-3 px-4 pb-4 bg-surface border-l border-line; width: 220px; }
+    options-strip { @apply shrink-0; height: 32px; }
+    scan-option { @apply flex flex-col gap-1; }
+    option-name { @apply text-[11px] text-muted; }
+    scan-buttons { @apply flex flex-col gap-2; }
+</style>
+<options-strip class="window-drag"/>
+<scan-option>
+    <option-name>Source</option-name>
+    <Select class="w-full" value="@scanning.source.value.word" isDisabled="@isOff" use:name="Source" change:value="@useSource">
+        @for (var one in (scanning.abilities.value?.sources ?? [])) {
+            <Option key="@one.source.word" value="@one.source.word" label="@one.source.title"/>
+        }
+    </Select>
+</scan-option>
+<scan-option>
+    <option-name>Size</option-name>
+    <Select class="w-full" value="@scanning.paper.value" isDisabled="@isOff" use:name="Size" change:value="@usePaper">
+        @for (var one in scanning.papers) {
+            <Option key="@one.title" value="@one.title" label="@one.title"/>
+        }
+    </Select>
+</scan-option>
+<scan-option>
+    <option-name>Resolution</option-name>
+    <Select class="w-full" value="@resolution" isDisabled="@isOff" use:name="Resolution" change:value="@useResolution">
+        @for (var one in (scanning.its?.resolutions ?? [])) {
+            <Option key="@one" value="@word(one)" label="@dots(one)"/>
+        }
+    </Select>
+</scan-option>
+<scan-option>
+    <option-name>Colors</option-name>
+    <Select class="w-full" value="@(scanning.isColor.value ? "color" : "gray")" isDisabled="@(isOff || !hasBoth)" use:name="Colors" change:value="@useColor">
+        <Option value="color" label="Color"/>
+        <Option value="gray" label="Gray"/>
+    </Select>
+</scan-option>
+<view class="grow"/>
+<scan-buttons>
+    <Button class="w-full" label="Save…" isDisabled="@scanning.pages.value.isEmpty" on:click="@save"/>
+    @if (scanning.isScanning.value) {
+        <Button class="w-full" label="Cancel" on:click="@scanning.cancel"/>
+    } else {
+        <Button class="w-full" label="Scan" variant="primary" isDisabled="@(!scanning.canScan)" on:click="@scanning.scan"/>
+    }
+</scan-buttons>
+
+@code {
+    var isOff: Bool => !scanning.canScan
+    var hasBoth: Bool => scanning.its.map { $0.hasColor && $0.hasGray } ?? false
+
+    var resolution: String => word(scanning.resolution.value)
+
+    fn word(_ count: Int) -> String => "\(count)"
+    fn dots(_ count: Int) -> String => "\(count) dpi"
+
+    fn save() {
+        scanning.saves()
+    }
+
+    fn useSource(_ word: String) {
+        if let next = scanning.abilities.value?.sources.first(where: { $0.source.word == word }) { scanning.use(next.source) }
+    }
+
+    fn usePaper(_ title: String) {
+        scanning.paper.value = title
+    }
+
+    fn useResolution(_ dots: String) {
+        if let next = try? Int.parse(dots) { scanning.resolution.value = next }
+    }
+
+    fn useColor(_ word: String) {
+        scanning.isColor.value = word == "color"
+    }
+}

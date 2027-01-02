@@ -1,0 +1,48 @@
+module ScannerApp
+
+import JinX
+import Sable.Concurrency
+import Sable.Net
+public import Sable.Net.Http
+import Sable.Time
+
+/// Why nothing was scanned, in words for the user.
+public struct ScanError: Error {
+    public let message: String
+}
+
+/// A scanner that is asked by eSCL, which is HTTP and XML.
+public struct Escl: Sendable {
+    /// A page of 1200 dots per inch in color has less.
+    static let mostBytes: Int = 256 * 1024 * 1024
+
+    /// How often in a row one may say that it is busy before that is the answer.
+    static let mostWaits: Int = 60
+    let root: Url
+    let network: any HttpHandler
+    let pause: Duration
+
+    /// None for one that says no address where it could be.
+    public static fn of(_ service: NearbyService, by network: any HttpHandler = HttpClientHandler(), pause: Duration = .seconds(1)) -> Escl? {
+        guard let address = service.addresses.first else { return none }
+        let host = address.contains(":") ? "[\(address)]" : address
+        let path = (service.detail("rs") ?? "eSCL").trimmed(where: { $0 == '/' })
+        guard let root = try? Url.parse("http://\(host):\(service.port)/\(path)/") else { return none }
+        return Escl(root: root, network: network, pause: pause)
+    }
+
+    var client: HttpClient => HttpClient(network, timeout: .minutes(5))
+
+    public async fn abilities() async throws -> ScannerAbilities {
+        let text: String
+        do {
+            let answer = try await client.send(HttpRequest(.get, try root.resolve("ScannerCapabilities"))).ensureSuccess()
+            text = try await answer.body.text(limit: 4 * 1024 * 1024)
+        } catch {
+            throw ScanError(message: "The scanner does not answer. It may be off.")
+        }
+
+        guard let its = ScannerAbilities.read(text) else { throw ScanError(message: "The scanner says nothing that is understood here.") }
+        return its
+    }
+}

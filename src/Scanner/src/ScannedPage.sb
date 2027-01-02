@@ -1,0 +1,81 @@
+module ScannerApp
+
+import Glance
+import Sable.Drawing
+import Sable.Text
+
+/// A page as the scanner sent it.
+@derive(Equatable)
+public struct ScannedPage: Sendable {
+    /// How many pixels what is shown of one has at most on its longer side.
+    static let shownSide: Int = 1600
+
+    /// A JPEG file, kept as it came.
+    public let bytes: U8[]
+    public let width: Int
+    public let height: Int
+    public let resolution: Int
+    public let isGray: Bool
+
+    /// What is shown of it, small enough to be drawn at once.
+    public let shown: U8[]
+
+    /// None for what is no JPEG picture that can be shown and printed.
+    public static fn read(_ bytes: U8[], resolution: Int) -> ScannedPage? {
+        guard let info = try? ImageInfo.read(bytes), let jpeg = info.jpeg, jpeg.decodable, jpeg.components == 1 || jpeg.components == 3, info.width > 0, info.height > 0 else { return none }
+        guard let whole = try? decoded(bytes) else { return none }
+        let small = KnownKinds.reduced(whole, side: shownSide)
+        return ScannedPage { bytes: bytes, width: info.width, height: info.height, resolution: resolution, isGray: jpeg.components == 1, shown: small.size == whole.size ? bytes : Jpeg.encode(small, quality: 85) }
+    }
+
+    static fn decoded(_ bytes: U8[]) throws -> Image<Rgba8> => try Jpeg.decode(bytes, limits: ImageLimits(maximumBytes: 1 << 29))
+}
+
+/// Pages as one PDF file, each with its picture as it came and nothing made anew.
+public enum PagesFile {
+    /// Each page is as large as what was scanned, or in the middle of one of the size that
+    /// is given, in points.
+    public static fn pdf(_ pages: ScannedPage[], on size: (width: F64, height: F64)? = none) -> U8[] {
+        var (file, places): (U8[], Int[]) = ("%PDF-1.4\n%\u{e2}\u{e3}\n".utf8Bytes(), [])
+        fn add(_ text: String, _ data: U8[]? = none) {
+            places.append(file.count)
+            file.append(contentsOf: "\(places.count) 0 obj\n\(text)\n".utf8Bytes())
+            if let data {
+                file.append(contentsOf: "stream\n".utf8Bytes())
+                file.append(contentsOf: data)
+                file.append(contentsOf: "\nendstream\n".utf8Bytes())
+            }
+
+            file.append(contentsOf: "endobj\n".utf8Bytes())
+        }
+
+        add("<< /Type /Catalog /Pages 2 0 R >>")
+        let kids = pages.enumerated().map { "\($0.0 * 3 + 3) 0 R" }.toArray().joined(separator: " ")
+        add("<< /Type /Pages /Count \(pages.count) /Kids [\(kids)] >>")
+        for page in pages {
+            let own = (F64(page.width) * 72 / F64(page.resolution), F64(page.height) * 72 / F64(page.resolution))
+            let (width, height) = size.map { ($0.width, $0.height) } ?? own
+            // It is never made larger, as what was scanned has a size.
+            let share = [1.0, width / own.0, height / own.1].min()!
+            let (wide, high) = (own.0 * share, own.1 * share)
+            let drawn = "q \(points(wide)) 0 0 \(points(high)) \(points((width - wide) / 2)) \(points((height - high) / 2)) cm /Page Do Q".utf8Bytes()
+            let first = places.count + 1
+            add("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 \(points(width)) \(points(height))] /Resources << /XObject << /Page \(first + 2) 0 R >> >> /Contents \(first + 1) 0 R >>")
+            add("<< /Length \(drawn.count) >>", drawn)
+            add("<< /Type /XObject /Subtype /Image /Width \(page.width) /Height \(page.height) /ColorSpace /\(page.isGray ? "DeviceGray" : "DeviceRGB") /BitsPerComponent 8 /Filter /DCTDecode /Length \(page.bytes.count) >>", page.bytes)
+        }
+
+        let table = file.count
+        var end = "xref\n0 \(places.count + 1)\n0000000000 65535 f \n"
+        for place in places {
+            end += "\(place:010) 00000 n \n"
+        }
+
+        end += "trailer\n<< /Size \(places.count + 1) /Root 1 0 R >>\nstartxref\n\(table)\n%%EOF\n"
+        file.append(contentsOf: end.utf8Bytes())
+        return file
+    }
+
+    /// Hundredths of a point are enough, and PDF knows no exponents.
+    static fn points(_ value: F64) -> String => "\(value:.2)"
+}

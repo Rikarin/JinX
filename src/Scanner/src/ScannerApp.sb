@@ -1,0 +1,81 @@
+module ScannerApp
+
+import Anbu.Symbols
+import JinX
+import Platform
+public import Sable.Net.Http
+import Sable.Concurrency
+import Sable.IO
+
+/// The documents in `ui`, compiled with the program.
+@markupCode
+enum Views { }
+
+/// Its views, whose icons are Material Design Icons by "mdi-" and their name.
+public fn views() -> AppViews {
+    let icons = IconSet.standard()
+    icons.include(SymbolLibrary.material, prefix: "mdi-")
+    var types = ControlTypes.registry(icons: icons)
+    types.registerNames()
+    return AppViews(Views.markupFiles(), code: Views.markupCode(), components: Views.markupComponents(), types: types)
+}
+
+/// The window on the scanners.
+public fn start(_ app: App) {
+    _ = build(app)
+}
+
+public fn build(_ app: App, by network: any HttpHandler = HttpClientHandler()) -> Scanning {
+    let scanning = Scanning(app.nearby("_uscan._tcp"), by: network, waker: app.platform.waker)
+    scanning.shows = { page, name in _ = try? app.document.images.add(encoded: page.shown, named: name) }
+    scanning.forgets = { name in
+        if let handle = app.document.images.handle(named: name) { app.document.images.remove(handle) }
+    }
+
+    scanning.saves = { save(app, scanning) }
+    app.show("ui/scanner.axml", "scanning", scanning)
+    app.frame = { _ in scanning.turn() }
+    addCommands(app, scanning)
+    return scanning
+}
+
+fn addCommands(_ app: App, _ scanning: Scanning) {
+    fn add(_ id: String, _ title: String, _ chord: KeyChord, to menu: String, if can: @escaping () -> Bool, run: @escaping () -> ()) {
+        let command = EditorCommand(id, title: title, run: run)
+        command.enablement = can
+        app.add(command, chord, to: menu)
+    }
+
+    let hasPages = { !scanning.pages.peek().isEmpty }
+    add("file.scan", "Scan", KeyChord(.N, .Control), to: "File", if: { scanning.canScan }) { scanning.scan() }
+    add("file.save", "Save…", KeyChord(.S, .Control), to: "File", if: hasPages) { scanning.saves() }
+    app.separate(in: "File")
+    add("file.print", "Print…", KeyChord(.P, .Control), to: "File", if: hasPages) {
+        let pages = scanning.pages.peek().map { $0.page }.toArray()
+        app.print("Scan", pages: { sheet in PagesFile.pdf(pages, on: (sheet.width, sheet.height)) })
+    }
+
+    add("edit.delete", "Delete Page", KeyChord(.Backspace, .Control), to: "Edit", if: hasPages) { scanning.remove() }
+}
+
+/// Asks where to, and writes all pages as a PDF file, or the one that is shown as a picture.
+fn save(_ app: App, _ scanning: Scanning) {
+    guard let pickers = app.platform.pickers, let window = app.application?.window, let shown = scanning.shown, !scanning.isSaving else { return }
+    scanning.isSaving = true
+    let options = FileDialogOptions(suggestedFileName: "Scan.pdf", filters: [FileFilter(name: "PDF, all pages", extensions: ["pdf"]), FileFilter(name: "JPEG, this page", extensions: ["jpg", "jpeg"])])
+    let (owner, pages, news, wake) = (window.id, scanning.pages.peek().map { $0.page }.toArray(), scanning.news, app.platform.waker)
+    _ = Task.detached {
+        var problem = ""
+        if let path = await pickers.saveFile(options, owner: owner) {
+            let isPicture = ["jpg", "jpeg"].contains(path.pathExtension?.lowercased() ?? "")
+            do {
+                try File.writeBytes(path, isPicture ? shown.page.bytes : PagesFile.pdf(pages))
+            } catch {
+                problem = "\(path.fileName ?? "It") could not be saved."
+            }
+        }
+
+        news.trySend(.Saved(problem))
+        wake.wake()
+    }
+}

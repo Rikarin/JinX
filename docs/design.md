@@ -667,6 +667,13 @@ application starts, as closed in as itself. It is not in the SDK, since the PDF 
 names another Anbu than ours, and no program can have two
 ([Sable#6851](https://github.com/Rikarin/Sable/issues/6851)).
 
+**Scanning needs no driver either.** What prints without one and has a glass mostly speaks
+eSCL too, which is HTTP and XML, and `src/Scanner` speaks it itself. So there is no SANE,
+whose drivers run in whoever scans, and no service: an application with the right to the
+local network is enough, closed in like all others. It finds scanners by `app.nearby`.
+What it got is kept as it came, as a picture or in a PDF file. A scanner without eSCL, one
+at a cable and one that only answers by TLS are not found.
+
 **Displays, keyboards and pointers are the compositor's, and the shell says how they are
 to be** ([#44](https://github.com/Rikarin/JinX/issues/44)). What the user wants of
 keyboards, pointers, the night light and sleep is in the settings like the rest, and is

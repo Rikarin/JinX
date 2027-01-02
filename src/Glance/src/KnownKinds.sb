@@ -31,8 +31,13 @@ public enum KnownKinds {
     static fn picture(_ bytes: U8[], _ side: Int) throws -> Glance {
         let info = try ImageInfo.read(bytes)
         let whole: Image<Rgba8> = try .decode(bytes, limits: ImageLimits(maximumBytes: 1 << 29))
+        return Glance(.Picture(reduced(whole, side: side)), facts: ["\(whole.width) × \(whole.height)", info.format.fileExtension.uppercased()])
+    }
+
+    /// A picture no larger than `side`; one that is not stays as it is.
+    public static fn reduced(_ whole: Image<Rgba8>, side: Int) -> Image<Rgba8> {
         let shown = fit(whole.size, side)
-        return Glance(.Picture(shown == whole.size ? whole : halved(whole, to: shown).resized(to: shown, filter: .Bilinear)), facts: ["\(whole.width) × \(whole.height)", info.format.fileExtension.uppercased()])
+        return shown == whole.size ? whole : halved(whole, to: shown).resized(to: shown, filter: .Bilinear)
     }
 
     static fn drawing(_ bytes: U8[], _ side: Int) throws -> Glance {

@@ -1,0 +1,39 @@
+@param scanning: Scanning
+<!-- The whole window. `scanning` is src/Scanning.sb. -->
+<page class="flex grow min-h-0 text-[13px]">
+    <scanner-side class="window-glass">
+        <window-strip class="window-bar"/>
+        <side-title>Scanners</side-title>
+        <ScrollView class="grow min-h-0">
+            @for (var one in scanning.found.services.value) {
+                <ScannerRow key="@one.name" scanning="@scanning" name="@one.name"/>
+            }
+        </ScrollView>
+    </scanner-side>
+    <scanner-main>
+        <scan-head class="window-drag">@title</scan-head>
+        @if (scanning.shown != none) {
+            <scan-view><Image class="scan-page" source="@scanning.current.value"/></scan-view>
+            @if (scanning.pages.value.count > 1) {
+                <page-strip>
+                    @for (var one in scanning.pages.value) {
+                        <PageThumb key="@one.name" scanning="@scanning" name="@one.name"/>
+                    }
+                </page-strip>
+            }
+        } else {
+            <scan-view><scan-hint>@scanning.hint</scan-hint></scan-view>
+        }
+        <scan-problem>@scanning.problem.value</scan-problem>
+    </scanner-main>
+    <ScanOptions scanning="@scanning"/>
+</page>
+
+@code {
+    var title: String {
+        get {
+            let count = scanning.pages.value.count
+            return count == 0 ? "Scanner" : count == 1 ? "1 page" : "\(count) pages"
+        }
+    }
+}

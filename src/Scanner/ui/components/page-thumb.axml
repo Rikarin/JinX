@@ -1,0 +1,21 @@
+@component PageThumb
+@tag page-thumb
+@param scanning: Scanning
+@param name: String
+<!-- A page that was scanned, small. -->
+<style>
+    :host > button { @apply p-1; width: 48px; height: 60px; border-radius: 5px; }
+    :host > button.here { box-shadow: inset 0px 0px 0px 2px var(--accent); }
+    :host image { @apply w-full h-full; object-fit: contain; }
+</style>
+<Button variant="subtle" class="@(scanning.current.value == name ? "here" : "")" use:name="@label" on:click="@show">
+    <Image source="@name"/>
+</Button>
+
+@code {
+    var label: String => "Page \((scanning.pages.value.firstIndex { $0.name == name } ?? 0) + 1)"
+
+    fn show() {
+        scanning.current.value = name
+    }
+}

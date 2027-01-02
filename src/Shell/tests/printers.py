@@ -17,8 +17,8 @@ while True:
     if f[3] == 'Services':
         # Nothing is new after the first, and that is waited for.
         if said[1]: continue
-        one = ['Office', said[0], 'office.local', 631, ['192.168.1.9'], its, 0]
-        send(2, back, '(xa(sssxasasb))', [[1, [one] if said[0] == '_ipps._tcp' else []]])
+        one = ['Office', said[0], 'office.local', 631, ['192.168.1.9'], its, 0] if said[0] == '_ipps._tcp' else ['Office', said[0], 'office.local', 8631, ['127.0.0.1'], ['rs=eSCL', 'ty=Inkling 3'], 0]
+        send(2, back, '(xa(sssxasasb))', [[1, [one] if said[0] in ('_ipps._tcp', '_uscan._tcp') else []]])
     elif f[3] == 'Details': send(2, back, '(a(sxxx)sbb)', [[[['na_letter_8.5x11in', 21590, 27940, 423], ['iso_a5_148x210mm', 14800, 21000, 423]], 'iso_a5_148x210mm', 1, 1]])
     elif f[3] == 'Print':
         with os.fdopen(said[0], 'rb') as file, open(kept, 'wb') as to: shutil.copyfileobj(file, to)

@@ -1,0 +1,91 @@
+module ScannerApp
+
+import Sable.Serialize.Xml
+
+/// Where a page lies or is drawn in from.
+@derive(Equatable, Debug)
+public enum ScanSource: Sendable {
+    Glass
+    Feeder
+    FeederBothSides
+
+    public var word: String => match self {
+        case .Glass           => "glass"
+        case .Feeder          => "feeder"
+        case .FeederBothSides => "both"
+    }
+
+    public var title: String => match self {
+        case .Glass           => "Glass"
+        case .Feeder          => "Feeder"
+        case .FeederBothSides => "Feeder, both sides"
+    }
+}
+
+/// What a scanner can do from one of its sources.
+@derive(Equatable, Debug)
+public struct SourceAbilities: Sendable {
+    public let source: ScanSource
+
+    /// The largest page, in the 300th parts of an inch that eSCL measures with.
+    public let width: Int
+    public let height: Int
+
+    /// In dots per inch, the fewest first.
+    public let resolutions: Int[]
+    public let hasColor: Bool
+    public let hasGray: Bool
+}
+
+/// What a scanner says of itself in `ScannerCapabilities`.
+@derive(Equatable, Debug)
+public struct ScannerAbilities: Sendable {
+    /// What is offered of a scanner that takes any resolution.
+    static let usual: Int[] = [75, 150, 300, 600]
+    public let model: String
+    public let sources: SourceAbilities[]
+
+    /// None for what is no scanner's answer. The names count and not their prefixes, which
+    /// makers write in their own ways.
+    public static fn read(_ text: String) -> ScannerAbilities? {
+        guard let root = (try? Xml.parse(text))?.root, root.localName == "ScannerCapabilities" else { return none }
+        var sources: SourceAbilities[] = []
+        for (name, source) in [("PlatenInputCaps", ScanSource.Glass), ("AdfSimplexInputCaps", .Feeder), ("AdfDuplexInputCaps", .FeederBothSides)] {
+            if let found = all(name, in: root).first, let its = SourceAbilities.read(found, source) { sources.append(its) }
+        }
+
+        return sources.isEmpty ? none : ScannerAbilities { model: all("MakeAndModel", in: root).first?.text ?? "", sources: sources }
+    }
+
+    static fn all(_ name: String, in element: XmlElement) -> XmlElement[] => element.descendants.filter { $0.localName == name }.toArray()
+}
+
+extension SourceAbilities {
+    static fn read(_ element: XmlElement, _ source: ScanSource) -> SourceAbilities? {
+        fn number(_ name: String, in element: XmlElement) -> Int? => ScannerAbilities.all(name, in: element).first.flatMap { try? Int.parse($0.text.trimmed()) }
+        guard let width = number("MaxWidth", in: element), let height = number("MaxHeight", in: element), width > 0, height > 0 else { return none }
+
+        var resolutions: Int[] = []
+        for one in ScannerAbilities.all("DiscreteResolution", in: element) {
+            // One that is not the same both ways would be a picture that is stretched.
+            guard let across = number("XResolution", in: one), number("YResolution", in: one) == across, across > 0 else { continue }
+            if !resolutions.contains(across) { resolutions.append(across) }
+        }
+
+        if resolutions.isEmpty {
+            guard let range = ScannerAbilities.all("XResolutionRange", in: element).first, let least = number("Min", in: range), let most = number("Max", in: range) else { return none }
+            resolutions = ScannerAbilities.usual.filter { $0 >= least && $0 <= most }.toArray()
+            if resolutions.isEmpty { return none }
+        }
+
+        // More is more than a page needs, and than can be shown at once.
+        if resolutions.contains(where: { $0 <= 600 }) {
+            resolutions.removeAll { $0 > 600 }
+        }
+
+        let modes = ScannerAbilities.all("ColorMode", in: element).map { $0.text.trimmed() }.toArray()
+        let (hasColor, hasGray) = (modes.contains("RGB24"), modes.contains("Grayscale8"))
+        if !hasColor && !hasGray { return none }
+        return SourceAbilities { source: source, width: width, height: height, resolutions: resolutions.sorted(), hasColor: hasColor, hasGray: hasGray }
+    }
+}

@@ -1,0 +1,207 @@
+module ScannerTests
+
+import JinX
+import Platform.Headless
+import Sable.Concurrency
+import Sable.Drawing
+import Sable.Net.Http
+import Sable.Testing
+import Sable.Text
+import Sable.Time
+import ScannerApp
+
+/// As a device of a maker says it, with prefixes of its own.
+const Said: String = """
+<?xml version="1.0" encoding="UTF-8"?>
+<s:ScannerCapabilities xmlns:s="http://schemas.hp.com/imaging/escl/2011/05/03" xmlns:p="http://www.pwg.org/schemas/2010/12/sm">
+  <p:Version>2.63</p:Version><p:MakeAndModel>Inkling 3</p:MakeAndModel>
+  <s:Platen><s:PlatenInputCaps>
+    <s:MinWidth>16</s:MinWidth><s:MaxWidth>2550</s:MaxWidth><s:MinHeight>16</s:MinHeight><s:MaxHeight>3508</s:MaxHeight>
+    <s:SettingProfiles><s:SettingProfile>
+      <s:ColorModes><s:ColorMode>Grayscale8</s:ColorMode><s:ColorMode>RGB24</s:ColorMode></s:ColorModes>
+      <s:SupportedResolutions><s:DiscreteResolutions>
+        <s:DiscreteResolution><s:XResolution>600</s:XResolution><s:YResolution>600</s:YResolution></s:DiscreteResolution>
+        <s:DiscreteResolution><s:XResolution>300</s:XResolution><s:YResolution>300</s:YResolution></s:DiscreteResolution>
+        <s:DiscreteResolution><s:XResolution>300</s:XResolution><s:YResolution>600</s:YResolution></s:DiscreteResolution>
+      </s:DiscreteResolutions></s:SupportedResolutions>
+    </s:SettingProfile></s:SettingProfiles>
+  </s:PlatenInputCaps></s:Platen>
+  <s:Adf><s:AdfSimplexInputCaps>
+    <s:MaxWidth>2550</s:MaxWidth><s:MaxHeight>4200</s:MaxHeight>
+    <s:ColorModes><s:ColorMode>Grayscale8</s:ColorMode></s:ColorModes>
+    <s:ResolutionRange><s:XResolutionRange><s:Min>100</s:Min><s:Max>300</s:Max></s:XResolutionRange></s:ResolutionRange>
+  </s:AdfSimplexInputCaps></s:Adf>
+</s:ScannerCapabilities>
+"""
+
+const Root: String = "http://192.168.1.2:8080/eSCL"
+
+/// A picture of one color.
+fn picture(_ width: Int, _ height: Int, gray: Bool = false) -> U8[] => gray
+    ? Jpeg.encode(Image(width: width, height: height, fill: L8(value: 200))) : Jpeg.encode(Image(width: width, height: height, fill: Rgba8(200, 80, 40, 255)))
+
+fn made() -> FakeHttpHandler {
+    let made = FakeHttpHandler()
+    made.respond(.ok, text: Said, url: "\(Root)/ScannerCapabilities", always: true)
+    return made
+}
+
+@test
+fn whatAScannerSaysIsRead() {
+    let its = ScannerAbilities.read(Said)!
+    expect(its.model == "Inkling 3" && its.sources.count == 2)
+    expect(its.sources[0] == SourceAbilities { source: .Glass, width: 2550, height: 3508, resolutions: [300, 600], hasColor: true, hasGray: true })
+    expect(its.sources[1] == SourceAbilities { source: .Feeder, width: 2550, height: 4200, resolutions: [150, 300], hasColor: false, hasGray: true })
+    for wrong in ["", "<html/>", "<ScannerCapabilities/>", String(Said.dropLast(40)), Said.replacing("2550", with: "-1").replacing("Adf", with: "X")] {
+        expect(ScannerAbilities.read(wrong) == none, wrong)
+    }
+
+    expect(Paper.those(of: its.sources[0]).map { $0.title }.toArray() == ["A4", "US Letter", "A5", "A6", "10 × 15 cm", "All of it"])
+}
+
+@test
+fn anOrderIsNoMoreThanTheSourceHas() {
+    let its = ScannerAbilities.read(Said)!
+    let xml = try! ScanOrder(from: its.sources[1], Paper { title: "Long", width: 9000, height: 9000 }, resolution: 300, isColor: false).xml()
+    for part in ["<pwg:Width>2550</pwg:Width>", "<pwg:Height>4200</pwg:Height>", "<pwg:InputSource>Feeder</pwg:InputSource>", "<scan:ColorMode>Grayscale8</scan:ColorMode>", "<scan:Duplex>false</scan:Duplex>"] {
+        expect(xml.contains(part), xml)
+    }
+}
+
+/// The window on a scanner that a test answers for.
+struct Trial {
+    let base: AppTrial
+    let scanning: Scanning
+    let device: FakeHttpHandler
+
+    init() {
+        let device = made()
+        var its: Scanning? = none
+        base = AppTrial(.InsetWindow(Int2(860, 600)), views: views()) { app in its = build(app, by: device) }
+        scanning = its!
+        self.device = device
+        base.turn()
+    }
+
+    /// One that is on, and has said what it can.
+    fn putOne() {
+        base.nearby.put("Office", "_uscan._tcp", port: 8080, details: ["rs=/eSCL"])
+        let scanning = scanning
+        base.turn { scanning.abilities.peek() != none }
+    }
+
+    fn end() {
+        expect(base.app.viewProblems.isEmpty)
+        base.end()
+    }
+}
+
+@test
+fn aPageIsScannedFromTheGlass() {
+    let trial = Trial()
+    let (base, scanning) = (trial.base, trial.scanning)
+    expect(scanning.hint.hasPrefix("No scanner") && !scanning.canScan)
+    trial.putOne()
+    expect(scanning.chosen.peek() == "Office" && scanning.canScan && scanning.resolution.peek() == 300)
+
+    // It names a host of its own, which nobody else knows; only the path counts.
+    let job = "/eSCL/ScanJobs/7"
+    trial.device.respond(.created, headers: HttpHeaders([HttpField("Location", "http://printer.internal\(job)/")]), to: .post, url: "\(Root)/ScanJobs")
+    trial.device.respond(.ok, bytes: picture(248, 351), url: "http://192.168.1.2:8080\(job)/NextDocument")
+    trial.device.respond(.notFound, url: "http://192.168.1.2:8080\(job)/NextDocument")
+    base.click("Scan")
+    base.turn { !scanning.isScanning.peek() }
+    expect(scanning.problem.peek().isEmpty, scanning.problem.peek())
+    expect(scanning.pages.peek().count == 1 && scanning.shown!.page.width == 248)
+    expect(base.app.document.images.handle(named: scanning.current.peek()) != none)
+
+    base.choose("Edit", "Delete Page")
+    expect(scanning.pages.peek().isEmpty && base.app.document.images.handle(named: "scan-1") == none)
+    trial.end()
+}
+
+@test
+fn theFeederGivesAllItsPages() {
+    let trial = Trial()
+    let scanning = trial.scanning
+    trial.putOne()
+    scanning.use(.Feeder)
+    // What the feeder does not have is not asked of it.
+    expect(!scanning.isColor.peek() && scanning.papers.contains { $0.title == "US Legal" })
+    let next = "\(Root)/ScanJobs/1/NextDocument"
+    trial.device.respond(.created, headers: HttpHeaders([HttpField("Location", "/eSCL/ScanJobs/1")]), to: .post)
+    for width in [100, 200, 300] {
+        trial.device.respond(.ok, bytes: picture(width, 100, gray: true), url: next)
+    }
+
+    trial.device.respond(.notFound, url: next)
+    scanning.scan()
+    trial.base.turn { !scanning.isScanning.peek() }
+    expect(scanning.pages.peek().map { $0.page.width }.toArray() == [100, 200, 300], scanning.problem.peek())
+    expect(scanning.pages.peek()[0].page.isGray)
+
+    // One in the middle goes, and the next is shown.
+    scanning.current.value = scanning.pages.peek()[1].name
+    scanning.remove()
+    expect(scanning.shown!.page.width == 300)
+
+    // And what goes wrong then takes none of them.
+    trial.device.respond(.created, headers: HttpHeaders([HttpField("Location", "/eSCL/ScanJobs/2")]), to: .post)
+    trial.device.respond(.notFound, url: "\(Root)/ScanJobs/2/NextDocument")
+    scanning.scan()
+    trial.base.turn { !scanning.isScanning.peek() }
+    expect(scanning.problem.peek() == "There is no paper in the feeder." && scanning.pages.peek().count == 2)
+    trial.end()
+}
+
+@test
+fn whatIsNoPictureIsNotKept() {
+    let trial = Trial()
+    let scanning = trial.scanning
+    trial.putOne()
+    trial.device.respond(.created, headers: HttpHeaders([HttpField("Location", "/eSCL/ScanJobs/1")]), to: .post)
+    trial.device.respond(.ok, text: "<html>", url: "\(Root)/ScanJobs/1/NextDocument")
+    scanning.scan()
+    trial.base.turn { !scanning.isScanning.peek() }
+    expect(scanning.pages.peek().isEmpty && scanning.problem.peek() == "The scanner sent something that is no picture.")
+
+    // It is gone, and nothing can be asked of it.
+    trial.base.nearby.remove("Office")
+    trial.base.turn { scanning.chosen.peek().isEmpty }
+    expect(!scanning.canScan)
+    trial.end()
+}
+
+@test
+async fn oneThatIsBusyIsAskedAgain() throws {
+    let device = FakeHttpHandler()
+    let scanner = Escl.of(NearbyService { name: "Office", kind: "_uscan._tcp", host: "office.local", port: 8080, addresses: ["192.168.1.2"], details: ["rs=eSCL"], isOwn: false }, by: device, pause: .zero)!
+    device.respond(.serviceUnavailable, to: .post)
+    device.respond(.created, headers: HttpHeaders([HttpField("Location", "/eSCL/ScanJobs/1")]), to: .post)
+    device.respond(.serviceUnavailable, url: "\(Root)/ScanJobs/1/NextDocument")
+    device.respond(.ok, bytes: picture(10, 10), url: "\(Root)/ScanJobs/1/NextDocument")
+    device.respond(.notFound, url: "\(Root)/ScanJobs/1/NextDocument")
+    let count = Mutex(0)
+    try await ScanRun(scanner, ScanOrder(from: ScannerAbilities.read(Said)!.sources[0], Paper.those(of: ScannerAbilities.read(Said)!.sources[0])[0], resolution: 300, isColor: true)).run { _ in
+        count.withLock { $0 += 1 }
+    }
+
+    expect(count.withLock { $0 } == 1 && device.pendingCount == 0)
+}
+
+@test
+fn pagesAreAPdfFile() {
+    let pages = [ScannedPage.read(picture(2480, 3508), resolution: 300)!, ScannedPage.read(picture(100, 50, gray: true), resolution: 100)!]
+    // What is shown is smaller, and what is kept is not.
+    let small = try! ImageInfo.read(pages[0].shown)
+    expect(small.height >= 800 && small.height < 1800, "\(small.height)")
+    let file = PagesFile.pdf(pages)
+    let text = String.fromUtf8Lossy(file)
+    for part in ["/Count 2", "/MediaBox [0 0 595.20 841.92]", "/MediaBox [0 0 72.00 36.00]", "/DeviceGray", "startxref"] {
+        expect(text.contains(part), part)
+    }
+
+    // On a smaller paper it is smaller, in the middle; and never larger.
+    let printed = String.fromUtf8Lossy(PagesFile.pdf(pages, on: (297.6, 841.92)))
+    expect(printed.contains("q 297.60 0 0 420.96 0.00 210.48 cm") && printed.contains("q 72.00 0 0 36.00 112.80 402.96 cm"))
+}

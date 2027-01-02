@@ -25,6 +25,7 @@ PowerShell. JinX keeps its build system and its base, and does the rest again.
 | `toolchain/` | The cross compiler (a pinned LLVM release) and the glibc sysroot, for arm64 and x86_64 |
 | `base/recipes/` | One recipe for each package of the base system; [how to write one](base/recipes/README.md) |
 | `base/sources.json` | Every upstream archive, pinned by version and sha256 |
+| `src/ProtocolScanner/` | Writes the Sable that serves a Wayland protocol from the protocol's XML |
 | `src/Shell/` | The desktop shell: so far the wallpaper and the bar at the top, on every screen |
 | `src/Splash/` | The bar under the logo while the system starts |
 | `src/TopBar/` | That bar: the system's menu, the active application's, one under its name, Help with its search, and the clock |
@@ -51,6 +52,7 @@ PowerShell. JinX keeps its build system and its base, and does the rest again.
 | `src/Beacon/` | `jinx-beacon`, the search index: the names of the user's files and what is in them, applications, and what these add |
 | `src/SearchPanel/` | The desktop's search window, by Command-Space: what is typed, what is found, and sums |
 | `src/TextEdit/` | Plain texts in any encoding, Markdown and RTF |
+| `src/Scanner/` | Pages from a scanner on the local network, kept as a PDF file or as pictures |
 | `src/Spaces/` | Where windows and desktops are in the overview, and how one desktop slides to another, without a screen |
 | `src/Notices/` | The notifications that programs send: the service on the bus, who may, what is kept, and Do Not Disturb |
 | `src/NoticeCenter/` | The same as they are seen, in the corner and behind the clock |

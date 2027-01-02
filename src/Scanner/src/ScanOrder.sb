@@ -1,0 +1,84 @@
+module ScannerApp
+
+import Sable.Math
+import Sable.Serialize.Xml
+
+/// A size of paper.
+@derive(Equatable, Debug)
+public struct Paper: Sendable {
+    public let title: String
+
+    /// In 300th parts of an inch.
+    public let width: Int
+    public let height: Int
+
+    static let all: Paper[] = [
+        Paper { title: "A4", width: 2480, height: 3508 },
+        Paper { title: "US Letter", width: 2550, height: 3300 },
+        Paper { title: "US Legal", width: 2550, height: 4200 },
+        Paper { title: "A5", width: 1748, height: 2480 },
+        Paper { title: "A6", width: 1240, height: 1748 },
+        Paper { title: "10 × 15 cm", width: 1181, height: 1772 },
+    ]
+
+    /// Those that fit, and then all that the source can take. One is a little narrower
+    /// than it says where its glass is of that size.
+    public static fn those(of source: SourceAbilities) -> Paper[] {
+        let slack = 30
+        let fitting = all.filter { $0.width <= source.width + slack && $0.height <= source.height + slack }
+        return [fitting.toArray(), [Paper { title: "All of it", width: source.width, height: source.height }]].flatMap { $0 }.toArray()
+    }
+}
+
+/// What a scanner is to do.
+@derive(Equatable, Debug)
+public struct ScanOrder: Sendable {
+    public let source: ScanSource
+    public let width: Int
+    public let height: Int
+    public let resolution: Int
+    public let isColor: Bool
+
+    public init(from its: SourceAbilities, _ paper: Paper, resolution: Int, isColor: Bool) {
+        source = its.source
+        width = min(paper.width, its.width)
+        height = min(paper.height, its.height)
+        self.resolution = resolution
+        self.isColor = isColor
+    }
+
+    static let escl = "http://schemas.hp.com/imaging/escl/2011/05/03"
+    static let pwg = "http://www.pwg.org/schemas/2010/12/sm"
+
+    /// In the words of eSCL. What is in it, and in which order, is as in the specification:
+    /// some scanners take no other.
+    public fn xml() throws -> String {
+        fn its(_ name: String) -> String => name.hasPrefix("pwg:") ? ScanOrder.pwg : ScanOrder.escl
+        fn make(_ name: String, _ text: String) -> XmlNode => .Element(XmlElement(name, namespace: its(name), text: text))
+        fn hold(_ name: String, _ children: XmlNode[]) -> XmlNode => .Element(XmlElement(name, namespace: its(name), children: children))
+        let root = XmlElement("scan:ScanSettings", namespace: ScanOrder.escl, attributes: [XmlAttribute("xmlns:scan", ScanOrder.escl), XmlAttribute("xmlns:pwg", ScanOrder.pwg)], children: [
+            make("pwg:Version", "2.0"),
+            make("scan:Intent", "Document"),
+            hold("pwg:ScanRegions", [
+                hold("pwg:ScanRegion", [
+                    make("pwg:ContentRegionUnits", "escl:ThreeHundredthsOfInches"),
+                    make("pwg:Height", "\(height)"),
+                    make("pwg:Width", "\(width)"),
+                    make("pwg:XOffset", "0"),
+                    make("pwg:YOffset", "0"),
+                ]),
+            ]),
+            make("pwg:InputSource", source == .Glass ? "Platen" : "Feeder"),
+            make("scan:ColorMode", isColor ? "RGB24" : "Grayscale8"),
+            make("scan:XResolution", "\(resolution)"),
+            make("scan:YResolution", "\(resolution)"),
+            // The one is of version 2.0 and the other of later ones.
+            make("pwg:DocumentFormat", "image/jpeg"),
+            make("scan:DocumentFormatExt", "image/jpeg"),
+        ])
+        if source != .Glass { root.append(make("scan:Duplex", source == .FeederBothSides ? "true" : "false")) }
+        let document = XmlDocument(root: root)
+        document.hasDeclaration = true
+        return try Xml.print(document)
+    }
+}
