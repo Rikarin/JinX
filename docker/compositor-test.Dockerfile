@@ -133,6 +133,7 @@ RUN install-sound /sound
 RUN jinx-try Sound 'sable fmt --check' 'sable test --locked --offline' \
       'sable build --release --locked --offline && for _ in 1 2 3; do tests/sound.sh target/release/jinx-sound && tests/closed.sh; done'
 RUN jinx-try Network 'sable fmt --check' 'sable test --locked --offline' 'sable build --release --locked --offline'
+RUN jinx-try Bluetooth 'sable fmt --check' 'sable test --locked --offline' 'sable build --release --locked --offline'
 RUN jinx-try Shell './generate.sh /protocol && sable build --release --locked --offline' 'sable fmt --check package.sb src/*.sb' \
  && for test in shell menus names desktop dock application switch system status approval search overview login lock; do \
       jinx-try Shell "for _ in 1 2 3; do tests/$test.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Compositor/target/release/compositor-test-client /work/Settings/target/release/jinx-settings; done"; done \
@@ -143,7 +144,8 @@ RUN jinx-try Shell './generate.sh /protocol && sable build --release --locked --
       'for _ in 1 2 3; do tests/capture.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Settings/target/release/jinx-settings /work/Compositor/target/release/compositor-test-client; done' \
       'for _ in 1 2 3; do tests/devices.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Settings/target/release/jinx-settings /work/Compositor/target/release/compositor-test-client; done' \
       'for _ in 1 2 3; do tests/sound.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Settings/target/release/jinx-settings /work/Compositor/target/release/compositor-test-client /work/Sound/target/release/jinx-sound; done' \
-      'for _ in 1 2 3; do tests/wifi.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Settings/target/release/jinx-settings /work/Compositor/target/release/compositor-test-client /work/Network/target/release/jinx-network; done'
+      'for _ in 1 2 3; do tests/wifi.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Settings/target/release/jinx-settings /work/Compositor/target/release/compositor-test-client /work/Network/target/release/jinx-network; done' \
+      'for _ in 1 2 3; do tests/bluetooth.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Settings/target/release/jinx-settings /work/Compositor/target/release/compositor-test-client /work/Bluetooth/target/release/jinx-bluetooth; done'
 # After all that has a window: with a driver for Vulkan those would draw by it.
 RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends libvulkan1 mesa-vulkan-drivers && rm -rf /var/lib/apt/lists/* \
  && jinx-try VulkanProbe 'sable fmt --check' \

@@ -113,28 +113,58 @@ fn wifiHasASwitchAndItsNetworks() {
     let (ui, center, said) = shown()
     fn network(_ name: String, _ security: String, isKnown: Bool = false, isJoined: Bool = false) -> WifiNetwork =>
         WifiNetwork { name: name, security: security, strength: 2, isHeard: true, isKnown: isKnown, isJoined: isJoined, joinsItself: isKnown }
-    let tile = ui.query("wifi-tile").single()
+    let tile = ui.query("radio-tile.wifi").single()
     ui.run(.Layout)
     expect(tile.bounds.height == 0, "there is no radio")
     var state = NetworkState.unknown
     state.hasWifi = true
     center.show(state, joining: "")
-    expect(ui.query("wifi-head control-state").single().text == "Off")
-    press(ui, ui.query(".wifi-sign").single())
+    expect(ui.query(".wifi control-state").single().text == "Off")
+    press(ui, ui.query(".wifi .radio-sign").single())
     expect(said.deeds == [.Network(.Wifi(true))])
     state.isWifiOn = true
     state.networks = [network("Home", "password", isKnown: true, isJoined: true), network("Office", "password", isKnown: true), network("Café", "open"), network("Next door", "password")]
     center.show(state, joining: "")
-    expect(ui.query("wifi-head control-state").single().text == "Home" && ui.query(".wifi-network").elements.isEmpty)
-    press(ui, ui.query("wifi-head").single().children[2])
-    expect(said.deeds.last == .Network(.Scan) && ui.query(".wifi-network").elements.count == 5)
+    expect(ui.query(".wifi control-state").single().text == "Home" && ui.query(".wifi .radio-row").elements.isEmpty)
+    press(ui, ui.query(".wifi radio-head").single().children[2])
+    expect(said.deeds.last == .Network(.Scan) && ui.query(".wifi .radio-row").elements.count == 5)
     for (at, deed) in [(0, ControlDeed.Network(.Leave)), (1, .Network(.Join("Office", ""))), (2, .Network(.Join("Café", ""))), (3, .WifiSettings("Next door")), (4, .WifiSettings(""))] {
-        press(ui, ui.query(".wifi-network").elements[at])
+        press(ui, ui.query(".wifi .radio-row").elements[at])
         expect(said.deeds.last == deed)
     }
 
     center.show(state, joining: "Office")
-    expect(ui.query("wifi-head control-state").single().text == "Joining Office…")
+    expect(ui.query(".wifi control-state").single().text == "Joining Office…")
+}
+
+@test
+fn bluetoothHasASwitchAndItsPairedDevices() {
+    let (ui, center, said) = shown()
+    fn device(_ id: String, _ kind: String, isPaired: Bool = true, isConnected: Bool = false, battery: Int = -1) -> BluetoothDevice =>
+        BluetoothDevice { id: id, name: "The \(id)", kind: kind, isPaired: isPaired, isConnected: isConnected, battery: battery }
+    ui.run(.Layout)
+    expect(ui.query("radio-tile.bluetooth").single().bounds.height == 0, "there is no radio")
+    var state = BluetoothState.unknown
+    state.hasBluetooth = true
+    center.show(state, busy: [])
+    let words = ui.query(".bluetooth control-state").single()
+    expect(words.text == "Off")
+    press(ui, ui.query(".bluetooth .radio-sign").single())
+    expect(said.deeds == [.Bluetooth(.Turn(true))])
+    state.isOn = true
+    state.devices = [device("Keys", BluetoothDevice.keyboard, isConnected: true, battery: 80), device("Phones", BluetoothDevice.headphones), device("Other", BluetoothDevice.other, isPaired: false)]
+    center.show(state, busy: [])
+    expect(words.text == "The Keys")
+    press(ui, ui.query(".bluetooth radio-head").single().children[2])
+    expect(ui.query(".bluetooth .radio-row").elements.count == 3, "one that is not paired is in the settings")
+    expect(ui.query(".bluetooth radio-note").single().text == "80%")
+    for (at, deed) in [(0, ControlDeed.Bluetooth(.Disconnect("Keys"))), (1, .Bluetooth(.Connect("Phones"))), (2, .BluetoothSettings)] {
+        press(ui, ui.query(".bluetooth .radio-row").elements[at])
+        expect(said.deeds.last == deed)
+    }
+
+    center.show(state, busy: ["Phones"])
+    expect(words.text == "Connecting The Phones…")
 }
 
 @test

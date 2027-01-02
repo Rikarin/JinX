@@ -18,8 +18,9 @@ Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/%i/bus
 NoNewPrivileges=yes
 MemoryDenyWriteExecute=yes
 ProtectSystem=strict
-ProtectHome=yes
-ReadWritePaths=/run/user/%i
+# Not `yes`, which hides /run/user with all that is in it.
+ProtectHome=tmpfs
+BindPaths=/run/user/%i
 PrivateTmp=yes
 PrivateDevices=yes
 RestrictAddressFamilies=AF_UNIX

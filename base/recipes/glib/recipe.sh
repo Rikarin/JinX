@@ -1,7 +1,7 @@
 # shellcheck shell=bash
-# GLib, for WirePlumber, which is written on it.
+# GLib, for WirePlumber and BlueZ, which are written on it.
 #
-# The one large thing in the base that is there for another: the alternative was a
+# The one large thing in the base that is there for others: the alternative was a
 # session manager of our own for PipeWire. Nothing of ours may come to need it.
 #
 # Its tools for the build machine are scripts in Python, which run there as they are

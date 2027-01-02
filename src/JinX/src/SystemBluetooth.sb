@@ -1,0 +1,64 @@
+module JinX
+
+import Sable.Concurrency
+import Sable.IO
+public import Services.{ BluetoothDevice, BluetoothHopes, BluetoothQuestion, BluetoothState, BluetoothWish }
+import Services
+
+/// Bluetooth on this computer, for the settings of the system: others are not told.
+public enum SystemBluetooth {
+    /// Tells how it is, and again each time it is other, on a thread of its own; nothing
+    /// where there is no such service.
+    public static fn follow(_ told: @escaping @Sendable (BluetoothState) -> ()) {
+        _ = Task.detached {
+            do {
+                try await BluetoothState.follow(try await Connection.system(), told)
+            } catch {
+                Console.writeErrorLine("how Bluetooth is is not known: \(error)")
+            }
+        }
+    }
+
+    /// Has it be otherwise. Connecting a device that is not paired waits for what the user
+    /// has to do for that, which is among the questions of the state.
+    public static async fn change(_ wish: BluetoothWish) throws {
+        let connection = try await Connection.system()
+        defer {
+            connection.close()
+        }
+
+        do {
+            try await wish.tell(connection)
+        } catch let error as ServiceError {
+            throw SystemError(error.message, isRefused: error.name == ServiceError.accessDenied)
+        }
+    }
+}
+
+/// Looks for devices, and lets them find this computer, for as long as it is there.
+@immutable
+public final class BluetoothLook {
+    let end: Channel<Bool> = Channel()
+
+    public init() {
+        let end = end
+        _ = Task.detached {
+            do {
+                let connection = try await Connection.system()
+                // It is over with the connection, whatever comes of this program.
+                defer {
+                    connection.close()
+                }
+
+                try await BluetoothClient(connection).look()
+                _ = await end.receive()
+            } catch {
+                Console.writeErrorLine("no devices are looked for: \(error)")
+            }
+        }
+    }
+
+    deinit {
+        end.close()
+    }
+}

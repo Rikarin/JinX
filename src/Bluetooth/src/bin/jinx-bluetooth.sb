@@ -1,0 +1,130 @@
+module Main
+
+import BluetoothService
+import DBus
+import Sable.Concurrency
+import Sable.IO
+import Sable.Process
+import ServiceHost
+import Services
+
+// Bluetooth on this computer.
+//
+//   jinx-bluetooth                       answers on the bus, for as long as the system runs
+//   jinx-bluetooth list                  the devices that are paired, and how they are
+//   jinx-bluetooth on|off
+//   jinx-bluetooth find                  the devices that are near, until the input ends
+//   jinx-bluetooth connect <address>     pairs it first where it is not
+//   jinx-bluetooth disconnect <address>
+//   jinx-bluetooth forget <address>
+
+let usage = "usage: jinx-bluetooth [list | on | off | find | connect <address> | disconnect <address> | forget <address>]"
+
+async fn main() -> Int {
+    let arguments = Environment.arguments()
+    if !arguments.isEmpty { return await ask(arguments) }
+    await ServiceHost(.System).run { service in
+        let logger = service.logger("bluetooth")
+        let keeper = BluetoothKeeper(service.connection, folder: Environment.variables()["STATE_DIRECTORY"] ?? "/var/lib/jinx-bluetooth", said: { logger.log(.Info, $0, []) })
+        try await keeper.begin()
+        service.serve(BluetoothServer(keeper))
+    }
+}
+
+async fn ask(_ arguments: String[]) -> Int {
+    do {
+        let connection = try await Connection.system()
+        defer {
+            connection.close()
+        }
+
+        let bluetooth = BluetoothClient(connection, patience: .minutes(3))
+        let more = arguments.dropFirst(1).toArray()
+        match (arguments[0], more.count) {
+            case ("list", 0) => {
+                let state = try await bluetooth.state()
+                write("bluetooth\t\(!state.hasBluetooth ? "none" : state.isOn ? "on" : "off")\t\(state.name)\n")
+                for one in state.paired {
+                    write(line(one) + "\n")
+                }
+            }
+            case ("on", 0), ("off", 0) => try await bluetooth.setOn(arguments[0] == "on")
+            case ("find", 0)           => try await find(connection)
+            case ("connect", 1)        => try await connect(connection, more[0])
+            case ("disconnect", 1)     => try await bluetooth.disconnect(more[0])
+            case ("forget", 1)         => try await bluetooth.forget(more[0])
+            case _ => {
+                Console.writeErrorLine(usage)
+                return 2
+            }
+        }
+
+        return 0
+    } catch let error as ServiceError {
+        Console.writeErrorLine("jinx-bluetooth: \(error.message)")
+    } catch {
+        Console.writeErrorLine("jinx-bluetooth: \(error)")
+    }
+
+    return 1
+}
+
+/// At once, also where it is read by a program.
+fn write(_ text: String) {
+    Console.write(text)
+    try? Console.flush()
+}
+
+fn line(_ one: BluetoothDevice) -> String =>
+    "\(one.id)\t\(one.isConnected ? "connected" : one.isPaired ? "paired" : "near")\t\(one.kind)\t\(one.battery < 0 ? "-" : "\(one.battery)%")\t\(one.name)"
+
+async fn find(_ connection: Connection) throws {
+    let bluetooth = BluetoothClient(connection)
+    let changes = try await bluetooth.changed.values()
+    try await bluetooth.look()
+    _ = Task.detached {
+        var said: String[] = []
+        for await state in changes {
+            for one in state.near where !said.contains(one.id) {
+                said.append(one.id)
+                write(line(one) + "\n")
+            }
+        }
+    }
+
+    while try Console.readLine() != none { }
+}
+
+/// Connects it, and has who sits there do what is asked for that.
+async fn connect(_ connection: Connection, _ id: String) throws {
+    let bluetooth = BluetoothClient(connection, patience: .minutes(3))
+    let changes = try await bluetooth.changed.values()
+    try await bluetooth.look()
+    _ = Task.detached {
+        var before: BluetoothQuestion? = none
+        for await state in changes {
+            let now = state.questions.first { $0.device == id }
+            if let question = now, now != before { await ask(question, bluetooth) }
+            before = now
+        }
+    }
+
+    try await bluetooth.connect(id)
+}
+
+async fn ask(_ question: BluetoothQuestion, _ bluetooth: BluetoothClient) {
+    // At the end of the input nobody is there, and it is no.
+    let typed = { (try? Console.readLine()).flatMap { $0 } ?? "" }
+    match question.kind {
+        case BluetoothQuestion.type => write("Type \(question.code) on “\(question.name)”, and then Return.\n")
+        case BluetoothQuestion.enter => {
+            write("The code of “\(question.name)”: ")
+            let code = typed()
+            try? await bluetooth.answer(question.device, !code.isEmpty, code)
+        }
+        case _ => {
+            write(question.code.isEmpty ? "Pair with “\(question.name)”? [y/n] " : "Does “\(question.name)” show \(question.code)? [y/n] ")
+            try? await bluetooth.answer(question.device, typed() == "y", "")
+        }
+    }
+}

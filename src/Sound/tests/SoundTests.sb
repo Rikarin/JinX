@@ -43,6 +43,19 @@ fn aCardIsCalledAsTheWayOutThatIsUsed() {
 }
 
 @test
+fn headphonesByBluetoothHaveTheirOwnName() {
+    // The same card, had it come by Bluetooth: its ways out are called after what they are for.
+    let sound = graph(card.replacing("\"media.class\": \"Audio/Sink\"", with: "\"media.class\": \"Audio/Sink\", \"device.api\": \"bluez5\"").replacing("Built-in Audio", with: "Ada’s Headphones"))
+    expect(sound.state.output!.title == "Ada’s Headphones")
+}
+
+@test
+fn whatNobodyHearsIsNoDevice() {
+    let sound = graph(card.replacing("alsa_output.pci", with: "auto_null"))
+    expect(sound.state.devices.isEmpty && sound.state.output == none)
+}
+
+@test
 fn listsArePutTogetherFromTheirLines() {
     var lists = Lists()
     var found: JsonValue[] = []

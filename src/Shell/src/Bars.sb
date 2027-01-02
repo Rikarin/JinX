@@ -111,6 +111,8 @@ final class Bars {
         notices.opens = [weak self] { application in _ = self?.bring(application) }
         controls.opens = [weak self] { application in self?.bring(application) ?? false }
         controls.opensWifi = [weak self] { name in self?.openSettings?("wifi", name.isEmpty ? [] : ["--join=\(name)"]) }
+        controls.opensBluetooth = [weak self] { self?.openSettings?("bluetooth", []) }
+        controls.warns = [notices] { title, text in notices.link.board.tell(title, text, from: SettingsPages.application) }
         sound.players = [controls] { controls.link }
         sound.devices = [devices] { devices.link.board }
         controls.devices = devices.link.board

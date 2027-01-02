@@ -1,0 +1,22 @@
+import Sable.Build
+
+// Bluetooth on this computer (`io.jinx.Bluetooth`, in src/Services), by BlueZ, which does
+// the work. It tells BlueZ what the user wants, asks the user what a pairing needs, and
+// says how it is.
+
+let manifest = Package {
+    name: "bluetooth",
+    version: "0.1.0",
+    publish: false,
+    targets: [
+        .library(path: "src/Bluetooth.sb"),
+        .executable("jinx-bluetooth", path: "src/bin/jinx-bluetooth.sb"),
+    ],
+    modules: [.core("BluetoothService")],
+    dependencies: [
+        .path("dbus", "../DBus"),
+        .path("service-host", "../ServiceHost"),
+        .path("services", "../Services"),
+    ],
+    devDependencies: [.path("dbus-testing", "../DBusTesting")],
+}

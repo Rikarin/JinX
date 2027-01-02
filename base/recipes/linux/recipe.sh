@@ -139,7 +139,7 @@ jinx_check() {
     for option in "${required[@]}"; do
         grep -qx "$option=y" "$config" || missing="$missing $option"
     done
-    for option in CONFIG_WIREGUARD CONFIG_MAC80211 CONFIG_MAC80211_HWSIM CONFIG_TUN CONFIG_SND_VIRTIO CONFIG_SND_HDA_INTEL CONFIG_SND_USB_AUDIO; do
+    for option in CONFIG_WIREGUARD CONFIG_MAC80211 CONFIG_MAC80211_HWSIM CONFIG_TUN CONFIG_SND_VIRTIO CONFIG_SND_HDA_INTEL CONFIG_SND_USB_AUDIO CONFIG_BT CONFIG_BT_RFCOMM CONFIG_BT_HCIBTUSB CONFIG_BT_HCIVHCI CONFIG_UHID; do
         grep -qx "$option=m" "$config" || missing="$missing $option"
     done
     grep -q '^CONFIG_LSM=".*landlock.*yama' "$config" || missing="$missing CONFIG_LSM's landlock and yama"

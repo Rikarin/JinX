@@ -486,7 +486,10 @@ public final class Connection {
 
                 return call.answer().with(all)
             }
-            case ("Set", "ssv") => throw ServiceError("org.freedesktop.DBus.Error.PropertyReadOnly", "\(given[1]) is not set so")
+            case ("Set", "ssv") => {
+                try await interface.set(given[1], try call.values()[2])
+                return call.answer()
+            }
             case _              => throw ServiceError(ServiceError.unknownMethod, "there is no \(call.member) here")
         }
     }

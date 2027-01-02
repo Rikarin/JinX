@@ -1,0 +1,48 @@
+@component BluetoothForm
+@tag bluetooth-form
+@param bluetooth: Bluetooth
+<!-- What there is to do or to say for a device to be paired. -->
+<style>
+    pairing-text { @apply block text-center; }
+    pairing-code { @apply block text-center py-3 font-semibold; font-size: 30px; letter-spacing: 4px; }
+</style>
+<Dialog class="user-form" title="@title" isOpen="@(question != none)" change:isOpen="@wasOpened">
+    <pairing-text>@text</pairing-text>
+    @if (!code.isEmpty) {
+        <pairing-code>@code</pairing-code>
+    }
+    @if (kind == BluetoothQuestion.enter) {
+        <LabeledContent label="Code"><TextBox bind:value="@bluetooth.code"/></LabeledContent>
+    }
+    <Button slot="footer" label="Cancel" isCancel="true" on:click="@refuse"/>
+    <Button slot="footer" variant="primary" isDefault="true" label="Pair" class="@(isTyped ? "no-answer" : "")" isDisabled="@isMissing" on:click="@accept"/>
+</Dialog>
+
+@code {
+    var question: BluetoothQuestion? => bluetooth.question
+    var kind: String => question?.kind ?? ""
+    var name: String => question?.name ?? ""
+    var code: String => question?.code ?? ""
+    var title: String => "Pair with “\(name)”"
+    /// Return on the device is the answer, and there is none to give here.
+    var isTyped: Bool => kind == BluetoothQuestion.type
+    var isMissing: Bool => isTyped || kind == BluetoothQuestion.enter && bluetooth.code.value.isEmpty
+    var text: String => match kind {
+        case BluetoothQuestion.type    => "Type this code on “\(name)”, and then press Return."
+        case BluetoothQuestion.compare => "Does “\(name)” show this code?"
+        case BluetoothQuestion.enter   => "Enter the code that “\(name)” shows, or the one in its manual."
+        case _                         => "“\(name)” wants to connect to this computer."
+    }
+
+    fn accept() {
+        bluetooth.answer(true)
+    }
+
+    fn refuse() {
+        bluetooth.answer(false)
+    }
+
+    fn wasOpened(_ isOpen: Bool) {
+        if !isOpen { refuse() }
+    }
+}

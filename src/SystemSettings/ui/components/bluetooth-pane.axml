@@ -1,0 +1,59 @@
+@component BluetoothPane
+@tag bluetooth-pane
+@param bluetooth: Bluetooth
+<!-- The devices by Bluetooth: those that are paired, and those that are near. -->
+<style>
+    :host { @apply flex flex-col grow min-h-0 px-5 gap-2; }
+    bluetooth-line { @apply flex items-center gap-3 py-2; min-height: 44px; }
+    bluetooth-text { @apply flex flex-col grow min-w-0 gap-0.5; }
+    bluetooth-more { @apply text-[11px] text-muted; }
+    bluetooth-title { @apply pt-4 pb-2 px-1 font-semibold; }
+    bluetooth-hint { @apply pt-2 px-1 text-[12px] text-muted; }
+</style>
+<ScrollView class="grow min-h-0">
+    @if (!now.hasBluetooth) {
+        <bluetooth-hint>This computer has no Bluetooth.</bluetooth-hint>
+    } else {
+        <settings-card>
+            <bluetooth-line>
+                <bluetooth-text>
+                    <span>Bluetooth</span>
+                    @if (now.isLooking) {
+                        <bluetooth-more>@seen</bluetooth-more>
+                    }
+                </bluetooth-text>
+                <Switch use:name="Bluetooth" isChecked="@now.isOn" change:isChecked="@turn"/>
+            </bluetooth-line>
+        </settings-card>
+    }
+    @if (!now.paired.isEmpty) {
+        <bluetooth-title>My Devices</bluetooth-title>
+        <settings-card class="paired">
+            @for (var device in now.paired) {
+                <BluetoothRow key="@device.id" bluetooth="@bluetooth" device="@device"/>
+            }
+        </settings-card>
+    }
+    @if (now.isOn) {
+        <bluetooth-title>Nearby Devices</bluetooth-title>
+        @if (now.near.isEmpty) {
+            <bluetooth-hint>Looking for devices. One that is new is found once it is ready to be paired.</bluetooth-hint>
+        } else {
+            <settings-card class="near">
+                @for (var device in now.near) {
+                    <BluetoothRow key="@device.id" bluetooth="@bluetooth" device="@device"/>
+                }
+            </settings-card>
+        }
+    }
+    <pane-problem>@bluetooth.problem.value</pane-problem>
+</ScrollView>
+
+@code {
+    var now: BluetoothState => bluetooth.state.value
+    var seen: String => "Others near you see this computer as “\(now.name)” while this is open."
+
+    fn turn(_ isOn: Bool) {
+        if isOn != now.isOn { bluetooth.ask(.Turn(isOn)) }
+    }
+}

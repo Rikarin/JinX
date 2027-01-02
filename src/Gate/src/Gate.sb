@@ -39,6 +39,7 @@ public struct GateRules: Sendable {
     static let accounts = "io.jinx.Accounts"
     static let approval = "io.jinx.Approval"
     static let network = "io.jinx.Network"
+    static let bluetooth = "io.jinx.Bluetooth"
     static let proxies = "org.freedesktop.portal.ProxyResolver"
 
     /// Its identifier, which is the domain of its settings.
@@ -77,7 +78,7 @@ public struct GateRules: Sendable {
                 return [[GateRules.bus, GateRules.settings, GateRules.portal, GateRules.search, GateRules.dock, GateRules.sound, GateRules.notices], hasAllFiles ? [GateRules.glances] : [], changesSystem ? [GateRules.devices] : []].flatMap { $0 }.toArray()
             }
 
-            return changesSystem ? [GateRules.bus, GateRules.about, GateRules.accounts, GateRules.approval, GateRules.network] : [GateRules.bus, GateRules.about]
+            return changesSystem ? [GateRules.bus, GateRules.about, GateRules.accounts, GateRules.approval, GateRules.network, GateRules.bluetooth] : [GateRules.bus, GateRules.about]
         }
     }
 
@@ -252,6 +253,7 @@ public struct GateRules: Sendable {
             case "io.jinx.Sound"   => return changesSystem ? .Passes : .Dropped
             case "io.jinx.Devices" => return changesSystem ? .Passes : .Dropped
             case "io.jinx.Network" => return changesSystem ? .Passes : .Dropped
+            case "io.jinx.Bluetooth" => return changesSystem ? .Passes : .Dropped
             // What the user chose of one, which nobody else has to know.
             case "io.jinx.Dock", "org.freedesktop.Notifications" => return message.destination == name ? .Passes : .Dropped
             case "org.freedesktop.portal.Request"                => return message.destination == name ? .Passes : .Dropped

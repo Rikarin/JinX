@@ -1,0 +1,49 @@
+@component BluetoothRow
+@tag bluetooth-device
+@param bluetooth: Bluetooth
+@param device: BluetoothDevice
+<!-- A device by Bluetooth, and what can be done with it. -->
+<style>
+    :host { @apply flex items-center gap-2.5 py-2 border-b border-line; min-height: 44px; }
+    :host:last-child { border-width: 0px; }
+    device-text { @apply flex flex-col grow min-w-0 gap-0.5; }
+    device-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    device-more { @apply text-[11px] text-muted; }
+</style>
+<Icon name="@Bluetooth.icon(device.kind)"/>
+<device-text>
+    <device-name>@device.name</device-name>
+    @if (!more.isEmpty) {
+        <device-more>@more</device-more>
+    }
+</device-text>
+@if (device.battery >= 0) {
+    <device-more>@charge</device-more>
+    <Icon name="@Bluetooth.battery(device.battery)"/>
+}
+@if (device.isConnected) {
+    <Button label="Disconnect" isDisabled="@isBusy" on:click="@disconnect"/>
+} else {
+    <Button label="Connect" isDisabled="@isBusy" on:click="@connect"/>
+}
+@if (device.isPaired) {
+    <IconButton icon="mdi-minus" label="@("Forget \(device.name)")" on:click="@forget"/>
+}
+
+@code {
+    var isBusy: Bool => bluetooth.busy.value.contains(device.id)
+    var charge: String => "\(device.battery)%"
+    var more: String => isBusy ? (device.isConnected ? "Disconnecting…" : device.isPaired ? "Connecting…" : "Pairing…") : device.isConnected ? "Connected" : device.isPaired ? "Not connected" : ""
+
+    fn connect() {
+        bluetooth.ask(.Connect(device.id))
+    }
+
+    fn disconnect() {
+        bluetooth.ask(.Disconnect(device.id))
+    }
+
+    fn forget() {
+        bluetooth.ask(.Forget(device.id))
+    }
+}

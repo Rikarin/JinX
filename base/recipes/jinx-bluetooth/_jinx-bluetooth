@@ -1,0 +1,9 @@
+#compdef jinx-bluetooth
+
+_arguments \
+    '1:command:((list\:"the devices that are paired" on\:"turn the radio on" off\:"turn the radio off" find\:"look for devices" connect\:"connect a device, and pair it first" disconnect\:"disconnect a device" forget\:"forget a device"))' \
+    '2:device:->device'
+case "$state:${words[2]}" in
+    device:connect|device:disconnect|device:forget)
+        local -a devices; devices=(${(f)"$(jinx-bluetooth list 2>/dev/null | awk -F '\t' 'NR > 1 { id = $1; gsub(":", "\\:", id); print id ":" $5 }')"}); _describe device devices ;;
+esac

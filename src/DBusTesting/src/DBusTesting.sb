@@ -148,7 +148,9 @@ public actor TestBus {
             }
             case "ListNames" => return call.answer().with(owners.keys.toArray())
             case "GetNameOwner" => {
-                guard let owner = owners[try call.value(String.self)] else { return call.refusal(ServiceError("org.freedesktop.DBus.Error.NameHasNoOwner", "")) }
+                let name = try call.value(String.self)
+                // Each is the owner of what the bus calls it.
+                guard let owner = owners[name] ?? guests[name]?.name else { return call.refusal(ServiceError("org.freedesktop.DBus.Error.NameHasNoOwner", "")) }
                 return call.answer().with(owner)
             }
             case "AddMatch" => {

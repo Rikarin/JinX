@@ -31,7 +31,8 @@ public fn views() -> AppViews {
 /// The window on this computer.
 public fn start(_ app: App) {
     let wake = app.platform.waker
-    let settings = build(app, wake: { wake.wake() }, people: { try await SystemPeople.open() }, setDark: { try await SystemAppearance.setDark($0) }, setDock: { try await SystemDock.change($0, to: $1) }, setNotices: { try await SystemNotices.change($0, to: $1) }, setLock: { try await SystemLock.change($0, to: $1) }, setSound: { try await SystemAudio.change($0) }, setEffects: { try await SystemAudio.change($0, to: $1) }, setNetwork: { try await SystemNetwork.change($0) },
+    var _look: BluetoothLook? = none
+    let settings = build(app, wake: { wake.wake() }, people: { try await SystemPeople.open() }, setDark: { try await SystemAppearance.setDark($0) }, setDock: { try await SystemDock.change($0, to: $1) }, setNotices: { try await SystemNotices.change($0, to: $1) }, setLock: { try await SystemLock.change($0, to: $1) }, setSound: { try await SystemAudio.change($0) }, setEffects: { try await SystemAudio.change($0, to: $1) }, setNetwork: { try await SystemNetwork.change($0) }, setBluetooth: { try await SystemBluetooth.change($0) }, looks: { _look = $0 ? BluetoothLook() : none },
         tellDevices: { try await SystemDevices.change($0) }, setInputs: { try await SystemDevices.change($0, to: $1) })
     let devices = settings.heardDevices
     SystemDevices.follow { next in
@@ -48,6 +49,12 @@ public fn start(_ app: App) {
     let networks = settings.networks.heard
     SystemNetwork.follow { next in
         networks.trySend(next)
+        wake.wake()
+    }
+
+    let radio = settings.bluetooth.heard
+    SystemBluetooth.follow { next in
+        radio.trySend(next)
         wake.wake()
     }
 
@@ -104,7 +111,7 @@ public fn build(
     setDark: @escaping @Sendable async (Bool) throws -> (), setDock: @escaping @Sendable async (DockSettings, DockSettings) throws -> (),
     setNotices: @escaping @Sendable async (NoticeSettings, NoticeSettings) throws -> (), setLock: @escaping @Sendable async (LockSettings, LockSettings) throws -> (),
     setSound: @escaping @Sendable async (SoundWish) throws -> (), setEffects: @escaping @Sendable async (SoundSettings, SoundSettings) throws -> (),
-    setNetwork: @escaping @Sendable async (NetworkWish) throws -> (), tellDevices: @escaping @Sendable async (DeviceWish) throws -> (),
+    setNetwork: @escaping @Sendable async (NetworkWish) throws -> (), setBluetooth: @escaping @Sendable async (BluetoothWish) throws -> (), looks: @escaping (Bool) -> (), tellDevices: @escaping @Sendable async (DeviceWish) throws -> (),
     setInputs: @escaping @Sendable async (DeviceSettings, DeviceSettings) throws -> ()) -> Settings {
     let errands = Errands(wake)
     let users = Users(errands, open: people)
@@ -113,7 +120,12 @@ public fn build(
         errands.run({ try await setNetwork(wish) }, then: then)
     })
 
-    let settings = Settings(users, networks, setDark: { isDark, then in
+    // As that one: a device is connected while another is paired.
+    let bluetooth = Bluetooth({ wish, then in
+        errands.run({ try await setBluetooth(wish) }, then: then)
+    }, looks: looks)
+
+    let settings = Settings(users, networks, bluetooth, setDark: { isDark, then in
         errands.runInOrder({ try await setDark(isDark) }, then: then)
     }, setDock: { now, next, then in
         errands.runInOrder({ try await setDock(now, next) }, then: then)
@@ -137,7 +149,11 @@ public fn build(
     }
 
     // Else the lock would stay open behind a window that is closed.
-    app.ended = { users.letGo() }
+    app.ended = {
+        users.letGo()
+        bluetooth.look(false)
+    }
+
     app.show("ui/settings.axml", "settings", settings)
     addCommands(app, settings)
     app.frame = { _ in
@@ -157,6 +173,10 @@ public fn build(
 
         while let next = networks.heard.tryReceive() {
             networks.hear(next)
+        }
+
+        while let next = bluetooth.heard.tryReceive() {
+            bluetooth.hear(next)
         }
 
         while let next = settings.heardDevices.tryReceive() {

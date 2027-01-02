@@ -23,6 +23,9 @@ public protocol ServedInterface: Sendable {
     /// The value of a property; none for one there is not.
     fn property(_ name: String) async throws -> Variant?
 
+    /// Gives a property another value, where that is its to have: what comes is a variant.
+    fn set(_ name: String, _ value: Variant) async throws
+
     /// Gives its signals a way out.
     fn attach(to connection: Connection, at path: String)
 }
@@ -36,6 +39,7 @@ public protocol ServedContract: ServedInterface {
 
 extension ServedInterface {
     nonisolated public fn answered(_ call: Message) { }
+    nonisolated public async fn set(_ name: String, _ value: Variant) throws { throw ServiceError("org.freedesktop.DBus.Error.PropertyReadOnly", "\(name) is not set so") }
     nonisolated public fn attach(to connection: Connection, at path: String) { }
 }
 

@@ -1,0 +1,87 @@
+module Main
+
+import DBus
+import Sable.Concurrency
+import Services
+
+/// Follows Bluetooth, and has it be otherwise, on threads of its own.
+@immutable
+final class BluetoothLink {
+    let now: Mutex<BluetoothHopes> = Mutex(BluetoothHopes())
+    let asked: Channel<BluetoothWish> = Channel()
+    let wake: @Sendable () -> ()
+
+    /// The devices whose battery was said to be nearly empty.
+    let empty: Mutex<String[]> = Mutex([])
+
+    init(wake: @escaping @Sendable () -> ()) {
+        self.wake = wake
+    }
+
+    /// Nothing at all where nobody is there to ask.
+    fn begin() {
+        let me = self
+        _ = Task.detached {
+            while true {
+                if let connection = try? await Connection.system() {
+                    try? await BluetoothState.follow(connection) { state in
+                        me.now.withLock { $0.hear(state) }
+                        me.wake()
+                    }
+
+                    connection.close()
+                }
+
+                me.now.withLock { $0 = BluetoothHopes() }
+                me.wake()
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
+
+        _ = Task.detached {
+            while let wish = await me.asked.receive() {
+                await me.does(wish)
+            }
+        }
+    }
+
+    async fn does(_ wish: BluetoothWish) {
+        do {
+            let connection = try await Connection.system()
+            defer {
+                connection.close()
+            }
+
+            try await wish.tell(connection)
+        } catch {
+            say("Bluetooth is as it was: \(error)")
+        }
+
+        now.withLock { $0.settle(wish) }
+        wake()
+    }
+
+    fn ask(_ wish: BluetoothWish) {
+        now.withLock { $0.ask(wish) }
+        wake()
+        if case .Turn(_) = wish {
+            asked.trySend(wish)
+            return
+        }
+
+        // One that is out of reach takes a minute, which nothing else has to wait for.
+        let me = self
+        _ = Task.detached { await me.does(wish) }
+    }
+
+    /// The devices whose battery is nearly empty, each once until it was charged.
+    fn emptied() -> BluetoothDevice[] {
+        let devices = now.withLock { $0.state.paired.filter { $0.battery >= 0 }.toArray() }
+        return empty.withLock { empty in
+            empty.removeAll { id in devices.contains { $0.id == id && $0.battery > 20 } }
+            let found = devices.filter { one in one.battery <= 10 && !empty.contains(one.id) }.toArray()
+            empty.append(contentsOf: found.map { $0.id })
+            return found
+        }
+    }
+}

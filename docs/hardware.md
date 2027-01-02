@@ -21,7 +21,6 @@ first, one for each architecture, is open:
   a recipe from a pinned `linux-firmware` with the files of those machines alone,
   as all of it is larger than a root slot, and each file's license beside it in
   `/usr/share/licenses`.
-- Wi-Fi itself, for which the image has no program yet.
 - Sleeping and waking, tried by hand, since QEMU cannot show it.
 
 ## What to choose by

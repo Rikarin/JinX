@@ -32,6 +32,8 @@ public struct Graph: Sendable {
                     case "Audio/Sink", "Audio/Source", "Audio/Source/Virtual" => {
                         let isOutput = kind == "Audio/Sink"
                         let name = properties["node.name"]?.string ?? ""
+                        // What WirePlumber has programs play to where there is nothing to hear.
+                        if name == "auto_null" { continue }
                         devices.append(SoundDevice {
                             id: id, name: name, title: route(of: properties, isOutput: isOutput) ?? properties["node.description"]?.string ?? name, isOutput: isOutput,
                             isChosen: name == chosen(isOutput: isOutput), volume: volume, isMuted: isMuted,
@@ -62,8 +64,10 @@ public struct Graph: Sendable {
     }
 
     /// What of a card with more than one way out is used: its headphones, where they are
-    /// plugged in. None where there is one way alone.
+    /// plugged in. None where there is one way alone, and for one by Bluetooth, which has a
+    /// name that the user knows.
     fn route(of properties: JsonValue, isOutput: Bool) -> String? {
+        if properties["device.api"]?.string == "bluez5" { return none }
         guard let id = properties["device.id"]?.int, let card = objects[U32(id)], let parts = card["info"]?["params"] else { return none }
         let direction = isOutput ? "Output" : "Input"
         let all = (parts["EnumRoute"]?.items ?? []).filter { $0["direction"]?.string == direction && $0["available"]?.string != "no" }

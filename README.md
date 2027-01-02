@@ -69,6 +69,7 @@ PowerShell. JinX keeps its build system and its base, and does the rest again.
 | [`src/ServiceHost/`](src/ServiceHost/README.md) | What every service shares: it is started by a call, says when it is ready, logs who asked for what, and stops when idle |
 | `src/Services/` | The contracts of the services, which the SDK asks for an application |
 | `src/Network/` | `jinx-network`, which has systemd-networkd, iwd, WireGuard and the firewall do what the user wants, and says how the computer is connected |
+| `src/Bluetooth/` | `jinx-bluetooth`, which has BlueZ connect the devices that the user wants, and asks what a pairing needs |
 | `src/DeviceLink/` | The displays, lights, keyboards and pointers of the desktop, as the shell offers them on the session's bus, and what its battery says |
 | `src/PowerMode/` | `jinx-power-mode`, which has the computer save power |
 | `src/SystemInfo/` | `jinx-system-info`, the first of them: what system this is |

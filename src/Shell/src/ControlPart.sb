@@ -33,6 +33,7 @@ final class ControlPart {
     let sound: SoundLink
 
     let network: WifiLink
+    let bluetooth: BluetoothLink
 
     /// What has a light, and the wish for a warmer one.
     var devices: DeviceBoard? = none
@@ -43,6 +44,10 @@ final class ControlPart {
 
     /// The settings of Wi-Fi are wanted, for the network of this name.
     var opensWifi: (String) -> () = { _ in }
+    var opensBluetooth: () -> () = { }
+
+    /// Something that the user should know: a title, and what there is to say.
+    var warns: (String, String) -> () = { _, _ in }
 
     /// Whether the dock hides, as the desktop's settings say.
     var hidesDock: Bool = false
@@ -62,6 +67,8 @@ final class ControlPart {
         let waker = whole.waker
         network = WifiLink(wake: { waker.wake() })
         network.begin()
+        bluetooth = BluetoothLink(wake: { waker.wake() })
+        bluetooth.begin()
         link = PlayersLink(wake: { waker.wake() }, said: { say($0) })
         link.begin()
         let asked = asked
@@ -138,6 +145,11 @@ final class ControlPart {
                 opensWifi(name)
                 isClosing = true
             }
+            case .Bluetooth(let wish) => bluetooth.ask(wish)
+            case .BluetoothSettings => {
+                opensBluetooth()
+                isClosing = true
+            }
             case .Play(let id, let deed) => link.tell(id, deed)
             case .Open(let player) => {
                 if !opens(player.application) { link.tell(player.id, .Raise) }
@@ -165,6 +177,11 @@ final class ControlPart {
 
     /// Whether it wants another frame.
     fn turn() -> Bool {
+        for one in bluetooth.emptied() {
+            say("a battery is nearly empty: \(one.kind)")
+            warns("Low Battery", "“\(one.name)” has \(one.battery)% left.")
+        }
+
         if isClosing {
             side?.window.end()
             side = none
@@ -185,6 +202,8 @@ final class ControlPart {
 
         let (connected, joining) = network.now.withLock { ($0.state, $0.joining) }
         center.show(connected, joining: joining)
+        let (radio, busy) = bluetooth.now.withLock { ($0.state, $0.busy) }
+        center.show(radio, busy: busy)
         center.show(link.players)
         // Laid out first, for what is drawn next to have its blur already.
         window.application.document.update()

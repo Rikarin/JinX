@@ -182,6 +182,18 @@ fn whoIsOnTheNetworkAsksForItsProxy() {
 }
 
 @test
+fn bluetoothIsForTheSettings() {
+    // What is near says where the user is, and a device that is paired can type.
+    let connect = Message.call("io.jinx.Bluetooth", "/io/jinx/Bluetooth", "io.jinx.Bluetooth", "Connect").with("AA:BB:CC:DD:EE:FF")
+    let changed = Message.signal("/io/jinx/Bluetooth", "io.jinx.Bluetooth", "Changed")
+    let (chess, settings) = (GateRules("io.jinx.Chess", isSystem: true, hasNetwork: true), GateRules("io.jinx.SystemSettings", isSystem: true, changesSystem: true))
+    expect(chess.outgoing(connect) != .Passes && settings.outgoing(connect) == .Passes)
+    // BlueZ itself is for nobody.
+    expect(settings.outgoing(.call("org.bluez", "/org/bluez/hci0", "org.bluez.Adapter1", "StartDiscovery")) != .Passes)
+    expect(chess.incoming(changed, for: ":1.9") == .Dropped && settings.incoming(changed, for: ":1.9") == .Passes)
+}
+
+@test
 fn itsTileIsItsOwn() {
     fn dock(_ member: String) -> Message => .call("io.jinx.Dock", "/io/jinx/Dock", "io.jinx.Dock", member)
     let state = DockState { badge: "9", progress: -1, items: [] }

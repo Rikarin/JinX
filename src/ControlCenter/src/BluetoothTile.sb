@@ -1,0 +1,78 @@
+module ControlCenter
+
+import Anbu
+import Anbu.Controls
+import Services
+
+/// Bluetooth, and the devices that are paired. New ones are looked for in the settings.
+final class BluetoothTile {
+    let tile: RadioTile = RadioTile("Bluetooth", of: "Devices")
+    var does: (BluetoothWish) -> () = { _ in }
+
+    /// The settings are wanted.
+    var asks: () -> () = { }
+    var now: BluetoothState = .unknown
+
+    /// The devices that are being connected or disconnected.
+    var busy: String[] = []
+
+    // More are in the settings.
+    static let most: Int = 6
+
+    init() {
+        tile.root.addClass("bluetooth")
+        tile.turned = [weak self] {
+            if let self { self.does(.Turn(!self.now.isOn)) }
+        }
+
+        tile.unfolded = [weak self] { self?.fill?() }
+        fill()
+    }
+
+    fn show(_ state: BluetoothState, busy: String[]) {
+        if state == now && busy == self.busy { return }
+        now = state
+        self.busy = busy
+        fill()
+    }
+
+    fn fill() {
+        tile.show(isThere: now.hasBluetooth)
+        if !now.hasBluetooth { return }
+        let connected = now.paired.filter { $0.isConnected }.map { $0.name }.toArray()
+        let coming = now.paired.first { busy.contains($0.id) && !$0.isConnected }
+        let words = !now.isOn ? "Off" : coming.map { "Connecting \($0.name)…" } ?? (connected.isEmpty ? "On" : connected.count == 1 ? connected[0] : "\(connected.count) devices")
+        tile.show(isOn: now.isOn, now.isOn ? "bluetooth" : "bluetooth-off", words, rows: { rows() })
+    }
+
+    fn rows() -> Button[] {
+        var made: Button[] = []
+        for one in now.isOn ? now.paired.prefix(BluetoothTile.most).toArray() : [] {
+            var after: Element[] = []
+            if one.battery >= 0 {
+                let battery = Element("radio-note")
+                battery.text = "\(one.battery)%"
+                after.append(battery)
+            }
+
+            after.append(ControlTile.icon(BluetoothTile.icon(one.kind)))
+            let row = RadioTile.row(one.name, one.isConnected ? "check" : "", after: after, does: [weak self] { self?.does?(one.isConnected ? .Disconnect(one.id) : .Connect(one.id)) })
+            row.isDisabled = busy.contains(one.id)
+            made.append(row)
+        }
+
+        made.append(RadioTile.row("Bluetooth Settings…", does: [weak self] { self?.asks?() }))
+        return made
+    }
+
+    static fn icon(_ kind: String) -> String => match kind {
+        case BluetoothDevice.keyboard   => "keyboard"
+        case BluetoothDevice.pointer    => "mouse"
+        case BluetoothDevice.headphones => "headphones"
+        case BluetoothDevice.speaker    => "speaker"
+        case BluetoothDevice.gamepad    => "gamepad-variant"
+        case BluetoothDevice.phone      => "cellphone"
+        case BluetoothDevice.computer   => "laptop"
+        case _                          => "bluetooth"
+    }
+}

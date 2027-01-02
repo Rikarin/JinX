@@ -9,11 +9,19 @@
 # finds.
 
 RECIPE_SOURCE="pipewire"
-RECIPE_DEPENDS="glibc-runtime alsa-lib dbus libudev systemd"
+RECIPE_DEPENDS="glibc-runtime alsa-lib dbus libudev systemd glib bluez sbc"
 
 jinx_build() {
+    # A script for this machine, out of the library for the other.
+    cat > "$BUILDDIR.ini" <<EOF
+[binaries]
+gdbus-codegen = '$SYSROOT/usr/bin/gdbus-codegen'
+EOF
+
     meson setup "$BUILDDIR" "$SRCDIR" \
         --cross-file "$MESON_CROSS" \
+        --cross-file "$BUILDDIR.ini" \
+        --native-file "$BUILDDIR.ini" \
         --prefix=/usr \
         --libdir=lib \
         --sysconfdir=/etc \
@@ -40,8 +48,25 @@ jinx_build() {
         -Dsystemd-system-service=disabled \
         -Dlogind=disabled \
         \
-        `# Bluetooth is #42, cameras and the screen come with who asks for them.` \
-        -Dbluez5=disabled \
+        `# Headphones by Bluetooth, for music and for calls. SBC is what all of them have;` \
+        `# the better codecs are a library each, and some a license too.` \
+        -Dbluez5=enabled \
+        -Dbluez5-backend-hsp-native=enabled \
+        -Dbluez5-backend-hfp-native=enabled \
+        -Dbluez5-backend-native-mm=disabled \
+        -Dbluez5-backend-ofono=disabled \
+        -Dbluez5-backend-hsphfpd=disabled \
+        -Dbluez5-codec-aptx=disabled \
+        -Dbluez5-codec-ldac=disabled \
+        -Dbluez5-codec-ldac-dec=disabled \
+        -Dbluez5-codec-aac=disabled \
+        -Dbluez5-codec-lc3plus=disabled \
+        -Dbluez5-codec-opus=disabled \
+        -Dbluez5-codec-lc3=disabled \
+        -Dbluez5-codec-g722=disabled \
+        -Dbluez5-plc-spandsp=disabled \
+        \
+        `# Cameras and the screen come with who asks for them.` \
         -Dlibcamera=disabled \
         -Dv4l2=disabled \
         -Dpipewire-v4l2=disabled \
@@ -120,7 +145,8 @@ jinx_check() {
     local missing=''
     for required in usr/bin/pipewire usr/bin/pw-dump usr/lib/libpipewire-0.3.so.0 \
                     usr/lib/alsa-lib/libasound_module_pcm_pipewire.so \
-                    usr/lib/spa-0.2/alsa/libspa-alsa.so usr/share/pipewire/pipewire.conf \
+                    usr/lib/spa-0.2/alsa/libspa-alsa.so usr/lib/spa-0.2/bluez5/libspa-bluez5.so \
+                    usr/lib/spa-0.2/bluez5/libspa-codec-bluez5-sbc.so usr/share/pipewire/pipewire.conf \
                     usr/share/pipewire/pipewire-pulse.conf \
                     usr/share/alsa/alsa.conf.d/99-pipewire-default.conf; do
         [ -e "$DESTDIR/$required" ] || missing="$missing $required"

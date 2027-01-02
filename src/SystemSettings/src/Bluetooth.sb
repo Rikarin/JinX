@@ -1,0 +1,81 @@
+module SystemSettingsApp
+
+import JinX
+import Sable.Concurrency
+
+/// The devices by Bluetooth, and what is changed of them.
+public final class Bluetooth {
+    public let state: Signal<BluetoothState> = Signal(.unknown)
+
+    /// The devices that are being connected or disconnected.
+    public let busy: Signal<String[]> = Signal([])
+    let heard: Channel<BluetoothState> = Channel()
+    var hopes: BluetoothHopes = BluetoothHopes()
+
+    /// Why the last thing was not done; empty if it was.
+    public let problem: Signal<String> = Signal("")
+
+    /// Whether its page is open: devices are looked for so long, and a question is asked here.
+    public let isLooking: Signal<Bool> = Signal(false)
+
+    /// The code that is typed for a device.
+    public let code: Signal<String> = Signal("")
+    let set: (BluetoothWish, @escaping (SystemError?) -> ()) -> ()
+    let looks: (Bool) -> ()
+
+    init(_ set: @escaping (BluetoothWish, @escaping (SystemError?) -> ()) -> (), looks: @escaping (Bool) -> ()) {
+        self.set = set
+        self.looks = looks
+    }
+
+    fn show() {
+        state.value = hopes.state
+        busy.value = hopes.busy
+    }
+
+    public fn hear(_ next: BluetoothState) {
+        hopes.hear(next)
+        show()
+    }
+
+    /// Has it be otherwise, which a switch shows at once.
+    public fn ask(_ wish: BluetoothWish) {
+        hopes.ask(wish)
+        show()
+        problem.value = ""
+        set(wish, [weak self] { problem in
+            guard let self else { return }
+            self.hopes.settle(wish)
+            self.show()
+            self.problem.value = problem.map { Users.sentence($0) } ?? ""
+        })
+    }
+
+    fn look(_ isOn: Bool) {
+        if isOn == isLooking.peek() { return }
+        isLooking.value = isOn
+        looks(isOn)
+    }
+
+    /// What a device asks for now, while it is paired.
+    public var question: BluetoothQuestion? => isLooking.value ? state.value.questions.first : none
+
+    public fn answer(_ isYes: Bool) {
+        guard let question else { return }
+        ask(.Answer(question.device, isYes, code.peek()))
+        code.value = ""
+    }
+
+    static fn icon(_ kind: String) -> String => match kind {
+        case BluetoothDevice.keyboard   => "mdi-keyboard"
+        case BluetoothDevice.pointer    => "mdi-mouse"
+        case BluetoothDevice.headphones => "mdi-headphones"
+        case BluetoothDevice.speaker    => "mdi-speaker"
+        case BluetoothDevice.gamepad    => "mdi-gamepad-variant"
+        case BluetoothDevice.phone      => "mdi-cellphone"
+        case BluetoothDevice.computer   => "mdi-laptop"
+        case _                          => "mdi-bluetooth"
+    }
+
+    static fn battery(_ charge: Int) -> String => charge > 95 ? "mdi-battery" : charge < 10 ? "mdi-battery-outline" : "mdi-battery-\(charge / 10 * 10)"
+}

@@ -2,57 +2,33 @@ module ControlCenter
 
 import Anbu
 import Anbu.Controls
-import Anbu.Input
 import Services
 
-/// Wi-Fi: its sign turns it on and off, and the networks that are heard unfold below.
+/// Wi-Fi, and the networks that are heard.
 final class WifiTile {
-    let root: Element = Element("wifi-tile")
-    let sign: Button = Button(label: "Wi-Fi", classes: ["wifi-sign"])
-    let state: Element = Element("control-state")
-    let more: IconButton = IconButton(label: "Networks", classes: ["variant-subtle"])
-    let list: Element = Element("wifi-networks")
+    let tile: RadioTile = RadioTile("Wi-Fi", of: "Networks")
     var does: (NetworkWish) -> () = { _ in }
 
     /// One that asks for a password is wanted, by its name; with none, the settings.
     var asks: (String) -> () = { _ in }
     var now: NetworkState = .unknown
     var joining: String = ""
-    var isOpen: Bool = false
 
     // More are in the settings.
     static let most: Int = 6
 
     init() {
-        let (head, words, name) = (Element("wifi-head"), Element("control-words"), Element("label"))
-        // Beside it, and not within.
-        sign.labelPart.removeFromParent()
-        name.text = "Wi-Fi"
-        words.append(name)
-        words.append(state)
-        for part in [sign as Element, words, more] {
-            head.append(part)
-        }
-
-        root.append(head)
-        root.append(list)
-        EventRouter.addHandler(ClickEvent.self, on: sign, [weak self] { _, _ in
+        tile.root.addClass("wifi")
+        tile.turned = [weak self] {
             if let self { self.does(.Wifi(!self.now.isWifiOn)) }
-        })
-
-        for part in [more as Element, words] {
-            EventRouter.addHandler(ClickEvent.self, on: part, [weak self] { _, event in
-                event.handled = true
-                self?.unfold?()
-            })
         }
 
-        fill()
-    }
+        tile.unfolded = [weak self] {
+            guard let self else { return }
+            if self.tile.isOpen && self.now.isWifiOn { self.does(.Scan) }
+            self.fill()
+        }
 
-    fn unfold() {
-        isOpen = !isOpen
-        if isOpen && now.isWifiOn { does(.Scan) }
         fill()
     }
 
@@ -64,30 +40,22 @@ final class WifiTile {
     }
 
     fn fill() {
-        root.setStyle("display", now.hasWifi ? "flex" : "none")
+        tile.show(isThere: now.hasWifi)
         if !now.hasWifi { return }
-        sign.leadingIcon.art = ControlTile.art(now.isWifiOn ? "wifi" : "wifi-off")
-        if now.isWifiOn { root.addClass("on") } else { root.removeClass("on") }
-        state.text = !now.isWifiOn ? "Off" : !joining.isEmpty ? "Joining \(joining)…" : now.joined?.name ?? "Not connected"
-        ControlTile.replace(more, with: isOpen ? "chevron-up" : "chevron-down")
-        for old in list.children {
-            old.removeFromParent()
-        }
+        let words = !now.isWifiOn ? "Off" : !joining.isEmpty ? "Joining \(joining)…" : now.joined?.name ?? "Not connected"
+        tile.show(isOn: now.isWifiOn, now.isWifiOn ? "wifi" : "wifi-off", words, rows: { rows() })
+    }
 
-        list.setStyle("display", isOpen ? "flex" : "none")
-        if !isOpen { return }
+    fn rows() -> Button[] {
+        var made: Button[] = []
         for one in now.networks.filter({ $0.isHeard }).prefix(WifiTile.most) {
-            let row = Button(label: one.name, classes: ["wifi-network"])
-            row.leadingIcon.art = ControlTile.art(one.isJoined ? "check" : "")
-            if one.security != WifiNetwork.open { row.append(ControlTile.icon("lock")) }
-            row.append(ControlTile.icon(WifiTile.strength(one.strength)))
-            EventRouter.addHandler(ClickEvent.self, on: row, [weak self] { _, _ in self?.choose?(one) })
-            list.append(row)
+            var signs: Element[] = one.security == WifiNetwork.open ? [] : [ControlTile.icon("lock")]
+            signs.append(ControlTile.icon(WifiTile.strength(one.strength)))
+            made.append(RadioTile.row(one.name, one.isJoined ? "check" : "", after: signs, does: [weak self] { self?.choose?(one) }))
         }
 
-        let settings = Button(label: "Wi-Fi Settings…", classes: ["wifi-network"])
-        EventRouter.addHandler(ClickEvent.self, on: settings, [weak self] { _, _ in self?.asks?("") })
-        list.append(settings)
+        made.append(RadioTile.row("Wi-Fi Settings…", does: [weak self] { self?.asks?("") }))
+        return made
     }
 
     fn choose(_ one: WifiNetwork) {

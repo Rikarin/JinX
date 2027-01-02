@@ -534,8 +534,8 @@ elsewhere is seen there; before a service is there, its tile is not either. Now 
 are Do Not Disturb, the dark look, whether the dock hides, and what plays: each program on the session's bus
 that speaks MPRIS, as players on Linux do. Of such a program's picture only a file is
 read, and nothing is fetched for it. The sound has a slider and its outputs there, and Wi-Fi
-its networks, of which one with a password is joined in System Settings. Bluetooth comes
-with its service ([#42](https://github.com/Rikarin/JinX/issues/42)), and sharing between devices with
+its networks, of which one with a password is joined in System Settings; Bluetooth has the
+devices that are paired there. Sharing between devices comes with
 [#115](https://github.com/Rikarin/JinX/issues/115). An application that is closed in
 cannot say that it plays something: its gate lets it take no name.
 
@@ -596,6 +596,24 @@ It is loaded before there is a network, and does not know of applications yet.
 An application asks for its proxy at the desktop portal, as on other Linux desktops. One
 that is closed in gets it where it declared the network. What reads only the
 environment of its process is not told of a proxy.
+
+**Bluetooth is BlueZ's** ([#42](https://github.com/Rikarin/JinX/issues/42)). It runs where
+there is a radio, hands keyboards and pointers to the kernel, and keeps the devices and
+their keys. `jinx-bluetooth` (`src/Bluetooth`), a service of the system, has it do what the
+user wants, in the contract `io.jinx.Bluetooth`, and keeps only whether the radio is to be
+off. Whoever is at the computer pairs, connects and forgets devices, as with Wi-Fi.
+
+It is BlueZ's only agent: who that is says yes for the user as something is paired, so the
+bus lets no program of a user be it. The computer is seen by others, and answers one that
+wants to be paired, only while someone looks for devices, which ends with the connection of
+whoever asked for it. What is paired connects by itself, also at the login window. A
+keyboard or a pointer that was disconnected would be back at once, and so stays away until
+it is wanted or the service starts anew.
+
+Headphones and speakers are devices of PipeWire's like others, called as they call
+themselves, and WirePlumber changes them between music and calls. They play by SBC, which
+all of them have; the other codecs are a library each. The computer is no speaker for a
+phone. An application that is closed in is told of none of this.
 
 **Displays, keyboards and pointers are the compositor's, and the shell says how they are
 to be** ([#44](https://github.com/Rikarin/JinX/issues/44)). What the user wants of

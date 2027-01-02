@@ -1,0 +1,5 @@
+[
+  {"name": "asked", "promise": "A call says whether there is Bluetooth, and which devices there are", "run": ["/usr/bin/bash", "-c", "[[ $(jinx-bluetooth list) == bluetooth* ]] && echo said"], "says": "said"},
+  {"name": "agent", "promise": "No program of a user answers for the user as a device is paired", "run": ["/usr/bin/grep", "-c", "<deny send_destination=\"org.bluez\" send_interface=\"org.bluez.AgentManager1\"/>", "/usr/share/dbus-1/system.d/bluetooth.conf"], "says": "1"},
+  {"name": "sandbox", "promise": "It is root for the radio's lock, and for nothing else", "unit": "jinx-bluetooth.service", "has": {"NoNewPrivileges": "yes", "ProtectSystem": "strict"}}
+]

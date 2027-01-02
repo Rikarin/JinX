@@ -491,6 +491,14 @@ _units() {
                 "$DESTDIR/etc/systemd/system/multi-user.target.wants/$unit.service"
     done
 
+    # Bluetooth, where udev finds a radio for it: a keyboard that is paired types at the
+    # login window already.
+    install -d "$DESTDIR/etc/systemd/system/bluetooth.target.wants"
+    for unit in bluetooth jinx-bluetooth; do
+        ln -sfn "/usr/lib/systemd/system/$unit.service" \
+                "$DESTDIR/etc/systemd/system/bluetooth.target.wants/$unit.service"
+    done
+
     # seatd, which is how the compositor gets the display and the keyboard
     # without being root. In multi-user rather than graphical.target.wants so
     # that a text boot still has a working seat for anything that wants one.
@@ -604,6 +612,7 @@ jinx_check() {
     for required in etc/systemd/system/default.target \
                     etc/systemd/system/getty.target.wants/getty@tty2.service \
                     etc/systemd/system/multi-user.target.wants/{seatd,systemd-networkd,systemd-resolved,iwd,jinx-firewall,jinx-network-prepare}.service \
+                    etc/systemd/system/bluetooth.target.wants/{bluetooth,jinx-bluetooth}.service \
                     etc/systemd/system/sysinit.target.wants/jinx-splash.service \
                     etc/systemd/system/graphical.target.wants/jinx-login.service \
                     etc/systemd/user/default.target.wants/jinx-{settings,beacon}.service \

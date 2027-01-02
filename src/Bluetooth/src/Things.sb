@@ -1,0 +1,107 @@
+module BluetoothService
+
+import DBus
+import Services
+
+/// What BlueZ has: radios and devices, each an object with what its interfaces say.
+struct Things: Sendable {
+    static let service: String = "org.bluez"
+    static let adapter: String = "org.bluez.Adapter1"
+    static let device: String = "org.bluez.Device1"
+    static let battery: String = "org.bluez.Battery1"
+
+    struct Thing: Sendable {
+        let path: String
+        let interfaces: Variant
+    }
+
+    var all: Thing[] = []
+
+    init() { }
+
+    /// Of the answer to `GetManagedObjects`.
+    init(_ said: Variant?) {
+        for entry in said?.held ?? [] where entry.held.count == 2 {
+            if let path = entry.held[0].text { all.append(Thing(path: path, interfaces: entry.held[1])) }
+        }
+
+        // The same radio is the first each time.
+        all.sort { left, right in left.path < right.path }
+    }
+
+    /// The radio that is used: one is enough.
+    var radio: (path: String, its: Variant)? {
+        get {
+            for thing in all {
+                if let its = thing.interfaces[Things.adapter] { return (thing.path, its) }
+            }
+
+            return none
+        }
+    }
+
+    /// The devices whose keys are kept. One without is paired for as long as it is connected.
+    var kept: (path: String, its: Variant, battery: Int)[] => devices.filter { ($0.its["Bonded"] ?? $0.its["Paired"])?.isTrue ?? false }.toArray()
+
+    /// Its devices, with how full the battery of each is.
+    var devices: (path: String, its: Variant, battery: Int)[] {
+        get {
+            guard let (radio, _) = radio else { return [] }
+            var made: (path: String, its: Variant, battery: Int)[] = []
+            for thing in all where thing.path.hasPrefix(radio + "/") {
+                guard let its = thing.interfaces[Things.device] else { continue }
+                made.append((thing.path, its, thing.interfaces[Things.battery]?["Percentage"]?.number ?? -1))
+            }
+
+            return made
+        }
+    }
+
+    fn path(of id: String) -> String? {
+        for one in devices where one.its["Address"]?.text == id {
+            return one.path
+        }
+
+        return none
+    }
+
+    /// What a user would know of it. One that is near and says no name is left out: nobody
+    /// could tell what it is.
+    fn state(_ questions: BluetoothQuestion[]) -> BluetoothState {
+        guard let (_, its) = radio else { return .unknown }
+        var found: BluetoothDevice[] = []
+        for (_, one, battery) in devices {
+            guard let id = one["Address"]?.text else { continue }
+            let isPaired = one["Paired"]?.isTrue ?? false
+            let name = one["Alias"]?.text ?? id
+            if !isPaired && (one["Name"]?.text ?? "").isEmpty { continue }
+            let isConnected = one["Connected"]?.isTrue ?? false
+            found.append(BluetoothDevice {
+                id: id, name: name, kind: Things.kind(one["Icon"]?.text ?? ""), isPaired: isPaired, isConnected: isConnected, battery: isConnected ? battery : -1,
+            })
+        }
+
+        found.sort { left, right in
+            if left.isPaired != right.isPaired { return left.isPaired }
+            if left.isPaired && left.isConnected != right.isConnected { return left.isConnected }
+            let (one, other) = (left.name.lowercased(), right.name.lowercased())
+            return one == other ? left.id < right.id : one < other
+        }
+
+        return BluetoothState {
+            hasBluetooth: true, isOn: its["Powered"]?.isTrue ?? false, isLooking: its["Discovering"]?.isTrue ?? false, name: its["Alias"]?.text ?? "", devices: found, questions: questions,
+        }
+    }
+
+    /// By the icon that BlueZ would give it.
+    static fn kind(_ icon: String) -> String => match icon {
+        case "input-keyboard"                    => BluetoothDevice.keyboard
+        case "input-mouse", "input-tablet"       => BluetoothDevice.pointer
+        case "input-gaming"                      => BluetoothDevice.gamepad
+        case "audio-headset", "audio-headphones" => BluetoothDevice.headphones
+        case "audio-card"                        => BluetoothDevice.speaker
+        case "phone"                             => BluetoothDevice.phone
+        case "computer"                          => BluetoothDevice.computer
+        case _                                   => BluetoothDevice.other
+    }
+}

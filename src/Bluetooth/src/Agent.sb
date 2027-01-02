@@ -1,0 +1,144 @@
+module BluetoothService
+
+import DBus
+import Sable.Concurrency
+import Services
+
+/// Who BlueZ asks when a device is paired. It hands the question on to the user, where
+/// somebody is there to answer: else no device gets in. Anybody can call it on the bus, and
+/// it answers BlueZ alone.
+@immutable
+final class Agent: ServedInterface {
+    static let path: String = "/io/jinx/Bluetooth/Agent"
+
+    /// A question, and who waits for the answer to it, where that is waited for.
+    struct Open {
+        let path: String
+        let kind: String
+        let code: String
+        let answer: Promise<(Bool, String), Never>?
+    }
+
+    struct State {
+        var open: Open[] = []
+
+        var hasUser: Bool = false
+    }
+
+    let name: String = "org.bluez.Agent1"
+    let description: String = ""
+    let properties: String[] = []
+    let connection: Connection
+    let state: Mutex<State> = Mutex(State())
+
+    /// The questions are others by now.
+    let changed: @Sendable () -> ()
+
+    init(_ connection: Connection, changed: @escaping @Sendable () -> ()) {
+        self.connection = connection
+        self.changed = changed
+    }
+
+    var open: Open[] => state.withLock { $0.open }
+
+    /// Whether somebody is there to answer. What is asked is refused as they go.
+    fn attend(_ isThere: Bool) {
+        state.withLock { $0.hasUser = isThere }
+        if !isThere { end() }
+    }
+
+    /// The questions of a device, or all, are none any more.
+    fn end(_ path: String? = none) {
+        let gone = state.withLock { state in
+            let gone = state.open.filter { path == none || $0.path == path }.toArray()
+            state.open.removeAll { path == none || $0.path == path }
+            return gone
+        }
+
+        for one in gone {
+            one.answer?.succeed((false, ""))
+        }
+
+        if !gone.isEmpty { changed() }
+    }
+
+    /// What the user says to the question of a device. Whether there is one.
+    fn hear(_ path: String, _ isYes: Bool, _ code: String) -> Bool {
+        let found = state.withLock { state -> Open? in
+            guard let at = state.open.firstIndex(where: { $0.path == path && $0.answer != none }) else { return none }
+            let one = state.open[at]
+            state.open.remove(at: at)
+            return one
+        }
+
+        found?.answer?.succeed((isYes, code))
+        if found != none { changed() }
+        return found != none
+    }
+
+    fn ask(_ path: String, _ kind: String, _ code: String = "") async throws -> String {
+        let answer = Promise<(Bool, String), Never>()
+        try put(Open { path: path, kind: kind, code: code, answer: answer })
+        let (isYes, said) = await answer.value()
+        if !isYes { throw Agent.refused }
+        return said
+    }
+
+    /// One takes the place of another of its device: a code says anew how far it is typed.
+    fn put(_ one: Open) throws {
+        let (isHeard, before) = state.withLock { state -> (Bool, Open[]) in
+            if !state.hasUser { return (false, []) }
+            let before = state.open.filter { $0.path == one.path }.toArray()
+            state.open.removeAll { $0.path == one.path }
+            state.open.append(one)
+            return (true, before)
+        }
+
+        if !isHeard { throw Agent.refused }
+        for one in before {
+            one.answer?.succeed((false, ""))
+        }
+
+        changed()
+    }
+
+    static let refused: ServiceError = ServiceError("org.bluez.Error.Rejected", "the user does not want that")
+
+    async fn answer(_ call: Message) throws -> Message {
+        let owner = try await connection.ask(Message.call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetNameOwner").with(Things.service)).value(String.self)
+        if call.sender != owner { throw ServiceError(ServiceError.accessDenied, "only BlueZ may ask") }
+        let given = try call.values()
+        let path = given.first?.text ?? ""
+        match call.member {
+            case "RequestPinCode" => {
+                let code = try await ask(path, BluetoothQuestion.enter)
+                if code.isEmpty || code.utf8.count > 16 { throw Agent.refused }
+                return call.answer().with(code)
+            }
+            case "RequestPasskey" => {
+                let said = try await ask(path, BluetoothQuestion.enter)
+                guard let code = try? U32.parse(said), code <= 999_999 else { throw Agent.refused }
+                return call.answer().with(code)
+            }
+            case "DisplayPinCode"       => try put(Open { path: path, kind: BluetoothQuestion.type, code: given.count > 1 ? given[1].text ?? "" : "", answer: none })
+            case "DisplayPasskey"       => try put(Open { path: path, kind: BluetoothQuestion.type, code: Agent.code(given), answer: none })
+            case "RequestConfirmation"  => _ = try await ask(path, BluetoothQuestion.compare, Agent.code(given))
+            case "RequestAuthorization" => _ = try await ask(path, BluetoothQuestion.allow)
+            // One that may connect is trusted, and not asked about: this is another.
+            case "AuthorizeService"  => throw Agent.refused
+            case "Cancel", "Release" => end()
+            case _                   => throw ServiceError(ServiceError.unknownMethod, "there is no \(call.member) here")
+        }
+
+        return call.answer()
+    }
+
+    /// As it is shown: six digits.
+    static fn code(_ given: Variant[]) -> String {
+        let number = given.count > 1 ? given[1].number ?? 0 : 0
+        let digits = "\(number)"
+        return "000000".dropLast(digits.count < 6 ? digits.count : 6).toString() + digits
+    }
+
+    async fn property(_ name: String) throws -> Variant? => none
+}

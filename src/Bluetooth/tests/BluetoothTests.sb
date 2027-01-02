@@ -1,0 +1,410 @@
+module BluetoothTests
+
+import BluetoothService
+import DBus
+import DBusTesting
+import Sable.Collections
+import Sable.Concurrency
+import Sable.IO
+import Sable.Testing
+import Sable.Time
+import Services
+
+/// An object of another's, on a bus of ours.
+@immutable
+final class Thing: ServedInterface {
+    let name: String
+    let description: String = ""
+    let properties: String[] = []
+    let does: @Sendable async (Message) throws -> Message
+    let sets: @Sendable (String, Variant) -> ()
+
+    init(_ name: String, sets: @escaping @Sendable (String, Variant) -> () = { _, _ in }, _ does: @escaping @Sendable async (Message) throws -> Message) {
+        self.name = name
+        self.sets = sets
+        self.does = does
+    }
+
+    async fn answer(_ call: Message) throws -> Message => try await does(call)
+    async fn property(_ name: String) throws -> Variant? => none
+    async fn set(_ name: String, _ value: Variant) throws => sets(name, value)
+}
+
+fn at(_ path: String) -> ObjectPath => ObjectPath.from(path)!
+
+/// What came of something that goes on beside the test: nothing where it went well.
+fn later(_ does: @escaping @Sendable async () throws -> ()) -> Promise<String, Never> {
+    let made = Promise<String, Never>()
+    _ = Task.detached {
+        do {
+            try await does()
+            made.succeed("")
+        } catch let error as ServiceError {
+            made.succeed(error.message)
+        } catch {
+            made.succeed("\(error)")
+        }
+    }
+
+    return made
+}
+
+/// BlueZ with a keyboard, which has to be typed on, headphones, a telephone that shows a
+/// number, and one that says no name.
+@immutable
+final class Bluez {
+    static let radio: String = "/org/bluez/hci0"
+    static let keyboard: String = "\(radio)/dev_K"
+    static let headphones: String = "\(radio)/dev_H"
+    static let phone: String = "\(radio)/dev_P"
+    static let nameless: String = "\(radio)/dev_N"
+
+    let connection: Connection
+    let radios: Mutex<[String: Variant]> = Mutex(["Powered": .Flag(false), "Alias": .Text("jinx"), "Discoverable": .Flag(false), "Discovering": .Flag(false)])
+    let devices: Mutex<[String: [String: Variant]]>
+    let agent: Mutex<(name: String, path: String)?> = Mutex(none)
+    let typed: Promise<Bool, Never> = Promise()
+
+    /// What it was told to do.
+    let heard: Mutex<String[]> = Mutex([])
+
+    init(_ connection: Connection) {
+        self.connection = connection
+        fn device(_ id: String, _ name: String, _ icon: String) -> [String: Variant] =>
+            ["Address": .Text(id), "Alias": .Text(name.isEmpty ? id : name), "Name": .Text(name), "Icon": .Text(icon), "Paired": .Flag(false), "Connected": .Flag(false), "Trusted": .Flag(false)]
+        devices = Mutex([
+            Bluez.keyboard: device("K", "Keys", "input-keyboard"), Bluez.headphones: device("H", "Loud", "audio-headphones"),
+            Bluez.phone: device("P", "Ada’s Phone", "phone"), Bluez.nameless: device("N", "", ""),
+        ])
+    }
+
+    static async fn start(_ bus: TestBus) throws -> Bluez {
+        let connection = try await Connection.open(bus.address)
+        let made = Bluez(connection)
+        connection.serve(Thing("org.freedesktop.DBus.ObjectManager", { call in call.answer().with(made.objects()) }), at: at("/"))
+        connection.serve(Thing("org.bluez.AgentManager1", { call in
+            if call.member == "RegisterAgent" {
+                made.agent.withLock { $0 = (call.sender, (try? call.values().first?.text) ?? "") }
+            }
+
+            return call.answer()
+        }), at: at("/org/bluez"))
+
+        connection.serve(Thing("org.bluez.Adapter1", sets: { name, value in
+            made.heard.withLock { $0.append("\(name) \(value.isTrue)") }
+            made.radios.withLock { $0[name] = .Flag(value.isTrue) }
+            made.changed()
+        }, { call in
+            made.heard.withLock { $0.append(call.member) }
+            match call.member {
+                case "StartDiscovery", "StopDiscovery" => made.radios.withLock { $0["Discovering"] = .Flag(call.member == "StartDiscovery") }
+                case "RemoveDevice" => {
+                    let path = (try? call.values().first?.text) ?? ""
+                    made.devices.withLock { $0[path] = none }
+                }
+                case _ => ()
+            }
+
+            made.changed()
+            return call.answer()
+        }), at: at(Bluez.radio))
+
+        for path in [Bluez.keyboard, Bluez.headphones, Bluez.phone] {
+            connection.serve(Thing("org.bluez.Device1", sets: { name, value in
+                made.set(path, name, value.isTrue)
+                made.changed()
+            }, { call in
+                match call.member {
+                    case "Pair"                  => try await made.pair(path)
+                    case "Connect", "Disconnect" => made.set(path, "Connected", call.member == "Connect")
+                    case _                       => made.typed.succeed(false)
+                }
+
+                made.changed()
+                return call.answer()
+            }), at: at(path))
+        }
+
+        try await connection.take(name: "org.bluez")
+        return made
+    }
+
+    fn set(_ path: String, _ name: String, _ value: Bool) => devices.withLock { $0[path]?[name] = .Flag(value) }
+
+    fn has(_ path: String, _ name: String) -> Bool => devices.withLock { $0[path]?[name]?.isTrue ?? false }
+
+    fn changed() => connection.post(.signal(Bluez.radio, "org.freedesktop.DBus.Properties", "PropertiesChanged"))
+
+    fn pair(_ path: String) async throws {
+        if path == Bluez.keyboard {
+            try await ask("DisplayPasskey", path, U32(1234))
+            if !(await typed.value()) { throw ServiceError("org.bluez.Error.AuthenticationCanceled", "") }
+        }
+
+        if path == Bluez.phone { try await ask("RequestConfirmation", path, U32(42)) }
+        set(path, "Paired", true)
+    }
+
+    /// Asks the agent as BlueZ does.
+    @discardable
+    fn ask(_ member: String, _ path: String, _ code: U32? = none) async throws -> Message {
+        guard let agent = agent.withLock({ $0 }) else { throw ServiceError("org.bluez.Error.AuthenticationRejected", "") }
+        var call = Message.call(agent.name, agent.path, "org.bluez.Agent1", member).with(at(path))
+        if let code { call.append(code) }
+        if member == "DisplayPasskey" { call.append(U16(0)) }
+        do {
+            return try await connection.ask(call)
+        } catch let error as ServiceError {
+            throw ServiceError("org.bluez.Error.AuthenticationRejected", error.message)
+        }
+    }
+
+    fn objects() -> [ObjectPath: [String: [String: Variant]]] {
+        var all = [at(Bluez.radio): ["org.bluez.Adapter1": radios.withLock { $0 }]]
+        for (path, its) in devices.withLock({ $0 }) {
+            all[at(path)] = ["org.bluez.Device1": its]
+            if path == Bluez.headphones { all[at(path)]?["org.bluez.Battery1"] = ["Percentage": .Byte(80)] }
+        }
+
+        return all
+    }
+}
+
+/// The service with its bus, its folder and who asks it.
+final class Trial {
+    let bus: TestBus
+    let temp: TempDirectory
+    let bluez: Bluez
+    let client: BluetoothClient
+    let heard: Channel<BluetoothState>
+    let unblocked: Mutex<Int> = Mutex(0)
+
+    init(_ bus: TestBus, _ temp: TempDirectory, _ bluez: Bluez, _ connection: Connection, _ heard: Channel<BluetoothState>) {
+        self.bus = bus
+        self.temp = temp
+        self.bluez = bluez
+        self.heard = heard
+        client = BluetoothClient(connection)
+    }
+
+    static async fn start(isOff: Bool = false) throws -> Trial {
+        let bus = try TestBus.start()
+        let temp = try Temp.directory()
+        if isOff { try File.write("\(temp.path)/off", "") }
+        let bluez = try await Bluez.start(bus)
+        let connection = try await Connection.open(bus.address)
+        let made = Trial(bus, temp, bluez, connection, try await BluetoothClient(connection).changed.values())
+        let unblocked = made.unblocked
+        let own = try await Connection.open(bus.address)
+        let keeper = BluetoothKeeper(own, folder: "\(temp.path)", unblocks: { unblocked.withLock { $0 += 1 } }, said: { _ in })
+        try await keeper.begin()
+        own.serve(BluetoothServer(keeper))
+        try await own.take(name: "io.jinx.Bluetooth")
+        return made
+    }
+
+    deinit {
+        let bus = bus
+        _ = Task.detached { await bus.stop() }
+    }
+
+    /// How it is once that is so.
+    fn until(_ holds: (BluetoothState) -> Bool) async throws -> BluetoothState {
+        while true {
+            // What was told may be long ago by now.
+            let now = try await client.state()
+            if holds(now) { return now }
+            if await heard.receive() == none { break }
+        }
+
+        throw ServiceError(ServiceError.failed, "it ended")
+    }
+}
+
+@test
+async fn itIsOnAndNobodySeesIt() throws {
+    let trial = try await Trial.start()
+    let state = try await trial.until { $0.isOn }
+    expect(state.hasBluetooth && state.name == "jinx" && !state.isLooking && state.questions.isEmpty)
+    // One that says no name is left out.
+    expect(state.near.map { $0.name }.toArray() == ["Ada’s Phone", "Keys", "Loud"] && state.paired.isEmpty)
+    expect(state.near.map { $0.kind }.toArray() == ["phone", "keyboard", "headphones"])
+    expect(state.devices.allSatisfy { $0.battery < 0 }, "what is not connected does not say")
+    expect(!trial.bluez.heard.withLock { $0.contains("Discoverable true") || $0.contains("StartDiscovery") })
+}
+
+@test
+async fn turnedOffItStaysSo() throws {
+    let trial = try await Trial.start()
+    _ = try await trial.until { $0.isOn }
+    try await trial.client.setOn(false)
+    _ = try await trial.until { !$0.isOn }
+    expect(File.exists("\(trial.temp.path)/off") && trial.unblocked.withLock { $0 } == 0)
+    try await trial.client.setOn(true)
+    _ = try await trial.until { $0.isOn }
+    expect(!File.exists("\(trial.temp.path)/off") && trial.unblocked.withLock { $0 } == 1)
+    let after = try await Trial.start(isOff: true)
+    expect(!(try await after.client.state()).isOn)
+    expect(after.bluez.heard.withLock { $0.isEmpty })
+}
+
+@test
+async fn itIsSeenOnlyWhileSomeoneLooks() throws {
+    let trial = try await Trial.start()
+    let (one, other) = (try await Connection.open(trial.bus.address), try await Connection.open(trial.bus.address))
+    try await BluetoothClient(one).look()
+    try await BluetoothClient(other).look()
+    _ = try await trial.until { $0.isLooking }
+    expect(trial.bluez.heard.withLock { $0.contains("Discoverable true") })
+    one.close()
+    await one.untilClosed()
+    other.close()
+    _ = try await trial.until { !$0.isLooking }
+    let heard = trial.bluez.heard.withLock { $0 }
+    expect(heard.filter { $0 == "StartDiscovery" }.count == 1 && heard.contains("Discoverable false"))
+}
+
+@test
+async fn headphonesNeedNoCode() throws {
+    let trial = try await Trial.start()
+    _ = try await trial.until { $0.isOn }
+    try await trial.client.connect("H")
+    let state = try await trial.until { $0.devices.contains { $0.id == "H" && $0.isConnected } }
+    expect(state.paired.count == 1 && state.paired[0].battery == 80 && trial.bluez.has(Bluez.headphones, "Trusted"))
+    try await trial.client.disconnect("H")
+    _ = try await trial.until { !$0.paired[0].isConnected }
+    try await trial.client.forget("H")
+    _ = try await trial.until { $0.paired.isEmpty }
+}
+
+@test
+async fn aCodeIsTypedOnTheKeyboard() throws {
+    let trial = try await Trial.start()
+    try await trial.client.look()
+    let client = trial.client
+    let connecting = later { try await client.connect("K") }
+    let state = try await trial.until { !$0.questions.isEmpty }
+    expect(state.questions == [BluetoothQuestion { device: "K", name: "Keys", kind: BluetoothQuestion.type, code: "001234" }])
+    trial.bluez.typed.succeed(true)
+    expect(await connecting.value() == "")
+    let after = try await trial.until { $0.questions.isEmpty && $0.paired.count == 1 && $0.paired[0].isConnected }
+    expect(after.paired[0].kind == BluetoothDevice.keyboard && trial.bluez.has(Bluez.keyboard, "Trusted"))
+}
+
+@test
+async fn aKeyboardThatWasDisconnectedStaysAway() throws {
+    let trial = try await Trial.start()
+    trial.bluez.typed.succeed(true)
+    try await trial.client.look()
+    try await trial.client.connect("K")
+    try await trial.client.disconnect("K")
+    _ = try await trial.until { $0.paired.count == 1 && !$0.paired[0].isConnected }
+    // Something else changes, after which it still is not to come by itself.
+    try await trial.client.connect("H")
+    _ = try await trial.until { $0.paired.count == 2 }
+    expect(!trial.bluez.has(Bluez.keyboard, "Trusted"))
+    try await trial.client.connect("K")
+    expect(trial.bluez.has(Bluez.keyboard, "Trusted"))
+}
+
+@test
+async fn whatIsPairedMayBeAskedAgain() throws {
+    let trial = try await Trial.start()
+    try await trial.client.look()
+    try await trial.client.connect("H")
+    _ = try await trial.until { $0.paired.count == 1 }
+    try await trial.bluez.ask("DisplayPasskey", Bluez.headphones, 42)
+    // It is there still after something else changed.
+    try await trial.client.disconnect("H")
+    let state = try await trial.until { !$0.questions.isEmpty && !$0.paired[0].isConnected }
+    expect(state.questions[0].code == "000042")
+    try await trial.client.answer("H", false, "")
+    _ = try await trial.until { $0.questions.isEmpty }
+}
+
+@test
+async fn theUserMayGiveUp() throws {
+    let trial = try await Trial.start()
+    try await trial.client.look()
+    let client = trial.client
+    let connecting = later { try await client.connect("K") }
+    _ = try await trial.until { !$0.questions.isEmpty }
+    try await client.answer("K", false, "")
+    expect(await connecting.value() == "“Keys” was not paired")
+    expect(!trial.bluez.has(Bluez.keyboard, "Trusted"))
+}
+
+@test
+async fn numbersAreCompared() throws {
+    let trial = try await Trial.start()
+    try await trial.client.look()
+    let client = trial.client
+    for isSame in [false, true] {
+        let connecting = later { try await client.connect("P") }
+        let state = try await trial.until { !$0.questions.isEmpty }
+        expect(state.questions[0].kind == BluetoothQuestion.compare && state.questions[0].code == "000042")
+        try await client.answer("P", isSame, "")
+        let isPaired = await connecting.value() == ""
+        expect(isPaired == isSame && trial.bluez.has(Bluez.phone, "Trusted") == isSame)
+        _ = try await trial.until { $0.questions.isEmpty }
+    }
+}
+
+@test
+async fn whoComesByIsNotLetIn() throws {
+    let trial = try await Trial.start()
+    _ = try await trial.until { $0.isOn }
+    // Nobody looks, so nobody is asked.
+    for member in ["RequestAuthorization", "RequestConfirmation", "RequestPasskey", "AuthorizeService"] {
+        let bluez = trial.bluez
+        expect(await later { try await bluez.ask(member, Bluez.phone, 7) }.value() != "")
+    }
+
+    expect((try await trial.client.state()).questions.isEmpty)
+
+    // Someone does, and goes without an answer.
+    let looker = try await Connection.open(trial.bus.address)
+    try await BluetoothClient(looker).look()
+    let bluez = trial.bluez
+    let asking = later { try await bluez.ask("RequestAuthorization", Bluez.phone) }
+    let state = try await trial.until { !$0.questions.isEmpty }
+    expect(state.questions[0].kind == BluetoothQuestion.allow && state.questions[0].name == "Ada’s Phone")
+    looker.close()
+    expect(await asking.value() != "")
+    _ = try await trial.until { $0.questions.isEmpty }
+    expect(!trial.bluez.has(Bluez.phone, "Trusted"))
+}
+
+@test
+async fn nobodyElseMayBeBluez() throws {
+    let trial = try await Trial.start()
+    try await trial.client.look()
+    let other = try await Connection.open(trial.bus.address)
+    let agent = trial.bluez.agent.withLock { $0 }!
+    do {
+        _ = try await other.ask(Message.call(agent.name, agent.path, "org.bluez.Agent1", "RequestAuthorization").with(at(Bluez.phone)))
+        expect(false, "it was answered")
+    } catch let error as ServiceError {
+        expect(error.name == ServiceError.accessDenied)
+    }
+
+    expect((try await trial.client.state()).questions.isEmpty)
+}
+
+@test
+fn aSwitchIsWhereItWasPut() {
+    var hopes = BluetoothHopes()
+    var state = BluetoothState.unknown
+    state.hasBluetooth = true
+    state.isOn = true
+    state.devices = [BluetoothDevice { id: "H", name: "Loud", kind: "headphones", isPaired: false, isConnected: false, battery: -1 }]
+    hopes.hear(state)
+    hopes.ask(.Turn(false))
+    expect(!hopes.state.isOn && hopes.state.near.isEmpty)
+    hopes.settle(.Turn(false))
+    expect(hopes.state.isOn && hopes.state.near.count == 1)
+    hopes.ask(.Connect("H"))
+    expect(hopes.busy == ["H"])
+    hopes.settle(.Connect("H"))
+    expect(hopes.busy.isEmpty)
+}

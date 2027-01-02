@@ -151,6 +151,12 @@ for path in pathlib.Path("base/recipes").glob("*/promises.json"):
     except ValueError as error:
         problems.append(f"{path} is no JSON: {error}")
 
+# ProtectHome=yes hides /run/user as well, and with it the folder the unit is given.
+for path in pathlib.Path("base").rglob("*.service"):
+    unit = path.read_text()
+    if re.search(r"^ProtectHome=(?:yes|true)$", unit, re.M) and "/run/user/" in unit:
+        problems.append(f"{path} uses /run/user, which ProtectHome=yes hides: tmpfs and BindPaths instead")
+
 for path in pathlib.Path("base").rglob("*.xml"):
     xml.dom.minidom.parse(str(path))
 

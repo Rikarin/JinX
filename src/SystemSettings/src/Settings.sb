@@ -36,6 +36,7 @@ public final class Settings {
     let problem: Signal<String> = Signal("")
     public let users: Users
     public let networks: Networks
+    public let bluetooth: Bluetooth
 
     /// How the dock is, whoever changed it, and why it did not become otherwise.
     public let dock: Signal<DockSettings> = Signal(DockSettings())
@@ -94,12 +95,13 @@ public final class Settings {
     /// Has the desktop become dark or light, and says why it did not.
     let setDark: (Bool, @escaping (SystemError?) -> ()) -> ()
 
-    init(_ users: Users, _ networks: Networks, setDark: @escaping (Bool, @escaping (SystemError?) -> ()) -> (), setDock: @escaping (DockSettings, DockSettings, @escaping (SystemError?) -> ()) -> (),
+    init(_ users: Users, _ networks: Networks, _ bluetooth: Bluetooth, setDark: @escaping (Bool, @escaping (SystemError?) -> ()) -> (), setDock: @escaping (DockSettings, DockSettings, @escaping (SystemError?) -> ()) -> (),
         setNotices: @escaping (NoticeSettings, NoticeSettings, @escaping (SystemError?) -> ()) -> (), setLock: @escaping (LockSettings, LockSettings, @escaping (SystemError?) -> ()) -> (),
         setSound: @escaping (SoundWish, @escaping (SystemError?) -> ()) -> (), setEffects: @escaping (SoundSettings, SoundSettings, @escaping (SystemError?) -> ()) -> (),
         tellDevices: @escaping (DeviceWish, @escaping (SystemError?) -> ()) -> (), setInputs: @escaping (DeviceSettings, DeviceSettings, @escaping (SystemError?) -> ()) -> ()) {
         self.users = users
         self.networks = networks
+        self.bluetooth = bluetooth
         self.setDock = setDock
         self.setNotices = setNotices
         self.setLock = setLock
@@ -122,12 +124,14 @@ public final class Settings {
         self.pane.value = pane
         // Somebody else may have changed them since.
         if pane == .Users { users.read() }
+        bluetooth.look(pane == .Bluetooth)
         if pane == .Wifi && networks.state.peek().isWifiOn { networks.ask(.Scan) }
     }
 
     /// What a start, or another while it runs, was asked for.
     public fn begin(_ arguments: String[]) {
-        if let pane = Pane.asked(arguments) { open(pane) }
+        // The one that was left open is so again, and does what it does while it is.
+        open(Pane.asked(arguments) ?? pane.peek())
         if let name = Networks.asked(arguments), !name.isEmpty { networks.join(name) }
     }
 

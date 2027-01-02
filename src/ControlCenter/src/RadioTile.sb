@@ -1,0 +1,77 @@
+module ControlCenter
+
+import Anbu
+import Anbu.Controls
+
+/// A radio: its sign turns it on and off, and what it reaches unfolds below.
+final class RadioTile {
+    let root: Element
+    let sign: Button
+    let state: Element = Element("control-state")
+    let more: IconButton
+    let list: Element = Element("radio-list")
+
+    /// Its sign was pressed.
+    var turned: () -> () = { }
+
+    /// It was unfolded, or folded.
+    var unfolded: () -> () = { }
+    var isOpen: Bool = false
+
+    init(_ name: String, of things: String) {
+        root = Element("radio-tile")
+        sign = Button(label: name, classes: ["radio-sign"])
+        more = IconButton(label: things, classes: ["variant-subtle"])
+        let (head, words, title) = (Element("radio-head"), Element("control-words"), Element("label"))
+        // Beside it, and not within.
+        sign.labelPart.removeFromParent()
+        title.text = name
+        words.append(title)
+        words.append(state)
+        for part in [sign as Element, words, more] {
+            head.append(part)
+        }
+
+        root.append(head)
+        root.append(list)
+        EventRouter.addHandler(ClickEvent.self, on: sign, [weak self] { _, _ in self?.turned?() })
+        for part in [more as Element, words] {
+            EventRouter.addHandler(ClickEvent.self, on: part, [weak self] { _, event in
+                event.handled = true
+                guard let self else { return }
+                self.isOpen = !self.isOpen
+                self.unfolded()
+            })
+        }
+    }
+
+    fn show(isThere: Bool) => root.setStyle("display", isThere ? "flex" : "none")
+
+    fn show(isOn: Bool, _ icon: String, _ words: String, rows: () -> Button[]) {
+        sign.leadingIcon.art = ControlTile.art(icon)
+        if isOn { root.addClass("on") } else { root.removeClass("on") }
+        state.text = words
+        ControlTile.replace(more, with: isOpen ? "chevron-up" : "chevron-down")
+        for old in list.children {
+            old.removeFromParent()
+        }
+
+        list.setStyle("display", isOpen ? "flex" : "none")
+        if !isOpen { return }
+        for row in rows() {
+            list.append(row)
+        }
+    }
+
+    /// One in the list, with a sign before its name and others after it.
+    static fn row(_ name: String, _ icon: String = "", after: Element[] = [], does: @escaping () -> ()) -> Button {
+        let row = Button(label: name, classes: ["radio-row"])
+        row.leadingIcon.art = ControlTile.art(icon)
+        for part in after {
+            row.append(part)
+        }
+
+        EventRouter.addHandler(ClickEvent.self, on: row, { _, _ in does() })
+        return row
+    }
+}

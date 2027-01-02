@@ -675,6 +675,10 @@ if [ "$check" -eq 1 ]; then
             # shellcheck disable=SC2016
             type_line 'm=RADIO; modprobe mac80211_hwsim radios=1; jinx-network wifi on; until [[ "$(jinx-network list)" == *wlan*wifi* ]]; do sleep 0.5; done; echo "$m-THERE"'
             await 'RADIO-THERE' 120 || verdict="$verdict wifi"
+            # And one for Bluetooth, which systemd starts both services for.
+            # shellcheck disable=SC2016
+            type_line 'm=BLUETOOTH; modprobe -a hci_vhci uhid; exec 9<> /dev/vhci; until [[ "$(jinx-bluetooth list)" == bluetooth*o[nf]* ]]; do sleep 0.5; done; exec 9>&-; echo "$m-THERE"'
+            await 'BLUETOOTH-THERE' 120 || verdict="$verdict bluetooth"
             # There is a sound card, and the user is told of it.
             # shellcheck disable=SC2016
             type_line 'm=SOUND; until [[ "$(systemd-run --uid=jinx --pipe --wait -q -E XDG_RUNTIME_DIR=/run/user/1000 jinx-sound list)" == *output*used* ]]; do sleep 0.5; done; echo "$m-HAS-A-CARD"'

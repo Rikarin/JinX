@@ -1,0 +1,408 @@
+module BluetoothService
+
+import DBus
+import Sable.Concurrency
+import Sable.IO
+public import Services
+
+fn refused(_ why: String) -> ServiceError => ServiceError(ServiceError.invalidArguments, why)
+
+/// Bluetooth on this computer: hears of BlueZ how it is, and has it do what the user wants.
+public actor BluetoothKeeper: Bluetooth {
+    nonisolated public let changed: Signal<BluetoothState> = Signal()
+    let connection: Connection
+
+    /// Where it is kept that the radio is to be off. BlueZ keeps the devices.
+    let folder: String
+
+    /// Lifts the lock that a key for all radios, or a program, has put on this one.
+    let unblocks: @Sendable () throws -> ()
+    let said: @Sendable (String) -> ()
+    let agent: Agent
+    var told: BluetoothState = .unknown
+    let wake: Channel<Bool>
+
+    /// Whether BlueZ knows the agent.
+    var isReady: Bool = false
+
+    /// Whether BlueZ is being told what is to be otherwise, and whether that is old by now.
+    var isArranging: Bool = false
+    var isLate: Bool = false
+
+    /// Who looks for devices, by their connections, and the radio that was told to.
+    var lookers: String[] = []
+    var looking: String? = none
+
+    /// The radio that was turned on or off as it came: what is done with it later holds.
+    var greeted: String? = none
+
+    /// The keyboards and pointers that the user disconnected. They would be back at once, and
+    /// stay away until they are wanted, or this starts again.
+    var away: String[] = []
+
+    /// The devices whose keys were kept when BlueZ was last read.
+    var bonded: String[] = []
+
+    /// The devices that are being paired by the user.
+    var pairing: String[] = []
+
+    /// How many were paired, and why the last was not: it did not answer, or the user said
+    /// no.
+    var pairings: Int = 0
+    var isUnreachable: Bool = false
+    var isDeclined: Bool = false
+
+    public init(_ connection: Connection, folder: String = "/var/lib/jinx-bluetooth", unblocks: @escaping @Sendable () throws -> () = BluetoothKeeper.unblock, said: @escaping @Sendable (String) -> ()) {
+        self.connection = connection
+        self.folder = folder
+        self.unblocks = unblocks
+        self.said = said
+        let wake = Channel<Bool>()
+        self.wake = wake
+        agent = Agent(connection, changed: { wake.trySend(true) })
+    }
+
+    /// As the kernel takes it in linux/rfkill.h: all radios (3) of Bluetooth (2), not
+    /// blocked. It is one write.
+    public static fn unblock() throws {
+        var options = OpenOptions()
+        options.write = true
+        let file = try File.open("/dev/rfkill", options: options)
+        defer {
+            file.close()
+        }
+
+        try file.write([0, 0, 0, 0, 2, 3, 0, 0])
+    }
+
+    var offFile: String => "\(folder)/off"
+
+    /// Follows BlueZ, for as long as this runs. It may come later, as the radio may.
+    public fn begin() async throws {
+        connection.serve(agent, at: ObjectPath.from(Agent.path)!)
+        let changes = try await connection.signals(from: Things.service, under: "/")
+        let wake = wake
+        _ = Task.detached {
+            for await _ in changes {
+                wake.trySend(true)
+            }
+
+            // The bus is gone, and this with it.
+            wake.close()
+        }
+
+        let bus = "org.freedesktop.DBus"
+        let owners = try await connection.signals(from: bus, "/org/freedesktop/DBus", bus, "NameOwnerChanged")
+        let me = self
+        _ = Task.detached {
+            for await change in owners {
+                guard let said = try? change.values(), said.count == 3, let name = said[0].text else { continue }
+                if name == Things.service {
+                    await me.lost()
+                } else if said[2].text == "" {
+                    await me.left(name)
+                }
+            }
+        }
+
+        // One after the other: what was read first is not to be told last.
+        await turn()
+        _ = Task.detached {
+            while (await wake.receive()) != none {
+                // Once for all that came together: it is read whole.
+                while wake.tryReceive() != none { }
+                await me.turn()
+            }
+        }
+    }
+
+    /// BlueZ went, or came anew: it knows nothing of this by then.
+    fn lost() {
+        isReady = false
+        looking = none
+        greeted = none
+        agent.end()
+        wake.trySend(true)
+    }
+
+    fn left(_ name: String) {
+        if !lookers.contains(name) { return }
+        lookers.removeAll { $0 == name }
+        agent.attend(!lookers.isEmpty)
+        wake.trySend(true)
+    }
+
+    fn turn() async {
+        let asked = agent.open.map { $0.path }.toArray()
+        // Where BlueZ does not run there is no radio, and it is not started for this.
+        guard let things = try? await things() else {
+            tell(.unknown)
+            return
+        }
+
+        // What was asked to let a device in is answered by that. One that was let in before
+        // may be asked anew, also right after.
+        let kept = things.kept.map { $0.path }.toArray()
+        for path in asked where kept.contains(path) && !bonded.contains(path) && !pairing.contains(path) {
+            agent.end(path)
+        }
+
+        bonded = kept
+        tell(things.state(questions(things)))
+        // BlueZ may answer only once a device is paired, for which the user has to be asked
+        // meanwhile: nothing waits for this.
+        isLate = isArranging
+        if isArranging { return }
+        isArranging = true
+        let me = self
+        _ = Task.detached { await me.settle(things) }
+    }
+
+    fn settle(_ things: Things) async {
+        do {
+            try await ready()
+            try await arrange(things)
+        } catch {
+            said("Bluetooth is not as it is to be: \(error)")
+        }
+
+        isArranging = false
+        // Something changed meanwhile, which nobody looked at.
+        if isLate { wake.trySend(true) }
+    }
+
+    fn things() async throws -> Things => Things(try await connection.ask(.call(Things.service, "/", "org.freedesktop.DBus.ObjectManager", "GetManagedObjects")).values().first)
+
+    fn ready() async throws {
+        if isReady { return }
+        isReady = true
+        do {
+            let path = ObjectPath.from(Agent.path)!
+            _ = try await connection.ask(manager("RegisterAgent").with(path).with("KeyboardDisplay"))
+            _ = try await connection.ask(manager("RequestDefaultAgent").with(path))
+        } catch {
+            isReady = false
+            throw error
+        }
+    }
+
+    fn manager(_ member: String) -> Message => .call(Things.service, "/org/bluez", "org.bluez.AgentManager1", member)
+
+    /// Has the radio, and devices that the user let in, be as they are to be.
+    fn arrange(_ things: Things) async throws {
+        for (path, its, _) in things.kept where !pairing.contains(path) && !away.contains(path) {
+            // What is trusted connects by itself. None was paired without the user's yes.
+            if !(its["Trusted"]?.isTrue ?? false) { try await set(path, Things.device, "Trusted", .Flag(true)) }
+        }
+
+        guard let (radio, its) = things.radio else {
+            greeted = none
+            looking = none
+            return
+        }
+
+        let isOn = its["Powered"]?.isTrue ?? false
+        if greeted != radio {
+            greeted = radio
+            let isWanted = !File.exists(offFile)
+            if isOn != isWanted {
+                try await set(radio, Things.adapter, "Powered", .Flag(isWanted))
+                return
+            }
+        }
+
+        if !isOn {
+            looking = none
+            return
+        }
+
+        let isSeen = !lookers.isEmpty
+        if (its["Discoverable"]?.isTrue ?? false) != isSeen {
+            // As long as someone looks, and not for three minutes.
+            if isSeen { try await set(radio, Things.adapter, "DiscoverableTimeout", .Number(0)) }
+            try await set(radio, Things.adapter, "Discoverable", .Flag(isSeen))
+        }
+
+        if isSeen && looking != radio {
+            looking = radio
+            _ = try await connection.ask(.call(Things.service, radio, Things.adapter, "StartDiscovery"))
+        } else if !isSeen && looking == radio {
+            looking = none
+            _ = try await connection.ask(.call(Things.service, radio, Things.adapter, "StopDiscovery"))
+        }
+    }
+
+    fn questions(_ things: Things) -> BluetoothQuestion[] {
+        let devices = things.devices
+        return agent.open.compactMap { one -> BluetoothQuestion? in
+            guard let its = devices.first(where: { $0.path == one.path })?.its, let id = its["Address"]?.text else { return none }
+            return BluetoothQuestion { device: id, name: its["Alias"]?.text ?? id, kind: one.kind, code: one.code }
+        }.toArray()
+    }
+
+    fn tell(_ next: BluetoothState) {
+        if next == told { return }
+        for one in next.paired where one.isConnected && !told.devices.contains(where: { $0.id == one.id && $0.isConnected }) {
+            said("\(one.kind) connected")
+        }
+
+        told = next
+        changed.send(next)
+    }
+
+    fn set(_ path: String, _ interface: String, _ property: String, _ value: Variant) async throws {
+        _ = try await connection.ask(Message.call(Things.service, path, "org.freedesktop.DBus.Properties", "Set").with(interface).with(property).with(value))
+    }
+
+    public fn state() async throws -> BluetoothState => told
+
+    public fn setOn(_ isOn: Bool) async throws {
+        guard let (radio, _) = try await things().radio else { throw refused("there is no Bluetooth on this computer") }
+        // For the next start as well, and first: what fails now may be there by then.
+        if isOn {
+            if File.exists(offFile) { try File.remove(offFile) }
+            try? unblocks()
+        } else {
+            try File.write(offFile, "")
+        }
+
+        greeted = radio
+        try await set(radio, Things.adapter, "Powered", .Flag(isOn))
+        wake.trySend(true)
+    }
+
+    public fn look() async throws {
+        // In a test there is nobody who asks.
+        guard let caller = Caller.current?.name else { throw refused("nobody asks") }
+        if !lookers.contains(caller) { lookers.append(caller) }
+        agent.attend(true)
+        // It may have gone before it was written down.
+        let isThere = (try? await connection.ask(Message.call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetNameOwner").with(caller))) != none
+        if !isThere { left(caller) }
+        wake.trySend(true)
+    }
+
+    fn device(_ id: String) async throws -> (path: String, its: Variant) {
+        let things = try await things()
+        guard let path = things.path(of: id), let its = things.devices.first(where: { $0.path == path })?.its else { throw refused("that device is not there any more") }
+        return (path, its)
+    }
+
+    public fn connect(_ id: String) async throws {
+        let (path, its) = try await device(id)
+        let name = its["Alias"]?.text ?? id
+        if !(its["Paired"]?.isTrue ?? false) { try await pair(path, name) }
+        if away.contains(path) {
+            away.removeAll { $0 == path }
+            try await set(path, Things.device, "Trusted", .Flag(true))
+        }
+
+        do {
+            _ = try await connection.ask(.call(Things.service, path, Things.device, "Connect"), within: .seconds(30))
+        } catch let error as ServiceError {
+            // A telephone is paired, and has nothing that is used here.
+            if error.name == "org.bluez.Error.AlreadyConnected" || error.name == "org.bluez.Error.NotAvailable" || error.name.hasSuffix(".ProfileUnavailable") { return }
+            throw BluetoothKeeper.unreachable(name)
+        } catch let error as BusError {
+            guard case .TimedOut = error else { throw error }
+            // BlueZ would go on with it for as long as it runs.
+            _ = try? await connection.ask(.call(Things.service, path, Things.device, "Disconnect"))
+            throw BluetoothKeeper.unreachable(name)
+        }
+    }
+
+    static fn unreachable(_ name: String) -> ServiceError => ServiceError(ServiceError.failed, "“\(name)” cannot be reached: it may be off or too far away")
+
+    /// Ends the pairing of a device that did not answer in half a minute, where it is not
+    /// the user who is waited for.
+    fn giveUp(_ path: String, _ turn: Int) async {
+        if turn != pairings || !pairing.contains(path) || agent.open.contains(where: { $0.path == path }) { return }
+        let its = (try? await things())?.devices.first { $0.path == path }?.its
+        if its?["Connected"]?.isTrue ?? false { return }
+        isUnreachable = true
+        _ = try? await connection.ask(.call(Things.service, path, Things.device, "CancelPairing"))
+    }
+
+    fn pair(_ path: String, _ name: String) async throws {
+        // One at a time, as the user is asked.
+        if !pairing.isEmpty { throw refused("another device is being paired already") }
+        pairing.append(path)
+        pairings += 1
+        isUnreachable = false
+        isDeclined = false
+        let (me, turn) = (self, pairings)
+        let limit = Task.detached {
+            guard (try? await Task.sleep(for: .seconds(30))) != none else { return }
+            await me.giveUp(path, turn)
+        }
+
+        defer {
+            limit.cancel()
+            pairing.removeAll { $0 == path }
+            agent.end(path)
+        }
+
+        do {
+            _ = try await connection.ask(.call(Things.service, path, Things.device, "Pair"), within: .minutes(2))
+        } catch let error as BusError {
+            guard case .TimedOut = error else { throw error }
+            _ = try? await connection.ask(.call(Things.service, path, Things.device, "CancelPairing"))
+            throw ServiceError(ServiceError.failed, "“\(name)” was not paired: it waited too long")
+        } catch let error as ServiceError {
+            if isUnreachable { throw BluetoothKeeper.unreachable(name) }
+            match error.name {
+                case "org.bluez.Error.AlreadyExists"                         => ()
+                case "org.bluez.Error.AuthenticationFailed" where isDeclined => throw ServiceError(ServiceError.failed, "“\(name)” was not paired")
+                case "org.bluez.Error.AuthenticationCanceled", "org.bluez.Error.AuthenticationRejected" => {
+                    throw ServiceError(ServiceError.failed, "“\(name)” was not paired")
+                }
+                case "org.bluez.Error.AuthenticationFailed"    => throw ServiceError(ServiceError.failed, "“\(name)” was not paired: the code may be another")
+                case "org.bluez.Error.AuthenticationTimeout"   => throw ServiceError(ServiceError.failed, "“\(name)” was not paired: it waited too long")
+                case "org.bluez.Error.ConnectionAttemptFailed" => throw BluetoothKeeper.unreachable(name)
+                case _                                         => throw error
+            }
+        }
+
+        try await set(path, Things.device, "Trusted", .Flag(true))
+    }
+
+    public fn disconnect(_ id: String) async throws {
+        let (path, its) = try await device(id)
+        if (its["Icon"]?.text ?? "").hasPrefix("input-") {
+            if !away.contains(path) { away.append(path) }
+            try await set(path, Things.device, "Trusted", .Flag(false))
+        }
+
+        do {
+            _ = try await connection.ask(.call(Things.service, path, Things.device, "Disconnect"))
+        } catch let error as ServiceError {
+            if error.name != "org.bluez.Error.NotConnected" { throw error }
+        }
+    }
+
+    public fn forget(_ id: String) async throws {
+        let things = try await things()
+        guard let (radio, _) = things.radio, let path = things.path(of: id) else { throw refused("that device is not known here") }
+        _ = try await connection.ask(Message.call(Things.service, radio, Things.adapter, "RemoveDevice").with(ObjectPath.from(path)!))
+    }
+
+    public fn answer(_ id: String, _ isYes: Bool, _ code: String) async throws {
+        let path = try await device(id).path
+        if !isYes { isDeclined = true }
+        if agent.hear(path, isYes, code) { return }
+        // A code that is only shown waits for no answer: the user gave up.
+        let isAsked = agent.open.contains { $0.path == path }
+        if !isYes && (isAsked || pairing.contains(path)) {
+            if pairing.contains(path) {
+                _ = try await connection.ask(.call(Things.service, path, Things.device, "CancelPairing"))
+            } else {
+                _ = try? await connection.ask(.call(Things.service, path, Things.device, "Disconnect"))
+            }
+
+            agent.end(path)
+            return
+        }
+
+        throw refused("nothing is asked of that device")
+    }
+}

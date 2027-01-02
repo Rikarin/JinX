@@ -1,0 +1,35 @@
+# Bluetooth: io.jinx.Bluetooth on the system's D-Bus, which starts this, as a radio does.
+
+[Unit]
+Description=JinX Bluetooth
+Documentation=https://github.com/Rikarin/JinX
+After=bluetooth.service
+
+[Service]
+Type=notify
+NotifyAccess=main
+ExecStart=/usr/bin/jinx-bluetooth
+
+# root for being BlueZ's agent, and for lifting the lock that a key for all radios puts on
+# this one.
+CapabilityBoundingSet=
+DevicePolicy=closed
+DeviceAllow=/dev/rfkill rw
+StateDirectory=jinx-bluetooth
+
+NoNewPrivileges=yes
+MemoryDenyWriteExecute=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+
+Restart=on-failure
+RestartSec=1

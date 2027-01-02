@@ -1,0 +1,202 @@
+module Services
+
+import DBus
+
+/// A device by Bluetooth: one that is paired, or one that is near and can be.
+@record
+@derive(Equatable)
+public struct BluetoothDevice: Sendable {
+    public static let keyboard = "keyboard"
+    public static let pointer = "pointer"
+    public static let headphones = "headphones"
+    public static let speaker = "speaker"
+    public static let gamepad = "gamepad"
+    public static let phone = "phone"
+    public static let computer = "computer"
+    public static let other = "other"
+
+    /// Its address, by which it is known: "AA:BB:CC:DD:EE:FF".
+    public var id: String
+
+    /// What it calls itself.
+    public var name: String
+
+    /// `BluetoothDevice.keyboard` to `other`.
+    public var kind: String
+
+    /// Whether it is kept, and connects by itself.
+    public var isPaired: Bool
+    public var isConnected: Bool
+
+    /// How much its battery has left, of a hundred; less than 0 where it does not say.
+    public var battery: Int
+}
+
+/// What the user has to do or say for a device to be paired.
+@record
+@derive(Equatable)
+public struct BluetoothQuestion: Sendable {
+    /// Whether the device shows the same code.
+    public static let compare = "compare"
+
+    /// The code is to be typed on the device, with Return after it.
+    public static let type = "type"
+
+    /// The code that the device shows, or that its manual has, is to be said.
+    public static let enter = "enter"
+
+    /// Whether the device, which asked for it, may be paired.
+    public static let allow = "allow"
+
+    /// Of which device, by its address and its name.
+    public var device: String
+    public var name: String
+
+    /// `BluetoothQuestion.compare`, `type`, `enter` or `allow`.
+    public var kind: String
+
+    /// The code, for those that have one.
+    public var code: String
+}
+
+@record
+@derive(Equatable)
+public struct BluetoothState: Sendable {
+    public static let unknown = BluetoothState { hasBluetooth: false, isOn: false, isLooking: false, name: "", devices: [], questions: [] }
+
+    /// Whether there is a radio for it, and whether that is on.
+    public var hasBluetooth: Bool
+    public var isOn: Bool
+
+    /// Whether devices are looked for, which see this computer meanwhile.
+    public var isLooking: Bool
+
+    /// What the computer is called by others.
+    public var name: String
+
+    /// The paired ones, those that are connected first, and then those that are near.
+    public var devices: BluetoothDevice[]
+    public var questions: BluetoothQuestion[]
+}
+
+extension BluetoothState {
+    public var paired: BluetoothDevice[] => devices.filter { $0.isPaired }.toArray()
+    public var near: BluetoothDevice[] => devices.filter { !$0.isPaired }.toArray()
+}
+
+/// Bluetooth on this computer.
+///
+/// A device that was paired connects by itself, and was let do so by who paired it. Nobody
+/// else finds the computer or pairs with it unless someone looks for devices here.
+@service("io.jinx.Bluetooth", name: "io.jinx.Bluetooth", path: "/io/jinx/Bluetooth", version: 1)
+public protocol Bluetooth: Sendable {
+    fn state() async throws -> BluetoothState
+
+    /// Turns the radio on or off, also for the next start.
+    fn setOn(_ isOn: Bool) async throws
+
+    /// Looks for devices, and lets them see this computer, until the connection that asked
+    /// for it is closed.
+    fn look() async throws
+
+    /// Connects a device, and pairs it first where it is not. What the user has to do for
+    /// that is among the questions meanwhile.
+    fn connect(_ id: String) async throws
+    fn disconnect(_ id: String) async throws
+
+    /// Forgets a device: it has to be paired again.
+    fn forget(_ id: String) async throws
+
+    /// Answers the question of a device: whether it is so, and the code where that was asked.
+    fn answer(_ id: String, _ isYes: Bool, _ code: String) async throws
+
+    /// Something is another than it was: all there is now.
+    var changed: Signal<BluetoothState> { get }
+}
+
+extension BluetoothState {
+    /// Tells how it is, and again each time that is other, for as long as the connection
+    /// is there.
+    public static async fn follow(_ connection: Connection, _ told: @escaping @Sendable (BluetoothState) -> ()) throws {
+        let bluetooth = BluetoothClient(connection)
+        // Before it is asked, or a change in between is missed.
+        let changes = try await bluetooth.changed.values()
+        told(try await bluetooth.state())
+        for await state in changes {
+            told(state)
+        }
+    }
+}
+
+/// What is to be otherwise with Bluetooth.
+@derive(Equatable)
+public union BluetoothWish: Sendable {
+    Turn(Bool)
+
+    /// A device by its address, as in all that follow.
+    Connect(String)
+    Disconnect(String)
+    Forget(String)
+
+    /// Whether it is so, and the code where one was asked.
+    Answer(String, Bool, String)
+}
+
+extension BluetoothWish {
+    public async fn tell(_ connection: Connection) throws {
+        // Someone may be typing a code meanwhile.
+        let bluetooth = BluetoothClient(connection, patience: .minutes(3))
+        match self {
+            case .Turn(let isOn)                      => try await bluetooth.setOn(isOn)
+            case .Connect(let id)                     => try await bluetooth.connect(id)
+            case .Disconnect(let id)                  => try await bluetooth.disconnect(id)
+            case .Forget(let id)                      => try await bluetooth.forget(id)
+            case .Answer(let id, let isYes, let code) => try await bluetooth.answer(id, isYes, code)
+        }
+    }
+
+    /// The device that is connected or disconnected by it, which takes a while.
+    var device: String? => match self {
+        case .Connect(let id), .Disconnect(let id) => id
+        case _                                     => none
+    }
+}
+
+/// Bluetooth as whoever changes it is to see it, as `NetworkHopes`: a switch is where it was
+/// put at once.
+public struct BluetoothHopes: Sendable {
+    var heard: BluetoothState = .unknown
+    var isOn: Bool? = none
+
+    /// The devices that are being connected or disconnected.
+    public var busy: String[] = []
+
+    public init() { }
+
+    public mutating fn ask(_ wish: BluetoothWish) {
+        if case .Turn(let isOn) = wish { self.isOn = isOn }
+        if let device = wish.device, !busy.contains(device) { busy.append(device) }
+    }
+
+    public mutating fn hear(_ state: BluetoothState) {
+        heard = state
+        if state.isOn == isOn { isOn = none }
+    }
+
+    /// It is done, or will not come about: how it is was heard.
+    public mutating fn settle(_ wish: BluetoothWish) {
+        if case .Turn(_) = wish { isOn = none }
+        if let device = wish.device {
+            busy.removeAll { $0 == device }
+        }
+    }
+
+    public var state: BluetoothState {
+        get {
+            var its = heard
+            its.isOn = isOn ?? its.isOn
+            if !its.isOn { its.devices = its.paired }
+            return its
+        }
+    }
+}
