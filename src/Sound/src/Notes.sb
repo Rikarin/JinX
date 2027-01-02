@@ -1,0 +1,88 @@
+module SoundService
+
+import Sable.Math
+import Services
+
+/// A sound of the system's, as it is made: tones of bells, and a bit of noise. They are
+/// ours, and no recordings.
+public struct Notes: Sendable {
+    /// The pitch in Hz, when it begins and how long it rings, in seconds, and how loud.
+    public struct Tone: Sendable {
+        var pitch: F64
+        var start: F64
+        var length: F64
+        var level: F64
+    }
+
+    public static let rate: Int = 48_000
+    var tones: Tone[] = []
+
+    /// A rustle: its start, length and loudness, and how dull it is, from 0 to 1.
+    var rustles: (start: F64, length: F64, level: F64, dullness: F64)[] = []
+
+    public static fn of(_ name: String) -> Notes? {
+        fn tone(_ pitch: F64, _ start: F64, _ length: F64, _ level: F64) -> Tone => Tone { pitch: pitch, start: start, length: length, level: level }
+        var notes = Notes()
+        match name {
+            case SystemSound.alert  => notes.tones = [tone(587.33, 0, 0.5, 0.3), tone(880, 0.07, 0.6, 0.25)]
+            case SystemSound.volume => notes.tones = [tone(1046.5, 0, 0.09, 0.28)]
+            case SystemSound.capture => {
+                notes.rustles = [(0, 0.035, 0.35, 0.3), (0.075, 0.05, 0.28, 0.5)]
+                notes.tones = [tone(2093, 0, 0.03, 0.08)]
+            }
+            case SystemSound.trash => {
+                notes.rustles = [(0, 0.14, 0.3, 0.75), (0.1, 0.18, 0.34, 0.6), (0.24, 0.3, 0.26, 0.85)]
+                notes.tones = [tone(164.81, 0.3, 0.25, 0.14)]
+            }
+            case _ => return none
+        }
+
+        return notes
+    }
+
+    /// Both channels of it, one sample of each in turn.
+    public fn samples() -> F32[] {
+        let end = max(tones.map { $0.start + $0.length }.max() ?? 0, rustles.map { $0.start + $0.length }.max() ?? 0)
+        let count = Int(end * F64(Notes.rate)) + 1
+        var mixed = F64[](repeating: 0, count: count)
+        for tone in tones {
+            Notes.add(into: &mixed, tone.start, tone.length) { time in
+                // The second and the third partial of a bell go sooner.
+                let turn = 2 * F64.pi * tone.pitch * time
+                let gone = time / tone.length
+                return tone.level * (F64.sin(turn) + 0.35 * F64.sin(turn * 2.01) * (1 - gone) + 0.15 * F64.sin(turn * 3.03) * (1 - gone) * (1 - gone)) / 1.5
+            }
+        }
+
+        // The same each time: no clock and no chance is in it.
+        var seed: U32 = 0x2f6e_2b1
+        for (start, length, level, dullness) in rustles {
+            var last = 0.0
+            Notes.add(into: &mixed, start, length) { _ in
+                seed = seed &* 1_664_525 &+ 1_013_904_223
+                last = last * dullness + (F64(seed >> 8) / 8_388_608 - 1) * (1 - dullness)
+                return last * level * 2
+            }
+        }
+
+        var both: F32[] = []
+        both.reserveCapacity(count * 2)
+        for one in mixed {
+            let held = F32(one > 1 ? 1 : one < -1 ? -1 : one)
+            both.append(held)
+            both.append(held)
+        }
+
+        return both
+    }
+
+    static fn add(into mixed: inout F64[], _ start: F64, _ length: F64, _ value: (F64) -> F64) {
+        let (first, count) = (Int(start * F64(rate)), Int(length * F64(rate)))
+        for at in 0..<count where first + at < mixed.count {
+            // In at once, but without a crack, and out until nothing is left.
+            let (time, gone) = (F64(at) / F64(rate), F64(at) / F64(count))
+            let rise = time < 0.002 ? time / 0.002 : 1
+            mixed[first + at] += value(time) * rise * (1 - gone) * (1 - gone)
+        }
+    }
+}

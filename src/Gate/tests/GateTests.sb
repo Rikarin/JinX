@@ -20,6 +20,22 @@ fn settings(_ member: String) -> Message => .call("io.jinx.Settings", "/io/jinx/
 fn portal(_ interface: String, _ member: String, at path: String = Desktop) -> Message => .call("org.freedesktop.portal.Desktop", path, interface, member)
 
 @test
+fn onlyTheSettingsSayWhereSoundGoes() {
+    fn sound(_ member: String) -> Message => .call("io.jinx.Sound", "/io/jinx/Sound", "io.jinx.Sound", member)
+    let (plain, settings) = (GateRules("io.jinx.Chess"), GateRules("io.jinx.SystemSettings", changesSystem: true))
+    expect(plain.outgoing(sound("Play").with("alert")) == .Passes)
+    for member in ["State", "SetVolume", "SetMuted", "Choose"] {
+        expect(plain.outgoing(sound(member)) != .Passes, member)
+        expect(settings.outgoing(sound(member)) == .Passes, member)
+    }
+
+    // What else plays is not told to it.
+    let changed = Message.signal("/io/jinx/Sound", "io.jinx.Sound", "Changed")
+    expect(plain.incoming(changed, for: ":1.5") == .Dropped)
+    expect(settings.incoming(changed, for: ":1.5") == .Passes)
+}
+
+@test
 fn itsOwnSettingsAreIts() {
     let values: [String: Variant] = ["sound": .Flag(true)]
     expect(isLet(settings("Write").with("io.jinx.Chess").with(values)))
@@ -233,6 +249,7 @@ fn onlyWhatNamesAnApplicationIsStarted() {
     }
 
     let more = Gatekeeper.parse(["--app", "io.jinx.Chess", "--logs", "--settings", "--", "/usr/bin/true"])!
+    expect(!more.hasMicrophone && Gatekeeper.parse(["--app", "io.jinx.Chess", "--microphone", "--", "/usr/bin/true"])!.hasMicrophone)
     expect(more.hasLogs && more.changesSystem && !more.hasNetwork)
     let after = Gatekeeper.parse(["--app", "io.jinx.Chess", "--", "/usr/bin/true", "--logs", "--settings"])!
     expect(!after.hasLogs && !after.changesSystem)

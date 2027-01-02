@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# PipeWire and WirePlumber for a test, of the image's versions and with its
+# configuration: Debian's are older, and have not what src/Sound and the access of
+# applications go by. Less of them is built than base/recipes does, and pw-cat more,
+# which plays and records here.
+# usage: install-sound <folder of the recipes pipewire and wireplumber>
+set -euo pipefail
+recipes=$1
+build() {
+    local name=$1 archive; shift
+    archive=$(jinx-fetch "$name")
+    mkdir "/tmp/$name"
+    tar xf "$archive" -C "/tmp/$name" --strip-components=1
+    CC=clang meson setup "/tmp/$name/build" "/tmp/$name" --prefix=/usr --libdir=lib --sysconfdir=/etc --buildtype=release "$@"
+    ninja -C "/tmp/$name/build" install
+    ldconfig
+    rm -rf "/tmp/$name" "$archive"
+}
+
+build pipewire --auto-features=disabled -Dsession-managers=[] -Dspa-plugins=enabled -Daudioconvert=enabled -Daudiomixer=enabled \
+    -Dcontrol=enabled -Dsupport=enabled -Dalsa=enabled -Dpipewire-alsa=enabled -Ddbus=enabled -Dudev=enabled \
+    -Dsndfile=enabled -Dpw-cat=enabled -Dlegacy-rtkit=false -Drlimits-install=false -Dpam-defaults-install=false
+build wireplumber --auto-features=disabled -Dsystem-lua=true -Dintrospection=disabled -Ddoc=disabled -Dtests=false \
+    -Ddbus-tests=false -Dsystemd-system-service=false -Dsystemd-user-service=false
+for program in pipewire pipewire-pulse; do
+    install -D -m 644 "$recipes/pipewire/jinx.conf" "/usr/share/pipewire/$program.conf.d/jinx.conf"
+done
+install -D -m 644 "$recipes/pipewire/client.conf" /usr/share/pipewire/client.conf.d/jinx.conf
+install -D -m 644 "$recipes/pipewire/applications.conf" /usr/share/pipewire/pipewire.conf.d/applications.conf
+install -D -m 644 "$recipes/wireplumber/jinx.conf" /usr/share/wireplumber/wireplumber.conf.d/jinx.conf
+install -D -m 644 "$recipes/wireplumber/jinx-access.lua" /usr/share/wireplumber/scripts/jinx-access.lua
+mkdir -p /etc/alsa/conf.d
+for file in 50-pipewire.conf 99-pipewire-default.conf; do
+    ln -sf "/usr/share/alsa/alsa.conf.d/$file" "/etc/alsa/conf.d/$file"
+done

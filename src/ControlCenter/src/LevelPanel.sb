@@ -1,0 +1,47 @@
+module ControlCenter
+
+import Anbu
+import Sable.Drawing
+import Sable.Math
+import Theme
+
+/// How loud it has just become, below the bar for a moment: what the keys for it show.
+public final class LevelPanel {
+    static let corner: Int = 16
+    let panel: Element = Element("level-panel")
+    let name: Element = Element("level-name")
+    let line: Element = Element("level-line")
+    let track: Element = Element("level-track")
+    let fill: Element = Element("level-fill")
+    var sign: Element? = none
+
+    public init(in document: Document) {
+        let words = Element("level-words")
+        track.append(fill)
+        line.append(track)
+        words.append(name)
+        words.append(line)
+        panel.append(words)
+        document.root.append(panel)
+    }
+
+    /// `level` is from 0 to 1, and `icon` the name of a symbol.
+    public fn show(_ name: String, _ icon: String, _ level: F64) {
+        self.name.text = name
+        sign?.removeFromParent()
+        let next = ControlTile.icon(icon)
+        panel.insert(next, at: 0)
+        sign = next
+        fill.setStyle("width", "\(Int((level * 100).rounded()))%")
+    }
+
+    /// The sign of a speaker that is so loud.
+    public static fn speaker(_ volume: F64, isMuted: Bool) -> String =>
+        isMuted || volume == 0 ? "volume-off" : volume < 0.34 ? "volume-low" : volume < 0.67 ? "volume-medium" : "volume-high"
+
+    public fn glass() -> Rect[] {
+        var parts: Rect[] = []
+        Glass.round(Glass.cells(of: panel.bounds), corner: LevelPanel.corner, into: &parts)
+        return parts
+    }
+}

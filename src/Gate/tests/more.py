@@ -6,6 +6,7 @@ def can(what, do):
     except OSError: print(what, 'no', flush=True)
 
 print('shared', *sorted(os.listdir(os.environ['JINX_SHARED'])), flush=True)
+print('sound', open(os.path.dirname(os.environ['PIPEWIRE_REMOTE']) + '/whose').read().strip(), flush=True)
 can('the log', lambda: os.stat('/etc/machine-id') and os.listdir('/var/log/journal'))
 can('to write it', lambda: open('/var/log/journal/mine', 'w'))
 can("the user's files", lambda: os.listdir(sys.argv[1].removeprefix('in=') + '/home/Documents'))

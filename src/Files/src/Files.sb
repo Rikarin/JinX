@@ -71,6 +71,9 @@ public final class Files {
     var begins: () -> () = { }
     var tells: (String, String) -> () = { _, _ in }
 
+    /// Plays one of the system's sounds.
+    public var plays: (String) -> () = { _ in }
+
     public var informs: (FilePath[]) -> () = { _ in }
 
     /// Is to ask which application files are to be opened in.
@@ -800,7 +803,11 @@ public final class Files {
             reader.read(folder)
         }
 
-        if let (title, text) = WorkProgress.problem(of: result) { tells(title, text) }
+        if let (title, text) = WorkProgress.problem(of: result) {
+            tells(title, text)
+        } else if purpose == .Empty && !result.wasCanceled {
+            plays(SystemSound.trash)
+        }
     }
 
     // What a user does with what is selected.
@@ -855,7 +862,7 @@ public final class Files {
         }
     }
 
-    fn emptyTrash() => start(.Empty(trash.items().map { $0.path }))
+    fn emptyTrash() => start(.Empty(trash.items().map { $0.path }), .Empty)
 
     fn paste(_ files: FilePath[], moves: Bool) => put(files, in: now.folder, moves: moves)
 

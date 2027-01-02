@@ -1,0 +1,65 @@
+module Services
+
+import DBus
+
+/// What the system itself is heard of. Settings of the shell, as when it locks.
+@derive(Equatable)
+public struct SoundSettings: Sendable {
+    /// Whether what the user does has a sound, such as emptying the Trash.
+    public var hasEffects: Bool = true
+
+    /// Whether a change of the volume is heard.
+    public var hasFeedback: Bool = false
+
+    public init() { }
+
+    /// Of values of the shell's settings. What is not among them is as `self` has it.
+    public fn with(_ values: [String: Variant]) -> SoundSettings {
+        var its = self
+        if let effects = values[SoundSettings.effectsName] { its.hasEffects = effects.isTrue }
+        if let feedback = values[SoundSettings.feedbackName] { its.hasFeedback = feedback.isTrue }
+        return its
+    }
+
+    /// What of them is another than in others, as the settings have it.
+    public fn values(besides others: SoundSettings) -> [String: Variant] {
+        var values: [String: Variant] = [:]
+        if hasEffects != others.hasEffects { values[SoundSettings.effectsName] = .Flag(hasEffects) }
+        if hasFeedback != others.hasFeedback { values[SoundSettings.feedbackName] = .Flag(hasFeedback) }
+        return values
+    }
+
+    /// Whether one of the system's sounds is heard. An alert always is.
+    public fn has(_ sound: String) -> Bool => sound == SystemSound.alert || (sound == SystemSound.volume ? hasFeedback : hasEffects)
+
+    /// Tells how they are, and again each time that is other, for as long as the
+    /// connection is there.
+    public static async fn follow(_ connection: Connection, _ told: @escaping @Sendable (SoundSettings) -> ()) throws {
+        let store = SettingsClient(connection)
+        // Before it is read, or a change in between is missed.
+        let changes = try await store.changed.values()
+        var values: [String: Variant] = [:]
+        for state in try await store.list(ShellSettings.domain) {
+            values[state.declaration.name] = state.value
+        }
+
+        var now = SoundSettings().with(values)
+        told(now)
+        for await change in changes where change.domain == ShellSettings.domain {
+            let next = now.with(change.values)
+            if next != now {
+                now = next
+                told(next)
+            }
+        }
+    }
+
+    static let effectsName = "sound.effects"
+    static let feedbackName = "sound.feedback"
+
+    /// For the settings service, which declares them.
+    static let declarations: SettingDeclaration[] = [
+        SettingDeclaration { name: effectsName, standard: .Flag(true), limits: [], choices: [], summary: "Whether what the user does has a sound, such as emptying the Trash" },
+        SettingDeclaration { name: feedbackName, standard: .Flag(false), limits: [], choices: [], summary: "Whether a change of the volume is heard" },
+    ]
+}

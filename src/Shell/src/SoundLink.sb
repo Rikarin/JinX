@@ -1,0 +1,68 @@
+module Main
+
+import DBus
+import Sable.Concurrency
+import Services
+
+/// Follows the sound of the session, and has it be otherwise, on threads of its own.
+@immutable
+final class SoundLink {
+    let now: Mutex<SoundHopes> = Mutex(SoundHopes())
+
+    /// In this order: the last is what stays.
+    let asked: Channel<SoundWish> = Channel()
+    let wake: @Sendable () -> ()
+
+    init(wake: @escaping @Sendable () -> ()) {
+        self.wake = wake
+    }
+
+    /// Nothing at all where there is nothing to hear it on, or nobody to ask.
+    var state: SoundState => now.withLock { $0.state }
+
+    /// The service comes after the shell, and may go.
+    fn begin() {
+        let me = self
+        _ = Task.detached {
+            while true {
+                if let connection = try? await Connection.session() {
+                    try? await SoundState.follow(connection) { state in
+                        me.now.withLock { $0.hear(state) }
+                        me.wake()
+                    }
+
+                    connection.close()
+                }
+
+                me.now.withLock { $0 = SoundHopes() }
+                me.wake()
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
+
+        _ = Task.detached {
+            while let wish = await me.asked.receive() {
+                do {
+                    let connection = try await Connection.session()
+                    defer {
+                        connection.close()
+                    }
+
+                    try await wish.tell(connection)
+                } catch {
+                    me.now.withLock { $0.giveUp() }
+                    me.wake()
+                    say("the sound is as it was: \(error)")
+                }
+            }
+        }
+    }
+
+    fn ask(_ wish: SoundWish) {
+        now.withLock { $0.ask(wish) }
+        asked.trySend(wish)
+        wake()
+    }
+
+    fn play(_ sound: String) => ask(.Play(sound))
+}

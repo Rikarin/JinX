@@ -165,6 +165,7 @@ extension Sandbox {
     fn environment(_ variables: [String: String]) -> String[] {
         var made = ["HOME=\(data)", "XDG_RUNTIME_DIR=\(runtime)", "WAYLAND_DISPLAY=wayland-0", "PATH=/usr/bin", "TMPDIR=/tmp"]
         if machine != none { made.append("JINX_MACHINE=\(machineInside)") }
+        if sound != none { made.append("PIPEWIRE_REMOTE=\(soundInside)/pipewire-0") }
         if shared != none { made.append("JINX_SHARED=\(sharedInside)") }
         for name in ["LANG", "LC_ALL", "TZ", "JINX_BUNDLE"] {
             if let value = variables[name] { made.append("\(name)=\(value)") }

@@ -1,0 +1,65 @@
+module JinX
+
+import Sable.IO
+public import Services.{ SoundDevice, SoundHopes, SoundSettings, SoundState, SoundStream, SoundWish, SystemSound }
+import Services
+
+/// The sound of the desktop. An application plays and records by Platform; here are the
+/// system's own sounds, and for its settings how loud it is and where it goes.
+public enum SystemAudio {
+    /// Plays one of the system's own sounds, where the user wants to hear them.
+    ///
+    /// ```sable ignore
+    /// SystemAudio.play(SystemSound.alert)
+    /// ```
+    public static fn play(_ sound: String) {
+        _ = Task.detached {
+            // Without it there is silence, which nobody has to be told of.
+            try? await SystemAudio.change(.Play(sound))
+        }
+    }
+
+    /// Has a device or a program be otherwise. Only the settings of the system may.
+    public static async fn change(_ wish: SoundWish) throws {
+        let connection = try await Connection.session()
+        defer {
+            connection.close()
+        }
+
+        try await wish.tell(connection)
+    }
+
+    /// Tells what there is, and again each time it is other, on a thread of its own;
+    /// nothing where there is no such desktop. Only the settings of the system hear it.
+    public static fn follow(_ told: @escaping @Sendable (SoundState) -> ()) {
+        _ = Task.detached {
+            do {
+                try await SoundState.follow(try await Connection.session(), told)
+            } catch {
+                Console.writeErrorLine("what there is to play on is not known: \(error)")
+            }
+        }
+    }
+
+    /// Which of the system's sounds the user wants, in the same way.
+    public static fn followSettings(_ told: @escaping @Sendable (SoundSettings) -> ()) {
+        _ = Task.detached {
+            do {
+                try await SoundSettings.follow(try await Connection.session(), told)
+            } catch {
+                Console.writeErrorLine("which sounds are wanted is not known: \(error)")
+            }
+        }
+    }
+
+    /// Has those be otherwise. What is the same in both is not written.
+    public static async fn change(_ now: SoundSettings, to next: SoundSettings) throws {
+        let connection = try await Connection.session()
+        defer {
+            connection.close()
+        }
+
+        let values = next.values(besides: now)
+        if !values.isEmpty { try await SettingsClient(connection).write(ShellSettings.domain, values) }
+    }
+}

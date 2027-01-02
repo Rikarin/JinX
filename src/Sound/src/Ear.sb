@@ -1,0 +1,41 @@
+module SoundService
+
+import Platform.Audio
+import Platform.Audio.Alsa
+import Sable.Concurrency
+import Sable.Math
+import Sable.Time
+
+/// Listens to the microphone for a second.
+public enum Ear {
+    /// The loudest that is heard, from 0 to 1.
+    public static fn loudest() throws -> F64 {
+        let backend = AlsaBackend()
+        let microphone = try backend.openCaptureDevice()
+        defer {
+            microphone.dispose()
+        }
+
+        try microphone.start()
+        var block = F32[](repeating: 0, count: 4_800)
+        var loudest: F32 = 0
+        var left = microphone.format.sampleRate
+        let end = Instant.now() + Duration.seconds(6)
+        // By what was heard, and not by the clock: that only ends one that hears nothing.
+        while left > 0 && Instant.now() < end {
+            let frames = microphone.read(&block, frameCount: block.count / microphone.format.channels)
+            if frames == 0 {
+                Thread.sleep(.milliseconds(10))
+                continue
+            }
+
+            left -= frames
+            for one in block[0..<frames * microphone.format.channels] {
+                loudest = max(loudest, one < 0 ? -one : one)
+            }
+        }
+
+        if left > 0 { throw AudioError.Refused("the microphone says nothing") }
+        return F64(loudest)
+    }
+}

@@ -5,7 +5,7 @@ import Sable.Serialize.Json
 
 /// What an application is closed in with: all that it sees of the machine.
 ///
-///     jinx-confine --data <folder> [--shared <folder>] [--bus <socket>] [--system-bus <socket>] [--machine <socket>] [--network] [--no-screen] [--all-files] [--see <path>]... -- <program> <argument>...
+///     jinx-confine --data <folder> [--shared <folder>] [--bus <socket>] [--system-bus <socket>] [--machine <socket>] [--sound <folder>] [--network] [--no-screen] [--all-files] [--see <path>]... -- <program> <argument>...
 ///
 /// Files are let through while it runs: each line of standard input is a `Shown`,
 /// and is answered on standard output, by "shown" or by why not. An empty line is
@@ -26,6 +26,11 @@ public struct Sandbox: Sendable {
 
     /// Where it may ask what the machine does.
     public var machine: String? = none
+
+    /// The folder with the socket of the sound system that it plays by, and records by
+    /// where it is that one. It is a folder, for the socket is another where the sound
+    /// system starts again.
+    public var sound: String? = none
 
     /// A folder in memory that each start of the application has, by which they
     /// find each other. The rest of the runtime folder each has for itself.
@@ -56,6 +61,7 @@ public struct Sandbox: Sendable {
             if let bus { made.append(contentsOf: ["--bus", bus]) }
             if let systemBus { made.append(contentsOf: ["--system-bus", systemBus]) }
             if let machine { made.append(contentsOf: ["--machine", machine]) }
+            if let sound { made.append(contentsOf: ["--sound", sound]) }
             if let shared { made.append(contentsOf: ["--shared", shared]) }
             if hasNetwork { made.append("--network") }
             if !hasScreen { made.append("--no-screen") }
@@ -97,6 +103,7 @@ public struct Sandbox: Sendable {
                 case "--bus"        => made.bus = value
                 case "--system-bus" => made.systemBus = value
                 case "--machine"    => made.machine = value
+                case "--sound"      => made.sound = value
                 case "--shared"     => made.shared = value
                 case "--see"        => made.seen.append(value)
                 case _              => return none
@@ -125,6 +132,8 @@ public struct Sandbox: Sendable {
 
         if let bus { made.append(.Socket(bus, at: "\(runtime)/bus")) }
         if let machine { made.append(.Socket(machine, at: machineInside)) }
+        // One without sound is opened all the same.
+        if let sound, exists(sound) { made.append(.Show(sound, at: soundInside, canWrite: false)) }
         if let systemBus {
             made.append(.Folder("/run/dbus"))
             made.append(.Socket(systemBus, at: "/run/dbus/system_bus_socket"))
@@ -176,13 +185,14 @@ public struct Sandbox: Sendable {
         return made
     }
 
-    /// Where it has `machine` and `shared`.
+    /// Where it has `machine`, `sound` and `shared`.
     var machineInside: String => "\(runtime)/machine"
+    var soundInside: String => "\(runtime)/sound"
     var sharedInside: String => "\(runtime)/app"
 
-    /// Of /etc, what says how text looks, what time it is and what users are
+    /// Of /etc, what says where sound goes, how text looks, what time it is and what users are
     /// called. Nothing else is there.
-    static let settings: String[] = ["fonts", "ld.so.cache", "localtime", "os-release", "passwd", "group", "nsswitch.conf"]
+    static let settings: String[] = ["alsa", "fonts", "ld.so.cache", "localtime", "os-release", "passwd", "group", "nsswitch.conf"]
     static let networkSettings: String[] = ["resolv.conf", "hosts", "ssl"]
 }
 

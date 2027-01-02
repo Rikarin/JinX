@@ -101,9 +101,12 @@ jinx_build() {
     install -d "$DESTDIR/usr/lib/systemd/system"
     install -m 644 "$RECIPE_DIR/jinx-sound@.service" "$RECIPE_DIR/jinx-sound-pulse@.service" "$DESTDIR/usr/lib/systemd/system/"
     local for_whom
-    for for_whom in pipewire pipewire-pulse client; do
+    for for_whom in pipewire pipewire-pulse; do
         install -D -m 644 "$RECIPE_DIR/jinx.conf" "$DESTDIR/usr/share/pipewire/$for_whom.conf.d/jinx.conf"
     done
+
+    install -D -m 644 "$RECIPE_DIR/client.conf" "$DESTDIR/usr/share/pipewire/client.conf.d/jinx.conf"
+    install -m 644 "$RECIPE_DIR/applications.conf" "$DESTDIR/usr/share/pipewire/pipewire.conf.d/applications.conf"
 
     # What a program opens with ALSA is this.
     install -d "$DESTDIR/etc/alsa/conf.d"

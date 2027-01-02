@@ -49,6 +49,12 @@ while True:
 PYTHON
 wait_for 'grep -q ready "$work/said-user"'
 
+# The sound system, which has a place for those that play and one for those that record.
+for whose in plays records; do
+    mkdir -p "$work/run/jinx-sound/$whose"
+    echo "$whose" > "$work/run/jinx-sound/$whose/whose"
+done
+
 app=io.jinx.Trial data=$work/home/Library/Containers/io.jinx.Trial
 mkdir -p "$data"
 cp "$here/app.py" "$data/"
@@ -71,6 +77,8 @@ has 'accounts refused'
 has 'systems-systemd refused'
 has 'about error'
 ! grep -q 'sees the log' "$work/said-app" || fail 'it sees the log'
+has "sound plays ['whose']"
+! grep -q 'where the sound is\|all of the sound' "$work/said-app" || fail 'it has more of the sound than its place'
 has 'not there before'
 has 'chosen the chosen'
 has 'opened with the given'
@@ -107,10 +115,10 @@ grep -qF "$app: refused: $docs/given.txt, which leads elsewhere now" "$work/said
 # change the system's settings can do that, and no more of the rest.
 cp "$here/more.py" "$data/"
 status=0
-JINX_CONFINE=$confine timeout 30 "$gate" --app "$app" --logs --settings -- "$(realpath "$(command -v python3)")" "$data/more.py" "in=$work" \
+JINX_CONFINE=$confine timeout 30 "$gate" --app "$app" --logs --settings --microphone -- "$(realpath "$(command -v python3)")" "$data/more.py" "in=$work" \
     > "$work/said-more" 2>&1 < /dev/null || status=$?
 [ "$status" = 3 ] || fail "with more it ended with $status"
-[ "$(grep -v '^refused: ' "$work/said-more")" = "$(printf '%s\n' 'shared was-here' 'the log yes' 'to write it no' "the user's files no" 'network no')" ] || fail 'with more rights it has others'
+[ "$(grep -v '^refused: ' "$work/said-more")" = "$(printf '%s\n' 'shared was-here' 'sound records' 'the log yes' 'to write it no' "the user's files no" 'network no')" ] || fail 'with more rights it has others'
 
 # What the machine does it asks for, and gets that and no more; what is the user's
 # to end it ends by the number and the start, and nothing else of that number.

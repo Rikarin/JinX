@@ -38,7 +38,13 @@ final class ControlTile {
 
     static fn icon(_ name: String) -> Icon {
         let icon = Icon()
-        icon.art = SymbolLibrary.material.art(named: name)
+        icon.art = art(name)
         return icon
+    }
+
+    static fn art(_ name: String) -> IconArt? => name.isEmpty ? none : SymbolLibrary.material.art(named: name)
+
+    static fn replace(_ key: IconButton, with name: String) {
+        key.leadingIcon.art = art(name)
     }
 }

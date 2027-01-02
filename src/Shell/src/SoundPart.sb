@@ -1,0 +1,148 @@
+module Main
+
+import ControlCenter
+import Platform
+import Platform.Wayland
+import Players
+import Sable.Math
+import Sable.Math.Geometry
+import Sable.Time
+import Services
+
+/// What the keys for the sound and for what plays do, and the panel that shows how loud
+/// it has become.
+final class SoundPart {
+    static let size: Int2 = Int2(266, 72)
+
+    /// As many steps as it takes from silence to the loudest, and of the small ones.
+    static let steps: F64 = 16
+    static let fineSteps: F64 = 64
+
+    let whole: WaylandPlatform
+    let link: SoundLink
+
+    /// What plays, which has keys too.
+    var players: () -> PlayersLink? = { none }
+    var side: (window: PanelWindow, panel: LevelPanel)? = none
+    var until: Instant = .now()
+
+    /// Where it was heard last.
+    var output: String = ""
+
+    /// The key that is down, and when it acts again.
+    var held: (key: U32, isFine: Bool, next: Instant)? = none
+
+    init(on whole: WaylandPlatform) {
+        self.whole = whole
+        let waker = whole.waker
+        link = SoundLink(wake: { waker.wake() })
+        link.begin()
+    }
+
+    fn take(_ key: U32, isDown: Bool, isFine: Bool) {
+        if !isDown {
+            if held?.key == key { held = none }
+            return
+        }
+
+        act(key, isFine: isFine)
+        let isLevel = key == JinxDesktopV1.MachineKey.volumeUp || key == JinxDesktopV1.MachineKey.volumeDown
+        held = isLevel ? (key, isFine, Instant.now() + .milliseconds(400)) : none
+    }
+
+    fn act(_ key: U32, isFine: Bool) {
+        match key {
+            case JinxDesktopV1.MachineKey.play     => tell { $0.isPlaying ? .Pause : .Play }
+            case JinxDesktopV1.MachineKey.next     => tell { _ in .Next }
+            case JinxDesktopV1.MachineKey.previous => tell { _ in .Previous }
+            case JinxDesktopV1.MachineKey.microphone => {
+                guard let input = link.state.input else { return }
+                link.ask(.Mute(input.id, !input.isMuted))
+                show(input.isMuted ? "Microphone on" : "Microphone off", input.isMuted ? "microphone" : "microphone-off", input.isMuted ? input.volume : 0)
+            }
+            case _ => turn(key, isFine: isFine)
+        }
+    }
+
+    fn tell(_ deed: (Player) -> PlayerDeed) {
+        if let link = players(), let first = link.players.first { link.tell(first.id, deed(first)) }
+    }
+
+    fn turn(_ key: U32, isFine: Bool) {
+        guard let output = link.state.output else {
+            show("No Output", "volume-off", 0)
+            return
+        }
+
+        if key == JinxDesktopV1.MachineKey.mute {
+            link.ask(.Mute(output.id, !output.isMuted))
+        } else {
+            let steps = isFine ? SoundPart.fineSteps : SoundPart.steps
+            let isUp = key == JinxDesktopV1.MachineKey.volumeUp
+            // To the next whole step, wherever it was; what was rounded is no step.
+            let at = isUp ? (output.volume * steps + 0.1).floor() + 1 : (output.volume * steps - 0.1).ceiling() - 1
+            link.ask(.Volume(output.id, min(1, max(0, at / steps))))
+            if output.isMuted { link.ask(.Mute(output.id, false)) }
+            link.play(SystemSound.volume)
+        }
+
+        if let now = link.state.output { show(now.title, LevelPanel.speaker(now.volume, isMuted: now.isMuted), now.isMuted ? 0 : now.volume) }
+    }
+
+    /// At the right, below the bar, for a moment.
+    fn show(_ name: String, _ icon: String, _ level: F64) {
+        until = Instant.now() + .milliseconds(1_600)
+        if side == none {
+            guard let display = whole.displays.displays.first else { return }
+            do {
+                let layer = WaylandLayer(level: .Overlay, edges: [.Top, .Right], reserved: 0, keyboard: .Never, isTransparent: true)
+                let window = try PanelWindow(on: whole, display.index, "level", SoundPart.size, layer, sheet: ControlCenter.sheet)
+                side = (window, LevelPanel(in: window.application.document))
+                window.window.pointerArea = []
+                window.window.show()
+            } catch {
+                say("no window for how loud it is: \(error)")
+                return
+            }
+        }
+
+        side?.panel.show(name, icon, level)
+        say("\(name): \(Int((level * 100).rounded()))")
+    }
+
+    fn ask(at now: Instant) {
+        side?.window.platform.asked = now
+    }
+
+    fn take(_ event: PlatformEvent) {
+        _ = side?.window.take(event)
+    }
+
+    /// Whether it wants another frame.
+    fn turn() -> Bool {
+        let now = Instant.now()
+        let output = link.state.output?.title ?? ""
+        if output != self.output {
+            self.output = output
+            say(output.isEmpty ? "sound is not heard" : "sound is heard from \(output)")
+        }
+
+        if let (key, isFine, next) = held, now >= next {
+            act(key, isFine: isFine)
+            held?.next = now + .milliseconds(70)
+        }
+
+        guard let (window, panel) = side else { return false }
+        if now >= until && held == none {
+            window.end()
+            side = none
+            return false
+        }
+
+        window.shade.follow(window.application.document)
+        window.application.document.update()
+        window.blur(panel.glass())
+        window.application.turnFrame()
+        return true
+    }
+}

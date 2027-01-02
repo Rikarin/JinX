@@ -6,6 +6,7 @@ import Anbu.Input
 import Anbu.Testing
 import ControlCenter
 import Players
+import Services
 import Sable.Testing
 import Theme
 
@@ -60,6 +61,33 @@ fn aTileAsksForTheOtherAndShowsWhatIs() {
     expect(ui.query("control-state").elements.map { $0.text }.toArray() == ["On", "On", "On"] && tiles[0].hasClass("on"))
     press(ui, tiles[1])
     expect(said.deeds.last == .Dark(false) && !said.isLeft)
+}
+
+@test
+fn theSoundHasASliderAndItsOutputs() {
+    let (ui, center, said) = shown()
+    fn device(_ id: U32, _ title: String, isChosen: Bool) -> SoundDevice =>
+        SoundDevice { id: id, name: title, title: title, isOutput: true, isChosen: isChosen, volume: 0.5, isMuted: false }
+    let tile = ui.query("sound-tile").single()
+    ui.run(.Layout)
+    expect(tile.bounds.height == 0, "there is nothing to hear it on")
+    center.show(SoundState { devices: [device(1, "Speakers", isChosen: true)], streams: [] })
+    ui.run(.Layout)
+    expect(tile.bounds.height > 0 && ui.query("sound-name").single().text == "Sound")
+    let slider = ui.query("slider").elements[0] as! Slider
+    expect(slider.value == 0.5 && said.deeds.isEmpty, "showing it asks for nothing")
+    slider.value = 0.25
+    expect(said.deeds == [.Sound(.Volume(1, 0.25))])
+
+    center.show(SoundState { devices: [device(1, "Speakers", isChosen: true), device(2, "Headphones", isChosen: false)], streams: [] })
+    expect(ui.query("sound-name").single().text == "Speakers" && ui.query(".sound-output").elements.isEmpty)
+    press(ui, ui.query("sound-head").single().children[1])
+    ui.run(.Layout)
+    expect(ui.query(".sound-output").elements[1].bounds.width > 250, "a press beside its name is one too")
+    press(ui, ui.query(".sound-output").elements[1])
+    expect(said.deeds.last == .Sound(.Choose(2)))
+    press(ui, ui.query("sound-line").single().children[0])
+    expect(said.deeds.last == .Sound(.Mute(1, true)))
 }
 
 @test

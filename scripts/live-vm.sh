@@ -35,7 +35,7 @@ console="$live/console" log="$live/console.log" monitor="$live/monitor" qmp="$li
 size=1920x1080 scale=1
 [ "$(uname -s)" != Darwin ] || { size=3840x2160; scale=2; }
 applications='jinx-activity-monitor jinx-calculator jinx-chess jinx-console jinx-files jinx-hello jinx-meters jinx-system-settings jinx-terminal jinx-text-edit'
-programs="jinx-shell jinx-compositor jinx-settings $applications"
+programs="jinx-shell jinx-compositor jinx-settings jinx-sound $applications"
 
 die() { echo "live-vm.sh: $*" >&2; exit 1; }
 is_running() { [ -s "$live/pid" ] && kill -0 "$(cat "$live/pid")" 2>/dev/null; }
@@ -174,7 +174,7 @@ start() {
 }
 
 # <program>: whose systemd has its unit, the system's or the user's own.
-manager_of() { case "$1" in jinx-settings) echo user ;; *) echo system ;; esac; }
+manager_of() { case "$1" in jinx-settings|jinx-sound) echo user ;; *) echo system ;; esac; }
 # <program>: the unit it is the program of, and that of the desktop that is open.
 file_of() { case "$1" in jinx-shell|jinx-compositor) echo "$1@" ;; *) echo "$1" ;; esac; }
 unit_of() { case "$1" in jinx-shell|jinx-compositor) echo "$1@1000" ;; *) echo "$1" ;; esac; }

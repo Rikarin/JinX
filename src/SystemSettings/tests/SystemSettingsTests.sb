@@ -80,11 +80,12 @@ final class Trial {
     let docks: Mutex<DockSettings[]> = Mutex([])
     let notices: Mutex<NoticeSettings[]> = Mutex([])
     let locks: Mutex<LockSettings[]> = Mutex([])
+    let sounds: Mutex<SoundWish[]> = Mutex([])
 
     init(isGiven: Bool = true) {
         let house = Household([jinx, ada, grace], isGiven: isGiven)
         self.house = house
-        let (dark, docks, notices, locks) = (dark, docks, notices, locks)
+        let (dark, docks, notices, locks, sounds) = (dark, docks, notices, locks, sounds)
         var made: Settings? = none
         base = AppTrial(.InsetWindow(Int2(760, 540)), views: views()) { app in
             let waker = app.platform.waker
@@ -99,7 +100,10 @@ final class Trial {
             }, setLock: { _, next in
                 if next.dimsAfter == 1 { throw SystemError("the disk is full") }
                 locks.withLock { $0.append(next) }
-            })
+            }, setSound: { wish in
+                if wish == .Choose(9) { throw SystemError("the disk is full") }
+                sounds.withLock { $0.append(wish) }
+            }, setEffects: { _, _ in })
         }
 
         settings = made!
@@ -151,7 +155,7 @@ final class Trial {
 @test
 fn aPaneIsFoundByWhatIsInIt() {
     let trial = Trial()
-    expect(trial.all("settings-row").count == 6)
+    expect(trial.all("settings-row").count == 7)
     trial.base.type("passw", into: trial.base.first("search-box"))
     expect(trial.settings.found.map { $0.0 } == [.Users] && trial.settings.found[0].1 == ["Change password"], "\(trial.settings.found)")
     trial.base.press(.Enter, .None)
@@ -184,7 +188,7 @@ fn generalLeadsToOthersAndBack() {
     trial.base.choose("View", "General")
     trial.base.turn()
     let links = trial.all("link-row")
-    expect(links.count == 2 && trial.all("settings-row").count == 6)
+    expect(links.count == 2 && trial.all("settings-row").count == 7)
     trial.base.click("Storage")
     expect(trial.settings.pane.peek() == .Storage)
     trial.base.choose("View", "Back")
@@ -230,6 +234,7 @@ fn whoMayNotifyIsSaidHere() {
     trial.settings.changeNotices({ $0.set("org.example.Mail", allowed: true) })
     trial.settings.changeNotices({ $0.isScheduled = true })
     trial.base.turn { trial.notices.withLock { $0.count == 2 } }
+    trial.base.turn()
     expect(trial.all("select").count == 4)
     expect(trial.notices.withLock { $0.last! }.allowed == ["io.jinx.Chess", "org.example.Mail"])
     // The last is what stays, whatever came before it.
@@ -287,6 +292,32 @@ fn theDockIsAsItIsSaidHere() {
 }
 
 @test
+fn theSoundIsAsItIsSaidHere() {
+    let trial = Trial()
+    trial.base.choose("View", "Sound")
+    expect(trial.settings.pane.peek() == .Sound && trial.all("sound-hint").count == 2, "there is neither a speaker nor a microphone")
+    fn device(_ id: U32, isOutput: Bool, isChosen: Bool) -> SoundDevice =>
+        SoundDevice { id: id, name: "device-\(id)", title: "Device \(id)", isOutput: isOutput, isChosen: isChosen, volume: 0.5, isMuted: false }
+    trial.settings.hear(SoundState {
+        devices: [device(1, isOutput: true, isChosen: true), device(9, isOutput: true, isChosen: false), device(3, isOutput: false, isChosen: true)],
+        streams: [SoundStream { id: 5, application: "Player", isRecording: false, volume: 1, isMuted: false }],
+    })
+    trial.base.turn()
+    expect(trial.all("radio").count == 3 && trial.all("sound-level").count == 3)
+    expect(trial.sounds.withLock { $0.isEmpty }, "showing it asks for nothing")
+    (trial.all("slider").first! as! Slider).value = 0.75
+    trial.base.turn { trial.sounds.withLock { !$0.isEmpty } }
+    expect(trial.sounds.withLock { $0 == [.Volume(1, 0.75)] } && trial.settings.sound.peek().output!.volume == 0.75)
+    // What did not come to be is not shown either.
+    trial.settings.ask(.Choose(9))
+    expect(trial.settings.sound.peek().output!.id == 9)
+    trial.base.turn { trial.settings.sound.peek().output!.id == 1 }
+    trial.base.turn()
+    expect(trial.all("pane-problem").contains { words(in: $0).contains("disk is full") })
+    trial.end()
+}
+
+@test
 fn whatIsLockedCannotBeChanged() {
     let trial = Trial(isGiven: false)
     trial.openUsers()
@@ -305,7 +336,7 @@ fn whatIsUnlockedIsLockedWithTheWindow() {
     var made: Settings? = none
     let base = AppTrial(.InsetWindow(Int2(760, 540)), views: views()) { app in
         let waker = app.platform.waker
-        made = build(app, wake: { waker.wake() }, people: { Household([ada], isGiven: true, gone: gone) }, setDark: { _ in }, setDock: { _, _ in }, setNotices: { _, _ in }, setLock: { _, _ in })
+        made = build(app, wake: { waker.wake() }, people: { Household([ada], isGiven: true, gone: gone) }, setDark: { _ in }, setDock: { _, _ in }, setNotices: { _, _ in }, setLock: { _, _ in }, setSound: { _ in }, setEffects: { _, _ in })
     }
 
     let settings = made!

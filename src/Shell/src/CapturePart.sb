@@ -51,6 +51,9 @@ final class CapturePart {
     /// A file is to be seen; it, or a picture of the trash.
     var glances: (FilePath) -> () = { _ in }
     var discards: (FilePath) -> () = { _ in }
+
+    /// The sound of it.
+    var plays: () -> () = { }
     var tells: (String, String) -> () = { _, _ in }
 
     init(on whole: WaylandPlatform, _ applications: Applications, _ arrangement: ShellLink) {
@@ -189,6 +192,7 @@ final class CapturePart {
         }
 
         guard let first = made.files.first else { return }
+        plays()
         if its.target == .Clipboard {
             copy(first)
             return

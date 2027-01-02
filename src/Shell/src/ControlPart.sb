@@ -28,6 +28,9 @@ final class ControlPart {
     /// The settings of the desktop that were asked for, in this order.
     let asked: Channel<Wish> = Channel()
 
+    /// The sound, which the keys for it have too.
+    let sound: SoundLink
+
     /// Whether the dock hides, as the desktop's settings say.
     var hidesDock: Bool = false
 
@@ -36,7 +39,8 @@ final class ControlPart {
     var side: (window: PanelWindow, center: ControlCenter, display: U32)? = none
     var isClosing: Bool = false
 
-    init(on whole: WaylandPlatform, _ notices: NoticeLink) {
+    init(on whole: WaylandPlatform, _ notices: NoticeLink, _ sound: SoundLink) {
+        self.sound = sound
         self.whole = whole
         self.notices = notices
         let waker = whole.waker
@@ -99,6 +103,7 @@ final class ControlPart {
             case .Quiet(let isOn)        => notices.change { $0.isQuiet = isOn }
             case .Dark(let isOn)         => asked.trySend(Wish(name: DesktopSettings.appearance, value: .Text(isOn ? "dark" : "light")))
             case .HideDock(let isOn)     => asked.trySend(Wish(name: DesktopSettings.dockHiding, value: .Flag(isOn)))
+            case .Sound(let wish)        => sound.ask(wish)
             case .Play(let id, let deed) => link.tell(id, deed)
             case .Open(let player) => {
                 if !opens(player.application) { link.tell(player.id, .Raise) }
@@ -138,6 +143,7 @@ final class ControlPart {
         center.show(isQuiet: notices.board.settings.isQuiet)
         center.show(isDark: window.shade.isDark ?? false)
         center.show(hidesDock: hidesDock)
+        center.show(sound.state)
         center.show(link.players)
         // Laid out first, for what is drawn next to have its blur already.
         window.application.document.update()

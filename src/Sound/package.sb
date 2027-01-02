@@ -1,0 +1,23 @@
+import Sable.Build
+
+// `io.jinx.Sound` on the session's bus: which devices there are, which is used, how loud
+// each and each program is, and the system's own sounds. PipeWire has all of that, and is
+// asked and told by its own programs.
+
+let manifest = Package {
+    name: "sound",
+    version: "0.1.0",
+    publish: false,
+    targets: [
+        .library(path: "src/Sound.sb"),
+        .executable("jinx-sound", path: "src/bin/jinx-sound.sb"),
+    ],
+    modules: [.core("SoundService")],
+    dependencies: [
+        .path("dbus", "../DBus"),
+        .path("service-host", "../ServiceHost"),
+        .path("services", "../Services"),
+        .git("platform", "https://github.com/SableLang/Platform", rev: "6a9a40ebea04c3bddc547a6ddccfabce8ffde456"),
+        .git("audio-alsa", "https://github.com/SableLang/Platform", rev: "6a9a40ebea04c3bddc547a6ddccfabce8ffde456"),
+    ],
+}

@@ -1,0 +1,103 @@
+module SoundService
+
+import Sable.Collections
+import Sable.Serialize.Json
+import Sable.Math
+public import Services
+
+/// What PipeWire has, as `pw-dump` tells it: everything once, and then each thing that
+/// changes, whole.
+public struct Graph: Sendable {
+    var objects: [U32: JsonValue] = [:]
+
+    public init() { }
+
+    /// Takes what was said, a list of objects. One that is gone has no `info`.
+    public mutating fn take(_ said: JsonValue) {
+        for object in said.items ?? [] {
+            guard let number = object["id"]?.int, number >= 0 else { continue }
+            let isGone = object["type"] == none || (object["info"]?.isNull ?? false)
+            if isGone { objects.remove(U32(number)) } else { objects[U32(number)] = object }
+        }
+    }
+
+    /// What a user would know of it.
+    public var state: SoundState {
+        get {
+            var (devices, streams): (SoundDevice[], SoundStream[]) = ([], [])
+            for (id, object) in objects.sorted(by: { $0.0 < $1.0 }) {
+                guard let properties = object["info"]?["props"], let kind = properties["media.class"]?.string else { continue }
+                let (volume, isMuted) = Graph.loudness(of: object)
+                match kind {
+                    case "Audio/Sink", "Audio/Source", "Audio/Source/Virtual" => {
+                        let isOutput = kind == "Audio/Sink"
+                        let name = properties["node.name"]?.string ?? ""
+                        devices.append(SoundDevice {
+                            id: id, name: name, title: route(of: properties, isOutput: isOutput) ?? properties["node.description"]?.string ?? name, isOutput: isOutput,
+                            isChosen: name == chosen(isOutput: isOutput), volume: volume, isMuted: isMuted,
+                        })
+                    }
+                    case "Stream/Output/Audio", "Stream/Input/Audio" => streams.append(SoundStream {
+                        id: id, application: properties["application.name"]?.string ?? properties["node.name"]?.string ?? "", isRecording: kind == "Stream/Input/Audio",
+                        volume: volume, isMuted: isMuted,
+                    })
+                    case _ => ()
+                }
+            }
+
+            return SoundState { devices: devices, streams: streams }
+        }
+    }
+
+    /// The name of the device that is used, which WirePlumber writes down.
+    fn chosen(isOutput: Bool) -> String? {
+        let key = isOutput ? "default.audio.sink" : "default.audio.source"
+        for object in objects.values where object["props"]?["metadata.name"]?.string == "default" {
+            for entry in object["metadata"]?.items ?? [] where entry["key"]?.string == key {
+                return entry["value"]?["name"]?.string
+            }
+        }
+
+        return none
+    }
+
+    /// What of a card with more than one way out is used: its headphones, where they are
+    /// plugged in. None where there is one way alone.
+    fn route(of properties: JsonValue, isOutput: Bool) -> String? {
+        guard let id = properties["device.id"]?.int, let card = objects[U32(id)], let parts = card["info"]?["params"] else { return none }
+        let direction = isOutput ? "Output" : "Input"
+        let all = (parts["EnumRoute"]?.items ?? []).filter { $0["direction"]?.string == direction && $0["available"]?.string != "no" }
+        if all.count < 2 { return none }
+        let part = properties["card.profile.device"]?.int
+        return parts["Route"]?.items?.first { $0["direction"]?.string == direction && (part == none || $0["device"]?.int == part) }?["description"]?.string
+    }
+
+    /// PipeWire multiplies with the cube of what is shown, since the ear does.
+    static fn loudness(of object: JsonValue) -> (F64, Bool) {
+        guard let properties = object["info"]?["params"]?["Props"]?.items?.first else { return (1, false) }
+        let channels = (properties["channelVolumes"]?.items ?? []).compactMap { $0.float }.toArray()
+        let loudest = channels.max() ?? properties["volume"]?.float ?? 1
+        // As a user would say it, without the cube's last digits.
+        return ((F64.cbrt(loudest) * 1000).rounded() / 1000, properties["mute"]?.bool ?? false)
+    }
+}
+
+/// Puts the lines of a program that says one list after another back together.
+public struct Lists: Sendable {
+    var text: String = ""
+
+    public init() { }
+
+    /// A list, once its last line is there. What is no list is passed over.
+    public mutating fn take(_ line: String) -> JsonValue? {
+        if line == "[" { text = "" }
+        text += line
+        text += "\n"
+        if line != "]" { return none }
+        defer {
+            text = ""
+        }
+
+        return try? .parse(text)
+    }
+}

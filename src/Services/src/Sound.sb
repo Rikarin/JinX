@@ -1,0 +1,125 @@
+module Services
+
+import DBus
+
+/// Something that plays, or a microphone.
+@record
+@derive(Equatable)
+public struct SoundDevice: Sendable {
+    /// The sound system's number for it, for as long as it is there.
+    public var id: U32
+
+    /// What stays its as it comes and goes.
+    public var name: String
+
+    /// "Headphones": for the user.
+    public var title: String
+    public var isOutput: Bool
+
+    /// Whether it is the one that is used.
+    public var isChosen: Bool
+
+    /// From 0 to 1, in equal steps for the ear.
+    public var volume: F64
+    public var isMuted: Bool
+}
+
+/// A program that plays or records.
+@record
+@derive(Equatable)
+public struct SoundStream: Sendable {
+    public var id: U32
+
+    /// As it calls itself.
+    public var application: String
+    public var isRecording: Bool
+    public var volume: F64
+    public var isMuted: Bool
+}
+
+@record
+@derive(Equatable)
+public struct SoundState: Sendable {
+    public var devices: SoundDevice[]
+    public var streams: SoundStream[]
+}
+
+extension SoundState {
+    /// The output that is used.
+    public var output: SoundDevice? => devices.first { $0.isOutput && $0.isChosen }
+
+    /// The microphone that is used.
+    public var input: SoundDevice? => devices.first { !$0.isOutput && $0.isChosen }
+}
+
+/// The sound of the user's desktop. An application plays and records by Platform, and not
+/// here: this is where that goes and how loud it is.
+@service("io.jinx.Sound", name: "io.jinx.Sound", path: "/io/jinx/Sound", version: 1)
+public protocol Sound: Sendable {
+    fn state() async throws -> SoundState
+
+    /// Of a device or a stream; what is beyond 0 and 1 is the nearer of them. One that is
+    /// muted stays so.
+    fn setVolume(_ id: U32, _ volume: F64) async throws
+    fn setMuted(_ id: U32, _ isMuted: Bool) async throws
+
+    /// Uses this device from now on, also after it was away.
+    fn choose(_ id: U32) async throws
+
+    /// Plays one of the system's own sounds (`SystemSound`).
+    fn play(_ sound: String) async throws
+
+    /// Something is another than it was: all there is now.
+    var changed: Signal<SoundState> { get }
+}
+
+extension SoundState {
+    /// Tells how it is, and again each time that is other, for as long as the connection
+    /// is there.
+    public static async fn follow(_ connection: Connection, _ told: @escaping @Sendable (SoundState) -> ()) throws {
+        let sound = SoundClient(connection)
+        // Before it is asked, or a change in between is missed.
+        let changes = try await sound.changed.values()
+        told(try await sound.state())
+        for await state in changes {
+            told(state)
+        }
+    }
+}
+
+/// What is to be otherwise with a device or a stream, by its number.
+@derive(Equatable)
+public union SoundWish: Sendable {
+    Volume(U32, F64)
+    Mute(U32, Bool)
+    Choose(U32)
+    Play(String)
+}
+
+extension SoundWish {
+    public async fn tell(_ connection: Connection) throws {
+        let sound = SoundClient(connection)
+        match self {
+            case .Volume(let id, let volume) => try await sound.setVolume(id, volume)
+            case .Mute(let id, let isMuted)  => try await sound.setMuted(id, isMuted)
+            case .Choose(let id)             => try await sound.choose(id)
+            case .Play(let name)             => try await sound.play(name)
+        }
+    }
+}
+
+/// The system's own sounds, by the names that `Sound.play` knows.
+public enum SystemSound {
+    /// Something cannot be done, or wants to be looked at.
+    public static let alert = "alert"
+
+    /// How loud it is now.
+    public static let volume = "volume"
+
+    /// A picture of the screen was taken.
+    public static let capture = "capture"
+
+    /// The Trash was emptied.
+    public static let trash = "trash"
+    public static let all: String[] = [alert, volume, capture, trash]
+}

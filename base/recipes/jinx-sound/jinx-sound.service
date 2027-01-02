@@ -1,0 +1,23 @@
+# How loud it is and where sound goes, for the shell and the settings. The sound itself
+# is jinx-sound@.service, of the system's systemd: this has no card, and asks that.
+
+[Unit]
+Description=JinX sound
+Documentation=https://github.com/Rikarin/JinX
+Requires=dbus.socket
+After=dbus.socket
+ConditionUser=!jinx-login-window
+
+[Service]
+Type=notify
+NotifyAccess=main
+ExecStart=/usr/bin/jinx-sound
+Slice=session.slice
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictSUIDSGID=yes
+Restart=on-failure
+RestartSec=1

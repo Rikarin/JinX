@@ -7,6 +7,7 @@ import Anbu.Input
 import Anbu.Symbols
 public import Players
 import Sable.Drawing
+public import Services.{ SoundState, SoundWish }
 import Theme
 
 /// What the user does in it.
@@ -20,6 +21,9 @@ public union ControlDeed {
 
     /// The dock is to hide until it is wanted, or to stay.
     HideDock(Bool)
+
+    /// The sound is to be otherwise.
+    Sound(SoundWish)
 
     /// A player is to do something, by its name on the bus.
     Play(String, PlayerDeed)
@@ -51,6 +55,7 @@ public final class ControlCenter {
     let quiet: ControlTile
     let dark: ControlTile
     let dock: ControlTile
+    let sound: SoundTile = SoundTile()
     let list: Element = Element("control-players")
     var players: Player[] = []
 
@@ -67,7 +72,9 @@ public final class ControlCenter {
             panel.append(line)
         }
 
+        panel.append(sound.root)
         panel.append(list)
+        sound.does = [weak self] { wish in self?.does?(.Sound(wish)) }
         shade.append(panel)
         document.root.append(shade)
         quiet.turned = [weak self] { isOn in self?.does?(.Quiet(isOn)) }
@@ -93,6 +100,9 @@ public final class ControlCenter {
     public fn show(isDark: Bool) => dark.show(isDark)
 
     public fn show(hidesDock: Bool) => dock.show(hidesDock)
+
+    /// What there is to hear it on; where there is nothing, there is no tile.
+    public fn show(_ state: SoundState) => sound.show(state)
 
     public fn show(_ players: Player[]) {
         let first = players.prefix(ControlCenter.mostPlayers).toArray()

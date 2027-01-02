@@ -1,0 +1,26 @@
+@component LevelRow
+@tag sound-level
+@param settings: Settings
+@param id: U32
+@param name: String
+@param volume: F64
+@param isMuted: Bool
+<!-- How loud a device or a program is. -->
+<style>
+    :host { @apply flex items-center gap-3 py-2 border-b border-line; min-height: 44px; }
+    :host:last-child { border-width: 0px; }
+    level-name { @apply grow; min-width: 0px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+</style>
+<level-name>@name</level-name>
+<Slider class="w-56" use:name="@name" minimum="0" maximum="1" value="@volume" change:value="@turn"/>
+<CheckBox class="self-center" label="Mute" isChecked="@isMuted" change:isChecked="@mute"/>
+
+@code {
+    fn turn(_ next: F64) {
+        if next != volume { settings.ask(.Volume(id, next)) }
+    }
+
+    fn mute(_ isOn: Bool) {
+        if isOn != isMuted { settings.ask(.Mute(id, isOn)) }
+    }
+}

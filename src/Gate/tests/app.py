@@ -53,6 +53,11 @@ ask('anothers', *SETTINGS, 'List', 's', text('io.jinx.Files'))
 ask('dark', *PORTAL, 'org.freedesktop.portal.Settings', 'ReadOne', 'ss', pad(text('org.freedesktop.appearance'), 4) + text('color-scheme'))
 ask('systemd', 'org.freedesktop.systemd1', '/org/freedesktop/systemd1', 'org.freedesktop.systemd1.Manager', 'ListUnits')
 ask('names', *BUS, 'ListNames')
+sound = os.path.dirname(os.environ['PIPEWIRE_REMOTE'])
+print('sound', open(sound + '/whose').read().strip(), sorted(os.listdir(sound)), flush=True)
+try: open(sound + '/mine', 'w'); print('writes where the sound is', flush=True)
+except OSError: pass
+if os.path.exists(work + '/run/jinx-sound'): print('sees all of the sound', flush=True)
 print('shared', *sorted(os.listdir(os.environ['JINX_SHARED'])), flush=True)
 open(os.environ['JINX_SHARED'] + '/was-here', 'w').close()
 for path in ('/etc/machine-id', '/run/log/journal', '/var/log/journal'):

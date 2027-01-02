@@ -45,6 +45,13 @@ EOF
     DESTDIR="$DESTDIR" meson install -C "$BUILDDIR" --no-rebuild
 
     install -D -m 644 "$RECIPE_DIR/jinx-sound-rules@.service" "$DESTDIR/usr/lib/systemd/system/jinx-sound-rules@.service"
+    # No more than its unit gives it: the service that gives places away is not on JinX.
+    local config="$DESTDIR/usr/share/wireplumber/wireplumber.conf"
+    sed -i 's/^\( *\)nice\.level *= -11$/&\n\1rtkit.enabled = false\n\1rtportal.enabled = false/' "$config"
+    [ "$(grep -c 'rtkit.enabled = false' "$config")" = 2 ] \
+        || { echo 'wireplumber: its configuration is another by now' >&2; return 1; }
+
+    install -D -m 644 "$RECIPE_DIR/jinx-access.lua" "$DESTDIR/usr/share/wireplumber/scripts/jinx-access.lua"
     install -D -m 644 "$RECIPE_DIR/jinx.conf" "$DESTDIR/usr/share/wireplumber/wireplumber.conf.d/jinx.conf"
 }
 

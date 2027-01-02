@@ -240,10 +240,13 @@ fn whatIsDoneIsUndone() {
         trial.choose("File", "Put Back")
         trial.turn(until: { names(trial) == "b.txt" })
         expect(names(in: folder) == ".hidden a.png c.txt d")
+        var heard: String[] = []
+        files.plays = { sound in heard.append(sound) }
         trial.choose("File", "Empty Trash…")
         trial.click("Empty Trash")
         trial.turn(until: { names(trial) == "" && !trial.item("File", "Put Back").isEnabled })
         expect(names(in: folder.parent!.appending("data/Trash/files")) == "")
+        expect(heard == [SystemSound.trash])
     }
 }
 

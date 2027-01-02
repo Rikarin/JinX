@@ -56,6 +56,17 @@ public final class Settings {
     let lockProblem: Signal<String> = Signal("")
     let setLock: (LockSettings, LockSettings, @escaping (SystemError?) -> ()) -> ()
 
+    /// What there is to play on and to record with and who does, whoever changed it, and
+    /// which of its own sounds the system has.
+    public let sound: Signal<SoundState> = Signal(SoundState { devices: [], streams: [] })
+    public let effects: Signal<SoundSettings> = Signal(SoundSettings())
+    var hopes: SoundHopes = SoundHopes()
+    let heardSound: Channel<SoundState> = Channel()
+    let heardEffects: Channel<SoundSettings> = Channel()
+    let soundProblem: Signal<String> = Signal("")
+    let setSound: (SoundWish, @escaping (SystemError?) -> ()) -> ()
+    let setEffects: (SoundSettings, SoundSettings, @escaping (SystemError?) -> ()) -> ()
+
     /// What is known of the machine, of the system and of the displays, a line
     /// for each thing.
     let machine: Signal<Fact[]> = Signal([])
@@ -67,11 +78,14 @@ public final class Settings {
     let setDark: (Bool, @escaping (SystemError?) -> ()) -> ()
 
     init(_ users: Users, setDark: @escaping (Bool, @escaping (SystemError?) -> ()) -> (), setDock: @escaping (DockSettings, DockSettings, @escaping (SystemError?) -> ()) -> (),
-        setNotices: @escaping (NoticeSettings, NoticeSettings, @escaping (SystemError?) -> ()) -> (), setLock: @escaping (LockSettings, LockSettings, @escaping (SystemError?) -> ()) -> ()) {
+        setNotices: @escaping (NoticeSettings, NoticeSettings, @escaping (SystemError?) -> ()) -> (), setLock: @escaping (LockSettings, LockSettings, @escaping (SystemError?) -> ()) -> (),
+        setSound: @escaping (SoundWish, @escaping (SystemError?) -> ()) -> (), setEffects: @escaping (SoundSettings, SoundSettings, @escaping (SystemError?) -> ()) -> ()) {
         self.users = users
         self.setDock = setDock
         self.setNotices = setNotices
         self.setLock = setLock
+        self.setSound = setSound
+        self.setEffects = setEffects
         self.setDark = setDark
     }
 
@@ -149,6 +163,39 @@ public final class Settings {
             guard let self, let problem else { return }
             self.lock.value = now
             self.lockProblem.value = Users.sentence(problem)
+        })
+    }
+
+    /// Has a device or a program be otherwise, which is shown at once.
+    public fn ask(_ wish: SoundWish) {
+        hopes.ask(wish)
+        sound.value = hopes.state
+        soundProblem.value = ""
+        setSound(wish, [weak self] { problem in
+            guard let self, let problem else { return }
+            self.hopes.giveUp()
+            self.sound.value = self.hopes.state
+            self.soundProblem.value = Users.sentence(problem)
+        })
+    }
+
+    public fn hear(_ state: SoundState) {
+        hopes.hear(state)
+        sound.value = hopes.state
+    }
+
+    /// Has the system be heard or not, which is shown at once.
+    public fn changeEffects(_ how: (inout SoundSettings) -> ()) {
+        let now = effects.peek()
+        var next = now
+        how(&next)
+        if next == now { return }
+        effects.value = next
+        soundProblem.value = ""
+        setEffects(now, next, [weak self] { problem in
+            guard let self, let problem else { return }
+            self.effects.value = now
+            self.soundProblem.value = Users.sentence(problem)
         })
     }
 

@@ -1,0 +1,126 @@
+module SoundService
+
+import Sable.Collections
+import Sable.Concurrency
+import Sable.Serialize.Json
+import Sable.Process.{ Command }
+public import Services
+import DBus
+
+/// The sound of the session: hears of PipeWire what there is, and tells WirePlumber what
+/// the user wants.
+public actor SoundKeeper: Sound {
+    nonisolated public let changed: Signal<SoundState> = Signal()
+    let said: @Sendable (String) -> ()
+    let player: SoundPlayer
+    var graph: Graph = Graph()
+    var told: SoundState = SoundState { devices: [], streams: [] }
+
+    /// How loud things are to be, by their number, while one before is being told: a
+    /// slider says so many times a second.
+    var wanted: [U32: F64] = [:]
+    var isTelling: Bool = false
+    var settings: SoundSettings = SoundSettings()
+
+    public init(said: @escaping @Sendable (String) -> ()) {
+        self.said = said
+        player = SoundPlayer(said: said)
+    }
+
+    /// Follows PipeWire for as long as the session lasts. It may come later, and be started
+    /// again.
+    public fn begin() {
+        let me = self
+        _ = Task.detached {
+            while true {
+                await me.follow()
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
+    }
+
+    /// The user wants to hear this of the system.
+    public fn use(_ settings: SoundSettings) {
+        self.settings = settings
+    }
+
+    fn follow() async {
+        do {
+            let dump = try Command("pw-dump").arguments(["--monitor", "--no-colors"]).environment("PIPEWIRE_DEBUG", "0").stdin(.Null).stdout(.Piped).stderr(.Null).spawn()
+            defer {
+                dump.kill()
+            }
+
+            var lists = Lists()
+            for try await line in dump.stdout!.lines() {
+                if let list = lists.take(line) { heard(list) }
+            }
+        } catch {
+            said("PipeWire is not heard: \(error)")
+        }
+
+        graph = Graph()
+        tell()
+    }
+
+    fn heard(_ list: JsonValue) {
+        graph.take(list)
+        tell()
+    }
+
+    fn tell() {
+        let now = graph.state
+        if now == told { return }
+        if now.devices.map({ $0.name }).toArray() != told.devices.map({ $0.name }).toArray() {
+            said("devices: \(now.devices.map { $0.title }.joined(separator: ", "))")
+        }
+
+        told = now
+        changed.send(now)
+    }
+
+    public async fn state() throws -> SoundState => told
+
+    public async fn setVolume(_ id: U32, _ volume: F64) throws {
+        try check(id)
+        if !volume.isFinite { throw ServiceError(ServiceError.invalidArguments, "\(volume) is no volume") }
+        wanted[id] = volume < 0 ? 0 : volume > 1 ? 1 : volume
+        if isTelling { return }
+        isTelling = true
+        defer {
+            isTelling = false
+        }
+
+        while let (id, volume) = wanted.first {
+            wanted[id] = none
+            try await control(["set-volume", "\(id)", "\(volume)"])
+        }
+    }
+
+    public async fn setMuted(_ id: U32, _ isMuted: Bool) throws {
+        try check(id)
+        try await control(["set-mute", "\(id)", isMuted ? "1" : "0"])
+    }
+
+    public async fn choose(_ id: U32) throws {
+        if !told.devices.contains(where: { $0.id == id }) { throw ServiceError(ServiceError.invalidArguments, "there is no device \(id)") }
+        try await control(["set-default", "\(id)"])
+    }
+
+    public async fn play(_ sound: String) throws {
+        guard let notes = Notes.of(sound) else { throw ServiceError(ServiceError.invalidArguments, "there is no sound \(sound)") }
+        // With nothing to play it on, there is silence.
+        if told.output != none && settings.has(sound) { player.play(notes) }
+    }
+
+    fn check(_ id: U32) throws {
+        if !told.devices.contains(where: { $0.id == id }) && !told.streams.contains(where: { $0.id == id }) {
+            throw ServiceError(ServiceError.invalidArguments, "nothing has the number \(id)")
+        }
+    }
+
+    fn control(_ arguments: String[]) async throws {
+        let done = try await Command("wpctl").arguments(arguments).environment("PIPEWIRE_DEBUG", "0").stdin(.Null).output()
+        if !done.succeeded { throw ServiceError(ServiceError.failed, "WirePlumber would not: \(done.errors.trimmed())") }
+    }
+}

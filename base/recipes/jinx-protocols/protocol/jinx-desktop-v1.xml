@@ -506,6 +506,26 @@
       <arg name="serial" type="uint"/>
     </event>
 
+    <enum name="machine_key">
+      <entry name="volume_up" value="1"/>
+      <entry name="volume_down" value="2"/>
+      <entry name="mute" value="3"/>
+      <entry name="microphone" value="4" summary="mutes the microphone"/>
+      <entry name="play" value="5" summary="or pause"/>
+      <entry name="next" value="6"/>
+      <entry name="previous" value="7"/>
+    </enum>
+
+    <event name="machine_key">
+      <description summary="a key that is for the machine, and for no application">
+        No window hears of it. The shell acts on it, also while the screen is locked, and
+        does so again and again for as long as it is down.
+      </description>
+      <arg name="key" type="uint" enum="machine_key"/>
+      <arg name="is_down" type="uint" summary="1 where it was pressed, 0 where it was let go"/>
+      <arg name="is_fine" type="uint" summary="1 for a small step: Shift and Option are down"/>
+    </event>
+
     <enum name="window_state" bitfield="true">
       <entry name="active" value="1" summary="what is typed goes to it"/>
       <entry name="minimized" value="2" summary="only the dock shows it"/>

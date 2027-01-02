@@ -31,6 +31,9 @@ public struct Gatekeeper: Sendable {
     /// What it may ask of the machine, if anything.
     public var machine: MachineRules? = none
 
+    /// Whether it may use the microphone. Any may play.
+    public var hasMicrophone: Bool = false
+
     /// Its bundle, where that is not in the system.
     public var seen: String[] = []
     public var command: String[] = []
@@ -40,21 +43,22 @@ public struct Gatekeeper: Sendable {
 
     public init() { }
 
-    ///     jinx-gate --app <identifier> [--network] [--all-files] [--logs] [--settings] [--urgent] [--readings] [--processes] [--files <folder>]... [--see <folder>]... -- <program> <argument>...
+    ///     jinx-gate --app <identifier> [--network] [--all-files] [--logs] [--settings] [--urgent] [--microphone] [--readings] [--processes] [--files <folder>]... [--see <folder>]... -- <program> <argument>...
     public static fn parse(_ arguments: String[]) -> Gatekeeper? {
         var made = Gatekeeper()
         var at = 0
         while at < arguments.count && arguments[at] != "--" {
             var isFlag = true
             match arguments[at] {
-                case "--network"   => made.hasNetwork = true
-                case "--all-files" => made.hasAllFiles = true
-                case "--logs"      => made.hasLogs = true
-                case "--readings"  => made.machine = made.machine ?? .Readings
-                case "--processes" => made.machine = .Processes
-                case "--settings"  => made.changesSystem = true
-                case "--urgent"    => made.isUrgent = true
-                case _             => isFlag = false
+                case "--network"    => made.hasNetwork = true
+                case "--all-files"  => made.hasAllFiles = true
+                case "--logs"       => made.hasLogs = true
+                case "--readings"   => made.machine = made.machine ?? .Readings
+                case "--processes"  => made.machine = .Processes
+                case "--settings"   => made.changesSystem = true
+                case "--microphone" => made.hasMicrophone = true
+                case "--urgent"     => made.isUrgent = true
+                case _              => isFlag = false
             }
 
             if isFlag {
@@ -123,6 +127,8 @@ public struct Gatekeeper: Sendable {
         sandbox.systemBus = "\(socket)-system"
         sandbox.shared = shared
         sandbox.hasNetwork = hasNetwork
+        // PipeWire tells the one from the other by where it was asked.
+        sandbox.sound = "\(runtime)/jinx-sound/\(hasMicrophone ? "records" : "plays")"
         sandbox.seen = seen
         // What `journalctl` reads, of this start and of those before.
         if hasLogs {

@@ -664,6 +664,10 @@ if [ "$check" -eq 1 ]; then
             type_line 'm=COMPOSITOR; s=$(systemctl is-system-running --wait); echo "$m-SYSTEM-$s"; echo "$m-IS-$(systemctl is-active jinx-compositor@1000)"; journalctl -u jinx-compositor@1000 -o cat --no-pager'
             await 'COMPOSITOR-SYSTEM-running' 300 || verdict="$verdict system-running"
             await 'COMPOSITOR-IS-active' 60       || verdict="$verdict compositor-started"
+            # There is a sound card, and the user is told of it.
+            # shellcheck disable=SC2016
+            type_line 'm=SOUND; until [[ "$(systemd-run --uid=jinx --pipe --wait -q -E XDG_RUNTIME_DIR=/run/user/1000 jinx-sound list)" == *output*used* ]]; do sleep 0.5; done; echo "$m-HAS-A-CARD"'
+            await 'SOUND-HAS-A-CARD' 120 || verdict="$verdict sound"
             await 'output [^ ]* [0-9]*x[0-9]*' 60 || verdict="$verdict output"
             # There is no GPU, which it has to find out by itself.
             await 'drawn by the processor' 60 || verdict="$verdict renderer"

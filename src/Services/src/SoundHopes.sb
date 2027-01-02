@@ -1,0 +1,74 @@
+module Services
+
+/// The sound as whoever changes it is to see it: what they asked for is so at once, and
+/// what is heard of before that came about does not take it back. Without this, a slider
+/// would jump under the pointer.
+public struct SoundHopes: Sendable {
+    var heard: SoundState = SoundState { devices: [], streams: [] }
+    var volumes: [U32: F64] = [:]
+    var mutes: [U32: Bool] = [:]
+    var chosen: U32? = none
+
+    public init() { }
+
+    public mutating fn ask(_ wish: SoundWish) {
+        match wish {
+            case .Volume(let id, let volume) => volumes[id] = volume
+            case .Mute(let id, let isMuted)  => mutes[id] = isMuted
+            case .Choose(let id)             => chosen = id
+            case .Play(_)                    => ()
+        }
+    }
+
+    public mutating fn hear(_ state: SoundState) {
+        heard = state
+        let all = [state.devices.map { ($0.id, $0.volume, $0.isMuted) }.toArray(), state.streams.map { ($0.id, $0.volume, $0.isMuted) }.toArray()].flatMap { $0 }.toArray()
+        for id in volumes.keys.toArray() {
+            // The sound system counts in its own steps.
+            guard let (_, volume, _) = all.first(where: { $0.0 == id }), let hope = volumes[id], volume - hope > 0.005 || hope - volume > 0.005 else {
+                volumes[id] = none
+                continue
+            }
+        }
+
+        for id in mutes.keys.toArray() {
+            guard let (_, _, isMuted) = all.first(where: { $0.0 == id }), let hope = mutes[id], hope != isMuted else {
+                mutes[id] = none
+                continue
+            }
+        }
+
+        if let id = chosen, state.devices.first(where: { $0.id == id })?.isChosen ?? true { chosen = none }
+    }
+
+    /// It will not come about: it is as was heard.
+    public mutating fn giveUp() {
+        volumes = [:]
+        mutes = [:]
+        chosen = none
+    }
+
+    public var state: SoundState {
+        get {
+            var its = heard
+            let chosenIsOutput = chosen.flatMap { id in
+                heard.devices.first { $0.id == id }
+            }?.isOutput
+
+            for at in its.devices.indices {
+                let id = its.devices[at].id
+                if let volume = volumes[id] { its.devices[at].volume = volume }
+                if let isMuted = mutes[id] { its.devices[at].isMuted = isMuted }
+                if its.devices[at].isOutput == chosenIsOutput { its.devices[at].isChosen = id == chosen }
+            }
+
+            for at in its.streams.indices {
+                let id = its.streams[at].id
+                if let volume = volumes[id] { its.streams[at].volume = volume }
+                if let isMuted = mutes[id] { its.streams[at].isMuted = isMuted }
+            }
+
+            return its
+        }
+    }
+}

@@ -533,13 +533,45 @@ A tile changes the real thing and shows what that says of itself, so what is cha
 elsewhere is seen there; before a service is there, its tile is not either. Now these
 are Do Not Disturb, the dark look, whether the dock hides, and what plays: each program on the session's bus
 that speaks MPRIS, as players on Linux do. Of such a program's picture only a file is
-read, and nothing is fetched for it. The network, Bluetooth and the sound come with
-their services ([#41](https://github.com/Rikarin/JinX/issues/41),
-[#42](https://github.com/Rikarin/JinX/issues/42),
-[#43](https://github.com/Rikarin/JinX/issues/43)), and the brightness of a screen with
+read, and nothing is fetched for it. The sound has a slider and its outputs there. The network and
+Bluetooth come with their services ([#41](https://github.com/Rikarin/JinX/issues/41),
+[#42](https://github.com/Rikarin/JinX/issues/42)), and the brightness of a screen with
 [#44](https://github.com/Rikarin/JinX/issues/44), and sharing between devices with
 [#115](https://github.com/Rikarin/JinX/issues/115). An application that is closed in
 cannot say that it plays something: its gate lets it take no name.
+
+**Sound is PipeWire's,** with WirePlumber to say what is played where
+([#43](https://github.com/Rikarin/JinX/issues/43)). Both are upstream's, in C, with the
+GLib and Lua that they need. No account is in the group of the sound cards, so that no
+program of the user's has a card to itself: units of the system start the two as the
+user who is logged in, with that group, as the compositor has the screen. They go with
+the desktop.
+
+Platform plays and records by ALSA, and PipeWire's plugin for it is the default device
+here. So Platform needs nothing of PipeWire's: an application is asked for no more than
+on another Linux, and what was written for ALSA works as it is. A program that knows
+PulseAudio is answered by PipeWire as well.
+
+`jinx-sound` (`src/Sound`), a service of the session, says what there is to play on and
+how loud it is, in the contract `io.jinx.Sound`, for the shell and for System Settings.
+It asks PipeWire by its own tools, and keeps nothing: which device was chosen and how
+loud it was WirePlumber remembers. A device is called as the way out that is in use, so
+that headphones are "Headphones" once they are plugged in. The system's own sounds are
+made from a few notes as they are played; no recording is in the image. An application
+may have them played and nothing else of it.
+
+The keys for it the compositor takes, before any window, and tells the shell. A press is
+a sixteenth, and with Shift and Option a quarter of that, as on a Mac. Where there is
+nothing to hear, the keys do nothing and the tile is not there.
+
+**A closed-in application plays, and hears nothing that it was not given.** PipeWire
+has a socket for those that may only play and one for those that declared
+`devices.microphone`, and the gate shows an application the one or the other. By which
+it came PipeWire itself writes down, and a script of ours
+(`base/recipes/wireplumber/jinx-access.lua`) gives each the devices that it is for. It
+sees no other program, and so can neither listen to what one plays nor change it;
+what it makes other than a stream is taken away. Nobody is asked yet, as each time at
+the first use ([#46](https://github.com/Rikarin/JinX/issues/46)).
 
 **Pictures of the screen are the shell's to take,** and nobody else's. The keys are
 the Mac's: Shift-Command-3 for all of it, 4 for a box or, with Space, a window, 5 for
@@ -559,8 +591,7 @@ of the pictures in `~/.cache/jinx/captures` an application sees the one it was g
 A program that somebody runs in a terminal has the user's rights and reads their files;
 the screen it does not get without the question.
 
-Recording waits for sound ([#43](https://github.com/Rikarin/JinX/issues/43)) and for
-something that encodes video.
+Recording waits for something that encodes video.
 
 **Files are let go over the dock:** an application that opens them opens them, a
 folder takes them as Files would, and the Trash throws them away. What would take

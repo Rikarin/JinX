@@ -25,6 +25,7 @@ public struct GateRules: Sendable {
     static let glances = "io.jinx.Glances"
     static let search = "io.jinx.Search"
     static let dock = "io.jinx.Dock"
+    static let sound = "io.jinx.Sound"
     static let notices = "org.freedesktop.Notifications"
 
     /// Answered at the gate.
@@ -66,7 +67,7 @@ public struct GateRules: Sendable {
     var services: String[] {
         get {
             if !isSystem {
-                return [[GateRules.bus, GateRules.settings, GateRules.portal, GateRules.search, GateRules.dock, GateRules.notices], hasAllFiles ? [GateRules.glances] : []].flatMap { $0 }.toArray()
+                return [[GateRules.bus, GateRules.settings, GateRules.portal, GateRules.search, GateRules.dock, GateRules.sound, GateRules.notices], hasAllFiles ? [GateRules.glances] : []].flatMap { $0 }.toArray()
             }
 
             return changesSystem ? [GateRules.bus, GateRules.about, GateRules.accounts, GateRules.approval] : [GateRules.bus, GateRules.about]
@@ -86,6 +87,9 @@ public struct GateRules: Sendable {
             case "io.jinx.Search"                 => return message.path == "/io/jinx/Search" && message.interface == GateRules.search ? toSearch(message) : what
             // Its own tile, and no other's.
             case "io.jinx.Dock" => return message.path == "/io/jinx/Dock" && message.interface == GateRules.dock && message.member == "Show" && first(message) == application ? .Passes : what
+            // Anyone may use the system's sounds, and only the settings say where sound goes
+            // and who is heard.
+            case "io.jinx.Sound" => return message.path == "/io/jinx/Sound" && message.interface == GateRules.sound && (message.member == "Play" || changesSystem) ? .Passes : what
             case "org.freedesktop.Notifications" => {
                 let isKnown = ["Notify", "CloseNotification", "GetCapabilities", "GetServerInformation"].contains(message.member)
                 return message.path == "/org/freedesktop/Notifications" && message.interface == GateRules.notices && isKnown && sealed(message) != none ? .Passes : what
@@ -232,6 +236,8 @@ public struct GateRules: Sendable {
                 return isHeard(domain) ? .Passes : .Dropped
             }
             case "org.freedesktop.portal.Settings" => return .Passes
+            // Which says what else plays.
+            case "io.jinx.Sound" => return changesSystem ? .Passes : .Dropped
             // What the user chose of one, which nobody else has to know.
             case "io.jinx.Dock", "org.freedesktop.Notifications" => return message.destination == name ? .Passes : .Dropped
             case "org.freedesktop.portal.Request"                => return message.destination == name ? .Passes : .Dropped

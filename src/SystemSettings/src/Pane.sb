@@ -10,23 +10,25 @@ public enum Pane {
     Appearance
     Dock
     Notifications
+    Sound
     Lock
     Users
     About
     Storage
 
     /// Those beside each other in the sidebar, a group each.
-    static let groups: Pane[][] = [[.General, .Appearance, .Dock, .Notifications], [.Lock, .Users]]
+    static let groups: Pane[][] = [[.General, .Appearance, .Dock, .Notifications, .Sound], [.Lock, .Users]]
 
     /// Those that General leads to.
     static let general: Pane[] = [.About, .Storage]
-    static let all: Pane[] = [.General, .Appearance, .Dock, .Notifications, .Lock, .Users, .About, .Storage]
+    static let all: Pane[] = [.General, .Appearance, .Dock, .Notifications, .Sound, .Lock, .Users, .About, .Storage]
 
     var title: String => match self {
         case .General       => "General"
         case .Appearance    => "Appearance"
         case .Dock          => "Desktop & Dock"
         case .Notifications => "Notifications"
+        case .Sound         => "Sound"
         case .Lock          => "Lock Screen"
         case .Users         => "Users"
         case .About         => "About"
@@ -44,6 +46,7 @@ public enum Pane {
         case .Appearance    => "mdi-theme-light-dark"
         case .Dock          => "mdi-dock-bottom"
         case .Notifications => "mdi-bell-badge"
+        case .Sound         => "mdi-volume-high"
         case .Lock          => "mdi-lock"
         case .Users         => "mdi-account-multiple"
         case .About         => "mdi-information-outline"

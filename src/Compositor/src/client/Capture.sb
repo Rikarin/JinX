@@ -40,8 +40,9 @@ async fn captures(into folder: String) throws {
 
                 tell("captured \(count) for \(serial): \(width)x\(height) at \(scale) of \(output)")
             }
-            case .CaptureEnded(let serial) => tell("ended \(serial)")
-            case _                         => ()
+            case .CaptureEnded(let serial)                    => tell("ended \(serial)")
+            case .MachineKey(let key, let isDown, let isFine) => tell("key \(key) \(isDown == 1 ? "down" : "up")\(isFine == 1 ? " fine" : "")")
+            case _                                            => ()
         }
     }
 }

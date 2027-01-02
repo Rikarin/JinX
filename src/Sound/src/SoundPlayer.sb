@@ -1,0 +1,84 @@
+module SoundService
+
+import Platform.Audio
+import Platform.Audio.Alsa
+import Sable.Concurrency
+
+/// Plays what the system has to say, on a thread of its own.
+@immutable
+final class SoundPlayer: Sendable {
+    let asked: Channel<Notes> = Channel()
+
+    init(said: @escaping @Sendable (String) -> ()) {
+        let asked = asked
+        _ = Thread.spawn(name: "sounds") {
+            let backend = AlsaBackend()
+            while let notes = Thread.blockOn({ await asked.receive() }) {
+                // Of many at once the last is heard.
+                var last = notes
+                while let next = asked.tryReceive() {
+                    last = next
+                }
+
+                SoundPlayer.play(last, on: backend, said)
+            }
+        }
+    }
+
+    fn play(_ notes: Notes) {
+        asked.trySend(notes)
+    }
+
+    static fn play(_ notes: Notes, on backend: AlsaBackend, _ said: @Sendable (String) -> ()) {
+        let source = Once(notes.samples())
+        do {
+            let device = try backend.openDevice(AudioDeviceOptions(format: .stereo48k))
+            defer {
+                device.dispose()
+            }
+
+            try device.start(source)
+            while !source.isOver.load() {
+                Thread.sleep(.milliseconds(20))
+            }
+
+            device.stop()
+        } catch {
+            said("no sound: \(error)")
+        }
+    }
+}
+
+/// Some samples, once, and silence after them.
+final class Once: AudioRenderSource {
+    let samples: F32[]
+    let isOver: Atomic<Bool> = Atomic(false)
+
+    // The audio thread's alone.
+    var at: Int = 0
+    var silence: Int = 0
+    var quiet: Int = 0
+
+    init(_ samples: F32[]) {
+        self.samples = samples
+    }
+
+    fn prepare(_ format: AudioFormat, maxFrames: Int) {
+        // What is still on its way when the last sample was given.
+        quiet = maxFrames * format.channels * 5
+    }
+
+    fn render(_ destination: inout F32[:], frameCount: Int) {
+        for i in 0..<destination.count {
+            if at < samples.count {
+                destination[i] = samples[at]
+                at += 1
+            } else {
+                destination[i] = 0
+                silence += 1
+            }
+        }
+
+        if silence > quiet { isOver.store(true) }
+    }
+}

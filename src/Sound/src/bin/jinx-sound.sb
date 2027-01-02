@@ -1,0 +1,110 @@
+module Main
+
+import DBus
+import Sable.Concurrency
+import Sable.Process
+import ServiceHost
+import Services
+import SoundService
+
+// The sound of the user's desktop.
+//
+//   jinx-sound                          answers, for as long as the session lasts
+//   jinx-sound list                     the devices, and the programs that play or record
+//   jinx-sound volume <0-100> [<id>]    of the output that is used, or of another
+//   jinx-sound mute|unmute [<id>]
+//   jinx-sound choose <id>
+//   jinx-sound play <sound>             one of the system's own
+//   jinx-sound listen                   how loud the microphone is, within a second
+
+async fn main() -> Int {
+    let arguments = Environment.arguments()
+    if !arguments.isEmpty { return await ask(arguments) }
+    await ServiceHost(.Session).run { service in
+        let logger = service.logger("sound")
+        let keeper = SoundKeeper(said: { logger.log(.Info, $0, []) })
+        service.serve(SoundServer(keeper))
+        service.onServed {
+            await keeper.begin()
+            _ = Task.detached {
+                while true {
+                    do {
+                        let connection = try await Connection.session()
+                        try await SoundSettings.follow(connection) { settings in
+                            _ = Task.detached { await keeper.use(settings) }
+                        }
+                    } catch {
+                        logger.log(.Warning, "which sounds are wanted is not known: \(error)", [])
+                    }
+
+                    try? await Task.sleep(for: .seconds(2))
+                }
+            }
+        }
+    }
+}
+
+async fn ask(_ arguments: String[]) -> Int {
+    if arguments == ["listen"] {
+        do {
+            print("\(Int((try Ear.loudest() * 100).rounded()))")
+            return 0
+        } catch {
+            print("jinx-sound: \(error)")
+            return 1
+        }
+    }
+
+    do {
+        let connection = try await Connection.session()
+        defer {
+            connection.close()
+        }
+
+        let sound = SoundClient(connection)
+        let state = try await sound.state()
+        fn id(_ at: Int) -> U32? => arguments.count > at ? try? U32.parse(arguments[at]) : state.output?.id
+        match arguments[0] {
+            case "list" where arguments.count == 1 => {
+                for one in state.devices {
+                    print("\(one.id)\t\(one.isOutput ? "output" : "input")\t\(one.isChosen ? "used" : "-")\t\(Int((one.volume * 100).rounded()))\(one.isMuted ? " muted" : "")\t\(one.title)")
+                }
+
+                for one in state.streams {
+                    print("\(one.id)\t\(one.isRecording ? "records" : "plays")\t-\t\(Int((one.volume * 100).rounded()))\(one.isMuted ? " muted" : "")\t\(one.application)")
+                }
+
+                return 0
+            }
+            case "volume" where arguments.count > 1 => {
+                if let percent = try? Int.parse(arguments[1]), percent >= 0, percent <= 100, let id = id(2) {
+                    try await sound.setVolume(id, F64(percent) / 100)
+                    return 0
+                }
+            }
+            case "mute", "unmute" => {
+                if let id = id(1) {
+                    try await sound.setMuted(id, arguments[0] == "mute")
+                    return 0
+                }
+            }
+            case "choose" where arguments.count == 2 => {
+                if let id = id(1) {
+                    try await sound.choose(id)
+                    return 0
+                }
+            }
+            case "play" where arguments.count == 2 => {
+                try await sound.play(arguments[1])
+                return 0
+            }
+            case _ => ()
+        }
+
+        print("usage: jinx-sound [list | volume <0-100> [<id>] | mute [<id>] | unmute [<id>] | choose <id> | play <\(SystemSound.all.joined(separator: "|"))> | listen]")
+        return 2
+    } catch {
+        print("jinx-sound: \(error)")
+        return 1
+    }
+}

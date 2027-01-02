@@ -1,0 +1,84 @@
+@component SoundPane
+@tag sound-pane
+@param settings: Settings
+<!-- Where sound goes, how loud it is and what the system itself is heard of. -->
+<style>
+    :host { @apply flex flex-col grow min-h-0 px-5 gap-2; }
+    sound-row { @apply flex items-center gap-3 py-2 border-b border-line; min-height: 44px; }
+    sound-choice { @apply flex w-full items-center border-b border-line; min-height: 44px; }
+    sound-row.last { border-width: 0px; }
+    sound-name { @apply grow; min-width: 0px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    sound-title { @apply pt-4 pb-2 px-1 font-semibold; }
+    sound-title.first { padding-top: 0px; }
+    sound-hint { @apply pt-2 px-1 text-[12px] text-muted; }
+</style>
+<ScrollView class="grow min-h-0">
+    <sound-title class="first">Output</sound-title>
+    @if (outputs.isEmpty) {
+        <sound-hint>This computer has nothing to play sound on.</sound-hint>
+    } else {
+        <settings-card class="outputs">
+            <RadioGroup class="gap-0 w-full" use:name="Output" value="@(now.output?.name ?? "")" change:value="@choose">
+                @for (var device in outputs) {
+                    <sound-choice key="@device.name"><RadioButton class="self-center" value="@device.name" label="@device.title"/></sound-choice>
+                }
+            </RadioGroup>
+            @if (now.output != none) {
+                <LevelRow settings="@settings" id="@(now.output?.id ?? 0)" name="Output volume" volume="@(now.output?.volume ?? 0)" isMuted="@(now.output?.isMuted ?? false)"/>
+            }
+        </settings-card>
+    }
+    <sound-title>Input</sound-title>
+    @if (inputs.isEmpty) {
+        <sound-hint>This computer has no microphone.</sound-hint>
+    } else {
+        <settings-card class="inputs">
+            <RadioGroup class="gap-0 w-full" use:name="Input" value="@(now.input?.name ?? "")" change:value="@choose">
+                @for (var device in inputs) {
+                    <sound-choice key="@device.name"><RadioButton class="self-center" value="@device.name" label="@device.title"/></sound-choice>
+                }
+            </RadioGroup>
+            @if (now.input != none) {
+                <LevelRow settings="@settings" id="@(now.input?.id ?? 0)" name="Input volume" volume="@(now.input?.volume ?? 0)" isMuted="@(now.input?.isMuted ?? false)"/>
+            }
+        </settings-card>
+    }
+    @if (!now.streams.isEmpty) {
+        <sound-title>Applications</sound-title>
+        <settings-card class="programs">
+            @for (var stream in now.streams) {
+                <LevelRow key="@stream.id" settings="@settings" id="@stream.id" name="@(stream.isRecording ? stream.application + " (records)" : stream.application)" volume="@stream.volume" isMuted="@stream.isMuted"/>
+            }
+        </settings-card>
+    }
+    <sound-title>Sound Effects</sound-title>
+    <settings-card class="effects">
+        <sound-row>
+            <sound-name>Play sound effects</sound-name>
+            <Switch use:name="Play sound effects" isChecked="@settings.effects.value.hasEffects" change:isChecked="@effects"/>
+        </sound-row>
+        <sound-row class="last">
+            <sound-name>Play feedback when the volume is changed</sound-name>
+            <Switch use:name="Play feedback when the volume is changed" isChecked="@settings.effects.value.hasFeedback" change:isChecked="@feedback"/>
+        </sound-row>
+    </settings-card>
+    <pane-problem>@settings.soundProblem.value</pane-problem>
+</ScrollView>
+
+@code {
+    var now: SoundState => settings.sound.value
+    var outputs: SoundDevice[] => now.devices.filter { $0.isOutput }.toArray()
+    var inputs: SoundDevice[] => now.devices.filter { !$0.isOutput }.toArray()
+
+    fn choose(_ name: String) {
+        if let device = now.devices.first(where: { $0.name == name }), !device.isChosen { settings.ask(.Choose(device.id)) }
+    }
+
+    fn effects(_ isOn: Bool) {
+        settings.changeEffects({ $0.hasEffects = isOn })
+    }
+
+    fn feedback(_ isOn: Bool) {
+        settings.changeEffects({ $0.hasFeedback = isOn })
+    }
+}

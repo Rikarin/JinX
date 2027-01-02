@@ -1,0 +1,87 @@
+module ControlCenter
+
+import Anbu
+import Anbu.Controls
+import Anbu.Input
+import Services
+
+/// How loud it is, and where it is heard: the outputs unfold where there are more.
+final class SoundTile {
+    let root: Element = Element("sound-tile")
+    let name: Element = Element("sound-name")
+    let more: IconButton = IconButton(label: "Outputs", classes: ["variant-subtle"])
+    let sign: IconButton = IconButton(label: "Mute", classes: ["variant-subtle"])
+    let slider: Slider = Slider(minimum: 0, maximum: 1)
+    let list: Element = Element("sound-outputs")
+    var does: (SoundWish) -> () = { _ in }
+    var output: SoundDevice? = none
+    var outputs: SoundDevice[] = []
+    var isOpen: Bool = false
+
+    /// What is shown is not what the user wants.
+    var isShowing: Bool = false
+
+    init() {
+        let (head, line) = (Element("sound-head"), Element("sound-line"))
+        head.append(name)
+        head.append(more)
+        line.append(sign)
+        line.append(slider)
+        for part in [head, line, list] {
+            root.append(part)
+        }
+
+        EventRouter.addHandler(ValueChangedEvent<F64>.self, on: slider, [weak self] { _, event in
+            guard let self, !self.isShowing, let output = self.output else { return }
+            self.does(.Volume(output.id, event.args.value))
+            if output.isMuted { self.does(.Mute(output.id, false)) }
+        })
+
+        EventRouter.addHandler(ClickEvent.self, on: sign, [weak self] { _, _ in
+            if let self, let output = self.output { self.does(.Mute(output.id, !output.isMuted)) }
+        })
+
+        EventRouter.addHandler(ClickEvent.self, on: more, [weak self] { _, _ in
+            guard let self else { return }
+            self.isOpen = !self.isOpen
+            self.fill()
+        })
+
+        fill()
+    }
+
+    fn show(_ state: SoundState) {
+        let next = state.devices.filter { $0.isOutput }.toArray()
+        if next == outputs { return }
+        outputs = next
+        output = state.output
+        fill()
+    }
+
+    fn fill() {
+        root.setStyle("display", output == none ? "none" : "flex")
+        guard let output else { return }
+        isShowing = true
+        slider.value = output.volume
+        isShowing = false
+
+        name.text = outputs.count > 1 ? output.title : "Sound"
+        ControlTile.replace(sign, with: LevelPanel.speaker(output.volume, isMuted: output.isMuted))
+        ControlTile.replace(more, with: isOpen ? "chevron-up" : "chevron-down")
+        if outputs.count < 2 { isOpen = false }
+        more.setStyle("display", outputs.count > 1 ? "flex" : "none")
+        for old in list.children {
+            old.removeFromParent()
+        }
+
+        list.setStyle("display", isOpen ? "flex" : "none")
+        if !isOpen { return }
+        for one in outputs {
+            let row = Button(label: one.title, classes: ["sound-output"])
+            row.leadingIcon.art = ControlTile.art(one.isChosen ? "check" : "")
+            let id = one.id
+            EventRouter.addHandler(ClickEvent.self, on: row, [weak self] { _, _ in self?.does?(.Choose(id)) })
+            list.append(row)
+        }
+    }
+}

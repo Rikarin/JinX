@@ -18,6 +18,7 @@ fn whatItIsGivenComesOutAgain() {
     made.hasNetwork = true
     made.systemBus = "/run/user/1000/gate-system"
     made.machine = "/run/user/1000/gate-machine"
+    made.sound = "/run/user/1000/jinx-sound/plays"
     made.shared = "/run/user/1000/jinx-apps/a.b"
     made.seen = ["/Applications/Other.app"]
     let again = Sandbox.parse(made.arguments)!
@@ -69,6 +70,10 @@ fn whatWasDeclaredIsThere() {
     expect(steps.contains(.Show("/Applications/Other.app", at: "/Applications/Other.app", canWrite: false)))
     expect(steps.contains(.Socket("/run/user/1000/gate-system", at: "/run/dbus/system_bus_socket")))
     expect(steps.contains(.Show("/run/user/1000/jinx-apps/a.b", at: "/run/user/1000/app", canWrite: true)))
+    made.sound = "/run/user/1000/jinx-sound/plays"
+    expect(made.steps { _ in true }.contains(.Show("/run/user/1000/jinx-sound/plays", at: "/run/user/1000/sound", canWrite: false)))
+    // The machine has no sound, and it is opened.
+    expect(!made.steps { $0 != "/run/user/1000/jinx-sound/plays" }.contains(.Show("/run/user/1000/jinx-sound/plays", at: "/run/user/1000/sound", canWrite: false)))
     made.machine = "/run/user/1000/gate-machine"
     expect(made.steps { _ in true }.contains(.Socket("/run/user/1000/gate-machine", at: "/run/user/1000/machine")))
     // A file, whose name is not to be a folder's.

@@ -138,17 +138,50 @@ extension Compositor {
                 // evdev's numbers are 8 below xkb's.
                 let symbol = xkb_state_key_get_one_sym(keyboard.load().xkb_state, event.keycode + 8)
                 plainKey = Compositor.plain(event.keycode + 8, on: keyboard) ?? symbol
+                if let key = Compositor.machineKey(symbol) {
+                    keptKeys.insert(event.keycode)
+                    machineKey = (event.keycode, key)
+                    let fine = JinxMenuV1.Modifier.shift | JinxMenuV1.Modifier.alt
+                    tell(key, isDown: true, isFine: (wlr_keyboard_get_modifiers(keyboard) & fine) == fine)
+                    return
+                }
+
                 if takes(symbol, wlr_keyboard_get_modifiers(keyboard) & Compositor.menuModifiers) {
                     keptKeys.insert(event.keycode)
                     return
                 }
             } else if keptKeys.remove(event.keycode) {
+                if let (code, key) = machineKey, code == event.keycode {
+                    machineKey = none
+                    tell(key, isDown: false, isFine: false)
+                }
+
                 return
             }
 
             use(keyboard)
             if let focused { ask(focused) }
             wlr_seat_keyboard_notify_key(seat, event.time_msec, event.keycode, U32(event.state.rawValue))
+        }
+    }
+
+    fn tell(_ key: U32, isDown: Bool, isFine: Bool) {
+        for shell in desktop.shells {
+            shell.sendMachineKey(key: key, isDown: isDown ? 1 : 0, isFine: isFine ? 1 : 0)
+        }
+    }
+
+    /// The keys with a speaker or the signs of a player on them, as xkb calls them.
+    static fn machineKey(_ symbol: U32) -> U32? {
+        match symbol {
+            case 0x1008_ff13              => return JinxDesktopV1.MachineKey.volumeUp
+            case 0x1008_ff11              => return JinxDesktopV1.MachineKey.volumeDown
+            case 0x1008_ff12              => return JinxDesktopV1.MachineKey.mute
+            case 0x1008_ffb2              => return JinxDesktopV1.MachineKey.microphone
+            case 0x1008_ff14, 0x1008_ff31 => return JinxDesktopV1.MachineKey.play
+            case 0x1008_ff17              => return JinxDesktopV1.MachineKey.next
+            case 0x1008_ff16              => return JinxDesktopV1.MachineKey.previous
+            case _                        => return none
         }
     }
 

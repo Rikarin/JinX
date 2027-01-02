@@ -46,7 +46,9 @@ public fn build(_ app: App, _ files: Files, recent: RecentFolders? = none, begin
     addCommands(app, files, glancing)
     listen(app, files, glancing)
     files.begins = { beginNaming(app, files) }
+    files.plays = { sound in SystemAudio.play(sound) }
     files.tells = { title, message in
+        SystemAudio.play(SystemSound.alert)
         app.dialogs.choose(title, message: message, choices: ["OK"]) { _ in }
     }
 

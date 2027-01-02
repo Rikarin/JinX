@@ -70,6 +70,9 @@ union Heard: Sendable {
     /// A picture, and that there are no more, each by the number it was asked for by.
     Captured(U32, TakenPicture)
     CaptureEnded(U32)
+
+    /// One of the keys for the machine went down or up, and whether its step is small.
+    Key(U32, Bool, Bool)
 }
 
 /// The shell's side of `jinx_desktop_v1`, on a connection of its own: Platform's
@@ -224,6 +227,10 @@ final class DesktopLink {
                             }
                             case .Captured(let serial, let picture, let width, let height, let scale, _) => {
                                 heard.trySend(.Captured(serial, TakenPicture { file: Int(picture), width: Int(width), height: Int(height), scale: Int(scale) }))
+                                waker.wake()
+                            }
+                            case .MachineKey(let key, let isDown, let isFine) => {
+                                heard.trySend(.Key(key, isDown == 1, isFine == 1))
                                 waker.wake()
                             }
                             case .CaptureEnded(let serial) => {
