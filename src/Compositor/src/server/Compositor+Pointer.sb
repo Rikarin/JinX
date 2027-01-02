@@ -336,6 +336,11 @@ extension Compositor {
     fn moved(_ time: U32) {
         let (x, y) = position
         wake()
+        if pick != none {
+            pickMoved()
+            return
+        }
+
         placeDragged()
         revealParts()
         surveyMoved()
@@ -377,6 +382,11 @@ extension Compositor {
     /// Tells what is under the pointer of it, whichever of the two has moved.
     fn point(_ time: U32 = milliseconds()) {
         guard case .Free = pointer else { return }
+        if let pick {
+            leave(pick.isWindow ? "camera" : "crosshair")
+            return
+        }
+
         if isSurveying {
             leave("default")
             return
@@ -477,6 +487,11 @@ extension Compositor {
 
     fn button(_ event: wlr_pointer_button_event) {
         wake()
+        if pick != none {
+            pickButton(event)
+            return
+        }
+
         // Who presses does not wait for what slides.
         if swipe == none { land(at: position) }
         var button = event.button

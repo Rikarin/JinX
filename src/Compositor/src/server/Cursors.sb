@@ -24,6 +24,12 @@ enum Drawn {
     /// round it, since a black one is a blot at this size.
     Hand
 
+    /// Two fine lines that cross: a box is drawn from here.
+    Cross
+
+    /// A camera: what is pressed is captured.
+    Camera
+
     static let size: Int = 24
 
     /// Where in the picture it points.
@@ -44,6 +50,8 @@ enum Drawn {
         case "text"                                            => .Beam
         case "not-allowed", "no-drop"                          => .Refused
         case "pointer"                                         => .Hand
+        case "crosshair"                                       => .Cross
+        case "camera"                                          => .Camera
         case _                                                 => none
     }
 
@@ -67,6 +75,8 @@ enum Drawn {
         case .Beam    => Drawn.beam(x.abs(), y.abs())
         case .Refused => Drawn.refused(x, y)
         case .Hand    => Drawn.handLines(x, y)
+        case .Cross   => Drawn.cross(x.abs(), y.abs())
+        case .Camera  => Drawn.camera(x.abs(), y)
     }
 
     /// The same of what is behind the black: its border, and all of a sign.
@@ -136,6 +146,24 @@ enum Drawn {
             bar(x, y, from: (4.3, 7.6), to: (4.3, 10.6), radius: 0.35),
             bar(x, y, from: (7, 8.2), to: (7, 10.6), radius: 0.35)
         ])
+    }
+
+    static fn cross(_ x: F64, _ y: F64) -> F64 {
+        let (across, up) = (x - 9 > y - 0.5 ? x - 9 : y - 0.5, y - 9 > x - 0.5 ? y - 9 : x - 0.5)
+        return across < up ? across : up
+    }
+
+    /// A body with a hump and round corners, and a lens that is left out of it.
+    static fn camera(_ x: F64, _ y: F64) -> F64 {
+        let (outX, outY) = (x - 7, (y - 1).abs() - 4)
+        let (awayX, awayY) = (outX > 0 ? outX : 0.0, outY > 0 ? outY : 0.0)
+        let inside = outX > outY ? outX : outY
+        let body = (awayX * awayX + awayY * awayY).squareRoot() + (inside < 0 ? inside : 0.0) - 1.5
+        let hump = bar(x, y, from: (0, -4.5), to: (2, -4.5), radius: 1.6)
+        let far = (x * x + (y - 1) * (y - 1)).squareRoot()
+        let whole = body < hump ? body : hump
+        let lens = (far - 3).abs() - 0.7
+        return whole > -lens ? whole : -lens
     }
 
     static fn beam(_ x: F64, _ y: F64) -> F64 {

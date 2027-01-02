@@ -1,0 +1,50 @@
+module CapturePanel
+
+/// What is to be captured.
+@derive(Equatable)
+public enum CaptureKind: Sendable {
+    Screens
+    Window
+    Region
+}
+
+/// Where a picture goes.
+@derive(Equatable)
+public enum CaptureTarget: Sendable {
+    Desktop
+    Documents
+    Pictures
+    Clipboard
+
+    public static let all: CaptureTarget[] = [.Desktop, .Documents, .Pictures, .Clipboard]
+
+    /// As the setting has it.
+    public var word: String => match self {
+        case .Desktop   => "desktop"
+        case .Documents => "documents"
+        case .Pictures  => "pictures"
+        case .Clipboard => "clipboard"
+    }
+
+    var title: String => match self {
+        case .Desktop   => "Desktop"
+        case .Documents => "Documents"
+        case .Pictures  => "Pictures"
+        case .Clipboard => "Clipboard"
+    }
+}
+
+/// How the user wants it.
+@derive(Equatable)
+public struct CaptureOptions: Sendable {
+    public var target: CaptureTarget = .Desktop
+
+    /// How many seconds it waits before.
+    public var delay: Int = 0
+    public var showsThumbnail: Bool = true
+
+    /// Those that there are to choose from.
+    public static let delays: Int[] = [0, 5, 10]
+
+    public init() { }
+}

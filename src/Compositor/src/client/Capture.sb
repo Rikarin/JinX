@@ -1,0 +1,47 @@
+module Main
+
+import Sable.Interop
+import Sable.IO
+import Wire
+
+/// The shell, that has captured what the user asks for by the keys, into files named
+/// by their number in this folder: a line with the size, and the pixels. What is to
+/// be copied is not captured: a picture that is none is copied instead.
+async fn captures(into folder: String) throws {
+    let client = try await Connection.open()
+    let shell = JinxDesktopV1 { connection: client, object: try await client.bind(JinxDesktopV1.name) }
+    try await client.sync()
+    tell("ready")
+    var (serial, count) = (0 as U32, 0)
+    while true {
+        match shell.heard(try await client.next()) {
+            case .CaptureAsked(let part, let isCopied) => {
+                tell("asked for \(part)\(isCopied == 1 ? " to copy" : "")")
+                if isCopied == 1 {
+                    let path = "\(folder)/copied"
+                    try File.write(path, "a picture")
+                    shell.copyPicture(picture: try File.open(path).takeDescriptor())
+                } else if part != 0 {
+                    serial += 1
+                    shell.capture(serial: serial, part: part)
+                }
+
+                // What sync waits past would be lost.
+                try await client.flush()
+            }
+            case .Captured(let serial, let picture, let width, let height, let scale, let output) => {
+                count += 1
+                unsafe {
+                    let file = FileHandle.owning(handle: Int(picture), path: "picture")
+                    var bytes = U8[](repeating: 0, count: Int(width * height) * 4)
+                    if try file.read(at: 0, into: &bytes) != bytes.count { throw ClientError("the picture is not whole") }
+                    try File.writeBytes("\(folder)/\(count)", bytes)
+                }
+
+                tell("captured \(count) for \(serial): \(width)x\(height) at \(scale) of \(output)")
+            }
+            case .CaptureEnded(let serial) => tell("ended \(serial)")
+            case _                         => ()
+        }
+    }
+}

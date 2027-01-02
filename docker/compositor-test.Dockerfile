@@ -121,13 +121,15 @@ RUN jinx-try Notices 'sable fmt --check' 'sable test --locked --offline'
 RUN jinx-try NoticeCenter 'sable fmt --check' 'sable test --locked --offline'
 RUN jinx-try Players 'sable fmt --check' 'sable test --locked --offline'
 RUN jinx-try ControlCenter 'sable fmt --check' 'sable test --locked --offline'
+RUN jinx-try CapturePanel 'sable fmt --check' 'sable test --locked --offline'
 RUN jinx-try Shell './generate.sh /protocol && sable build --release --locked --offline' 'sable fmt --check package.sb src/*.sb' \
  && for test in shell menus names desktop dock application switch system status approval search overview login lock; do \
       jinx-try Shell "for _ in 1 2 3; do tests/$test.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Compositor/target/release/compositor-test-client /work/Settings/target/release/jinx-settings; done"; done \
  && jinx-try Shell 'tests/dark.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Settings/target/release/jinx-settings' \
       'for _ in 1 2 3; do tests/dock-settings.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Settings/target/release/jinx-settings /work/Compositor/target/release/compositor-test-client; done' \
       'for _ in 1 2 3; do tests/notices.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Settings/target/release/jinx-settings /work/Compositor/target/release/compositor-test-client; done' \
-      'for _ in 1 2 3; do tests/controls.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Settings/target/release/jinx-settings /work/Compositor/target/release/compositor-test-client; done'
+      'for _ in 1 2 3; do tests/controls.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Settings/target/release/jinx-settings /work/Compositor/target/release/compositor-test-client; done' \
+      'for _ in 1 2 3; do tests/capture.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Settings/target/release/jinx-settings /work/Compositor/target/release/compositor-test-client; done'
 # After all that has a window: with a driver for Vulkan those would draw by it.
 RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends libvulkan1 mesa-vulkan-drivers && rm -rf /var/lib/apt/lists/* \
  && jinx-try VulkanProbe 'sable fmt --check' \

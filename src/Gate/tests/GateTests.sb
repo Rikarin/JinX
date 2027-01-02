@@ -473,3 +473,26 @@ fn anApplicationAddsToSearchOnlyByItsOwnName() {
     expect(files.outgoing(call("Put", "io.jinx.Notes")) != .Passes)
     expect(files.outgoing(.call("io.jinx.Search", "/", "io.jinx.Search", "Find")) != .Passes)
 }
+
+@test
+fn aPictureOfTheScreenIsAskedForByTheNameItHas() {
+    let screenshot = "org.freedesktop.portal.Screenshot"
+    let rules = GateRules("org.example.Mail")
+    let asked = portal(screenshot, "Screenshot").with("").with([
+        "jinx-application": .Text("io.jinx.Files"), "interactive": .Flag(true), "handle_token": .Text("mine"), "modal": .Flag(true),
+    ] as [String: Variant])
+    expect(rules.outgoing(asked) == .Passes)
+    let said = try? rules.sealed(asked)?.values()
+    let options = said?[1]
+    expect(options?["jinx-application"]?.text == "org.example.Mail", "it is called what it says")
+    expect(options?["interactive"]?.isTrue == true)
+    expect(options?["handle_token"]?.text == "mine")
+    expect(options?["modal"] == none)
+    // And where it says nothing of itself.
+    expect((try? rules.sealed(portal(screenshot, "Screenshot").with("").with([:] as [String: Variant]))?.values())?[1]["jinx-application"]?.text == "org.example.Mail")
+    expect(rules.outgoing(portal(screenshot, "Screenshot").with("")) != .Passes, "one without options could not be named")
+    expect(rules.outgoing(portal(screenshot, "PickColor").with("").with([:] as [String: Variant])) != .Passes)
+    expect(rules.outgoing(portal("org.freedesktop.portal.ScreenCast", "CreateSession").with([:] as [String: Variant])) != .Passes)
+    // The shell would not answer it, and it does not get there.
+    expect(rules.outgoing(.call("io.jinx.Capture", "/io/jinx/Capture", "io.jinx.Capture", "Take")) != .Passes)
+}

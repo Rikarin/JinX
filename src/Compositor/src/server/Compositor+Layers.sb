@@ -24,6 +24,9 @@ struct Layers {
     let spaces: RawPtr<wlr_scene_tree>
     let panels: RawPtr<wlr_scene_tree>
 
+    /// The box around what is to be captured, over all else.
+    let pick: RawPtr<wlr_scene_tree>
+
     init(in root: RawPtr<wlr_scene_tree>) {
         unsafe {
             desk = wlr_scene_tree_create(root)
@@ -46,6 +49,7 @@ struct Layers {
             spaces = wlr_scene_tree_create(desk)
             panels = wlr_scene_tree_create(desk)
             parts = [background, bottom, top, wlr_scene_tree_create(desk)]
+            pick = wlr_scene_tree_create(desk)
         }
     }
 }

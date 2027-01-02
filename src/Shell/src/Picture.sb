@@ -1,0 +1,126 @@
+module Main
+
+import CapturePanel
+import FileWork
+import Sable.Drawing
+import Sable.IO
+import Sable.Time
+
+/// A picture as the compositor gives it: an open file with its pixels, which whoever
+/// makes something of it closes.
+struct TakenPicture: Sendable {
+    let file: Int
+    let width: Int
+    let height: Int
+
+    /// Pixels to a unit, in 120ths.
+    let scale: Int
+
+    /// Its pixels, and the file is closed.
+    fn image() throws -> Image<Rgba8> {
+        unsafe {
+            let handle = FileHandle.owning(handle: file, path: "picture")
+            defer {
+                handle.close()
+            }
+
+            var bytes = U8[](repeating: 0, count: width * height * 4)
+            if try handle.read(at: 0, into: &bytes) != bytes.count { throw IoError.NotFound("the picture") }
+            var pixels: Rgba8[] = []
+            pixels.reserveCapacity(width * height)
+            for at in 0..<width * height {
+                pixels.append(Rgba8(r: bytes[at * 4], g: bytes[at * 4 + 1], b: bytes[at * 4 + 2], a: bytes[at * 4 + 3]))
+            }
+
+            return Image(width: width, height: height, pixels: pixels, alphaMode: .Premultiplied)
+        }
+    }
+
+    /// What is in the file of one, and a small one of it.
+    fn encoded() throws -> (bytes: U8[], small: U8[]) {
+        let image = try image()
+        return (Png.encode(image, level: 3), Png.encode(TakenPicture.small(image), level: 1))
+    }
+
+    /// For the corner of the screen, where it is 200 by 150 at most, sharp on any.
+    static fn small(_ image: Image<Rgba8>) -> Image<Rgba8> {
+        let share = F64(image.width) / 400 > F64(image.height) / 300 ? F64(image.width) / 400 : F64(image.height) / 300
+        if share <= 1 { return image }
+        let (width, height) = (Int((F64(image.width) / share).rounded()), Int((F64(image.height) / share).rounded()))
+        return image.resized(to: Size(width: width > 0 ? width : 1, height: height > 0 ? height : 1), filter: .Bilinear, space: .Srgb)
+    }
+}
+
+/// What became of pictures: where they are, or what went wrong.
+struct KeptPicture: Sendable {
+    let number: U32
+    var files: FilePath[] = []
+    var small: U8[] = []
+    var width: Int = 0
+    var height: Int = 0
+    var problem: String = ""
+}
+
+/// Where pictures are kept.
+enum PictureFolder {
+    /// Those for other programs and for the clipboard, which are no documents of the
+    /// user's.
+    static fn passing() -> FilePath? => Environment.homeDirectory?.appending(".cache/jinx/captures")
+
+    /// How many of those stay: who asked for one has read it long before.
+    static let most: Int = 8
+
+    static fn of(_ target: CaptureTarget) -> FilePath? => match target {
+        case .Desktop   => Environment.knownFolder(.Desktop)
+        case .Documents => Environment.knownFolder(.Documents)
+        case .Pictures  => Environment.knownFolder(.Pictures)
+        case .Clipboard => passing()
+    }
+
+    /// As "Screenshot 2026-12-29 at 12.00.05.png".
+    static fn name(at time: ZonedDateTime) -> String => "Screenshot \(time.format(pattern: "yyyy-MM-dd")) at \(time.format(pattern: "HH.mm.ss")).png"
+
+    /// Writes pictures there, and says where they are.
+    static fn keep(_ pictures: TakenPicture[], _ number: U32, in folder: FilePath?, named name: String) -> KeptPicture {
+        var kept = KeptPicture(number: number)
+        do {
+            guard let folder else { throw IoError.NotFound("a folder for it") }
+            try Directory.create(folder, recursive: true)
+            for picture in pictures {
+                let (bytes, small) = try picture.encoded()
+                let file = folder.appending(FileWork.freeName(for: name, in: folder, isFolder: false))
+                try File.writeBytes(file, bytes)
+                if kept.files.isEmpty {
+                    kept.small = small
+                    kept.width = picture.width
+                    kept.height = picture.height
+                }
+
+                kept.files.append(file)
+            }
+
+            if folder == passing() { tidy(folder) }
+        } catch {
+            kept.problem = "\(error)"
+        }
+
+        return kept
+    }
+
+    static fn tidy(_ folder: FilePath) {
+        var all: FilePath[] = []
+        guard let entries = try? Directory.entries(folder) else { return }
+        do {
+            for try entry in entries {
+                all.append(entry.path)
+            }
+        } catch {
+            say("\(folder) is not read: \(error)")
+        }
+
+        let old = all.sorted { "\($0)" < "\($1)" }
+        for file in old.dropLast(most) {
+            try? File.remove(file)
+        }
+    }
+}

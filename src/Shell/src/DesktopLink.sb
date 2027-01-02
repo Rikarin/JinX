@@ -62,6 +62,14 @@ union Heard: Sendable {
 
     /// The status items there are.
     Status(StatusItem[])
+
+    /// The keys for a picture of the screen were pressed: of which part, and whether it
+    /// is to be copied.
+    CaptureAsked(U32, Bool)
+
+    /// A picture, and that there are no more, each by the number it was asked for by.
+    Captured(U32, TakenPicture)
+    CaptureEnded(U32)
 }
 
 /// The shell's side of `jinx_desktop_v1`, on a connection of its own: Platform's
@@ -208,6 +216,18 @@ final class DesktopLink {
                             }
                             case .MenusAsked(let output) => {
                                 heard.trySend(.MenusAsked(output))
+                                waker.wake()
+                            }
+                            case .CaptureAsked(let part, let isCopied) => {
+                                heard.trySend(.CaptureAsked(part, isCopied == 1))
+                                waker.wake()
+                            }
+                            case .Captured(let serial, let picture, let width, let height, let scale, _) => {
+                                heard.trySend(.Captured(serial, TakenPicture { file: Int(picture), width: Int(width), height: Int(height), scale: Int(scale) }))
+                                waker.wake()
+                            }
+                            case .CaptureEnded(let serial) => {
+                                heard.trySend(.CaptureEnded(serial))
                                 waker.wake()
                             }
                             case .Nothing => ()

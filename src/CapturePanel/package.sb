@@ -1,0 +1,16 @@
+import Sable.Build
+
+// What is seen of a picture of the screen: what to capture and how, the picture as it was
+// taken, and the question whether an application may. Nothing here knows of a screen, a
+// compositor or a file.
+
+let manifest = Package {
+    name: "capture-panel",
+    version: "0.1.0",
+    publish: false,
+    targets: [.library(path: "src/CapturePanel.sb")],
+    dependencies: [
+        .path("theme", "../Theme"),
+        .git("anbu", "https://github.com/SableLang/Anbu", rev: "36a0f0d666687f18330882df87947d1a476167ce"),
+    ],
+}

@@ -41,6 +41,12 @@ extension Compositor: JinxDesktopV1Requests {
             made.serve(self, gone: [weak self] {
                 guard let self else { return }
                 self.desktop.shells.removeAll { $0.resource == made.resource }
+                // Nobody waits for it any more.
+                if self.pick?.shell.resource == made.resource {
+                    self.pick = none
+                    self.point()
+                }
+
                 if self.desktop.shells.isEmpty {
                     self.closeMenus()
                 }

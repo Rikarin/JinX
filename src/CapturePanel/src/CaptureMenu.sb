@@ -1,0 +1,51 @@
+module CapturePanel
+
+import Anbu
+import Anbu.Controls
+
+/// A few lines to choose from, beside what was pressed for them.
+final class CaptureMenu {
+    let root: Element = Element("capture-menu")
+    var isOpen: Bool = false
+
+    init() {
+        hide()
+    }
+
+    /// Lines with a name above them, or none. One that is ticked has a mark.
+    fn show(_ parts: (String, (String, Bool, () -> ())[])[]) {
+        for old in root.children {
+            old.removeFromParent()
+        }
+
+        for (at, (name, lines)) in parts.enumerated() {
+            if at > 0 { root.append(Element("capture-line")) }
+            if !name.isEmpty {
+                let head = Element("capture-name")
+                head.text = name
+                root.append(head)
+            }
+
+            for (title, isTicked, does) in lines {
+                let row = Button(label: title, classes: ["capture-row"])
+                let mark = Element("capture-mark")
+                if isTicked { mark.append(icon("check")) }
+                row.labelPart.removeFromParent()
+                row.append(mark)
+                row.append(row.labelPart)
+                EventRouter.addHandler(ClickEvent.self, on: row, { _, _ in does() })
+                root.append(row)
+            }
+        }
+
+        isOpen = true
+        root.addClass("there")
+        root.setStyle("display", "flex")
+    }
+
+    fn hide() {
+        isOpen = false
+        root.removeClass("there")
+        root.setStyle("display", "none")
+    }
+}

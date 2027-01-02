@@ -541,6 +541,27 @@ their services ([#41](https://github.com/Rikarin/JinX/issues/41),
 [#115](https://github.com/Rikarin/JinX/issues/115). An application that is closed in
 cannot say that it plays something: its gate lets it take no name.
 
+**Pictures of the screen are the shell's to take,** and nobody else's. The keys are
+the Mac's: Shift-Command-3 for all of it, 4 for a box or, with Space, a window, 5 for
+a bar to choose in, and Control with them to copy. The compositor draws the picture
+anew, without what the shell shows for it, and hands it over by our own protocol, which
+only the shell's connection has; the protocols by which any program could take one
+(`wlr-screencopy` and its like) are there only for tests. None is taken while the
+screen is locked. It is a file on the desktop, or where the user says in the bar, and
+is in the corner for a while (`src/CapturePanel`).
+
+**Another program asks at the portal** (`org.freedesktop.portal.Screenshot`), and the
+user is asked each time, before anything is taken; Escape is a no. Who asks
+is not what it says: the gate writes in the identifier of the application behind it,
+which the portal takes from the gate's program alone, and of any other it names the
+program that the kernel says it is. The shell answers the portal and nobody else, and
+of the pictures in `~/.cache/jinx/captures` an application sees the one it was given.
+A program that somebody runs in a terminal has the user's rights and reads their files;
+the screen it does not get without the question.
+
+Recording waits for sound ([#43](https://github.com/Rikarin/JinX/issues/43)) and for
+something that encodes video.
+
 **Files are let go over the dock:** an application that opens them opens them, a
 folder takes them as Files would, and the Trash throws them away. What would take
 them is lit. The desktop's own icons are dragged within the shell, which knows at

@@ -1,0 +1,124 @@
+module Main
+
+import DBus
+import Sable.Collections
+import Sable.Concurrency
+import Services
+
+/// What another program asks: a picture of the screen, or for none after all.
+union CaptureWish: Sendable {
+    Take(U32, String, String, Bool)
+    Withdraw(U32)
+}
+
+/// Answers for pictures of the screen on the session's bus, on threads of its own. Only
+/// the portal is heard: who asks there is known, and here anyone could say they were
+/// another.
+@immutable
+final class CaptureLink: Capture {
+    /// More of them than that are not for a user to answer.
+    static let most: Int = 4
+    static let portal: String = "org.freedesktop.portal.Desktop"
+
+    let heard: Channel<CaptureWish> = Channel()
+    let wake: @Sendable () -> ()
+    let bus: Mutex<Connection?> = Mutex(none)
+
+    struct Waiting {
+        /// The portal's connection, and its number for it. Another of its starts counts
+        /// from the beginning.
+        let owner: String
+        let number: U32
+        let answer: Channel<String>
+    }
+
+    /// By numbers of our own.
+    let waiting: Mutex<(all: [U32: Waiting], count: U32)> = Mutex(([:], 0))
+
+    init(wake: @escaping @Sendable () -> ()) {
+        self.wake = wake
+    }
+
+    /// Stays on the bus, which may come after the shell, and go.
+    fn begin() {
+        let me = self
+        _ = Task.detached {
+            while true {
+                if let connection = try? await Connection.session() {
+                    me.follow(connection)
+                    connection.serve(CaptureServer(me))
+                    me.bus.withLock { $0 = connection }
+                    if (try? await connection.take(name: CaptureServer.bus)) != none { await connection.untilClosed() }
+                    connection.close()
+                }
+
+                me.bus.withLock { $0 = none }
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
+    }
+
+    /// A portal that ends waits for nothing any more.
+    fn follow(_ connection: Connection) {
+        let me = self
+        let name = "org.freedesktop.DBus"
+        _ = Task.detached {
+            guard let gone = try? await connection.signals(from: name, "/org/freedesktop/DBus", name, "NameOwnerChanged") else { return }
+            for await one in gone {
+                if let said = try? one.values(), said.count == 3, said[2].text == "", let owner = said[0].text { me.leave(owner) }
+            }
+
+            // Nor does anyone once the bus has gone.
+            me.leave(none)
+        }
+    }
+
+    fn leave(_ owner: String?, _ number: U32? = none) {
+        let left = waiting.withLock { state in
+            state.all.filter { (_, one) in (owner == none || one.owner == owner) && (number == none || one.number == number) }.map { $0.0 }.toArray()
+        }
+
+        for id in left {
+            heard.trySend(.Withdraw(id))
+        }
+
+        if !left.isEmpty { wake() }
+    }
+
+    async fn take(_ number: U32, _ application: String, _ program: String, _ isInteractive: Bool) throws -> String {
+        let owner = try await check()
+        let answer = Channel<String>()
+        let made: U32? = waiting.withLock { state in
+            if state.all.count >= CaptureLink.most { return none }
+            state.count += 1
+            state.all[state.count] = Waiting { owner: owner, number: number, answer: answer }
+            return state.count
+        }
+
+        guard let id = made else { throw ServiceError(ServiceError.failed, "too many questions") }
+        heard.trySend(.Take(id, application, program, isInteractive))
+        wake()
+        return await answer.receive() ?? ""
+    }
+
+    async fn withdraw(_ number: U32) throws {
+        leave(try await check(), number)
+    }
+
+    /// The path of the picture, or nothing for a no.
+    fn answer(_ number: U32, _ path: String) {
+        waiting.withLock { state in
+            let answer = state.all[number]?.answer
+            state.all[number] = none
+            return answer
+        }?.trySend(path)
+    }
+
+    /// The portal, or nobody gets past this.
+    async fn check() throws -> String {
+        guard let caller = Caller.current, let connection = bus.withLock({ $0 }) else { throw ServiceError(ServiceError.failed, "nobody called") }
+        let owner = try await connection.ask(Message.call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetNameOwner").with(CaptureLink.portal)).value(String.self)
+        if caller.name != owner { throw ServiceError(ServiceError.accessDenied, "a picture of the screen is asked for at the portal") }
+        return owner
+    }
+}

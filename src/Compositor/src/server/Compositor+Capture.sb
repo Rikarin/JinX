@@ -1,0 +1,403 @@
+module Main
+
+import Sable.Interop
+import Sable.IO
+import Sable.Math
+import Wlroots
+
+@extern("c")
+unsafe fn memfd_create(_ name: CStr, _ flags: U32) -> CInt
+
+/// What the user picks to have captured: a box that is drawn, or a window.
+final class Pick {
+    /// How much of the place is tinted, and its edge.
+    static let fill: CFloat[] = [0.12, 0.12, 0.12, 0.25]
+    static let edge: CFloat[] = [1, 1, 1, 1]
+
+    /// A window's: the blue of the theme, times how much there is of it.
+    static let blue: CFloat[] = [0, 0.155, 0.31, 0.35]
+
+    let serial: U32
+    let shell: JinxDesktopV1
+    var isWindow: Bool
+
+    /// Where the button went down, and on which screen: the box stays on that.
+    var from: (F64, F64)? = none
+    weak var window: Window? = none
+
+    /// What is tinted, and its four edges.
+    let pieces: RawPtr<wlr_scene_rect>[]
+
+    init(_ serial: U32, for shell: JinxDesktopV1, isWindow: Bool, in tree: RawPtr<wlr_scene_tree>) {
+        self.serial = serial
+        self.shell = shell
+        self.isWindow = isWindow
+        pieces = (0..<5).map { at in
+            (at == 0 ? Pick.fill : Pick.edge).withPointer {
+                unsafe {
+                    return wlr_scene_rect_create(tree, 0, 0, $0)
+                }
+            }
+        }.toArray()
+    }
+
+    deinit {
+        for piece in pieces {
+            unsafe {
+                wlr_scene_node_destroy(piece.cast(to: wlr_scene_node.self))
+            }
+        }
+    }
+
+    /// Shows what would be captured; nothing where there is none.
+    fn show(_ box: wlr_box?) {
+        let its = box ?? wlr_box()
+        let edges = isWindow || box == none ? [wlr_box(), wlr_box(), wlr_box(), wlr_box()] : [
+            Rounding.box(its.x - 1, its.y - 1, its.width + 2, 1), Rounding.box(its.x - 1, its.y + its.height, its.width + 2, 1),
+            Rounding.box(its.x - 1, its.y, 1, its.height), Rounding.box(its.x + its.width, its.y, 1, its.height),
+        ]
+        unsafe {
+            (isWindow ? Pick.blue : Pick.fill).withPointer {
+                unsafe {
+                    wlr_scene_rect_set_color(pieces[0], $0)
+                }
+            }
+
+            for (piece, place) in zip(pieces, [[its], edges].flatMap { $0 }) {
+                wlr_scene_node_set_position(piece.cast(to: wlr_scene_node.self), place.x, place.y)
+                wlr_scene_rect_set_size(piece, place.width, place.height)
+            }
+        }
+    }
+}
+
+// Pictures of the screens. Only the shell can ask for one: there is no protocol by
+// which another client sees more than it has drawn itself.
+extension Compositor {
+    /// What a key gives without Shift, where the keyboard has such.
+    static fn plain(_ key: U32, on keyboard: RawPtr<wlr_keyboard>) -> U32? {
+        unsafe {
+            let (keymap, state) = (keyboard.load().keymap, keyboard.load().xkb_state)
+            if keymap.isNull || state.isNull { return none }
+            var symbols = RawPtr<xkb_keysym_t>.null
+            let count = Memory.withPointer(to: &symbols) { symbols in
+                unsafe {
+                    return xkb_keymap_key_get_syms_by_level(keymap, key, xkb_state_key_get_layout(state, key), 0, symbols)
+                }
+            }
+
+            return count > 0 ? symbols.load() : none
+        }
+    }
+
+    /// Whether a key asks for a picture, of which the shell is told. A digit is with
+    /// Shift on some keyboards, and without on others.
+    fn asksForCapture(_ symbol: U32, _ modifiers: U32) -> Bool {
+        let (wanted, ctrl) = (JinxMenuV1.Modifier.logo | JinxMenuV1.Modifier.shift, JinxMenuV1.Modifier.ctrl)
+        guard (modifiers & ~ctrl) == wanted else { return false }
+        let digits = [symbol, plainKey]
+        let part: U32
+        if digits.contains(0x33) {
+            part = JinxDesktopV1.CapturePart.screens
+        } else if digits.contains(0x34) {
+            part = JinxDesktopV1.CapturePart.region
+        } else if digits.contains(0x35) {
+            part = 0
+        } else {
+            return false
+        }
+
+        for shell in desktop.shells {
+            shell.sendCaptureAsked(part: part, isCopied: (modifiers & ctrl) != 0 ? 1 : 0)
+        }
+
+        return true
+    }
+
+    fn capture(_ object: JinxDesktopV1, serial: U32, part: U32) {
+        var isFree = pick == none && !isScreenLocked
+        if part != JinxDesktopV1.CapturePart.screens {
+            // Nor in the middle of a drag.
+            if case .Free = pointer { } else {
+                isFree = false
+            }
+
+            unsafe {
+                isFree = isFree && seat.load().pointer_state.button_count == 0
+            }
+        }
+
+        if !isFree {
+            object.sendCaptureEnded(serial: serial)
+            return
+        }
+
+        if part == JinxDesktopV1.CapturePart.screens {
+            for screen in screens {
+                if let all = shot(of: screen) { hand(all, of: screen, serial, to: object) }
+            }
+
+            object.sendCaptureEnded(serial: serial)
+            return
+        }
+
+        if part == JinxDesktopV1.CapturePart.window { dropSurvey() }
+        pick = Pick(serial, for: object, isWindow: part == JinxDesktopV1.CapturePart.window, in: layers.pick)
+        say("a \(pick!.isWindow ? "window" : "region") is picked")
+        pickMoved()
+    }
+
+    fn endCapture(_ object: JinxDesktopV1) {
+        if pick?.shell.resource == object.resource { endPick() }
+    }
+
+    fn copyPicture(_ object: JinxDesktopV1, picture: I32) {
+        unsafe {
+            let file = FileHandle.owning(handle: Int(picture), path: "picture")
+            guard let size = (try? File.metadata(FilePath("/proc/self/fd/\(picture)")))?.size, size > 0, size <= CopiedKinds.limit else { return }
+            var bytes = U8[](repeating: 0, count: size)
+            if (try? file.read(at: 0, into: &bytes)) == size { clipboard.put(picture: bytes) }
+        }
+    }
+
+    /// Ends it, whether there is a picture or none.
+    fn endPick() {
+        guard let pick else { return }
+        self.pick = none
+        pick.shell.sendCaptureEnded(serial: pick.serial)
+        say("nothing is picked any more")
+        point()
+    }
+
+    fn pickKey(_ symbol: U32) {
+        guard let pick else { return }
+        if symbol == Key.escape {
+            endPick()
+        } else if symbol == Key.space && pick.from == none {
+            pick.isWindow = !pick.isWindow
+            if pick.isWindow { dropSurvey() }
+            pickMoved()
+        }
+    }
+
+    fn pickMoved() {
+        guard let pick else { return }
+        if pick.isWindow {
+            unsafe {
+                // It would be under what it marks.
+                wlr_scene_node_set_enabled(layers.pick.cast(to: wlr_scene_node.self), false)
+                pick.window = under()?.window
+                wlr_scene_node_set_enabled(layers.pick.cast(to: wlr_scene_node.self), true)
+            }
+
+            pick.show(pick.window?.box)
+        } else {
+            pick.show(picked(pick)?.1)
+        }
+
+        point()
+    }
+
+    /// The box that is drawn so far, on the screen that it was begun on.
+    fn picked(_ pick: Pick) -> (Screen, wlr_box)? {
+        guard let (fromX, fromY) = pick.from, let screen = screens.first(where: { $0.has(whole(fromX), whole(fromY)) }) else { return none }
+        let (x, y) = position
+        let (left, top) = (min(fromX, x).rounded(), min(fromY, y).rounded())
+        let box = Rounding.box(CInt(left), CInt(top), CInt(max(fromX, x).rounded() - left), CInt(max(fromY, y).rounded() - top))
+        return (screen, shared(box, screen.area))
+    }
+
+    fn pickButton(_ event: wlr_pointer_button_event) {
+        guard let pick else { return }
+        let isPressed = event.state.rawValue == wl_pointer_button_state.WL_POINTER_BUTTON_STATE_PRESSED.rawValue
+        if event.button != 0x110 { // BTN_LEFT
+            if isPressed { keptButtons.insert(event.button) } else { keptButtons.remove(event.button) }
+            return
+        }
+
+        if isPressed {
+            pick.from = position
+            pickMoved()
+            return
+        }
+
+        guard let (screen, box) = picked(pick) else { return }
+        pick.from = none
+        if pick.isWindow {
+            guard let window = pick.window, window.isUp, let its = self.screen(of: window) else { return }
+            let hasShadow = (modifiers & JinxMenuV1.Modifier.alt) == 0
+            if let all = shot(of: its, only: window), let cut = cut(window, from: all, on: its, hasShadow: hasShadow) { hand(cut, of: its, pick.serial, to: pick.shell) }
+        } else {
+            // A press alone is the beginning of none.
+            if box.width < 2 || box.height < 2 {
+                pickMoved()
+                return
+            }
+
+            var place = box
+            place.x -= screen.area.x
+            place.y -= screen.area.y
+            if let all = shot(of: screen) { hand(Compositor.cut(Rounding.times(place, scale(of: screen.output)), from: all), of: screen, pick.serial, to: pick.shell) }
+        }
+
+        endPick()
+    }
+
+    // MARK: Drawing
+
+    /// What is on a screen now, drawn once more on one that is on no display: so
+    /// nothing flashes, and the pointer is not in it. With a window, only that and
+    /// what is below all windows, which its glass lets through.
+    fn shot(of screen: Screen, only window: Window? = none) -> Pixels? {
+        unsafe {
+            let real = wlr_scene_get_scene_output(scene, screen.output)
+            if darkroom.isNull { darkroom = wlr_headless_backend_create(wl_display_get_event_loop(display)) }
+            if real.isNull || darkroom.isNull { return none }
+            var hidden = [layers.pick.cast(to: wlr_scene_node.self)]
+            for part in parts where part.name.hasPrefix("screenshot") || (window != none && part.layer >= 2) {
+                hidden.append(part.shown.load().tree.cast(to: wlr_scene_node.self))
+            }
+
+            if let window {
+                hidden.append(contentsOf: windows.filter { $0 !== window }.map { $0.node })
+            }
+
+            hidden = hidden.filter { node in
+                unsafe {
+                    return node.load().enabled
+                }
+            }.toArray()
+
+            for node in hidden {
+                wlr_scene_node_set_enabled(node, false)
+            }
+
+            defer {
+                for node in hidden {
+                    wlr_scene_node_set_enabled(node, true)
+                }
+            }
+
+            let its = screen.output.load()
+            let output = wlr_headless_add_output(darkroom, U32(its.width), U32(its.height))
+            if output.isNull { return none }
+            defer {
+                wlr_output_destroy(output)
+            }
+
+            _ = wlr_output_init_render(output, allocator, renderer)
+            var state = wlr_output_state()
+            return Memory.withPointer(to: &state) { state in
+                unsafe {
+                    wlr_output_state_init(state)
+                    wlr_output_state_set_enabled(state, true)
+                    wlr_output_state_set_custom_mode(state, its.width, its.height, 0)
+                    wlr_output_state_set_scale(state, its.scale)
+                    let isOn = wlr_output_commit_state(output, state)
+                    wlr_output_state_finish(state)
+                    if !isOn { return none }
+
+                    let shown = wlr_scene_output_create(scene, output)
+                    if shown.isNull { return none }
+                    wlr_scene_output_set_position(shown, screen.area.x, screen.area.y)
+                    placeFlights(on: screen.output)
+                    placeSurvey(on: screen.output, real)
+                    placeWindows(on: screen.output)
+                    placeGlass(on: shown)
+                    wlr_output_state_init(state)
+                    defer {
+                        wlr_output_state_finish(state)
+                    }
+
+                    if !wlr_scene_output_build_state(shown, state, .null) || state.load().buffer.isNull { return none }
+                    return pixels(of: state.load().buffer)
+                }
+            }
+        }
+    }
+
+    /// What was drawn on a buffer: a byte each of red, green, blue and alpha.
+    fn pixels(of buffer: RawPtr<wlr_buffer>) -> Pixels? {
+        unsafe {
+            let texture = wlr_texture_from_buffer(innerOf(renderer), buffer)
+            if texture.isNull { return none }
+            defer {
+                wlr_texture_destroy(texture)
+            }
+
+            let made = Pixels(width: Int(buffer.load().width), height: Int(buffer.load().height))
+            var options = wlr_texture_read_pixels_options()
+            options.data = made.data.cast(to: Opaque.self)
+            options.format = 0x3432_4241 // AB24, which every GPU gives
+            options.stride = U32(made.width * 4)
+            return Memory.withPointer(to: &options) { options in
+                unsafe {
+                    return wlr_texture_read_pixels(texture, options) ? made : none
+                }
+            }
+        }
+    }
+
+    static fn cut(_ box: wlr_box, from all: Pixels) -> Pixels {
+        let its = shared(box, Rounding.box(0, 0, CInt(all.width), CInt(all.height)))
+        let made = Pixels(width: Int(its.width), height: Int(its.height))
+        unsafe {
+            pixman_image_composite32(.PIXMAN_OP_SRC, all.image, .null, made.image, its.x, its.y, 0, 0, 0, 0, its.width, its.height)
+        }
+
+        return made
+    }
+
+    /// A window alone, without what is outside of its corners, and the shadow of the
+    /// active one around it. What is not on the screen is not there.
+    fn cut(_ window: Window, from all: Pixels, on screen: Screen, hasShadow: Bool) -> Pixels? {
+        let scale = scale(of: screen.output)
+        var box = shared(window.box, screen.area)
+        if box.width < 1 || box.height < 1 { return none }
+        box.x -= screen.area.x
+        box.y -= screen.area.y
+        let inside = Compositor.cut(Rounding.times(box, scale), from: all)
+        let picture = PixmanCanvas(inside.image).picture(scale: scale, isRound: window.fit != .Full)
+        if !hasShadow { return picture.pixels }
+
+        // Red and blue are where the canvas has the other, but black is black.
+        let (margin, width, height) = (40 * scale, CInt(picture.width), CInt(picture.height))
+        let room = CInt(margin.rounded())
+        let made = Pixels(width: Int(width + 2 * room), height: Int(height + 2 * room))
+        let canvas = PixmanCanvas(made.image)
+        canvas.clear()
+        let reach = CInt((28 * scale).rounded())
+        canvas.fill(Rounding.box(room - reach, room - reach + CInt((10 * scale).rounded()), width + 2 * reach, height + 2 * reach),
+            radius: F64(Rounding.radius + 40) * scale, soft: 40 * scale, Tint { red: 0, green: 0, blue: 0, strength: 0.45 }, clip: .null)
+        let place = Rounding.box(room, room, width, height)
+        canvas.draw(picture, at: place, within: place, clip: .null)
+        return made
+    }
+
+    /// Gives the shell a picture, in a file that is nowhere else.
+    fn hand(_ picture: Pixels, of screen: Screen, _ serial: U32, to shell: JinxDesktopV1) {
+        unsafe {
+            let file = "picture".withCString { name in
+                unsafe {
+                    return memfd_create(name, 1) // MFD_CLOEXEC
+                }
+            }
+
+            if file < 0 { return }
+            defer {
+                _ = close(file)
+            }
+
+            let size = picture.width * picture.height * 4
+            var sent = 0
+            while sent < size {
+                let wrote = write(file, picture.data.cast(to: U8.self).advanced(by: sent).cast(to: Opaque.self), CSize(size - sent))
+                if wrote <= 0 { return }
+                sent += wrote
+            }
+
+            shell.sendCaptured(serial: serial, picture: file, width: U32(picture.width), height: U32(picture.height), scale: U32(Int((scale(of: screen.output) * 120).rounded())), output: name(of: screen.output))
+            say("captured \(picture.width)x\(picture.height) of \(name(of: screen.output))")
+        }
+    }
+}

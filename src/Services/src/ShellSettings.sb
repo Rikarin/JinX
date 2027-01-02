@@ -32,6 +32,9 @@ public struct ShellSettings: Sendable {
     /// When the screen is dimmed and locked.
     public var lock: LockSettings = LockSettings()
 
+    /// How pictures of the screen are taken.
+    public var capture: CaptureSettings = CaptureSettings()
+
     public init() { }
 
     /// Of what the store lists. What is not among it is the standard one.
@@ -44,6 +47,9 @@ public struct ShellSettings: Sendable {
                 case ShellSettings.statusName    => status = ShellSettings.texts(value)
                 case ShellSettings.orderName     => order = value.text ?? ""
                 case ShellSettings.snapsName     => snaps = value.isTrue
+                case CaptureSettings.targetName  => capture.target = value.text ?? capture.target
+                case CaptureSettings.delayName   => capture.delay = value.number ?? 0
+                case CaptureSettings.showsName   => capture.showsPicture = value.isTrue
                 case _                           => lock = lock.with([state.declaration.name: value])
             }
         }
@@ -57,6 +63,9 @@ public struct ShellSettings: Sendable {
         if status != others.status { values[ShellSettings.statusName] = ShellSettings.list(status) }
         if order != others.order { values[ShellSettings.orderName] = .Text(order) }
         if snaps != others.snaps { values[ShellSettings.snapsName] = .Flag(snaps) }
+        if capture.target != others.capture.target { values[CaptureSettings.targetName] = .Text(capture.target) }
+        if capture.delay != others.capture.delay { values[CaptureSettings.delayName] = .Long(capture.delay) }
+        if capture.showsPicture != others.capture.showsPicture { values[CaptureSettings.showsName] = .Flag(capture.showsPicture) }
         for (name, value) in lock.values(besides: others.lock) {
             values[name] = value
         }
@@ -83,5 +92,31 @@ public struct ShellSettings: Sendable {
         SettingDeclaration { name: statusName, standard: list([]), limits: [], choices: [], summary: "The status items of the menu bar, in their order" },
         SettingDeclaration { name: orderName, standard: .Text(""), limits: [], choices: [[""], orders].flatMap { $0 }.toArray(), summary: "By what the icons of the desktop are sorted, or nothing" },
         SettingDeclaration { name: snapsName, standard: .Flag(true), limits: [], choices: [], summary: "Whether the icons of the desktop are in a grid" },
-    ], LockSettings.declarations].flatMap { $0 }.toArray()
+    ], CaptureSettings.declarations, LockSettings.declarations].flatMap { $0 }.toArray()
+}
+
+/// How the user wants pictures of the screen.
+@derive(Equatable)
+public struct CaptureSettings: Sendable {
+    /// Where they go, a word of `targets`.
+    public var target: String = "desktop"
+
+    /// The seconds before one is taken that was not asked for by the keys.
+    public var delay: Int = 0
+
+    /// Whether one is seen in the corner for a while.
+    public var showsPicture: Bool = true
+
+    public init() { }
+
+    static let targetName = "capture.target"
+    static let delayName = "capture.delay"
+    static let showsName = "capture.shows-picture"
+    public static let targets: String[] = ["desktop", "documents", "pictures", "clipboard"]
+
+    static let declarations: SettingDeclaration[] = [
+        SettingDeclaration { name: targetName, standard: .Text("desktop"), limits: [], choices: targets, summary: "Where pictures of the screen go" },
+        SettingDeclaration { name: delayName, standard: .Long(0), limits: [0, 60], choices: [], summary: "The seconds before a picture of the screen is taken" },
+        SettingDeclaration { name: showsName, standard: .Flag(true), limits: [], choices: [], summary: "Whether a picture of the screen is seen in the corner for a while" },
+    ]
 }

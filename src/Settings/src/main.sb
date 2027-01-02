@@ -19,8 +19,8 @@ import SettingsStore
 // With --everyone, 'write' and 'reset' are for all who use the computer, which
 // takes an administrator. What a user chose goes over it.
 //
-// The portal's name on the bus answers for files as well (`Pickers`), so this
-// program does.
+// The portal's name on the bus answers for files as well (`Pickers`), and for
+// pictures of the screen (`Pictures`), so this program does.
 
 async fn main() -> Int {
     let arguments = Environment.arguments()
@@ -35,11 +35,14 @@ async fn main() -> Int {
         let store = try await SettingsStore.open(variables["STATE_DIRECTORY"].map { "\($0)/settings.db" }, everyone, logger)
         let appearance = Appearance(of: service, store)
         try await appearance.begin()
-        let pickers = Pickers(of: service, socket: variables["JINX_PICK"] ?? PickRequest.socket)
+        let requests = Requests(on: service.connection)
+        let pickers = Pickers(requests, of: service, socket: variables["JINX_PICK"] ?? PickRequest.socket)
+        let pictures = Pictures(requests, of: service, gate: variables["JINX_GATE"] ?? Pictures.usual)
         service.serve(SettingsServer(store))
         service.serve(appearance, at: Appearance.path, as: Appearance.bus)
         service.serve(pickers, at: Appearance.path, as: Appearance.bus)
-        try await pickers.watch()
+        service.serve(pictures, at: Appearance.path, as: Appearance.bus)
+        try await requests.watch()
         watch(everyone, store)
         // For those that were there before.
         service.onServed { await appearance.tell() }

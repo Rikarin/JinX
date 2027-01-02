@@ -1,0 +1,18 @@
+module Services
+
+import DBus
+
+/// Pictures of the screen for other programs, which the user is asked for each time. The
+/// shell answers, and nobody but the desktop portal: that knows who asks, and everyone
+/// else is to ask there (`org.freedesktop.portal.Screenshot`).
+@service("io.jinx.Capture", name: "io.jinx.Capture", path: "/io/jinx/Capture", version: 1)
+public protocol Capture: Sendable {
+    /// The path of a picture, as PNG; empty where the user would not. `number` is the
+    /// portal's own for this question. An application that is closed in is known by its
+    /// identifier, and any other program by the name of its file alone. `isInteractive`
+    /// is that the user is to say what of the screen.
+    fn take(_ number: U32, _ application: String, _ program: String, _ isInteractive: Bool) async throws -> String
+
+    /// Nobody waits for that one any more.
+    fn withdraw(_ number: U32) async throws
+}

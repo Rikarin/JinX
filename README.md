@@ -59,6 +59,7 @@ PowerShell. JinX keeps its build system and its base, and does the rest again.
 | `src/Players/` | What plays: the programs on the session's bus that speak MPRIS |
 | `src/LoginPanel/` | Who is there, and their password: what the login window and the lock screen show |
 | `src/ControlCenter/` | What is changed often, behind a sign beside the clock |
+| `src/CapturePanel/` | Pictures of the screen as they are chosen, seen in the corner, and asked about |
 | `src/Folders/` | What is in a folder and what can be chosen there, without a window |
 | `src/Picker/` | The window in which files and folders are chosen, for every application |
 | `src/Conformance/` | `jinx-conformance`, which checks a running system against what each component promises in its `base/recipes/<name>/promises.json` |

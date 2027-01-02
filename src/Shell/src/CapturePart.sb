@@ -1,0 +1,334 @@
+module Main
+
+import CapturePanel
+import Platform
+import Platform.Wayland
+import Sable.Collections
+import Sable.Concurrency
+import Sable.IO
+import Sable.Interop
+import Sable.Math.Geometry
+import Sable.Time
+import Services
+import ShellLink
+import TopBar
+
+/// Pictures of the screen: what the keys for them do, the bar to choose what, the picture
+/// in the corner, and the question of another program. The compositor takes them, and
+/// leaves out what is named as this window is.
+final class CapturePart {
+    struct Going {
+        let target: CaptureTarget
+
+        /// The question of another program that it is for.
+        let asker: U32?
+        var pictures: TakenPicture[] = []
+    }
+
+    let whole: WaylandPlatform
+    let arrangement: ShellLink
+    let applications: Applications
+    let asked: CaptureLink
+    let waker: PlatformWaker
+
+    /// What was made of pictures, beside the loop.
+    let kept: Channel<KeptPicture> = Channel()
+    var link: () -> DesktopLink? = { none }
+    var open: (window: PanelWindow, panel: CapturePanel, hasKeys: Bool)? = none
+    var serial: U32 = 0
+    var going: [U32: Going] = [:]
+
+    /// What is taken once its time has come.
+    var waiting: (kind: CaptureKind, until: Instant)? = none
+
+    /// The picture that is in the corner.
+    var shown: FilePath? = none
+
+    /// What others wait for an answer to; the first of them is asked.
+    var questions: (number: U32, name: String, isInteractive: Bool)[] = []
+    var isAsking: Bool = false
+
+    /// A file is to be seen; it, or a picture of the trash.
+    var glances: (FilePath) -> () = { _ in }
+    var discards: (FilePath) -> () = { _ in }
+    var tells: (String, String) -> () = { _, _ in }
+
+    init(on whole: WaylandPlatform, _ applications: Applications, _ arrangement: ShellLink) {
+        self.whole = whole
+        self.applications = applications
+        self.arrangement = arrangement
+        waker = whole.waker
+        let waker = waker
+        asked = CaptureLink(wake: { waker.wake() })
+        asked.begin()
+    }
+
+    // MARK: The window
+
+    static fn layer(hasKeys: Bool) -> WaylandLayer => WaylandLayer(level: .Overlay, edges: .All, reserved: -1, keyboard: hasKeys ? .Always : .Never, isTransparent: true)
+
+    fn panel() -> CapturePanel? {
+        if let open { return open.panel }
+        guard let display = whole.displays.displays.first else { return none }
+        do {
+            let window = try PanelWindow(on: whole, display.index, "screenshot", Int2(0, 0), CapturePart.layer(hasKeys: false), sheet: CapturePanel.sheet)
+            let panel = CapturePanel(in: window.application.document)
+            panel.does = [weak self] { deed in self?.does(deed) }
+            panel.options = options
+            window.window.pointerArea = []
+            window.window.show()
+            open = (window, panel, false)
+            return panel
+        } catch {
+            say("no window for a picture of the screen: \(error)")
+            return none
+        }
+    }
+
+    fn end() {
+        open?.window.end()
+        open = none
+    }
+
+    fn ask(at now: Instant) {
+        open?.window.platform.asked = now
+    }
+
+    fn take(_ event: PlatformEvent) {
+        if open?.window.take(event) ?? false {
+            end()
+            waiting = none
+            isAsking = false
+        }
+    }
+
+    // MARK: What is done
+
+    var options: CaptureOptions {
+        get {
+            let its = arrangement.settings.capture
+            var options = CaptureOptions()
+            options.target = CaptureTarget.all.first { $0.word == its.target } ?? .Desktop
+            options.delay = its.delay
+            options.showsThumbnail = its.showsPicture
+            return options
+        }
+    }
+
+    /// By the keys for it.
+    fn start(_ part: U32, isCopied: Bool) {
+        match part {
+            case JinxDesktopV1.CapturePart.screens => take(.Screens, isCopied ? .Clipboard : options.target)
+            case JinxDesktopV1.CapturePart.region  => take(.Region, isCopied ? .Clipboard : options.target)
+            case _ => {
+                guard let panel = panel(), !isAsking else { return }
+                panel.options = options
+                panel.showBar()
+                say("what to capture is chosen")
+            }
+        }
+    }
+
+    fn take(_ kind: CaptureKind, _ target: CaptureTarget, for asker: U32? = none) {
+        guard let link = link() else {
+            if let asker { asked.answer(asker, "") }
+            return
+        }
+
+        serial += 1
+        going[serial] = Going { target: target, asker: asker }
+        link.desktop.capture(serial: serial, part: match kind {
+            case .Screens => JinxDesktopV1.CapturePart.screens
+            case .Window  => JinxDesktopV1.CapturePart.window
+            case .Region  => JinxDesktopV1.CapturePart.region
+        })
+
+        link.flush()
+    }
+
+    fn captured(_ serial: U32, _ picture: TakenPicture) {
+        if going[serial] == none {
+            _ = try? picture.image()
+            return
+        }
+
+        going[serial]!.pictures.append(picture)
+    }
+
+    /// There are no more of it: they are written, which takes a while.
+    fn ended(_ serial: U32, at now: ZonedDateTime) {
+        guard let its = going[serial] else { return }
+        if its.pictures.isEmpty {
+            going[serial] = none
+            say("nothing was captured")
+            if let asker = its.asker { asked.answer(asker, "") }
+            return
+        }
+
+        let (kept, waker, pictures) = (kept, waker, its.pictures)
+        let folder = its.asker == none ? PictureFolder.of(its.target) : PictureFolder.passing()
+        let name = PictureFolder.name(at: now)
+        _ = Thread.spawn(name: "picture") {
+            kept.trySend(PictureFolder.keep(pictures, serial, in: folder, named: name))
+            waker.wake()
+        }
+    }
+
+    fn made(_ made: KeptPicture) {
+        guard let its = going[made.number] else { return }
+        going[made.number] = none
+        if let asker = its.asker {
+            asked.answer(asker, made.files.first.map { "\($0)" } ?? "")
+            say("a picture for another program")
+            return
+        }
+
+        if !made.problem.isEmpty {
+            say("a picture is not kept: \(made.problem)")
+            tells("The picture could not be saved.", made.problem)
+        }
+
+        guard let first = made.files.first else { return }
+        if its.target == .Clipboard {
+            copy(first)
+            return
+        }
+
+        say("captured \(made.files.map { $0.fileName ?? "" }.joined(separator: ", "))")
+        if !options.showsThumbnail { return }
+        guard let panel = panel(), let window = open?.window, let name = window.picture("capture-\(made.number)", made.small) else { return }
+        shown = first
+        panel.show(picture: name, width: made.width, height: made.height)
+    }
+
+    fn copy(_ file: FilePath) {
+        guard let link = link(), let picture = try? File.open(file).takeDescriptor() else { return }
+        link.desktop.copyPicture(picture: picture)
+        link.flush()
+        say("the picture was copied")
+    }
+
+    fn does(_ deed: CaptureDeed) {
+        match deed {
+            case .Take(let kind) => {
+                let delay = options.delay
+                open?.panel.hideBar()
+                if delay == 0 { take(kind, options.target) } else { waiting = (kind, Instant.now() + .seconds(delay)) }
+            }
+            case .Change(let next) => arrangement.change {
+                $0.capture.target = next.target.word
+                $0.capture.delay = next.delay
+                $0.capture.showsPicture = next.showsThumbnail
+            }
+            case .Leave => {
+                waiting = none
+                open?.panel.hideBar()
+            }
+            case .Answer(let isAllowed) => answer(isAllowed)
+            case .Expire                => open?.panel.hidePicture()
+            case _ => {
+                open?.panel.hidePicture()
+                guard let shown else { return }
+                match deed {
+                    case .Open   => glances(shown)
+                    case .Reveal => _ = applications.open(DesktopMenus.application, ["--show", "\(shown)"])
+                    case .Copy   => copy(shown)
+                    case .Delete => discards(shown)
+                    case _       => ()
+                }
+            }
+        }
+    }
+
+    // MARK: Another program
+
+    fn hear(_ wish: CaptureWish) {
+        match wish {
+            case .Take(let number, let application, let program, let isInteractive) => {
+                // One that is not closed in may be called anything.
+                let name = application.isEmpty ? (program.isEmpty ? "A program" : "The program “\(program)”") : "“\(applications.names[application] ?? application)”"
+                questions.append((number, name, isInteractive))
+            }
+            case .Withdraw(let number) => {
+                let isFirst = questions.first?.number == number
+                questions.removeAll { $0.number == number }
+                asked.answer(number, "")
+                if isFirst && isAsking {
+                    isAsking = false
+                    open?.panel.hideQuestion()
+                }
+
+                if going.contains(where: { (_, one) in one.asker == number }), let link = link() {
+                    link.desktop.endCapture()
+                    link.flush()
+                }
+            }
+        }
+    }
+
+    fn askNext() {
+        guard !isAsking, waiting == none, let next = questions.first else { return }
+        guard let panel = panel() else {
+            questions.remove(at: 0)
+            asked.answer(next.number, "")
+            return
+        }
+
+        panel.hideBar()
+        panel.ask(next.name)
+        isAsking = true
+        say("whether \(next.name) may capture the screen is asked")
+    }
+
+    fn answer(_ isAllowed: Bool) {
+        guard isAsking, let first = questions.first else { return }
+        questions.remove(at: 0)
+        isAsking = false
+        open?.panel.hideQuestion()
+        say("\(first.name) \(isAllowed ? "may" : "may not") capture the screen")
+        if isAllowed { take(first.isInteractive ? .Region : .Screens, .Clipboard, for: first.number) } else { asked.answer(first.number, "") }
+    }
+
+    // MARK: Turning
+
+    /// Whether it wants another frame.
+    fn turn() -> Bool {
+        while let wish = asked.heard.tryReceive() {
+            hear(wish)
+        }
+
+        while let one = kept.tryReceive() {
+            made(one)
+        }
+
+        askNext()
+        if let (kind, until) = waiting {
+            let left = (until - Instant.now()).inSeconds
+            if left <= 0 {
+                waiting = none
+                open?.panel.hideBar()
+                take(kind, options.target)
+            } else {
+                panel()?.show(seconds: Int(left.ceiling()))
+            }
+        }
+
+        guard let (window, panel, hasKeys) = open else { return false }
+        panel.turn(at: window.platform.asked)
+        if panel.isEmpty {
+            end()
+            return false
+        }
+
+        if panel.wantsKeys != hasKeys {
+            open?.hasKeys = !hasKeys
+            window.window.layer = CapturePart.layer(hasKeys: !hasKeys)
+        }
+
+        window.shade.follow(window.application.document)
+        window.application.turnFrame()
+        window.window.pointerArea = panel.areas()
+        window.blur(panel.glass())
+        return window.application.document.wantsFrames
+    }
+}

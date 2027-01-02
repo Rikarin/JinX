@@ -65,7 +65,7 @@ fn serverSide(_ interface: XmlElement) throws(ScannerError) -> String {
     text += try enums(of: interface)
     for (opcode, event) in events.enumerated() {
         let parameters = event.arguments.map { "\($0.name): \($0.sableType)" }.joined(separator: ", ")
-        for argument in event.arguments where !["int", "uint", "string"].contains(argument.type) || argument.allowsNull {
+        for argument in event.arguments where !["int", "uint", "string", "fd"].contains(argument.type) || argument.allowsNull {
             throw ScannerError("the event '\(event.name)' has the '\(argument.type)' '\(argument.name)', which the scanner cannot send")
         }
 
@@ -123,7 +123,9 @@ fn clientSide(_ interface: XmlElement, _ all: String[]) throws(ScannerError) -> 
             throw ScannerError("the request '\(request.name)' makes more than one object")
         }
 
-        let parameters = request.arguments.filter { $0.type != "new_id" }.map { "\($0.name): \($0.clientType)" }.joined(separator: ", ")
+        let parameters = request.arguments.filter { $0.type != "new_id" }.map { $0.type == "fd" ? "\($0.name): consuming OwnedFd" : "\($0.name): \($0.clientType)" }.joined(separator: ", ")
+        let files = request.arguments.filter { $0.type == "fd" }.map { ", file: \($0.name)" }.toArray()
+        if files.count > 1 { throw ScannerError("the request '\(request.name)' has more than one file") }
         let values = request.arguments.map { $0.written }.joined(separator: "")
         text += "\n"
         if !request.summary.isEmpty {
@@ -137,7 +139,7 @@ fn clientSide(_ interface: XmlElement, _ all: String[]) throws(ScannerError) -> 
             text += "        let \(new.name) = connection.newId()\n"
         }
 
-        text += "        connection.send(object, \(opcode), Arguments()\(values))\n"
+        text += "        connection.send(object, \(opcode), Arguments()\(values)\(files.joined(separator: "")))\n"
         if let new = made.first, let result {
             text += "        return \(result == "U32" ? new.name : "\(result) { connection: connection, object: \(new.name) }")\n"
         }
@@ -169,7 +171,7 @@ fn clientSide(_ interface: XmlElement, _ all: String[]) throws(ScannerError) -> 
             throw ScannerError("the event '\(event.name)' may have no '\(argument.name)', which the scanner cannot read")
         }
 
-        let fields = event.arguments.map { "\($0.name): values.\($0.reading)()" }.joined(separator: ", ")
+        let fields = event.arguments.map { $0.type == "fd" ? "\($0.name): connection.takeFile()" : "\($0.name): values.\($0.reading)()" }.joined(separator: ", ")
         text += "            case \(opcode) => .\(typeName(event.name))\(fields.isEmpty ? "" : "(\(fields))")\n"
     }
 
@@ -197,7 +199,7 @@ fn main() -> Int {
 
         // Text goes to a client as C has it, where an event has any.
         let interop = made.contains(".withCString") ? "import Sable.Interop\n" : ""
-        text += side == "server" ? "module Main\n\n\(interop)import Wlroots\n" : "module Main\n\nimport Wire\n"
+        text += side == "server" ? "module Main\n\n\(interop)import Wlroots\n" : "module Main\n\n\(made.contains("OwnedFd") ? "import Sable.Interop\n" : "")import Wire\n"
         try File.write(arguments[2], text + made)
         return 0
     } catch let error as ScannerError {

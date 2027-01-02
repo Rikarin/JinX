@@ -26,7 +26,13 @@ export HOME=$work/home XDG_RUNTIME_DIR=$work/run DBUS_SESSION_BUS_ADDRESS=unix:p
 export DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS
 dbus-daemon --session --nofork --nopidfile --address="$DBUS_SESSION_BUS_ADDRESS" 2> "$work/said-bus" &
 wait_for '[ -S "$work/run/bus" ]'
-JINX_PICK=$work/run/pick "$settings" > "$work/said-settings" 2>&1 &
+# The shell, which says whom the user would be asked about.
+mkdir -p "$work/home/.cache/jinx/captures"
+echo 'of the screen' > "$work/home/.cache/jinx/captures/one.png"
+echo 'of another' > "$work/home/.cache/jinx/captures/two.png"
+python3 "$here/shell.py" "$work/home/.cache/jinx/captures/one.png" > "$work/said-capture" 2>&1 &
+wait_for 'grep -q ready "$work/said-capture"'
+JINX_GATE=$gate JINX_PICK=$work/run/pick "$settings" > "$work/said-settings" 2>&1 &
 wait_for 'grep -q "the desktop is" "$work/said-settings"'
 # The compositor, and the user, who takes the one file.
 python3 - "$work" <<'PYTHON' > "$work/said-user" 2>&1 &
@@ -68,6 +74,10 @@ has 'about error'
 has 'not there before'
 has 'chosen the chosen'
 has 'opened with the given'
+has 'picture of the screen'
+has 'the-shell refused'
+! grep -q 'sees another' "$work/said-app" || fail 'it sees a picture that is not its own'
+[ "$(grep -v ready "$work/said-capture")" = "asked for $app" ] || fail "the user would be asked for another: $(cat "$work/said-capture")"
 has "$app: refused: List of the settings of io.jinx.Files"
 has "$app: refused: org.freedesktop.systemd1 org.freedesktop.systemd1.Manager.ListUnits"
 [ "$(stat -c %a "$work/home/Library" "$data" | sort -u)" = 700 ] || fail 'others can look into them'

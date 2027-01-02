@@ -31,6 +31,7 @@ struct Argument {
                 case "string" => "s"
                 case "object" => "o"
                 case "new_id" => "n"
+                case "fd"     => "h"
                 case _        => ""
             }
 
@@ -42,23 +43,24 @@ struct Argument {
     var sableType: String {
         get {
             let plain = match type {
-                case "int"    => "I32"
-                case "string" => "String"
-                case "object" => "RawPtr<wl_resource>"
-                case _        => "U32"
+                case "int", "fd" => "I32"
+                case "string"    => "String"
+                case "object"    => "RawPtr<wl_resource>"
+                case _           => "U32"
             }
 
             return allowsNull ? plain + "?" : plain
         }
     }
 
-    /// What a client gives it as: an object by its number.
+    /// What a client gives it as: an object by its number, and a file that is for
+    /// whoever hears of it to close by its descriptor.
     var clientType: String {
         get {
             let plain = match type {
-                case "int"    => "I32"
-                case "string" => "String"
-                case _        => "U32"
+                case "int", "fd" => "I32"
+                case "string"    => "String"
+                case _           => "U32"
             }
 
             return allowsNull ? plain + "?" : plain
@@ -69,7 +71,9 @@ struct Argument {
     var written: String => match type {
         case "int"    => ".signed(\(name))"
         case "string" => ".text(\(name))"
-        case _        => ".number(\(name)\(allowsNull ? " ?? 0" : ""))"
+        // It goes beside the bytes.
+        case "fd" => ""
+        case _    => ".number(\(name)\(allowsNull ? " ?? 0" : ""))"
     }
 
     /// What a client's reader of events has for it.
@@ -85,6 +89,7 @@ struct Argument {
         match type {
             case "int"  => return "wl_argument(i: \(name))"
             case "uint" => return "wl_argument(u: \(name))"
+            case "fd"   => return "wl_argument(h: \(name))"
             case _ => {
                 texts += 1
                 return "wl_argument(s: text\(texts).pointer)"
@@ -97,6 +102,7 @@ struct Argument {
         let value = "arguments.load(at: \(index))"
         return match type {
             case "int"    => "\(value).i"
+            case "fd"     => "\(value).h"
             case "uint"   => "\(value).u"
             case "new_id" => "\(value).n"
             case "string" => allowsNull ? "WaylandWire.optionalText(\(value).s)" : "WaylandWire.text(\(value).s)"

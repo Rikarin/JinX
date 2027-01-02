@@ -17,6 +17,9 @@ final class GlanceWindow {
     let looks: Looks
     var open: (window: ShellWindow, view: GlanceView)? = none
     var shown: FilePath? = none
+
+    /// A file that is shown whatever is selected.
+    var only: FilePath? = none
     var isClosing: Bool = false
 
     init(on whole: WaylandPlatform) {
@@ -44,6 +47,19 @@ final class GlanceWindow {
         if leave() { return }
 
         guard let file = desk.desktop.selection.first else { return }
+        only = none
+        begin(file, desk)
+    }
+
+    /// A file that is not on the desktop, or not selected there.
+    fn show(_ file: FilePath, _ desk: DeskPart) {
+        if open == none {
+            only = file
+            begin(file, desk)
+        }
+    }
+
+    fn begin(_ file: FilePath, _ desk: DeskPart) {
         do {
             let window = try ShellWindow(on: whole, file.fileName ?? "", width: 576, height: 328, isGlass: true)
             for (name, bytes) in desk.formats.pictures {
@@ -57,9 +73,11 @@ final class GlanceWindow {
             let hears: (Element, RoutedEvent<Anbu.Input.KeyEvent>) -> () = [weak self, weak desktop] { _, event in
                 guard let self, event.args.phase == .Down, event.args.modifiers == .None else { return }
                 match event.args.key {
-                    case .Space, .Escape           => self.isClosing = true
-                    case .Up, .Down, .Left, .Right => desktop?.walk(event.args.key)
-                    case _                         => return
+                    case .Space, .Escape => self.isClosing = true
+                    case .Up, .Down, .Left, .Right => {
+                        if self.only == none { desktop?.walk(event.args.key) }
+                    }
+                    case _ => return
                 }
 
                 event.handled = true
@@ -75,7 +93,7 @@ final class GlanceWindow {
 
     // What is selected stays in view when nothing is.
     fn follow(_ desk: DeskPart) {
-        guard let file = desk.desktop.selection.first, file != shown, let item = Folders.item(at: file) else { return }
+        guard let file = only ?? desk.desktop.selection.first, file != shown, let item = Folders.item(at: file) else { return }
         shown = file
         open?.view.show(item, art: desk.formats.art(of: item))
     }

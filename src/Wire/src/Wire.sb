@@ -213,24 +213,42 @@ public final class Connection {
         if !unsent.isEmpty {
             let bytes = unsent
             unsent = []
-            // Closed here once they are sent: the compositor has its own.
-            var files: OwnedFd[] = []
-            while let one = unsentFiles.popLast() {
-                files.insert(one, at: 0)
-            }
-
-            if files.isEmpty { try await stream.write(bytes[0...]) } else { try await stream.write(bytes, descriptors: files) }
+            if unsentFiles.isEmpty { try await stream.write(bytes[0...]) } else { try await stream.write(bytes, descriptors: takeUnsent()) }
         }
     }
 
-    /// Sends what waits, for one that is not async and sends no files.
+    /// The descriptor of the file that came next, for the caller to close; -1 where
+    /// none did.
+    public fn takeFile() -> I32 {
+        if files.isEmpty { return -1 }
+        var file = files.remove(at: 0)
+        return file.release()
+    }
+
+    /// Sends what waits, for one that is not async.
     public fn flushNow() throws {
         if !unsent.isEmpty {
             let bytes = unsent
             let stream = stream
             unsent = []
-            try Thread.blockOn { try await stream.write(bytes[0...]) }
+            if unsentFiles.isEmpty {
+                try Thread.blockOn { try await stream.write(bytes[0...]) }
+            } else {
+                let files = takeUnsent()
+                // Closed here once they are sent: the compositor has its own.
+                try Thread.blockOn { try await stream.write(bytes, descriptors: files) }
+            }
         }
+    }
+
+    /// The files that wait, in their order.
+    fn takeUnsent() -> OwnedFd[] {
+        var files: OwnedFd[] = []
+        while let one = unsentFiles.popLast() {
+            files.insert(one, at: 0)
+        }
+
+        return files
     }
 
     fn seen(_ event: Event) throws {

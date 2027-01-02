@@ -43,6 +43,12 @@ public actor Files {
         return await open(path)
     }
 
+    /// Shows one that was made for it.
+    async fn lend(link: String) -> Bool {
+        guard let path = try? OpenTarget.path(of: link) else { return false }
+        return await show(path)
+    }
+
     /// Shows one that the user opened with it, and writes that down.
     public async fn open(_ path: String) -> Bool {
         if !(await show(path)) { return false }

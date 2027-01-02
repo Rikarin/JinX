@@ -1,0 +1,347 @@
+/// What is seen of a picture of the screen.
+module CapturePanel
+
+import Anbu
+import Anbu.Controls
+import Anbu.Input
+import Anbu.Symbols
+public import Sable.Drawing
+public import Sable.Time
+import Sable.Math
+import Theme
+
+/// What the user does in it.
+@derive(Equatable)
+public union CaptureDeed {
+    /// This is to be captured, once the seconds of the options have passed.
+    Take(CaptureKind)
+    Change(CaptureOptions)
+
+    /// They want none after all.
+    Leave
+
+    /// Whether the application may have its picture.
+    Answer(Bool)
+
+    // Of the picture that is in the corner.
+    Open
+    Reveal
+    Copy
+    Delete
+
+    /// It was there long enough.
+    Expire
+}
+
+/// A bar at the bottom to choose what is captured and how, the seconds until then, the
+/// picture in the corner after that, and the question of an application. Each is there
+/// when it is shown, and all of them in one window over the whole screen.
+public final class CapturePanel {
+    /// The look of it, for a document that has that of `Look`.
+    public static let sheet: String = #embed("CapturePanel.css")
+    static let corner: Int = 16
+
+    /// How long a picture is in the corner, and how long it takes to come and go.
+    static let stay: Duration = .seconds(5)
+    static let way: F64 = 0.3
+
+    public var does: (CaptureDeed) -> () = { _ in }
+    public var options: CaptureOptions = CaptureOptions()
+
+    let document: Document
+    let layer: Moving = Moving("capture-layer")
+    let bar: Element = Element("capture-bar")
+    let menu: CaptureMenu = CaptureMenu()
+    let counting: Element = Element("capture-counting")
+    let count: Element = Element("capture-count")
+    let question: Element = Element("capture-shade")
+    let card: Element = Element("capture-question")
+    let message: Element = Element("capture-message")
+    let picture: Element = Element("capture-picture")
+    let pictureMenu: CaptureMenu = CaptureMenu()
+    var kinds: (CaptureKind, IconButton)[] = []
+    var kind: CaptureKind = .Region
+
+    /// How much of the picture has come in, and until when it is there.
+    var share: F64 = 0
+    var isLeaving: Bool = false
+    var until: Instant? = none
+    var before: Duration? = none
+
+    public init(in document: Document) {
+        self.document = document
+        for part in [bar, menu.root, counting, picture, pictureMenu.root, question] {
+            layer.append(part)
+        }
+
+        document.root.append(layer)
+        layer.frame = [weak self] { now in self?.move(now) ?? false }
+        pictureMenu.root.addClass("of-picture")
+        fillBar()
+        fillQuestion()
+        counting.append(count)
+        counting.append(button("Cancel", .Leave))
+        for part in [bar, counting, picture, question] {
+            hide(part)
+        }
+
+        EventRouter.addHandler(KeyEvent.self, on: document.root, [weak self] { _, event in
+            guard let self, event.args.phase == .Down else { return }
+            if event.args.key == .Escape {
+                event.handled = true
+                self.escape()
+            } else if event.args.key == .Enter && self.isShown(self.bar) && !self.menu.isOpen {
+                event.handled = true
+                self.does(.Take(self.kind))
+            }
+        })
+
+        EventRouter.addHandler(PointerEvent.self, on: picture, [weak self] { _, event in
+            guard let self, event.args.phase == .Down else { return }
+            event.handled = true
+            if event.args.button == .Secondary { self.openPictureMenu() } else if event.args.button == .Primary { self.does(.Open) }
+        })
+    }
+
+    fn fillBar() {
+        let close = IconButton(label: "Close", classes: ["variant-subtle"])
+        close.leadingIcon.art = symbol("close")
+        EventRouter.addHandler(ClickEvent.self, on: close, [weak self] { _, _ in self?.does?(.Leave) })
+        bar.append(close)
+        bar.append(Element("capture-gap"))
+        for (kind, name, sign) in [
+            (CaptureKind.Screens, "Capture Entire Screen", "monitor"),
+            (.Window, "Capture Selected Window", "application-outline"),
+            (.Region, "Capture Selected Portion", "selection-drag"),
+        ] {
+            let key = IconButton(label: name, classes: ["variant-subtle", "capture-kind"])
+            key.leadingIcon.art = symbol(sign)
+            EventRouter.addHandler(ClickEvent.self, on: key, [weak self] { _, _ in self?.choose(kind) })
+            kinds.append((kind, key))
+            bar.append(key)
+        }
+
+        bar.append(Element("capture-gap"))
+        let more = Button(label: "Options", classes: ["variant-subtle", "capture-options"])
+        more.append(icon("chevron-down"))
+        EventRouter.addHandler(ClickEvent.self, on: more, [weak self] { _, _ in
+            guard let self else { return }
+            if self.menu.isOpen { self.menu.hide() } else { self.openMenu() }
+        })
+
+        bar.append(more)
+        let take = Button(label: "Capture", classes: ["variant-primary", "capture-take"])
+        EventRouter.addHandler(ClickEvent.self, on: take, [weak self] { _, _ in
+            if let self { self.does(.Take(self.kind)) }
+        })
+
+        bar.append(take)
+        choose(kind)
+    }
+
+    fn fillQuestion() {
+        let (title, buttons) = (Element("capture-title"), Element("capture-answers"))
+        title.text = "Screen Capture"
+        card.append(icon("monitor"))
+        card.append(title)
+        card.append(message)
+        // What a hasty press or Return does gives nothing away.
+        buttons.append(button("Don’t Allow", .Answer(false), isPrimary: true))
+        buttons.append(button("Allow", .Answer(true)))
+        card.append(buttons)
+        question.append(card)
+    }
+
+    fn button(_ title: String, _ deed: CaptureDeed, isPrimary: Bool = false) -> Button {
+        let made = Button(title)
+        if isPrimary { made.addClass("variant-primary") }
+        EventRouter.addHandler(ClickEvent.self, on: made, [weak self] { _, _ in self?.does?(deed) })
+        return made
+    }
+
+    fn hide(_ part: Element) {
+        part.removeClass("there")
+        part.setStyle("display", "none")
+    }
+
+    fn show(_ part: Element) {
+        part.addClass("there")
+        part.setStyle("display", "flex")
+    }
+
+    fn isShown(_ part: Element) -> Bool => part.hasClass("there")
+
+    fn choose(_ kind: CaptureKind) {
+        self.kind = kind
+        menu.hide()
+        for (its, key) in kinds {
+            if its == kind { key.addClass("chosen") } else { key.removeClass("chosen") }
+        }
+    }
+
+    fn change(_ how: (inout CaptureOptions) -> ()) {
+        how(&options)
+        menu.hide()
+        does(.Change(options))
+    }
+
+    fn line(_ title: String, _ isTicked: Bool, _ how: @escaping (inout CaptureOptions) -> ()) -> (String, Bool, () -> ()) {
+        return (title, isTicked, [weak self] { self?.change(how) })
+    }
+
+    fn openMenu() {
+        let targets = CaptureTarget.all.map { target in
+            line(target.title, options.target == target) { $0.target = target }
+        }
+
+        let delays = CaptureOptions.delays.map { delay in
+            line(delay == 0 ? "None" : "\(delay) Seconds", options.delay == delay) { $0.delay = delay }
+        }
+
+        menu.show([
+            ("Save to", targets.toArray()),
+            ("Timer", delays.toArray()),
+            ("", [line("Show Floating Thumbnail", options.showsThumbnail) { $0.showsThumbnail = !$0.showsThumbnail }]),
+        ])
+    }
+
+    fn openPictureMenu() {
+        fn line(_ title: String, _ deed: CaptureDeed) -> (String, Bool, () -> ()) => (title, false, [weak self] {
+            self?.pictureMenu.hide()
+            self?.does?(deed)
+        })
+
+        pictureMenu.show([("", [line("Open", .Open), line("Show in Files", .Reveal), line("Copy", .Copy)]), ("", [line("Move to Trash", .Delete)])])
+    }
+
+    fn escape() {
+        if menu.isOpen {
+            menu.hide()
+        } else if isShown(question) {
+            does(.Answer(false))
+        } else if isShown(bar) || isShown(counting) {
+            does(.Leave)
+        }
+    }
+
+    // MARK: What is there
+
+    public fn showBar() {
+        show(bar)
+        document.update()
+    }
+
+    public fn hideBar() {
+        hide(bar)
+        hide(counting)
+        menu.hide()
+    }
+
+    /// The seconds that are left, in place of the bar.
+    public fn show(seconds: Int) {
+        hideBar()
+        show(counting)
+        count.text = "\(seconds)"
+    }
+
+    /// Asks whether an application may have a picture. The name is as it is to be written
+    /// in a sentence.
+    public fn ask(_ name: String) {
+        message.text = "\(name) would like to take a picture of your screen. It would see all that is on it, of other applications too."
+        show(question)
+        show(card)
+        document.update()
+    }
+
+    public fn hideQuestion() => hide(question)
+
+    /// A picture that was taken, by its name among those of the document, in the corner.
+    public fn show(picture name: String, width: Int, height: Int) {
+        for old in picture.children {
+            old.removeFromParent()
+        }
+
+        // As large as it fits.
+        let (most, tallest) = (200.0, 150.0)
+        let share = min(most / F64(width), tallest / F64(height))
+        let image = Picture(source: name)
+        image.setStyle("width", "\(max(Int(F64(width) * share), 24))px")
+        image.setStyle("height", "\(max(Int(F64(height) * share), 24))px")
+        picture.append(image)
+        show(picture)
+        self.share = 0
+        isLeaving = false
+        until = none
+        document.requestFrames(for: layer)
+    }
+
+    /// Off to the side with it.
+    public fn hidePicture() {
+        if !isShown(picture) || isLeaving { return }
+        pictureMenu.hide()
+        isLeaving = true
+        document.requestFrames(for: layer)
+    }
+
+    /// Whether it needs the keyboard.
+    public var wantsKeys: Bool => isShown(bar) || isShown(counting) || isShown(question)
+    public var isEmpty: Bool => !wantsKeys && !isShown(picture)
+
+    /// Once for each turn: a picture that was there long enough goes.
+    public fn turn(at now: Instant) {
+        if !isShown(picture) || isLeaving { return }
+        if until == none || pictureMenu.isOpen || picture.state.contains(.Hover) {
+            until = now + CapturePanel.stay
+        } else if now >= until! {
+            does(.Expire)
+        }
+    }
+
+    fn move(_ now: Duration) -> Bool {
+        let passed = before.map { (now - $0).inSeconds } ?? 0
+        before = now
+        share += (isLeaving ? -1 : 1) * (passed > 0.05 ? 0.05 : passed) / CapturePanel.way
+        share = share < 0 ? 0 : share > 1 ? 1 : share
+        picture.setStyle("translate", "\(away)px 0px")
+        if isLeaving && share == 0 { hide(picture) }
+        let isMoving = isLeaving ? share > 0 : share < 1
+        if !isMoving { before = none }
+        return isMoving
+    }
+
+    /// How far to the right of its place the picture is.
+    var away: F32 => F32((1 - share) * (1 - share) * 240)
+
+    /// Where the pointer is for it, and not for what is below.
+    public fn areas() -> Rect[] {
+        if isShown(question) { return [Glass.cells(of: layer.bounds)] }
+        var all = [bar, menu.root, counting, pictureMenu.root].filter { isShown($0) }.map { Glass.cells(of: $0.bounds) }.toArray()
+        if isShown(picture) { all.append(Glass.cells(of: picture.bounds)) }
+        return all
+    }
+
+    /// Where there is glass.
+    public fn glass() -> Rect[] {
+        var parts: Rect[] = []
+        for part in [bar, menu.root, counting, pictureMenu.root, card] where isShown(part) && (part !== card || isShown(question)) {
+            Glass.round(Glass.cells(of: part.bounds), corner: part === menu.root || part === pictureMenu.root ? Glass.menuCorner : CapturePanel.corner, into: &parts)
+        }
+
+        return parts
+    }
+}
+
+/// What moves by itself, and is told of each frame that it asks for.
+final class Moving: Element {
+    var frame: (Duration) -> Bool = { _ in false }
+
+    override fn onFrame(_ now: Duration) -> Bool => frame(now)
+}
+
+fn symbol(_ name: String) -> IconArt? => SymbolLibrary.material.art(named: name)
+
+fn icon(_ name: String) -> Icon {
+    let icon = Icon()
+    icon.art = symbol(name)
+    return icon
+}

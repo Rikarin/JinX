@@ -77,4 +77,17 @@ while True:
     if kind == 4 and b'Response' in one: break
 print('chosen', open(work + '/home/Documents/chosen file.txt').read().strip(), flush=True)
 print('opened with', open(sys.argv[3]).read().strip(), flush=True)
+
+# A picture of the screen, as another application. It sees the one it gets and not the
+# one beside it.
+options = pad(text('jinx-application') + b'\1s\0', 8) + text('io.jinx.Files')
+send(*PORTAL, 'org.freedesktop.portal.Screenshot', 'Screenshot', 'sa{sv}', pad(text(''), 4) + struct.pack('<II', len(options), 0) + options)
+while True:
+    kind, one = heard()
+    if kind == 4 and b'Response' in one: break
+pictures = work + '/home/.cache/jinx/captures/'
+print('picture', open(pictures + 'one.png').read().strip() if b'captures/one.png' in one else 'refused', flush=True)
+try: open(pictures + 'two.png'); print('sees another picture', flush=True)
+except OSError: pass
+ask('the-shell', 'io.jinx.Capture', '/io/jinx/Capture', 'io.jinx.Capture', 'Take')
 sys.exit(3)

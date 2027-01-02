@@ -257,6 +257,37 @@
       <arg name="lock" type="uint" summary="when lock_asked is sent"/>
     </request>
 
+    <enum name="capture_part">
+      <entry name="screens" value="1" summary="each screen, in a picture of its own"/>
+      <entry name="region" value="2" summary="what the user draws a box around"/>
+      <entry name="window" value="3" summary="the window that the user presses, with its shadow"/>
+    </enum>
+
+    <request name="capture">
+      <description summary="take a picture of what is on the screens">
+        For a region and a window the user is let pick it: with Space they go from
+        the one to the other, and Escape ends it. What the shell has called
+        'screenshot' is not in the picture, and nor is the pointer.
+
+        A captured event follows for each picture, and capture_ended. There is
+        none while the screen is locked, nor while the user picks already.
+      </description>
+      <arg name="serial" type="uint" summary="by which those events are known"/>
+      <arg name="part" type="uint" enum="capture_part"/>
+    </request>
+
+    <request name="end_capture">
+      <description summary="the user is not to pick any longer"/>
+    </request>
+
+    <request name="copy_picture">
+      <description summary="a picture is what was copied last">
+        As if an application had copied it, but for it being the desktop's, which
+        has no window and so nothing to copy by.
+      </description>
+      <arg name="picture" type="fd" summary="a file with it as image/png, to be read from its start"/>
+    </request>
+
     <event name="menu_bar">
       <description summary="a menu bar follows">
         The serial stays while the menu bar is the same, whatever changes in
@@ -443,6 +474,36 @@
     <event name="status_item_removed">
       <description summary="a status item is no more"/>
       <arg name="item" type="uint"/>
+    </event>
+
+    <event name="capture_asked">
+      <description summary="the user wants a picture of the screen">
+        By the keys for it: Shift-Command-3 for the screens, 4 for a region, and 5
+        to choose first. With Control it is to be copied, and not kept.
+      </description>
+      <arg name="part" type="uint" summary="as capture_part, or 0 to have the user choose"/>
+      <arg name="is_copied" type="uint" summary="1 where it is to be copied, else 0"/>
+    </event>
+
+    <event name="captured">
+      <description summary="a picture">
+        The file has its pixels, line by line with nothing between: red, green,
+        blue and alpha of a byte each, the colors times the alpha. Who hears this
+        closes it.
+      </description>
+      <arg name="serial" type="uint"/>
+      <arg name="picture" type="fd"/>
+      <arg name="width" type="uint" summary="in pixels"/>
+      <arg name="height" type="uint"/>
+      <arg name="scale" type="uint" summary="120ths of a pixel to a unit"/>
+      <arg name="output" type="string" summary="the name of the screen it is of"/>
+    </event>
+
+    <event name="capture_ended">
+      <description summary="there are no more pictures of it">
+        None came where the user thought better of it.
+      </description>
+      <arg name="serial" type="uint"/>
     </event>
 
     <enum name="window_state" bitfield="true">

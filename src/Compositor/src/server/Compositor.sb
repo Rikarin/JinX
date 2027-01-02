@@ -79,6 +79,11 @@ final class Compositor {
     /// The overview, while there is one to be seen.
     var survey: Survey? = none
 
+    /// What the user is picking to be captured, and the screen that is on no display
+    /// and pictures are drawn for.
+    var pick: Pick? = none
+    var darkroom: RawPtr<wlr_backend> = .null
+
     /// What three fingers do on a trackpad, and who is told of two.
     var swipe: Swipe? = none
     var gestures: RawPtr<wlr_pointer_gestures_v1> = .null
@@ -123,6 +128,9 @@ final class Compositor {
     /// release is not.
     var keptKeys = Set<U32>()
     var keptButtons = Set<U32>()
+
+    /// What the key that was pressed last gives without Shift.
+    var plainKey: U32 = 0
 
     var pointer: PointerMode = .Free
 
@@ -330,6 +338,7 @@ final class Compositor {
                 watch.times.forget()
             }
 
+            if !darkroom.isNull { wlr_backend_destroy(darkroom) }
             drawing.destroy()
             wlr_backend_destroy(backend)
             wl_display_destroy(display)

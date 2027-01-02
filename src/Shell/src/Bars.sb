@@ -66,6 +66,7 @@ final class Bars {
     var search: SearchPart? = none
     let notices: NoticePart
     let controls: ControlPart
+    let captures: CapturePart
 
     /// Whether the user is asked something that comes before all else.
     var isBusy: () -> Bool = { false }
@@ -93,6 +94,7 @@ final class Bars {
         glanceWindow = GlanceWindow(on: platform)
         notices = NoticePart(on: platform, applications, home: Environment.variables()["HOME"])
         controls = ControlPart(on: platform, notices.link)
+        captures = CapturePart(on: platform, applications, arrangement)
         deskList = Environment.variables()["STATE_DIRECTORY"].map { "\($0)/desktop" }
         do {
             link = try DesktopLink(waker: platform.waker)
@@ -103,6 +105,13 @@ final class Bars {
         notices.opensSettings = [weak self] { self?.openSettings("notifications") }
         notices.opens = [weak self] { application in _ = self?.bring(application) }
         controls.opens = [weak self] { application in self?.bring(application) ?? false }
+        captures.link = [weak self] { self?.link }
+        captures.glances = [weak self] { file in
+            if let self, let desk = self.desk { self.glanceWindow.show(file, desk) }
+        }
+
+        captures.discards = [weak self] { file in self?.deskFiles.toTrash([file]) }
+        captures.tells = [weak self] { title, text in self?.first?.top.show(problem: title, text) }
         deskFiles.tells = [weak self] { title, text in self?.first?.top.show(problem: title, text) }
         deskFiles.art = [weak self] { path in self?.desk?.art(of: path) ?? "art-document" }
         deskFiles.made = [weak self] { name in self?.desk?.desktop.rename(whenThere: name) }
@@ -451,6 +460,7 @@ final class Bars {
         search?.platform.asked = now
         notices.ask(at: now)
         controls.ask(at: now)
+        captures.ask(at: now)
     }
 
     fn take(_ event: PlatformEvent) {
@@ -459,6 +469,7 @@ final class Bars {
         search?.take(event)
         notices.take(event)
         controls.take(event)
+        captures.take(event)
         let isPress = event.kind == .MouseButtonDown || event.kind == .TouchDown
         if isPress && (all.values.contains { $0.window.id == event.windowId } || docks.values.contains { $0.window.id == event.windowId }) {
             notices.close()
@@ -811,6 +822,9 @@ final class Bars {
                 first?.top.askLogOut()
             }
 
+            if case .CaptureAsked(let part, let isCopied) = heard, !isBusy() { captures.start(part, isCopied: isCopied) }
+            if case .Captured(let serial, let picture) = heard { captures.captured(serial, picture) }
+            if case .CaptureEnded(let serial) = heard { captures.ended(serial, at: now) }
             if case .LockAsked = heard, canLogOut { login.lock() }
             if case .SearchAsked(let output) = heard { search(on: output) }
             if case .MenusAsked(let output) = heard {
@@ -884,6 +898,7 @@ final class Bars {
         }
 
         wantsFrames = notices.turn(now) || wantsFrames
+        wantsFrames = captures.turn() || wantsFrames
         controls.hidesDock = look.isHiding
         wantsFrames = controls.turn() || wantsFrames
         refresh()

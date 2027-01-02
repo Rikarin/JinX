@@ -100,6 +100,7 @@ public struct GateRules: Sendable {
     /// declared, and names no file: who shows it would open one that the application
     /// does not see. None where it is not as it should be.
     public fn sealed(_ message: Message) -> Message? {
+        if !isSystem && message.destination == GateRules.portal && message.interface == GateRules.screenshot { return named(message) }
         if isSystem || message.destination != GateRules.notices || message.member != "Notify" { return message }
         guard let said = try? message.values(), said.map({ $0.type }).joined() == "susssasa{sv}i", let replaced = said[1].number, let stay = said[7].number else { return none }
         var hints: [String: Variant] = [:]
@@ -116,6 +117,26 @@ public struct GateRules: Sendable {
         made.isOneWay = message.isOneWay
         return made.with(application).with(U32(replaced)).with("").with(said[3].text ?? "").with(said[4].text ?? "").with(said[5].held.map { $0.text ?? "" }.toArray()).with(hints).with(I32(stay))
     }
+
+    /// A question for a picture of the screen, with who asks.
+    fn named(_ message: Message) -> Message? {
+        guard let said = try? message.values(), said.map({ $0.type }).joined() == "sa{sv}" else { return none }
+        var options: [String: Variant] = [GateRules.asker: .Text(application)]
+        for key in ["handle_token", "interactive"] {
+            if let value = said[1][key] { options[key] = value }
+        }
+
+        var made = Message.call(message.destination, message.path, message.interface, message.member)
+        made.serial = message.serial
+        made.isOneWay = message.isOneWay
+        return made.with(said[0].text ?? "").with(options)
+    }
+
+    static let screenshot = "org.freedesktop.portal.Screenshot"
+
+    /// The option by which the portal hears of the gate who asks. Of nobody else it
+    /// takes it.
+    static let asker = "jinx-application"
 
     /// What a notification may say of itself.
     static let hints = ["urgency", "transient", "resident", "image-data", "image_data", "category", "x-kde-reply-placeholder-text"]
@@ -178,8 +199,10 @@ public struct GateRules: Sendable {
         if message.path != GateRules.portalPath { return refused }
         match message.interface {
             case "org.freedesktop.portal.Settings", "org.freedesktop.portal.FileChooser" => return .Passes
-            case "org.freedesktop.DBus.Properties"                                       => return toProperties(message, ["org.freedesktop.portal.Settings", "org.freedesktop.portal.FileChooser"])
-            case _                                                                       => return refused
+            // The user is asked each time, by the name that `sealed` gives.
+            case GateRules.screenshot              => return message.member == "Screenshot" && sealed(message) != none ? .Passes : refused
+            case "org.freedesktop.DBus.Properties" => return toProperties(message, ["org.freedesktop.portal.Settings", "org.freedesktop.portal.FileChooser", GateRules.screenshot])
+            case _                                 => return refused
         }
     }
 

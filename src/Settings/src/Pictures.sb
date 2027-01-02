@@ -1,0 +1,83 @@
+module Main
+
+import DBus
+import Folders
+import Sable.Concurrency
+import Sable.Diagnostics
+import Sable.IO
+import ServiceHost
+import Services
+
+/// The questions of applications for a picture of the screen,
+/// `org.freedesktop.portal.Screenshot`. The shell asks the user and takes it; here is
+/// found out who it is that asks.
+@immutable
+final class Pictures: ServedInterface {
+    /// What application it is, a program could say of itself: this one alone is
+    /// believed, which every application that is closed in speaks through.
+    static let usual = "/usr/lib/jinx/jinx-gate"
+
+    let requests: Requests
+    let connection: Connection
+    let logger: Logger
+    let gate: String
+    let count: Mutex<U32> = Mutex(0)
+
+    init(_ requests: Requests, of service: Service, gate: String) {
+        self.requests = requests
+        connection = service.connection
+        logger = service.logger("pictures")
+        self.gate = gate
+    }
+
+    var name: String => "org.freedesktop.portal.Screenshot"
+    var properties: String[] => ["version"]
+    var description: String => """
+          <interface name="org.freedesktop.portal.Screenshot">
+            <method name="Screenshot"><arg name="parent_window" type="s" direction="in"/><arg name="options" type="a{sv}" direction="in"/><arg name="handle" type="o" direction="out"/></method>
+            <property name="version" type="u" access="read"/>
+          </interface>
+
+        """
+
+    async fn property(_ name: String) throws -> Variant? => name == "version" ? .Number(2) : none
+
+    async fn answer(_ call: Message) throws -> Message {
+        if call.member != "Screenshot" {
+            throw ServiceError(ServiceError.unknownMethod, "there is no \(call.member) here")
+        }
+
+        guard call.signature == "sa{sv}", let given = try? call.values() else {
+            throw ServiceError("org.freedesktop.portal.Error.InvalidArgument", "a parent and options")
+        }
+
+        let options = given[1]
+        let (application, program) = await asker(call.sender, says: options["jinx-application"]?.text ?? "")
+        let isInteractive = options["interactive"]?.isTrue ?? false
+        let number = count.withLock { count in
+            count += 1
+            return count
+        }
+
+        let (client, logger) = (CaptureClient(connection, patience: .seconds(7 * 24 * 3600)), logger)
+        return try await requests.take(call, gone: { _ = Task.detached { try? await client.withdraw(number) } }) {
+            do {
+                // For as long as the user thinks.
+                let path = try await client.take(number, application, program, isInteractive)
+                return path.isEmpty ? (1, [:]) : (0, ["uri": .Text(PickAnswer.url(of: FilePath(path)))])
+            } catch {
+                logger.log(.Error, "no picture", [field("error", "\(error)")])
+                return (2, [:])
+            }
+        }
+    }
+
+    fn answered(_ call: Message) => requests.answered(call)
+
+    /// The application, or none and the program: the kernel has what that was started from.
+    async fn asker(_ sender: String, says application: String) -> (String, String) {
+        guard let process = (try? await Caller.named(sender, on: connection).credentials())?.process, let program = try? File.readLink("/proc/\(process)/exe") else { return ("", "") }
+        if "\(program)" == gate { return (application, "") }
+        return ("", program.fileName ?? "")
+    }
+}

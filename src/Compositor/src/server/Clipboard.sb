@@ -325,6 +325,15 @@ final class Clipboard {
         }
     }
 
+    /// The desktop has copied a picture, which is no application's.
+    fn put(picture: U8[]) {
+        let ours = KeptSource.make(["image/png"], [weak self] { _, file in self?.give(picture, to: file) }, gone: { })
+        set(ours, serial: 0)
+        unsafe {
+            wlr_seat_set_selection(seat, ours, wl_display_next_serial(display))
+        }
+    }
+
     /// Somebody pastes it, by this name, to be written into this file.
     fn paste(_ its: Copied, _ type: String, _ file: CInt) {
         if type != CopiedKinds.files || gate == none {

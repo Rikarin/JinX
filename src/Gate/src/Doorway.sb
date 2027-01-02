@@ -132,19 +132,31 @@ final class Doorway {
     /// The answer of the file dialog, with only those files that the application
     /// sees by then.
     async fn showing(_ answer: Message) -> Message {
-        guard let said = try? answer.values(), said.count == 2, let chosen = said[1]["uris"] else { return answer }
+        guard let said = try? answer.values(), said.count == 2 else { return answer }
+        if let picture = said[1]["uri"]?.text {
+            // It is no document of the user's, and not among the recent ones.
+            return await files.lend(link: picture) ? answer : saying(nothing: answer)
+        }
+
+        guard let chosen = said[1]["uris"] else { return answer }
         var seen: Variant[] = []
         for one in chosen.held {
             if let link = one.text, await files.show(link: link) { seen.append(one) }
         }
 
         if seen.count == chosen.held.count { return answer }
+        // As if there had been no window.
+        if seen.isEmpty { return saying(nothing: answer) }
+        return Doorway.again(answer).with(0 as U32).with(["uris": Variant.List("s", seen)])
+    }
+
+    fn saying(nothing answer: Message) -> Message => Doorway.again(answer).with(2 as U32).with([:] as [String: Variant])
+
+    static fn again(_ answer: Message) -> Message {
         var made = Message.signal(answer.path, answer.interface, answer.member)
         made.serial = answer.serial
         made.sender = answer.sender
         made.destination = answer.destination
-        let results: [String: Variant] = seen.isEmpty ? [:] : ["uris": .List("s", seen)]
-        // As if there had been no window.
-        return made.with(U32(seen.isEmpty ? 2 : 0)).with(results)
+        return made
     }
 }

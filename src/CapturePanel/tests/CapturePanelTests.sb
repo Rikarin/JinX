@@ -1,0 +1,115 @@
+module CapturePanelTests
+
+import Anbu
+import Anbu.Controls
+import Anbu.Testing
+import CapturePanel
+import Sable.Testing
+import Sable.Time
+import Theme
+
+final class Said {
+    var deeds: CaptureDeed[] = []
+}
+
+fn shown() -> (TestDocument, CapturePanel, Said) {
+    let ui = TestDocument(width: 1000, height: 700)
+    ControlTheme.install(in: ui.document)
+    for sheet in Look.sheets(with: CapturePanel.sheet) {
+        ui.load(sheet)
+    }
+
+    let (panel, said) = (CapturePanel(in: ui.document), Said())
+    panel.does = { said.deeds.append($0) }
+    return (ui, panel, said)
+}
+
+fn press(_ ui: TestDocument, _ element: Element) {
+    ui.run(.Layout)
+    let its = element.bounds
+    ui.click(x: its.x + its.width / 2, y: its.y + its.height / 2)
+}
+
+/// The line of a menu that says this.
+fn line(_ ui: TestDocument, _ title: String) -> Element => ui.query("button.capture-row").elements.first { $0.accessibleName == title }!
+
+@test
+fn whatIsChosenIsTaken() {
+    let (ui, panel, said) = shown()
+    ui.run(.Layout)
+    expect(panel.isEmpty && !panel.wantsKeys && panel.glass().isEmpty && panel.areas().isEmpty)
+    panel.showBar()
+    ui.run(.Layout)
+    expect(panel.wantsKeys && !panel.glass().isEmpty && panel.areas().count == 1)
+    // Each has a sign.
+    for button in ui.query("icon-button").elements {
+        expect(button.children.contains { ($0 as? Icon)?.art != none }, button.accessibleName ?? "")
+    }
+
+    ui.pressKey(.Enter)
+    press(ui, ui.query(".capture-kind").elements[0])
+    press(ui, ui.query(".capture-take").single())
+    expect(said.deeds == [.Take(.Region), .Take(.Screens)])
+    ui.pressKey(.Escape)
+    expect(said.deeds.last == .Leave)
+}
+
+@test
+fn theOptionsAreKept() {
+    let (ui, panel, said) = shown()
+    panel.showBar()
+    press(ui, ui.query(".capture-options").single())
+    ui.run(.Layout)
+    expect(panel.areas().count == 2)
+    press(ui, line(ui, "Clipboard"))
+    press(ui, ui.query(".capture-options").single())
+    press(ui, line(ui, "5 Seconds"))
+    press(ui, ui.query(".capture-options").single())
+    press(ui, line(ui, "Show Floating Thumbnail"))
+    var wanted = CaptureOptions()
+    wanted.target = .Clipboard
+    wanted.delay = 5
+    wanted.showsThumbnail = false
+    expect(panel.options == wanted && said.deeds.last == .Change(wanted))
+
+    // Escape closes the options first.
+    press(ui, ui.query(".capture-options").single())
+    let count = said.deeds.count
+    ui.pressKey(.Escape)
+    ui.run(.Layout)
+    expect(said.deeds.count == count && panel.areas().count == 1)
+}
+
+@test
+fn aHastyReturnAllowsNothing() {
+    let (ui, panel, said) = shown()
+    panel.ask("“Mail”")
+    ui.run(.Layout)
+    expect(!panel.glass().isEmpty)
+    expect(ui.query("capture-message").single().text.contains("“Mail”"))
+    // Nothing else can be pressed meanwhile.
+    expect(panel.areas().count == 1 && panel.areas()[0].width == 1000)
+    ui.pressKey(.Enter)
+    ui.click(x: 5, y: 5)
+    expect(!said.deeds.contains(.Answer(true)))
+    ui.pressKey(.Escape)
+    expect(said.deeds.last == .Answer(false))
+    press(ui, ui.query("capture-answers > button").elements[1])
+    expect(said.deeds.last == .Answer(true))
+}
+
+@test
+fn aPictureGoesByItselfUnlessThePointerIsOnIt() {
+    let (ui, panel, said) = shown()
+    panel.show(picture: "none", width: 400, height: 200)
+    ui.run(.Layout)
+    expect(!panel.isEmpty && !panel.wantsKeys)
+    let start = Instant.now()
+    panel.turn(at: start)
+    panel.turn(at: start + .seconds(4))
+    expect(said.deeds.isEmpty)
+    panel.turn(at: start + .seconds(6))
+    expect(said.deeds == [.Expire])
+    press(ui, ui.query("capture-picture").single())
+    expect(said.deeds.last == .Open)
+}

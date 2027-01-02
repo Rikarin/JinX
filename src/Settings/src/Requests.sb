@@ -1,0 +1,145 @@
+module Main
+
+import DBus
+import Sable.Concurrency
+
+/// What became of a question: 0 is that the user said yes, 1 that they did not, and 2
+/// that they could not be asked; and what there is with a yes.
+alias Outcome = (U32, [String: Variant])
+
+/// What applications ask of the user by the portal, whatever it is: each is an object
+/// of its own until it is settled, by which who asked takes it back.
+actor Requests {
+    struct Question {
+        let owner: String
+
+        /// The call that it came by, until that is answered.
+        let serial: U32
+        let ask: @Sendable async () -> Outcome
+
+        /// Called where nobody waits for it any more.
+        let gone: @Sendable () -> ()
+        var task: Task<()>? = none
+    }
+
+    let connection: Connection
+
+    /// Those that are open, by the object the portal has for each.
+    var open: [String: Question] = [:]
+    var count = 0
+
+    init(on connection: Connection) {
+        self.connection = connection
+    }
+
+    /// Takes back the questions of who leaves the bus.
+    fn watch() async throws {
+        let bus = "org.freedesktop.DBus"
+        let changes = try await connection.signals(from: bus, "/org/freedesktop/DBus", bus, "NameOwnerChanged")
+        let me = self
+        _ = Task.detached {
+            for await change in changes {
+                if let said = try? change.values(), said.count == 3, said[2].text == "", let name = said[0].text { await me.left(name) }
+            }
+        }
+    }
+
+    /// The object of a question: the portal's rule lets who asks know it before,
+    /// by a word of theirs.
+    fn place(of call: Message) -> ObjectPath {
+        let word = (try? call.values().last?["handle_token"]?.text ?? "") ?? ""
+        count += 1
+        let who = call.sender.replacing(":", with: "").replacing(".", with: "_")
+        let within = "/org/freedesktop/portal/desktop/request/\(who)/"
+        // One with a slash would be another's.
+        if !word.contains("/"), let path = ObjectPath.from(within + word) { return path }
+        return ObjectPath.from("\(within)jinx\(count)")!
+    }
+
+    /// The answer to the call of a question, which is asked once that was given.
+    fn take(_ call: Message, gone: @escaping @Sendable () -> () = { }, _ ask: @escaping @Sendable async () -> Outcome) throws -> Message {
+        let place = place(of: call)
+        if open[place.text] != none {
+            throw ServiceError("org.freedesktop.portal.Error.Exists", "\(place.text) is open")
+        }
+
+        open[place.text] = Question { owner: call.sender, serial: call.serial, ask: ask, gone: gone }
+        connection.serve(RequestObject(self, place), at: place)
+        return call.answer().with(place)
+    }
+
+    // Who asks is told of the object before what became of it.
+    nonisolated fn answered(_ call: Message) {
+        let me = self
+        _ = Task.detached { await me.begin(call) }
+    }
+
+    fn begin(_ call: Message) {
+        for (place, one) in open where one.owner == call.sender && one.serial == call.serial && one.task == none {
+            let me = self
+            let ask = one.ask
+            open[place]?.task = Task.detached { await me.tell(await ask(), of: place) }
+        }
+    }
+
+    fn end(_ place: String) {
+        open[place]?.task?.cancel()
+        open[place] = none
+        if let path = ObjectPath.from(place) { connection.withdraw(path) }
+    }
+
+    /// Takes a question back, if it is theirs.
+    fn close(_ place: String, for name: String) throws {
+        guard let one = open[place], one.owner == name else { throw ServiceError(ServiceError.unknownObject, "no such question of yours") }
+        end(place)
+        one.gone()
+    }
+
+    /// Takes back those of who has left the bus.
+    fn left(_ name: String) {
+        for (place, one) in open where one.owner == name {
+            end(place)
+            one.gone()
+        }
+    }
+
+    /// Tells who asked what became of it.
+    fn tell(_ outcome: Outcome, of place: String) {
+        guard let one = open[place] else { return }
+        end(place)
+        var told = Message.signal(place, RequestObject.interface, "Response").with(outcome.0).with(outcome.1)
+        told.destination = one.owner
+        connection.post(told)
+    }
+}
+
+/// A question's object, by which who asked takes it back.
+@immutable
+final class RequestObject: ServedInterface {
+    static let interface = "org.freedesktop.portal.Request"
+    let requests: Requests
+    let place: ObjectPath
+
+    init(_ requests: Requests, _ place: ObjectPath) {
+        self.requests = requests
+        self.place = place
+    }
+
+    var name: String => RequestObject.interface
+    var properties: String[] => []
+    var description: String => """
+          <interface name="org.freedesktop.portal.Request">
+            <method name="Close"/>
+            <signal name="Response"><arg name="response" type="u"/><arg name="results" type="a{sv}"/></signal>
+          </interface>
+
+        """
+
+    async fn property(_ name: String) throws -> Variant? => none
+
+    async fn answer(_ call: Message) throws -> Message {
+        if call.member != "Close" { throw ServiceError(ServiceError.unknownMethod, "there is no \(call.member) here") }
+        try await requests.close(place.text, for: call.sender)
+        return call.answer()
+    }
+}

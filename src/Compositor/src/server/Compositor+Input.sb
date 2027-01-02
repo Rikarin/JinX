@@ -137,6 +137,7 @@ extension Compositor {
             if event.state.rawValue == wl_keyboard_key_state.WL_KEYBOARD_KEY_STATE_PRESSED.rawValue {
                 // evdev's numbers are 8 below xkb's.
                 let symbol = xkb_state_key_get_one_sym(keyboard.load().xkb_state, event.keycode + 8)
+                plainKey = Compositor.plain(event.keycode + 8, on: keyboard) ?? symbol
                 if takes(symbol, wlr_keyboard_get_modifiers(keyboard) & Compositor.menuModifiers) {
                     keptKeys.insert(event.keycode)
                     return
@@ -168,11 +169,18 @@ extension Compositor {
 
         // All others are the lock screen's.
         if isScreenLocked { return false }
+        if pick != none {
+            pickKey(symbol)
+            return true
+        }
+
         if switching != none {
             switchKey(symbol, modifiers)
             return true
         }
 
+        // Whatever is open is in the picture.
+        if asksForCapture(symbol, modifiers) { return true }
         if isClosing { dropSurvey() }
         if survey != none {
             surveyKey(symbol, modifiers)

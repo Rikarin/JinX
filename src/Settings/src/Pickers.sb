@@ -12,45 +12,21 @@ import ServiceHost
 /// The questions of applications for a file, `org.freedesktop.portal.FileChooser`:
 /// each is a window of its own program, which systemd starts as its socket is
 /// asked. This one has no window, so that it answers while a user thinks.
-actor Pickers: ServedInterface {
-    struct Question {
-        let owner: String
-        let asked: PickRequest
-
-        /// The call that it came by, until that is answered.
-        let serial: U32
-        var task: Task<()>? = none
-    }
-
-    let connection: Connection
+@immutable
+final class Pickers: ServedInterface {
+    let requests: Requests
     let logger: Logger
     let socket: String
 
-    /// Those that are open, by the object the portal has for each.
-    var open: [String: Question] = [:]
-    var count = 0
-
-    init(of service: Service, socket: String) {
-        connection = service.connection
+    init(_ requests: Requests, of service: Service, socket: String) {
+        self.requests = requests
         logger = service.logger("pickers")
         self.socket = socket
     }
 
-    /// Takes back the questions of who leaves the bus.
-    fn watch() async throws {
-        let bus = "org.freedesktop.DBus"
-        let changes = try await connection.signals(from: bus, "/org/freedesktop/DBus", bus, "NameOwnerChanged")
-        let me = self
-        _ = Task.detached {
-            for await change in changes {
-                if let said = try? change.values(), said.count == 3, said[2].text == "", let name = said[0].text { await me.left(name) }
-            }
-        }
-    }
-
-    nonisolated var name: String => "org.freedesktop.portal.FileChooser"
-    nonisolated var properties: String[] => ["version"]
-    nonisolated var description: String => """
+    var name: String => "org.freedesktop.portal.FileChooser"
+    var properties: String[] => ["version"]
+    var description: String => """
           <interface name="org.freedesktop.portal.FileChooser">
             <method name="OpenFile"><arg name="parent_window" type="s" direction="in"/><arg name="title" type="s" direction="in"/><arg name="options" type="a{sv}" direction="in"/><arg name="handle" type="o" direction="out"/></method>
             <method name="SaveFile"><arg name="parent_window" type="s" direction="in"/><arg name="title" type="s" direction="in"/><arg name="options" type="a{sv}" direction="in"/><arg name="handle" type="o" direction="out"/></method>
@@ -59,7 +35,7 @@ actor Pickers: ServedInterface {
 
         """
 
-    fn property(_ name: String) async throws -> Variant? => name == "version" ? .Number(4) : none
+    async fn property(_ name: String) throws -> Variant? => name == "version" ? .Number(4) : none
 
     /// What is asked, of OpenFile and SaveFile alike: (parent s, title s, options a{sv}).
     static fn read(_ call: Message) -> PickRequest? {
@@ -111,19 +87,7 @@ actor Pickers: ServedInterface {
         return NameFilter(name, patterns)
     }
 
-    /// The object of a question: the portal's rule lets who asks know it before,
-    /// by a word of theirs.
-    fn place(of call: Message) -> ObjectPath {
-        let word = (try? call.values().last?["handle_token"]?.text ?? "") ?? ""
-        count += 1
-        let who = call.sender.replacing(":", with: "").replacing(".", with: "_")
-        let within = "/org/freedesktop/portal/desktop/request/\(who)/"
-        // One with a slash would be another's.
-        if !word.contains("/"), let path = ObjectPath.from(within + word) { return path }
-        return ObjectPath.from("\(within)jinx\(count)")!
-    }
-
-    fn answer(_ call: Message) async throws -> Message {
+    async fn answer(_ call: Message) throws -> Message {
         if call.member != "OpenFile" && call.member != "SaveFile" {
             throw ServiceError(ServiceError.unknownMethod, "there is no \(call.member) here")
         }
@@ -132,28 +96,18 @@ actor Pickers: ServedInterface {
             throw ServiceError("org.freedesktop.portal.Error.InvalidArgument", "a parent, a title and options")
         }
 
-        let place = place(of: call)
-        if open[place.text] != none {
-            throw ServiceError("org.freedesktop.portal.Error.Exists", "\(place.text) is open")
-        }
+        let (logger, socket) = (logger, socket)
+        return try await requests.take(call) {
+            guard let answer = await Pickers.show(asked, on: socket) else {
+                logger.log(.Error, "no window for a file", [field("socket", socket)])
+                return (2, [:])
+            }
 
-        open[place.text] = Question { owner: call.sender, asked: asked, serial: call.serial }
-        connection.serve(PickerRequest(self, place), at: place)
-        return call.answer().with(place)
-    }
-
-    // Who asks is told of the object before what became of it.
-    nonisolated fn answered(_ call: Message) {
-        let me = self
-        _ = Task.detached { await me.begin(call) }
-    }
-
-    fn begin(_ call: Message) {
-        for (place, one) in open where one.owner == call.sender && one.serial == call.serial && one.task == none {
-            let (me, asked, socket) = (self, one.asked, socket)
-            open[place]?.task = Task.detached { await me.tell(await Pickers.show(asked, on: socket), of: place) }
+            return answer.urls.isEmpty ? (1, [:]) : (0, ["uris": .List("s", answer.urls.map { Variant.Text($0) })])
         }
     }
+
+    fn answered(_ call: Message) => requests.answered(call)
 
     /// Asks the window's program, and waits for as long as the user takes. None is
     /// that there was no window.
@@ -177,68 +131,5 @@ actor Pickers: ServedInterface {
         } catch {
             return none
         }
-    }
-
-    fn end(_ place: String) {
-        open[place]?.task?.cancel()
-        open[place] = none
-        if let path = ObjectPath.from(place) { connection.withdraw(path) }
-    }
-
-    /// Takes a question back, if it is theirs.
-    fn close(_ place: String, for name: String) throws {
-        guard let one = open[place], one.owner == name else { throw ServiceError(ServiceError.unknownObject, "no such question of yours") }
-        end(place)
-    }
-
-    /// Takes back those of who has left the bus.
-    fn left(_ name: String) {
-        for (place, one) in open where one.owner == name {
-            end(place)
-        }
-    }
-
-    /// Tells who asked that the user has chosen. 0 is that they did, 1 that they
-    /// closed it, and 2 that there was no window.
-    fn tell(_ answer: PickAnswer?, of place: String) {
-        guard let one = open[place] else { return }
-        end(place)
-        if answer == none { logger.log(.Error, "no window for a file", [field("socket", socket)]) }
-        let urls = answer?.urls ?? []
-        let results: [String: Variant] = urls.isEmpty ? [:] : ["uris": .List("s", urls.map { Variant.Text($0) })]
-        var told = Message.signal(place, PickerRequest.interface, "Response").with(U32(answer == none ? 2 : (urls.isEmpty ? 1 : 0))).with(results)
-        told.destination = one.owner
-        connection.post(told)
-    }
-}
-
-/// A question's object, by which who asked takes it back.
-@immutable
-final class PickerRequest: ServedInterface {
-    static let interface = "org.freedesktop.portal.Request"
-    let pickers: Pickers
-    let place: ObjectPath
-
-    init(_ pickers: Pickers, _ place: ObjectPath) {
-        self.pickers = pickers
-        self.place = place
-    }
-
-    var name: String => PickerRequest.interface
-    var properties: String[] => []
-    var description: String => """
-          <interface name="org.freedesktop.portal.Request">
-            <method name="Close"/>
-            <signal name="Response"><arg name="response" type="u"/><arg name="results" type="a{sv}"/></signal>
-          </interface>
-
-        """
-
-    async fn property(_ name: String) throws -> Variant? => none
-
-    async fn answer(_ call: Message) throws -> Message {
-        if call.member != "Close" { throw ServiceError(ServiceError.unknownMethod, "there is no \(call.member) here") }
-        try await pickers.close(place.text, for: call.sender)
-        return call.answer()
     }
 }
