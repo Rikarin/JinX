@@ -12,14 +12,22 @@ import Sable.Time
 @immutable
 public final class Connection {
     struct Listener {
-        let id: Int
+        var id: Int
         let service: String
         let path: String
         let interface: String
         let member: String
+
+        /// Whether it is of all below the path, whatever they say.
+        var isOfAll: Bool = false
         let channel: Channel<Message>
 
-        var rule: String => "type='signal',sender='\(service)',path='\(path)',interface='\(interface)',member='\(member)'"
+        var rule: String => isOfAll ? "type='signal',sender='\(service)',path_namespace='\(path)'" : "type='signal',sender='\(service)',path='\(path)',interface='\(interface)',member='\(member)'"
+
+        fn wants(_ signal: Message) -> Bool {
+            if isOfAll { return path == "/" || signal.path == path || signal.path.hasPrefix(path + "/") }
+            return path == signal.path && interface == signal.interface && member == signal.member
+        }
     }
 
     /// A call that is not answered yet.
@@ -300,10 +308,22 @@ public final class Connection {
     public async fn signals(from service: String, _ path: String, _ interface: String, _ member: String) throws -> Channel<Message> {
         // They go into a rule, where a quote would end them.
         guard Names.isBus(service), Names.isPath(path), Names.isInterface(interface), Names.isMember(member) else { throw BusError.Malformed("there is no such signal") }
-        let channel = Channel<Message>()
+        return try await listen(Listener { id: 0, service: service, path: path, interface: interface, member: member, channel: Channel() })
+    }
+
+    /// All signals of a service's objects at a path and below it, which is for one that
+    /// reads the whole anew whatever it was.
+    public async fn signals(from service: String, under path: String) throws -> Channel<Message> {
+        guard Names.isBus(service), Names.isPath(path) else { throw BusError.Malformed("there is no such signal") }
+        return try await listen(Listener { id: 0, service: service, path: path, interface: "", member: "", isOfAll: true, channel: Channel() })
+    }
+
+    async fn listen(_ wanted: Listener) throws -> Channel<Message> {
+        let service = wanted.service
         let listener = state.withLock { state in
             state.nextListener += 1
-            let made = Listener { id: state.nextListener, service: service, path: path, interface: interface, member: member, channel: channel }
+            var made = wanted
+            made.id = state.nextListener
             state.listeners.append(made)
             return made
         }
@@ -317,7 +337,7 @@ public final class Connection {
             }
 
             _ = try await ask(Bus.call("AddMatch").with(listener.rule))
-            return channel
+            return listener.channel
         } catch {
             forget(listener)
             throw error
@@ -374,7 +394,7 @@ public final class Connection {
         }
 
         let (listeners, owners) = state.withLock { ($0.listeners, $0.owners) }
-        for its in listeners where its.path == signal.path && its.interface == signal.interface && its.member == signal.member {
+        for its in listeners where its.wants(signal) {
             if signal.sender != its.service && (signal.sender.isEmpty || owners[its.service] != signal.sender) { continue }
             if its.channel.trySend(signal) == .Closed { forget(its) }
         }

@@ -664,6 +664,17 @@ if [ "$check" -eq 1 ]; then
             type_line 'm=COMPOSITOR; s=$(systemctl is-system-running --wait); echo "$m-SYSTEM-$s"; echo "$m-IS-$(systemctl is-active jinx-compositor@1000)"; journalctl -u jinx-compositor@1000 -o cat --no-pager'
             await 'COMPOSITOR-SYSTEM-running' 300 || verdict="$verdict system-running"
             await 'COMPOSITOR-IS-active' 60       || verdict="$verdict compositor-started"
+            # A cable gave an address with nothing set up, and others are kept out.
+            # shellcheck disable=SC2016
+            type_line 'm=CABLE; until [[ "$(jinx-network list)" == *wired*online*10.0.2.* ]]; do sleep 0.5; done; echo "$m-ONLINE"'
+            await 'CABLE-ONLINE' 120 || verdict="$verdict wired-network"
+            # shellcheck disable=SC2016
+            type_line 'm=FIREWALL; [[ "$(nft list table inet jinx_firewall)" == *"hook input"*"policy drop"* ]] && echo "$m-KEEPS-OTHERS-OUT"'
+            await 'FIREWALL-KEEPS-OTHERS-OUT' 60 || verdict="$verdict firewall"
+            # A radio that is made up: what Wi-Fi needs of the kernel and iwd is there.
+            # shellcheck disable=SC2016
+            type_line 'm=RADIO; modprobe mac80211_hwsim radios=1; jinx-network wifi on; until [[ "$(jinx-network list)" == *wlan*wifi* ]]; do sleep 0.5; done; echo "$m-THERE"'
+            await 'RADIO-THERE' 120 || verdict="$verdict wifi"
             # There is a sound card, and the user is told of it.
             # shellcheck disable=SC2016
             type_line 'm=SOUND; until [[ "$(systemd-run --uid=jinx --pipe --wait -q -E XDG_RUNTIME_DIR=/run/user/1000 jinx-sound list)" == *output*used* ]]; do sleep 0.5; done; echo "$m-HAS-A-CARD"'

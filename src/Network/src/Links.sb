@@ -1,0 +1,63 @@
+module NetworkService
+
+import Sable.Net
+import Sable.Serialize.Json
+import Services
+
+/// What systemd-networkd says there is, as `Describe` has it.
+enum Links {
+    static fn read(_ description: JsonValue) -> NetworkLink[] =>
+        (description["Interfaces"]?.items ?? []).compactMap { link(of: $0) }.toArray()
+
+    /// None for what is nobody's way to a network, such as the computer itself, and what
+    /// networkd leaves to others.
+    static fn link(of one: JsonValue) -> NetworkLink? {
+        guard let name = one["Name"]?.string, let managed = one["AdministrativeState"]?.string, !["unmanaged", "pending", "initialized", "linger"].contains(managed) else { return none }
+        // A tunnel has no type of its own in every version, and here a name.
+        let kind = name.hasPrefix(Tunnel.prefix) ? NetworkLink.vpn : match one["Type"]?.string ?? "" {
+            case "ether" => NetworkLink.wired
+            case "wlan"  => NetworkLink.wifi
+            case _       => ""
+        }
+
+        if kind.isEmpty { return none }
+        let addresses = (one["Addresses"]?.items ?? []).compactMap { address -> String? in
+            guard address["ScopeString"]?.string != "link", let its = Links.address(address["Address"]), let length = address["PrefixLength"]?.int else { return none }
+            return "\(its)/\(length)"
+        }.toArray()
+
+        let ways = (one["Routes"]?.items ?? []).filter { $0["DestinationPrefixLength"]?.int == 0 && ($0["TypeString"]?.string ?? "unicast") == "unicast" }.toArray()
+        let routers = ways.compactMap { Links.address($0["Gateway"]) }.toArray()
+        let hardware = (one["HardwareAddress"]?.items ?? []).compactMap { $0.int }.map { hex($0) }.joined(separator: ":")
+        return NetworkLink {
+            name: name, kind: kind, status: status(one["OperationalState"]?.string ?? "", isSettled: managed == "configured", hasAddress: !addresses.isEmpty, leadsOut: !ways.isEmpty || kind == NetworkLink.vpn),
+            addresses: addresses, router: routers.first ?? "", servers: (one["DNS"]?.items ?? []).compactMap { Links.address($0["Address"]) }.toArray(), hardware: hardware,
+            portal: portal(of: one),
+        }
+    }
+
+    static fn status(_ state: String, isSettled: Bool, hasAddress: Bool, leadsOut: Bool) -> String => match state {
+        case "off", "missing"        => NetworkLink.off
+        case "no-carrier", "dormant" => NetworkLink.away
+        case _ where hasAddress      => leadsOut ? NetworkLink.online : NetworkLink.local
+        // What has given up waiting for an address has none.
+        case _ => isSettled ? NetworkLink.local : NetworkLink.joining
+    }
+
+    /// An address of a web page, which the network chose: nothing else is opened.
+    static fn portal(of one: JsonValue) -> String {
+        let said = one["CaptivePortal"]?.string ?? ""
+        return said.hasPrefix("https://") || said.hasPrefix("http://") ? said : ""
+    }
+
+    static fn address(_ value: JsonValue?) -> String? {
+        guard let items = value?.items else { return none }
+        let bytes = items.compactMap { $0.integer(as: U8.self) }.toArray()
+        return bytes.count == items.count ? IpAddress.fromBytes(bytes)?.toString() : none
+    }
+
+    static fn hex(_ byte: Int) -> String {
+        let digits = "0123456789abcdef".map { $0 }.toArray()
+        return "\(digits[byte / 16 % 16])\(digits[byte % 16])"
+    }
+}

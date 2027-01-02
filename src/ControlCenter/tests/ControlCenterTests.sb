@@ -54,11 +54,11 @@ fn aTileAsksForTheOtherAndShowsWhatIs() {
     press(ui, tiles[2])
     expect(said.deeds == [.Quiet(true), .Dark(true), .HideDock(true)])
     // Nothing is otherwise before it is heard of.
-    expect(ui.query("control-state").elements.map { $0.text }.toArray() == ["Off", "Off", "Off"])
+    expect(ui.query(".control-tile control-state").elements.map { $0.text }.toArray() == ["Off", "Off", "Off"])
     center.show(isQuiet: true)
     center.show(isDark: true)
     center.show(hidesDock: true)
-    expect(ui.query("control-state").elements.map { $0.text }.toArray() == ["On", "On", "On"] && tiles[0].hasClass("on"))
+    expect(ui.query(".control-tile control-state").elements.map { $0.text }.toArray() == ["On", "On", "On"] && tiles[0].hasClass("on"))
     press(ui, tiles[1])
     expect(said.deeds.last == .Dark(false) && !said.isLeft)
 }
@@ -88,6 +88,35 @@ fn theSoundHasASliderAndItsOutputs() {
     expect(said.deeds.last == .Sound(.Choose(2)))
     press(ui, ui.query("sound-line").single().children[0])
     expect(said.deeds.last == .Sound(.Mute(1, true)))
+}
+
+@test
+fn wifiHasASwitchAndItsNetworks() {
+    let (ui, center, said) = shown()
+    fn network(_ name: String, _ security: String, isKnown: Bool = false, isJoined: Bool = false) -> WifiNetwork =>
+        WifiNetwork { name: name, security: security, strength: 2, isHeard: true, isKnown: isKnown, isJoined: isJoined, joinsItself: isKnown }
+    let tile = ui.query("wifi-tile").single()
+    ui.run(.Layout)
+    expect(tile.bounds.height == 0, "there is no radio")
+    var state = NetworkState.unknown
+    state.hasWifi = true
+    center.show(state, joining: "")
+    expect(ui.query("wifi-head control-state").single().text == "Off")
+    press(ui, ui.query(".wifi-sign").single())
+    expect(said.deeds == [.Network(.Wifi(true))])
+    state.isWifiOn = true
+    state.networks = [network("Home", "password", isKnown: true, isJoined: true), network("Office", "password", isKnown: true), network("Café", "open"), network("Next door", "password")]
+    center.show(state, joining: "")
+    expect(ui.query("wifi-head control-state").single().text == "Home" && ui.query(".wifi-network").elements.isEmpty)
+    press(ui, ui.query("wifi-head").single().children[2])
+    expect(said.deeds.last == .Network(.Scan) && ui.query(".wifi-network").elements.count == 5)
+    for (at, deed) in [(0, ControlDeed.Network(.Leave)), (1, .Network(.Join("Office", ""))), (2, .Network(.Join("Café", ""))), (3, .WifiSettings("Next door")), (4, .WifiSettings(""))] {
+        press(ui, ui.query(".wifi-network").elements[at])
+        expect(said.deeds.last == deed)
+    }
+
+    center.show(state, joining: "Office")
+    expect(ui.query("wifi-head control-state").single().text == "Joining Office…")
 }
 
 @test

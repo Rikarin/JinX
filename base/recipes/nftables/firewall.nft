@@ -1,0 +1,30 @@
+# What comes to this computer. All of it at once: until the last line is read the old
+# rules stand.
+table inet jinx_firewall
+delete table inet jinx_firewall
+
+table inet jinx_firewall {
+    chain input {
+        type filter hook input priority filter; policy drop;
+
+        iifname "lo" accept
+        # What was asked for from here.
+        ct state established,related accept
+        ct state invalid drop
+
+        # Without these there is no IPv6: who is where, and by whom it goes out. They
+        # are never passed on by a router, which the hop limit shows.
+        icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-advert, nd-redirect } ip6 hoplimit 255 accept
+        icmpv6 type { mld-listener-query, mld-listener-report, mld2-listener-report } ip6 saddr fe80::/10 accept
+        ip6 saddr fe80::/10 udp sport 547 udp dport 546 accept
+
+        # Whether it is there at all may be asked.
+        icmp type echo-request limit rate 10/second accept
+        icmpv6 type echo-request limit rate 10/second accept
+    }
+
+    # It is no router.
+    chain forward {
+        type filter hook forward priority filter; policy drop;
+    }
+}

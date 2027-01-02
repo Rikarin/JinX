@@ -30,7 +30,13 @@ public fn views() -> AppViews {
 /// The window on this computer.
 public fn start(_ app: App) {
     let wake = app.platform.waker
-    let settings = build(app, wake: { wake.wake() }, people: { try await SystemPeople.open() }, setDark: { try await SystemAppearance.setDark($0) }, setDock: { try await SystemDock.change($0, to: $1) }, setNotices: { try await SystemNotices.change($0, to: $1) }, setLock: { try await SystemLock.change($0, to: $1) }, setSound: { try await SystemAudio.change($0) }, setEffects: { try await SystemAudio.change($0, to: $1) })
+    let settings = build(app, wake: { wake.wake() }, people: { try await SystemPeople.open() }, setDark: { try await SystemAppearance.setDark($0) }, setDock: { try await SystemDock.change($0, to: $1) }, setNotices: { try await SystemNotices.change($0, to: $1) }, setLock: { try await SystemLock.change($0, to: $1) }, setSound: { try await SystemAudio.change($0) }, setEffects: { try await SystemAudio.change($0, to: $1) }, setNetwork: { try await SystemNetwork.change($0) })
+    let networks = settings.networks.heard
+    SystemNetwork.follow { next in
+        networks.trySend(next)
+        wake.wake()
+    }
+
     let docks = settings.heardDock
     SystemDock.follow { next in
         docks.trySend(next)
@@ -74,7 +80,7 @@ public fn start(_ app: App) {
     }
 
     settings.users.read()
-    if let pane = Pane.asked(Environment.arguments()) { settings.open(pane) }
+    settings.begin(Environment.arguments())
 }
 
 /// The window, over whom it is given; a test gives its own.
@@ -83,10 +89,13 @@ public fn build(
     _ app: App, wake: @escaping @Sendable () -> (), people: @escaping @Sendable async () throws -> any People,
     setDark: @escaping @Sendable async (Bool) throws -> (), setDock: @escaping @Sendable async (DockSettings, DockSettings) throws -> (),
     setNotices: @escaping @Sendable async (NoticeSettings, NoticeSettings) throws -> (), setLock: @escaping @Sendable async (LockSettings, LockSettings) throws -> (),
-    setSound: @escaping @Sendable async (SoundWish) throws -> (), setEffects: @escaping @Sendable async (SoundSettings, SoundSettings) throws -> ()) -> Settings {
+    setSound: @escaping @Sendable async (SoundWish) throws -> (), setEffects: @escaping @Sendable async (SoundSettings, SoundSettings) throws -> (),
+    setNetwork: @escaping @Sendable async (NetworkWish) throws -> ()) -> Settings {
     let errands = Errands(wake)
     let users = Users(errands, open: people)
-    let settings = Settings(users, setDark: { isDark, then in
+    // One may take as long as someone types, and a scan has not to wait for that.
+    let networks = Networks({ wish, then in errands.run({ try await setNetwork(wish) }, then: then) })
+    let settings = Settings(users, networks, setDark: { isDark, then in
         errands.runInOrder({ try await setDark(isDark) }, then: then)
     }, setDock: { now, next, then in
         errands.runInOrder({ try await setDock(now, next) }, then: then)
@@ -102,7 +111,7 @@ public fn build(
 
     users.asks = { person, then in ask(app, person, then) }
     app.reopened = { given in
-        if let pane = Pane.asked(given) { settings.open(pane) }
+        settings.begin(given)
     }
 
     // Else the lock would stay open behind a window that is closed.
@@ -122,6 +131,10 @@ public fn build(
 
         while let next = settings.heardSound.tryReceive() {
             settings.hear(next)
+        }
+
+        while let next = networks.heard.tryReceive() {
+            networks.hear(next)
         }
 
         while let next = settings.heardEffects.tryReceive() {
@@ -145,7 +158,8 @@ fn addCommands(_ app: App, _ settings: Settings) {
     for (at, pane) in Pane.all.enumerated() {
         let command = EditorCommand("view.\(pane.word)", title: pane.title, run: { settings.open(pane) })
         command.checked = { settings.pane.peek() == pane }
-        app.add(command, KeyChord([KeyCode.Number1, .Number2, .Number3, .Number4, .Number5, .Number6, .Number7, .Number8, .Number9][at], .Control), to: "View")
+        let keys = [KeyCode.Number1, .Number2, .Number3, .Number4, .Number5, .Number6, .Number7, .Number8, .Number9]
+        app.add(command, at < keys.count ? KeyChord(keys[at], .Control) : .unbound, to: "View")
     }
 
     let back = EditorCommand("view.back", title: "Back", run: { settings.back() })

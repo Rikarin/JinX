@@ -107,6 +107,7 @@ final class Bars {
         notices.opensSettings = [weak self] { self?.openSettings("notifications") }
         notices.opens = [weak self] { application in _ = self?.bring(application) }
         controls.opens = [weak self] { application in self?.bring(application) ?? false }
+        controls.opensWifi = [weak self] { name in self?.openSettings?("wifi", name.isEmpty ? [] : ["--join=\(name)"]) }
         sound.players = [controls] { controls.link }
         captures.plays = [sound] { sound.link.play(SystemSound.capture) }
         captures.link = [weak self] { self?.link }
@@ -390,8 +391,8 @@ final class Bars {
     /// Opens the settings. They run once: where they are open, another start only
     /// tells them which pane, and they are brought to the front from here, since
     /// no application may do that by itself.
-    fn openSettings(_ pane: String) {
-        let isOpened = applications.open(Bars.settings, pane.isEmpty ? [] : ["--pane=\(pane)"])
+    fn openSettings(_ pane: String, _ more: String[] = []) {
+        let isOpened = applications.open(Bars.settings, [pane.isEmpty ? [] : ["--pane=\(pane)"], more].flatMap { $0 }.toArray())
         if isOpened, let link, let window = windows.last(where: { $0.application == Bars.settings }) {
             link.desktop.activateWindow(id: window.id)
             link.flush()

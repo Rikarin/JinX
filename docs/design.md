@@ -533,9 +533,9 @@ A tile changes the real thing and shows what that says of itself, so what is cha
 elsewhere is seen there; before a service is there, its tile is not either. Now these
 are Do Not Disturb, the dark look, whether the dock hides, and what plays: each program on the session's bus
 that speaks MPRIS, as players on Linux do. Of such a program's picture only a file is
-read, and nothing is fetched for it. The sound has a slider and its outputs there. The network and
-Bluetooth come with their services ([#41](https://github.com/Rikarin/JinX/issues/41),
-[#42](https://github.com/Rikarin/JinX/issues/42)), and the brightness of a screen with
+read, and nothing is fetched for it. The sound has a slider and its outputs there, and Wi-Fi
+its networks, of which one with a password is joined in System Settings. Bluetooth comes
+with its service ([#42](https://github.com/Rikarin/JinX/issues/42)), and the brightness of a screen with
 [#44](https://github.com/Rikarin/JinX/issues/44), and sharing between devices with
 [#115](https://github.com/Rikarin/JinX/issues/115). An application that is closed in
 cannot say that it plays something: its gate lets it take no name.
@@ -572,6 +572,34 @@ it came PipeWire itself writes down, and a script of ours
 sees no other program, and so can neither listen to what one plays nor change it;
 what it makes other than a stream is taken away. Nobody is asked yet, as each time at
 the first use ([#46](https://github.com/Rikarin/JinX/issues/46)).
+
+**The network is systemd-networkd's, with iwd for Wi-Fi, resolved for names and
+nftables for the firewall** ([#41](https://github.com/Rikarin/JinX/issues/41)). Each is
+upstream's. A cable works with nothing set up, and goes before Wi-Fi. Roaming between
+the stations of one network is iwd's. No name server is built in: where the network
+gives none, there is none, and nobody is asked that the user did not choose.
+
+`jinx-network` (`src/Network`), a service of the system, tells them what the user wants
+in the contract `io.jinx.Network`, and keeps only what none of them does: the name
+servers and proxies that were set, the private networks and whether the firewall is on.
+Before networkd starts, `jinx-network prepare` writes those where networkd reads them,
+since `/etc` is not written. Whoever is logged in joins and leaves networks; the
+firewall, the name servers, the proxies and the private networks are of everyone who
+uses the computer, so an administrator says yes to them.
+
+A private network is WireGuard's, added as the configuration that its owner hands out.
+What that would have run as a command is refused and not left out, since the network may
+not be safe without it. Only root and networkd read the keys.
+
+The firewall lets in answers, what the local network needs to work, and nothing else.
+It is loaded before there is a network, and does not know of applications yet.
+
+An application asks for its proxy at the desktop portal, as on other Linux desktops. One
+that is closed in gets it where it declared the network. What reads only the
+environment of its process is not told of a proxy.
+
+Not here yet: a window for a network that wants one to log in (it is said that it does,
+and there is no browser), companies' Wi-Fi (802.1X), and proxies by a script.
 
 **Pictures of the screen are the shell's to take,** and nobody else's. The keys are
 the Mac's: Shift-Command-3 for all of it, 4 for a box or, with Space, a window, 5 for

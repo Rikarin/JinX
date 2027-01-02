@@ -1,0 +1,35 @@
+module JinX
+
+import Sable.IO
+public import Services.{ NetworkHopes, NetworkLink, NetworkProxy, NetworkState, NetworkWish, PrivateNetwork, WifiNetwork }
+import Services
+
+/// How this computer is connected, for the settings of the system: others are not told.
+public enum SystemNetwork {
+    /// Tells how it is, and again each time it is other, on a thread of its own; nothing
+    /// where there is no such service.
+    public static fn follow(_ told: @escaping @Sendable (NetworkState) -> ()) {
+        _ = Task.detached {
+            do {
+                try await NetworkState.follow(try await Connection.system(), told)
+            } catch {
+                Console.writeErrorLine("how this computer is connected is not known: \(error)")
+            }
+        }
+    }
+
+    /// Has it be otherwise. For what is the whole computer's the user is asked for an
+    /// administrator's password, which this waits for.
+    public static async fn change(_ wish: NetworkWish) throws {
+        let connection = try await Connection.system()
+        defer {
+            connection.close()
+        }
+
+        do {
+            try await wish.tell(connection)
+        } catch let error as ServiceError {
+            throw SystemError(error.message, isRefused: error.name == ServiceError.accessDenied)
+        }
+    }
+}

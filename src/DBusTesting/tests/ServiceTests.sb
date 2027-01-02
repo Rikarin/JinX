@@ -288,6 +288,24 @@ fn aSignalReachesWhoListens() async throws {
 }
 
 @test
+fn allThatAServiceSaysBelowAPathIsHeard() async throws {
+    try await party { it in
+        let heard = try await it.guest.signals(from: "io.jinx.Test", under: "/io/jinx")
+        let thief = try await Connection.open(it.bus.address)
+        for (from, path, member) in [(it.host, "/io/jinxed", "Other"), (thief, "/io/jinx/Notes", "False"), (it.host, "/io/jinx", "First"), (it.host, "/io/jinx/Notes/1", "Second")] {
+            var signal = Message.signal(path, "io.jinx.Notes", member)
+            // Straight to who listens, which no rule holds back.
+            if from === thief { signal.destination = it.guest.name }
+            from.post(signal)
+        }
+
+        expect(await heard.receive()?.member == "First")
+        expect(await heard.receive()?.member == "Second")
+        thief.close()
+    }
+}
+
+@test
 fn nobodyElseSendsItsSignals() async throws {
     try await party { it in
         let heard = try await it.notes.opened.values()

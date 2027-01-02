@@ -72,6 +72,14 @@ public actor TestBus {
         await give(guest.name, to: "")
     }
 
+    /// By what it is called, or for a rule of all below a path, by where it is from.
+    static fn matches(_ rule: String, _ signal: Message) -> Bool {
+        if rule.contains("member='\(signal.member)'") { return true }
+        guard let at = rule.firstRange(of: ",path_namespace='") else { return false }
+        let path = rule[at.upperBound...].dropLast(1).toString()
+        return path == "/" || signal.path == path || signal.path.hasPrefix(path + "/")
+    }
+
     /// The rules there are of one, by its name on the bus.
     public fn rules(of name: String) -> String[] => rules[name] ?? []
 
@@ -86,7 +94,7 @@ public actor TestBus {
     }
 
     fn tell(_ signal: Message, from sender: String) async {
-        for (name, guest) in guests where (rules[name] ?? []).contains(where: { $0.contains("member='\(signal.member)'") }) {
+        for (name, guest) in guests where (rules[name] ?? []).contains(where: { TestBus.matches($0, signal) }) {
             await send(signal, from: sender, to: guest)
         }
     }

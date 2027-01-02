@@ -81,11 +81,12 @@ final class Trial {
     let notices: Mutex<NoticeSettings[]> = Mutex([])
     let locks: Mutex<LockSettings[]> = Mutex([])
     let sounds: Mutex<SoundWish[]> = Mutex([])
+    let wishes: Mutex<NetworkWish[]> = Mutex([])
 
     init(isGiven: Bool = true) {
         let house = Household([jinx, ada, grace], isGiven: isGiven)
         self.house = house
-        let (dark, docks, notices, locks, sounds) = (dark, docks, notices, locks, sounds)
+        let (dark, docks, notices, locks, sounds, wishes) = (dark, docks, notices, locks, sounds, wishes)
         var made: Settings? = none
         base = AppTrial(.InsetWindow(Int2(760, 540)), views: views()) { app in
             let waker = app.platform.waker
@@ -103,7 +104,10 @@ final class Trial {
             }, setSound: { wish in
                 if wish == .Choose(9) { throw SystemError("the disk is full") }
                 sounds.withLock { $0.append(wish) }
-            }, setEffects: { _, _ in })
+            }, setEffects: { _, _ in }, setNetwork: { wish in
+                if wish == .Join("Office", "wrong horse") { throw SystemError("the password may be another") }
+                wishes.withLock { $0.append(wish) }
+            })
         }
 
         settings = made!
@@ -126,16 +130,19 @@ final class Trial {
         settle()
     }
 
-    fn all(_ tag: String) -> Element[] {
+    fn all(_ tag: String, in root: Element? = none) -> Element[] {
         fn found(in element: Element) -> Element[] => element.tag == tag ? [element] : element.children.flatMap { found(in: $0) }
-        return found(in: base.running.document.root)
+        return found(in: root ?? base.running.document.root)
     }
 
-    fn button(_ label: String) -> Button? => AppTrial.button(label, in: base.running.document.root)
+    /// The form that is open, or else the whole window: a closed one is there as well.
+    var front: Element => all("dialog").first { ($0 as! Dialog).isOpen } ?? base.running.document.root
+
+    fn button(_ label: String) -> Button? => AppTrial.button(label, in: front)
 
     /// Types into the field of the form with this label.
     fn type(_ text: String, _ label: String) {
-        let field = (all("labeled-content").first { ($0 as! LabeledContent).label == label }! as! LabeledContent).field!
+        let field = (all("labeled-content", in: front).first { ($0 as! LabeledContent).label == label }! as! LabeledContent).field!
         // In place of what is there.
         (field as! TextField).selectAll()
         base.type(text, into: field)
@@ -155,7 +162,7 @@ final class Trial {
 @test
 fn aPaneIsFoundByWhatIsInIt() {
     let trial = Trial()
-    expect(trial.all("settings-row").count == 7)
+    expect(trial.all("settings-row").count == 9)
     trial.base.type("passw", into: trial.base.first("search-box"))
     expect(trial.settings.found.map { $0.0 } == [.Users] && trial.settings.found[0].1 == ["Change password"], "\(trial.settings.found)")
     trial.base.press(.Enter, .None)
@@ -188,7 +195,7 @@ fn generalLeadsToOthersAndBack() {
     trial.base.choose("View", "General")
     trial.base.turn()
     let links = trial.all("link-row")
-    expect(links.count == 2 && trial.all("settings-row").count == 7)
+    expect(links.count == 2 && trial.all("settings-row").count == 9)
     trial.base.click("Storage")
     expect(trial.settings.pane.peek() == .Storage)
     trial.base.choose("View", "Back")
@@ -318,6 +325,70 @@ fn theSoundIsAsItIsSaidHere() {
 }
 
 @test
+fn aNetworkIsJoinedHere() {
+    let trial = Trial()
+    let networks = trial.settings.networks
+    trial.base.choose("View", "Wi-Fi")
+    expect(trial.all("wifi-hint").count == 1 && trial.all("wifi-row").isEmpty, "there is no radio")
+    fn network(_ name: String, isHeard: Bool = true, isKnown: Bool = false, isJoined: Bool = false) -> WifiNetwork =>
+        WifiNetwork { name: name, security: WifiNetwork.password, strength: 3, isHeard: isHeard, isKnown: isKnown, isJoined: isJoined, joinsItself: isKnown }
+    var state = NetworkState.unknown
+    (state.hasWifi, state.isWifiOn) = (true, true)
+    state.networks = [network("Home", isKnown: true, isJoined: true), network("Office"), network("Away", isHeard: false, isKnown: true)]
+    networks.hear(state)
+    trial.base.turn()
+    expect(trial.all("network-row").count == 3 && trial.wishes.withLock { $0.isEmpty }, "showing it asks for nothing")
+    // From the control center, with the name of the one that is wanted.
+    trial.settings.begin(["--pane=wifi", "--join=Office"])
+    trial.base.turn()
+    expect(networks.isFormOpen.peek() && networks.form.peek() == .Join("Office") && networks.isMissing)
+    networks.password.value = "wrong horse"
+    networks.send()
+    expect(networks.joining.peek() == "Office")
+    trial.base.turn { !networks.isBusy.peek() }
+    expect(networks.isFormOpen.peek() && networks.formProblem.peek() == "The password may be another." && networks.joining.peek().isEmpty)
+    networks.password.value = "correct horse"
+    networks.send()
+    trial.base.turn { !networks.isFormOpen.peek() }
+    expect(networks.password.peek().isEmpty && trial.wishes.withLock { $0.contains(.Join("Office", "correct horse")) })
+    networks.ask(.Wifi(false))
+    expect(!networks.state.peek().isWifiOn && networks.state.peek().networks.isEmpty, "a switch is where it was put")
+    trial.end()
+}
+
+@test
+fn whatTheComputerGoesByInANetworkIsChangedHere() {
+    let trial = Trial()
+    let networks = trial.settings.networks
+    trial.base.choose("View", "Network")
+    var state = NetworkState.unknown
+    state.links = [NetworkLink { name: "enp0s1", kind: NetworkLink.wired, status: NetworkLink.online, addresses: ["10.0.2.15/24"], router: "10.0.2.2", servers: [], hardware: "", portal: "" }]
+    state.privates = [PrivateNetwork { id: "1", name: "Office", server: "vpn.example.org:51820", isOn: false }]
+    state.servers = ["9.9.9.9"]
+    networks.hear(state)
+    trial.base.turn()
+    expect(trial.all("net-row").count == 4 && trial.all("private-row").count == 1 && words(in: trial.all("net-row").first!).contains("10.0.2.15"))
+    (trial.all("switch").first! as! Switch).isChecked = true
+    trial.base.turn { trial.wishes.withLock { !$0.isEmpty } }
+    networks.begin(.Names)
+    trial.base.turn()
+    expect(networks.text.peek() == "9.9.9.9")
+    networks.text.value = "1.1.1.1, 2620:fe::fe"
+    networks.hides.value = true
+    networks.send()
+    trial.base.turn { !networks.isFormOpen.peek() }
+    networks.begin(.Proxies)
+    networks.https.value = " proxy:3128 "
+    networks.text.value = "example.org"
+    networks.send()
+    trial.base.turn { !networks.isFormOpen.peek() }
+    expect(trial.wishes.withLock { $0 } == [
+        .TurnPrivate("1", true), .Servers(["1.1.1.1", "2620:fe::fe"], true), .Proxy(NetworkProxy { http: "", https: "proxy:3128", socks: "", exceptions: ["example.org"] }),
+    ])
+    trial.end()
+}
+
+@test
 fn whatIsLockedCannotBeChanged() {
     let trial = Trial(isGiven: false)
     trial.openUsers()
@@ -336,7 +407,7 @@ fn whatIsUnlockedIsLockedWithTheWindow() {
     var made: Settings? = none
     let base = AppTrial(.InsetWindow(Int2(760, 540)), views: views()) { app in
         let waker = app.platform.waker
-        made = build(app, wake: { waker.wake() }, people: { Household([ada], isGiven: true, gone: gone) }, setDark: { _ in }, setDock: { _, _ in }, setNotices: { _, _ in }, setLock: { _, _ in }, setSound: { _ in }, setEffects: { _, _ in })
+        made = build(app, wake: { waker.wake() }, people: { Household([ada], isGiven: true, gone: gone) }, setDark: { _ in }, setDock: { _, _ in }, setNotices: { _, _ in }, setLock: { _, _ in }, setSound: { _ in }, setEffects: { _, _ in }, setNetwork: { _ in })
     }
 
     let settings = made!

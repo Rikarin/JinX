@@ -1,0 +1,38 @@
+module Main
+
+import DBus
+import ServiceHost
+import Services
+
+/// By whom to ask the web, `org.freedesktop.portal.ProxyResolver`, which GTK, GLib and
+/// the browsers look for. Who is asked each time is the network's service, so that a
+/// change is for the next question.
+@immutable
+final class Proxies: ServedInterface {
+    let name: String = "org.freedesktop.portal.ProxyResolver"
+    let properties: String[] = ["version"]
+    let description: String = """
+          <interface name="org.freedesktop.portal.ProxyResolver">
+            <method name="Lookup"><arg name="uri" type="s" direction="in"/><arg name="proxies" type="as" direction="out"/></method>
+            <property name="version" type="u" access="read"/>
+          </interface>
+
+        """
+
+    async fn property(_ name: String) throws -> Variant? => name == "version" ? .Number(1) : none
+
+    async fn answer(_ call: Message) throws -> Message {
+        if call.member != "Lookup" { throw ServiceError(ServiceError.unknownMethod, "there is no \(call.member) here") }
+        let url = try call.value(String.self)
+        let system = try await Connection.system()
+        defer {
+            system.close()
+        }
+
+        // Where it cannot be known, that is said: going directly is what someone with a
+        // proxy may not want.
+        let proxy = try await NetworkClient(system).state().proxy
+        guard let ways = proxy.ways(to: url) else { throw ServiceError("org.freedesktop.portal.Error.InvalidArgument", "'\(url)' is no address") }
+        return call.answer().with(ways)
+    }
+}

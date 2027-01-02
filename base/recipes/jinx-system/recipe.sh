@@ -120,6 +120,8 @@ jinx-system-info:x:30:30:JinX system information:/nonexistent:/usr/bin/false
 systemd-coredump:x:31:31:systemd Core Dumper:/nonexistent:/usr/bin/false
 jinx-crash-reports:x:32:32:JinX crash reports:/nonexistent:/usr/bin/false
 jinx-login-window:x:34:34:JinX login window:/var/lib/jinx-shell/34:/usr/bin/false
+systemd-network:x:35:35:systemd Network Management:/nonexistent:/usr/bin/false
+systemd-resolve:x:36:36:systemd Resolver:/nonexistent:/usr/bin/false
 $JINX_USER:x:$JINX_USER_UID:$JINX_USER_UID:JinX User:/home/$JINX_USER:/usr/bin/zsh
 nobody:x:65534:65534:Nobody:/:/usr/bin/false
 EOF
@@ -163,6 +165,8 @@ systemd-coredump:x:31:
 jinx-crash-reports:x:32:
 jinx-power:x:33:
 jinx-login-window:x:34:
+systemd-network:x:35:
+systemd-resolve:x:36:
 users:x:100:
 $JINX_USER:x:$JINX_USER_UID:
 nogroup:x:65534:
@@ -285,10 +289,8 @@ PARTLABEL=jinx-esp    /boot              vfat    ro,noatime,umask=0077,nofail   
 tmpfs                   /tmp               tmpfs   rw,nosuid,nodev,mode=1777,size=50%                           0 0
 EOF
 
-    # Nothing writes this yet — networkd and resolved are both declined by the
-    # systemd recipe. The symlink is here so that whatever eventually does
-    # (Phase 8's network frontend) has a writable path to write it to.
-    ln -sfn ../run/resolv.conf "$DESTDIR/etc/resolv.conf"
+    # Names are asked of systemd-resolved, on this computer.
+    ln -sfn ../run/systemd/resolve/stub-resolv.conf "$DESTDIR/etc/resolv.conf"
 
     # /etc/mtab has been "the kernel's view of what is mounted" rather than a
     # file for two decades, and enough tools still open it by name that its
@@ -483,6 +485,12 @@ _units() {
     ln -sfn /usr/lib/systemd/system/getty@.service \
             "$DESTDIR/etc/systemd/system/getty.target.wants/getty@tty2.service"
 
+    # The network, and what keeps others out of this computer, which is there first.
+    for unit in systemd-networkd systemd-resolved iwd jinx-firewall jinx-network-prepare; do
+        ln -sfn "/usr/lib/systemd/system/$unit.service" \
+                "$DESTDIR/etc/systemd/system/multi-user.target.wants/$unit.service"
+    done
+
     # seatd, which is how the compositor gets the display and the keyboard
     # without being root. In multi-user rather than graphical.target.wants so
     # that a text boot still has a working seat for anything that wants one.
@@ -595,7 +603,7 @@ jinx_check() {
     # the answer is no.
     for required in etc/systemd/system/default.target \
                     etc/systemd/system/getty.target.wants/getty@tty2.service \
-                    etc/systemd/system/multi-user.target.wants/seatd.service \
+                    etc/systemd/system/multi-user.target.wants/{seatd,systemd-networkd,systemd-resolved,iwd,jinx-firewall,jinx-network-prepare}.service \
                     etc/systemd/system/sysinit.target.wants/jinx-splash.service \
                     etc/systemd/system/graphical.target.wants/jinx-login.service \
                     etc/systemd/user/default.target.wants/jinx-{settings,beacon}.service \

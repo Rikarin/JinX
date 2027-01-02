@@ -1,0 +1,10 @@
+#compdef jinx-network
+
+_arguments \
+    '1:command:((list\:"how this computer is connected" wifi\:"turn the radio on or off" scan\:"listen for networks" join\:"join a network" leave\:"leave the one that is joined" forget\:"forget a network" vpn\:"private networks" dns\:"who is asked for names" firewall\:"turn the firewall on or off"))' \
+    '2:what:->what'
+case "$state:${words[2]}" in
+    what:wifi|what:firewall) _values 'whether it is on' on off ;;
+    what:vpn) _values 'what to do' add on off remove ;;
+    what:join|what:forget) local -a names; names=(${(f)"$(jinx-network list 2>/dev/null | awk -F '\t' '$1 ~ /^(joined|heard|known)$/ { print $4 }')"}); compadd -a names ;;
+esac

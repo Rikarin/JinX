@@ -68,6 +68,7 @@ PowerShell. JinX keeps its build system and its base, and does the rest again.
 | `src/DBusTesting/` | A bus within a test, and the tests of `src/DBus` that need one |
 | [`src/ServiceHost/`](src/ServiceHost/README.md) | What every service shares: it is started by a call, says when it is ready, logs who asked for what, and stops when idle |
 | `src/Services/` | The contracts of the services, which the SDK asks for an application |
+| `src/Network/` | `jinx-network`, which has systemd-networkd, iwd, WireGuard and the firewall do what the user wants, and says how the computer is connected |
 | `src/SystemInfo/` | `jinx-system-info`, the first of them: what system this is |
 | `src/Accounts/` | `jinx-accounts`, which adds, changes and removes the people who can log in |
 | `src/AsCaller/` | `jinx-as-caller`, by which a unit of the system does something as whoever asked for it |

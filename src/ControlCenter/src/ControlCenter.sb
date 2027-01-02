@@ -7,7 +7,7 @@ import Anbu.Input
 import Anbu.Symbols
 public import Players
 import Sable.Drawing
-public import Services.{ SoundState, SoundWish }
+public import Services.{ NetworkState, NetworkWish, SoundState, SoundWish }
 import Theme
 
 /// What the user does in it.
@@ -24,6 +24,12 @@ public union ControlDeed {
 
     /// The sound is to be otherwise.
     Sound(SoundWish)
+
+    /// The network is to be otherwise.
+    Network(NetworkWish)
+
+    /// The settings of Wi-Fi are wanted, for the password of a network where it is named.
+    WifiSettings(String)
 
     /// A player is to do something, by its name on the bus.
     Play(String, PlayerDeed)
@@ -55,6 +61,7 @@ public final class ControlCenter {
     let quiet: ControlTile
     let dark: ControlTile
     let dock: ControlTile
+    let wifi: WifiTile = WifiTile()
     let sound: SoundTile = SoundTile()
     let list: Element = Element("control-players")
     var players: Player[] = []
@@ -63,6 +70,9 @@ public final class ControlCenter {
         quiet = ControlTile("Do Not Disturb", "weather-night")
         dark = ControlTile("Dark Mode", "theme-light-dark")
         dock = ControlTile("Hide Dock", "dock-bottom")
+        panel.append(wifi.root)
+        wifi.does = [weak self] { wish in self?.does?(.Network(wish)) }
+        wifi.asks = [weak self] { name in self?.does?(.WifiSettings(name)) }
         for row in [[quiet], [dark, dock]] {
             let line = Element("control-row")
             for tile in row {
@@ -103,6 +113,10 @@ public final class ControlCenter {
 
     /// What there is to hear it on; where there is nothing, there is no tile.
     public fn show(_ state: SoundState) => sound.show(state)
+
+    /// How this computer is connected, and what is being joined; where there is no radio,
+    /// there is no tile.
+    public fn show(_ state: NetworkState, joining: String) => wifi.show(state, joining: joining)
 
     public fn show(_ players: Player[]) {
         let first = players.prefix(ControlCenter.mostPlayers).toArray()

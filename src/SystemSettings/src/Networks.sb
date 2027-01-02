@@ -1,0 +1,188 @@
+module SystemSettingsApp
+
+import JinX
+import Sable.Concurrency
+import Sable.Text
+
+/// What the form over the network's panes is for.
+@derive(Equatable)
+public union NetworkQuestion {
+    /// The password of a network.
+    Join(String)
+
+    /// One that does not say its name.
+    JoinHidden
+    AddPrivate
+    Names
+    Proxies
+}
+
+/// How this computer is connected, and what is changed of that.
+public final class Networks {
+    public let state: Signal<NetworkState> = Signal(.unknown)
+
+    /// What is being joined; empty where nothing is.
+    public let joining: Signal<String> = Signal("")
+    let heard: Channel<NetworkState> = Channel()
+    var hopes: NetworkHopes = NetworkHopes()
+
+    /// Why the last thing was not done; empty if it was.
+    public let problem: Signal<String> = Signal("")
+
+    public let form: Signal<NetworkQuestion> = Signal(.Names)
+    public let isFormOpen: Signal<Bool> = Signal(false)
+    public let formProblem: Signal<String> = Signal("")
+    public let isBusy: Signal<Bool> = Signal(false)
+
+    // What is typed in it.
+    public let name: Signal<String> = Signal("")
+    public let password: Signal<String> = Signal("")
+    public let text: Signal<String> = Signal("")
+    public let http: Signal<String> = Signal("")
+    public let https: Signal<String> = Signal("")
+    public let socks: Signal<String> = Signal("")
+    public let hides: Signal<Bool> = Signal(false)
+
+    let set: (NetworkWish, @escaping (SystemError?) -> ()) -> ()
+
+    init(_ set: @escaping (NetworkWish, @escaping (SystemError?) -> ()) -> ()) {
+        self.set = set
+    }
+
+    fn show() {
+        state.value = hopes.state
+        joining.value = hopes.joining
+    }
+
+    public fn hear(_ next: NetworkState) {
+        hopes.hear(next)
+        show()
+    }
+
+    /// Has it be otherwise, which a switch shows at once.
+    public fn ask(_ wish: NetworkWish) {
+        ask(wish, then: [weak self] { problem in
+            guard let self else { return }
+            self.problem.value = problem.map { Users.sentence($0) } ?? ""
+        })
+    }
+
+    fn ask(_ wish: NetworkWish, then: @escaping (SystemError?) -> ()) {
+        hopes.ask(wish)
+        show()
+        problem.value = ""
+        set(wish, [weak self] { problem in
+            guard let self else { return }
+            self.hopes.settle(wish)
+            self.show()
+            then(problem)
+        })
+    }
+
+    /// The one that a start was asked to join: `--join=<name>`.
+    static fn asked(_ arguments: String[]) -> String? => arguments.filter { $0.hasPrefix("--join=") }.map { String($0.dropFirst(7)) }.toArray().last
+
+    /// Joins one, and asks for its password where that is not known.
+    public fn join(_ name: String) {
+        let its = state.peek().networks.first { $0.name == name }
+        if its?.isKnown ?? false || its?.security == WifiNetwork.open {
+            ask(.Join(name, ""))
+        } else {
+            begin(.Join(name))
+        }
+    }
+
+    public fn begin(_ next: NetworkQuestion) {
+        for field in [name, password, text, http, https, socks, formProblem] {
+            field.value = ""
+        }
+
+        let now = state.peek()
+        hides.value = now.hidesNames
+        if next == .Names { text.value = now.servers.joined(separator: ", ") }
+        if next == .Proxies {
+            http.value = now.proxy.http
+            https.value = now.proxy.https
+            socks.value = now.proxy.socks
+            text.value = now.proxy.exceptions.joined(separator: ", ")
+        }
+
+        form.value = next
+        isFormOpen.value = true
+    }
+
+    var formTitle: String => match form.value {
+        case .Join(let name) => "Join “\(name)”"
+        case .JoinHidden     => "Join Another Network"
+        case .AddPrivate     => "Add a Private Network"
+        case .Names          => "Name Servers"
+        case .Proxies        => "Proxies"
+    }
+
+    var formAnswer: String => match form.value {
+        case .Join(_), .JoinHidden => "Join"
+        case .AddPrivate           => "Add"
+        case _                     => "OK"
+    }
+
+    /// Whether something has still to be typed.
+    public var isMissing: Bool => match form.value {
+        case .Join(_)          => password.value.isEmpty
+        case .JoinHidden       => name.value.isEmpty
+        case .AddPrivate       => name.value.isEmpty || text.value.isEmpty
+        case .Names, .Proxies  => false
+    }
+
+    static fn list(_ text: String) -> String[] => text.replacing("\n", with: " ").replacing(",", with: " ").split(" ", omittingEmpty: true).map { $0.toString() }.toArray()
+
+    var wish: NetworkWish => match form.peek() {
+        case .Join(let name) => .Join(name, password.peek())
+        case .JoinHidden     => .Join(name.peek(), password.peek())
+        case .AddPrivate     => .AddPrivate(name.peek(), text.peek())
+        case .Names          => .Servers(Networks.list(text.peek()), hides.peek())
+        case .Proxies        => .Proxy(NetworkProxy {
+            http: http.peek().trimmed().toString(), https: https.peek().trimmed().toString(), socks: socks.peek().trimmed().toString(), exceptions: Networks.list(text.peek()),
+        })
+    }
+
+    public fn send() {
+        if isMissing || isBusy.peek() { return }
+        formProblem.value = ""
+        isBusy.value = true
+        ask(wish, then: [weak self] { problem in
+            guard let self else { return }
+            self.isBusy.value = false
+            if let problem {
+                self.formProblem.value = Users.sentence(problem)
+            } else {
+                self.close()
+            }
+        })
+    }
+
+    /// Closes it, and forgets the password and the keys that were typed.
+    public fn close() {
+        isFormOpen.value = false
+        password.value = ""
+        text.value = ""
+    }
+
+    fn wasOpened(_ isOpen: Bool) {
+        if !isOpen { close() }
+    }
+
+    static fn title(_ link: NetworkLink, among links: NetworkLink[]) -> String {
+        let kind = link.kind == NetworkLink.wired ? "Ethernet" : link.kind == NetworkLink.wifi ? "Wi-Fi" : "Private Network"
+        return links.filter({ $0.kind == link.kind }).count > 1 ? "\(kind) (\(link.name))" : kind
+    }
+
+    static fn words(_ status: String) -> String => match status {
+        case NetworkLink.online  => "Connected"
+        case NetworkLink.local   => "No way out"
+        case NetworkLink.joining => "Connecting…"
+        case NetworkLink.away    => "Not connected"
+        case _                   => "Off"
+    }
+
+    static fn strength(_ bars: Int) -> String => bars == 0 ? "mdi-wifi-strength-outline" : "mdi-wifi-strength-\(bars == 3 ? 4 : bars + 1)"
+}

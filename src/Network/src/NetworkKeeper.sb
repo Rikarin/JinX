@@ -1,0 +1,282 @@
+module NetworkService
+
+import DBus
+import Sable.Collections
+import Sable.Concurrency
+import Sable.IO
+import Sable.Net
+import Sable.Process.{ Command }
+import Sable.Serialize.Json
+public import Services
+
+/// The network of this computer: hears of those who do the work how it is, and tells them
+/// what the user wants.
+public actor NetworkKeeper: Network {
+    nonisolated public let changed: Signal<NetworkState> = Signal()
+    static let links: String = "org.freedesktop.network1"
+    static let units: String = "org.freedesktop.systemd1"
+    let connection: Connection
+    let files: NetworkFiles
+    let radio: Radio
+    let said: @Sendable (String) -> ()
+
+    /// Whether an administrator said yes to this, whom it asks: what it is, in words.
+    let allows: @Sendable async (String) throws -> Bool
+
+    /// Takes a link away, which networkd only makes.
+    let removes: @Sendable async (String) throws -> ()
+    var told: NetworkState = .unknown
+    let wake: Channel<Bool> = Channel()
+
+    public init(_ connection: Connection, files: NetworkFiles = NetworkFiles(), said: @escaping @Sendable (String) -> (), allows: @escaping @Sendable async (String) throws -> Bool, removes: @escaping @Sendable async (String) throws -> () = NetworkKeeper.remove) {
+        self.connection = connection
+        self.files = files
+        self.said = said
+        self.allows = allows
+        self.removes = removes
+        radio = Radio(connection)
+    }
+
+    public static async fn remove(_ link: String) throws {
+        let done = try await Command("/usr/bin/ip").arguments(["link", "delete", "dev", link]).stdin(.Null).output()
+        if !done.succeeded && !done.errors.contains("Cannot find device") { throw ServiceError(ServiceError.failed, done.errors.trimmed().toString()) }
+    }
+
+    /// What networkd is given of what is kept, before it starts: /run is empty then.
+    public static fn prepare(_ files: NetworkFiles = NetworkFiles()) throws {
+        try Directory.create(files.given, recursive: true)
+        _ = try files.give(try files.read())
+    }
+
+    /// Follows those who do the work, for as long as this runs.
+    public fn begin() async throws {
+        for (service, prefix) in [(NetworkKeeper.links, "/org/freedesktop/network1"), (Radio.service, "/")] {
+            let changes = try await connection.signals(from: service, under: prefix)
+            let wake = wake
+            _ = Task.detached {
+                for await _ in changes {
+                    wake.trySend(true)
+                }
+
+                // The bus is gone, and this with it.
+                wake.close()
+            }
+        }
+
+        let bus = "org.freedesktop.DBus"
+        let owners = try await connection.signals(from: bus, "/org/freedesktop/DBus", bus, "NameOwnerChanged")
+        let (wake, radio) = (wake, radio)
+        _ = Task.detached {
+            for await change in owners {
+                guard let said = try? change.values(), said.count == 3, let name = said[0].text, name == Radio.service || name == NetworkKeeper.links else { continue }
+                if name == Radio.service { await radio.lost() }
+                wake.trySend(true)
+            }
+        }
+
+        let me = self
+        _ = Task.detached {
+            while (await wake.receive()) != none {
+                // Once for all that came together: it is read whole.
+                while wake.tryReceive() != none { }
+                await me.look()
+            }
+        }
+
+        await look()
+    }
+
+    fn look() async {
+        var next = told
+        do {
+            let text = try await connection.ask(.call(NetworkKeeper.links, "/org/freedesktop/network1", "org.freedesktop.network1.Manager", "Describe")).value(String.self)
+            next.links = Links.read(try JsonValue.parse(text))
+        } catch {
+            next.links = []
+            said("networkd does not say how it is: \(error)")
+        }
+
+        // Without iwd there is no radio that anything could be done with.
+        let heard = (try? await radio.read()) ?? Radio.Heard()
+        next.hasWifi = heard.hasWifi
+        next.isWifiOn = heard.isOn
+        next.isScanning = heard.isScanning
+        next.networks = heard.networks
+        fill(&next)
+        tell(next)
+    }
+
+    /// With what is kept here.
+    fn fill(_ next: inout NetworkState) {
+        let kept: Kept
+        do {
+            kept = try files.read()
+        } catch {
+            said("what is kept cannot be read: \(error)")
+            return
+        }
+
+        let given = files.links()
+        next.privates = kept.privates.map { one in
+            PrivateNetwork { id: one.id, name: one.name, server: (try? Tunnel.parse(one.text))?.server ?? "", isOn: given.contains(link(of: one.id)) }
+        }.toArray()
+
+        next.servers = kept.servers
+        next.hidesNames = kept.hidesNames
+        next.proxy = NetworkProxy { http: kept.http, https: kept.https, socks: kept.socks, exceptions: kept.exceptions }
+        next.hasFirewall = !File.exists(files.noFirewall)
+    }
+
+    fn tell(_ next: NetworkState) {
+        if next == told { return }
+        if next.isOnline != told.isOnline { said(next.isOnline ? "online" : "offline") }
+        told = next
+        changed.send(next)
+    }
+
+    fn refresh() {
+        var next = told
+        fill(&next)
+        tell(next)
+    }
+
+    fn link(of id: String) -> String => "\(Tunnel.prefix)\(id)"
+
+    fn check(_ what: String) async throws {
+        if !(try await allows(what)) { throw ServiceError(ServiceError.accessDenied, "an administrator has to say yes to that") }
+    }
+
+    public fn state() async throws -> NetworkState => told
+
+    public fn setWifi(_ isOn: Bool) async throws => try await radio.turn(isOn)
+    public fn scan() async throws => try await radio.scan()
+    public fn join(_ name: String, _ password: String) async throws => try await radio.join(name, password)
+    public fn leave() async throws => try await radio.leave()
+    public fn forget(_ name: String) async throws => try await radio.forget(name)
+    public fn setJoinsItself(_ name: String, _ isOn: Bool) async throws => try await radio.joinsItself(name, isOn)
+
+    public fn addPrivate(_ name: String, _ text: String) async throws -> String {
+        let title = try NetworkKeeper.title(name)
+        // Before anyone is asked for a password.
+        let tunnel = try Tunnel.parse(text)
+        try await check("Add the private network “\(title)”\(tunnel.server.isEmpty ? "" : ", which leads to \(tunnel.server)").")
+        var kept = try files.read()
+        if kept.privates.count >= 32 { throw refused("there are too many private networks") }
+        var number = 1
+        while kept.privates.contains(where: { $0.id == "\(number)" }) {
+            number += 1
+        }
+
+        kept.privates.append(KeptPrivate(id: "\(number)", name: title, text: text))
+        try files.write(kept)
+        refresh()
+        return "\(number)"
+    }
+
+    static fn title(_ name: String) throws -> String {
+        let title = name.trimmed().toString()
+        if title.isEmpty || title.count > 64 || title.contains(where: { $0.isControl }) { throw refused("a private network has a name of up to 64 letters") }
+        return title
+    }
+
+    fn kept(_ id: String) throws -> KeptPrivate {
+        guard let one = try files.read().privates.first(where: { $0.id == id }) else { throw refused("there is no such private network") }
+        return one
+    }
+
+    public fn removePrivate(_ id: String) async throws {
+        try await check("Remove the private network “\(try kept(id).name)”.")
+        try await end(link(of: id))
+        var kept = try files.read()
+        kept.privates.removeAll { $0.id == id }
+        try files.write(kept)
+        refresh()
+    }
+
+    public fn setPrivate(_ id: String, _ isOn: Bool) async throws {
+        let one = try kept(id)
+        let link = link(of: id)
+        for other in files.links() where other != link || !isOn {
+            try await end(other)
+        }
+
+        if isOn && !files.links().contains(link) {
+            do {
+                try files.give(try Tunnel.parse(one.text), as: link)
+                try await reload()
+            } catch {
+                files.take(link)
+                throw error
+            }
+        }
+
+        refresh()
+        wake.trySend(true)
+    }
+
+    fn end(_ link: String) async throws {
+        if !files.links().contains(link) { return }
+        files.take(link)
+        try await reload()
+        try await removes(link)
+    }
+
+    fn reload() async throws {
+        _ = try await connection.ask(.call(NetworkKeeper.links, "/org/freedesktop/network1", "org.freedesktop.network1.Manager", "Reload"))
+    }
+
+    public fn setServers(_ servers: String[], _ hidesNames: Bool) async throws {
+        if servers.count > 8 { throw refused("there are too many servers") }
+        let asked = try servers.map { one in
+            guard let address = try? IpAddress.parse(one), !address.isUnspecified, !address.isMulticast else { throw refused("“\(one)” is no address of a server") }
+            return address.toString()
+        }.toArray()
+
+        try await check("Change who is asked for the names of other computers.")
+        var kept = try files.read()
+        kept.servers = asked
+        kept.hidesNames = hidesNames
+        try files.write(kept)
+        if try files.give(kept) { try await reload() }
+        refresh()
+    }
+
+    public fn setProxy(_ proxy: NetworkProxy) async throws {
+        for one in [proxy.http, proxy.https, proxy.socks] where !one.isEmpty {
+            _ = try Tunnel.endpoint(one)
+        }
+
+        if proxy.exceptions.count > 64 { throw refused("there are too many exceptions") }
+        for one in proxy.exceptions {
+            if (try? IpNetwork.parse(one)) == none && (try? IpAddress.parse(one)) == none { _ = try Tunnel.host(one) }
+        }
+
+        try await check("Change by whom programs ask the web.")
+        var kept = try files.read()
+        kept.http = proxy.http
+        kept.https = proxy.https
+        kept.socks = proxy.socks
+        kept.exceptions = proxy.exceptions
+        try files.write(kept)
+        refresh()
+    }
+
+    public fn setFirewall(_ isOn: Bool) async throws {
+        if isOn == !File.exists(files.noFirewall) { return }
+        try await check(isOn ? "Turn on the firewall." : "Turn off the firewall: others on the network can then reach what runs on this computer.")
+        // First the one that is the safer if the other fails.
+        if isOn {
+            try await unit("StartUnit", before: { try File.remove(self.files.noFirewall) })
+        } else {
+            try File.write(files.noFirewall, "")
+            try await unit("StopUnit", before: { })
+        }
+
+        refresh()
+    }
+
+    fn unit(_ how: String, before: () throws -> ()) async throws {
+        try before()
+        _ = try await connection.ask(Message.call(NetworkKeeper.units, "/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager", how).with("jinx-firewall.service").with("replace"))
+    }
+}

@@ -1,0 +1,37 @@
+@component NetworkForm
+@tag network-form
+@param networks: Networks
+<!-- What there is to say of a network that is joined, added or changed. -->
+<Dialog class="user-form" title="@networks.formTitle" bind:isOpen="@networks.isFormOpen" change:isOpen="@networks.wasOpened">
+    @if (networks.form.value == .JoinHidden || networks.form.value == .AddPrivate) {
+        <LabeledContent label="Name"><TextBox bind:value="@networks.name"/></LabeledContent>
+    }
+    @if (isJoining) {
+        <LabeledContent label="Password"><SecureTextBox bind:value="@networks.password"/></LabeledContent>
+    }
+    @if (networks.form.value == .AddPrivate) {
+        <LabeledContent label="WireGuard Configuration"><TextArea class="configuration" bind:value="@networks.text"/></LabeledContent>
+    }
+    @if (networks.form.value == .Names) {
+        <LabeledContent label="Servers"><TextBox placeholder="Those of each network" bind:value="@networks.text"/></LabeledContent>
+        <Switch label="Ask them encrypted" bind:isChecked="@networks.hides"/>
+    }
+    @if (networks.form.value == .Proxies) {
+        <LabeledContent label="Web (HTTP)"><TextBox placeholder="host:port" bind:value="@networks.http"/></LabeledContent>
+        <LabeledContent label="Secure Web (HTTPS)"><TextBox placeholder="host:port" bind:value="@networks.https"/></LabeledContent>
+        <LabeledContent label="SOCKS"><TextBox placeholder="host:port" bind:value="@networks.socks"/></LabeledContent>
+        <LabeledContent label="Not For"><TextBox placeholder="example.org, 10.0.0.0/8" bind:value="@networks.text"/></LabeledContent>
+    }
+    <form-problem>@networks.formProblem.value</form-problem>
+    <Button slot="footer" label="Cancel" isCancel="true" on:click="@networks.close"/>
+    <Button slot="footer" variant="primary" isDefault="true" label="@networks.formAnswer" isDisabled="@(networks.isMissing || networks.isBusy.value)" on:click="@networks.send"/>
+</Dialog>
+
+@code {
+    var isJoining: Bool {
+        get {
+            if case .Join(_) = networks.form.value { return true }
+            return networks.form.value == .JoinHidden
+        }
+    }
+}

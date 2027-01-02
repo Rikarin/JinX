@@ -1,0 +1,215 @@
+module Services
+
+import DBus
+import Sable.Net
+
+/// A way to a network: a cable's socket, Wi-Fi, or a private network over another.
+@record
+@derive(Equatable)
+public struct NetworkLink: Sendable {
+    public static let wired = "wired"
+    public static let wifi = "wifi"
+    public static let vpn = "vpn"
+
+    /// It is not used.
+    public static let off = "off"
+
+    /// There is no cable, or no network was joined.
+    public static let away = "away"
+
+    /// It is being given an address.
+    public static let joining = "joining"
+
+    /// There is an address, and nobody who would lead out.
+    public static let local = "local"
+    public static let online = "online"
+
+    /// The kernel's name for it: "enp0s1".
+    public var name: String
+
+    /// `NetworkLink.wired`, `wifi` or `vpn`.
+    public var kind: String
+
+    /// How far it is: one of `off` to `online`.
+    public var status: String
+
+    /// This computer's own there, with how much of each is the network's: "192.168.1.5/24".
+    public var addresses: String[]
+
+    /// By whom it goes out of there; "" where that is nobody.
+    public var router: String
+
+    /// Who is asked for names.
+    public var servers: String[]
+
+    /// What the device is called among those of its network: "52:54:00:12:34:56".
+    public var hardware: String
+
+    /// The page where one has to log in first, where the network says that there is one.
+    public var portal: String
+}
+
+/// A network by radio.
+@record
+@derive(Equatable)
+public struct WifiNetwork: Sendable {
+    public static let open = "open"
+    public static let password = "password"
+    public static let company = "company"
+    public static let old = "old"
+
+    public var name: String
+
+    /// `WifiNetwork.open`, `password`, `company`, which takes a name as well, or `old`, whose
+    /// protection is none any more.
+    public var security: String
+
+    /// How well it is heard, from 0 to 3; where it is not, 0.
+    public var strength: Int
+    public var isHeard: Bool
+
+    /// Whether it is kept, with its password.
+    public var isKnown: Bool
+    public var isJoined: Bool
+
+    /// Whether it is joined by itself once it is heard.
+    public var joinsItself: Bool
+}
+
+/// A private network: a WireGuard tunnel.
+@record
+@derive(Equatable)
+public struct PrivateNetwork: Sendable {
+    public var id: String
+    public var name: String
+
+    /// Where it leads: "vpn.example.org:51820".
+    public var server: String
+    public var isOn: Bool
+}
+
+/// By whom programs are to ask the web, where not directly. Each is "host:port" or "".
+@record
+@derive(Equatable)
+public struct NetworkProxy: Sendable {
+    public static let direct = NetworkProxy { http: "", https: "", socks: "", exceptions: [] }
+
+    public var http: String
+    public var https: String
+    public var socks: String
+
+    /// What is asked directly all the same: "example.org" with all below it, or an address.
+    public var exceptions: String[]
+}
+
+extension NetworkProxy {
+    /// How to ask what an address is of, as the desktop portal writes it: "direct://", or
+    /// the proxy. None for what is no address.
+    public fn ways(to address: String) -> String[]? {
+        guard let url = try? Url.parse(address), !url.hostname.isEmpty else { return none }
+        let isSecure = url.scheme == "https" || url.scheme == "wss"
+        let own = isSecure ? https : url.scheme == "http" || url.scheme == "ws" ? http : ""
+        if own.isEmpty && socks.isEmpty || isException(url.hostname.lowercased()) { return ["direct://"] }
+        return [own.isEmpty ? "socks5://\(socks)" : "http://\(own)"]
+    }
+
+    fn isException(_ host: String) -> Bool {
+        let bare = host.hasPrefix("[") ? host.dropFirst(1).dropLast(1).toString() : host
+        if let address = try? IpAddress.parse(bare) {
+            return address.isLoopback || exceptions.contains { one in
+                if let network = try? IpNetwork.parse(one) { return network.contains(address) }
+                return (try? IpAddress.parse(one)) == address
+            }
+        }
+
+        return host == "localhost" || host.hasSuffix(".localhost") || exceptions.contains { host == $0.lowercased() || host.hasSuffix("." + $0.lowercased()) }
+    }
+}
+
+@record
+@derive(Equatable)
+public struct NetworkState: Sendable {
+    public static let unknown = NetworkState {
+        links: [], hasWifi: false, isWifiOn: false, isScanning: false, networks: [], privates: [], servers: [], hidesNames: false, proxy: NetworkProxy.direct, hasFirewall: true,
+    }
+
+    public var links: NetworkLink[]
+
+    /// Whether there is a radio for it, and whether that is on.
+    public var hasWifi: Bool
+    public var isWifiOn: Bool
+    public var isScanning: Bool
+
+    /// Those that are heard, the best first, and then those that are only known.
+    public var networks: WifiNetwork[]
+    public var privates: PrivateNetwork[]
+
+    /// Who is asked for names everywhere; none for whom each network says.
+    public var servers: String[]
+
+    /// Whether names are asked so that nobody on the way reads them.
+    public var hidesNames: Bool
+    public var proxy: NetworkProxy
+    public var hasFirewall: Bool
+}
+
+extension NetworkState {
+    public var isOnline: Bool => links.contains { $0.status == NetworkLink.online }
+
+    /// The network by radio that is joined.
+    public var joined: WifiNetwork? => networks.first { $0.isJoined }
+}
+
+/// The network of this computer.
+///
+/// A cable works without any of this. Who is logged in joins networks and turns on what is
+/// there; what the whole computer goes by, which are private networks, names, proxies and
+/// the firewall, an administrator changes, who is asked for their password meanwhile.
+@service("io.jinx.Network", name: "io.jinx.Network", path: "/io/jinx/Network", version: 1)
+public protocol Network: Sendable {
+    fn state() async throws -> NetworkState
+
+    /// Turns the radio on or off, also for the next start.
+    fn setWifi(_ isOn: Bool) async throws
+
+    /// Listens anew for who is there.
+    fn scan() async throws
+
+    /// Joins a network, and keeps it. The password is none where it is open or known. One
+    /// that is not heard is called for by its name.
+    fn join(_ name: String, _ password: String) async throws
+
+    /// Leaves the one that is joined, until one is asked for again.
+    fn leave() async throws
+    fn forget(_ name: String) async throws
+    fn setJoinsItself(_ name: String, _ isOn: Bool) async throws
+
+    /// Keeps a private network, of what its owner handed out for WireGuard, and gives its
+    /// identifier. It is off.
+    fn addPrivate(_ name: String, _ text: String) async throws -> String
+    fn removePrivate(_ id: String) async throws
+
+    /// One is on at a time, and none after a start.
+    fn setPrivate(_ id: String, _ isOn: Bool) async throws
+
+    fn setServers(_ servers: String[], _ hidesNames: Bool) async throws
+    fn setProxy(_ proxy: NetworkProxy) async throws
+    fn setFirewall(_ isOn: Bool) async throws
+
+    /// Something is another than it was: all there is now.
+    var changed: Signal<NetworkState> { get }
+}
+
+extension NetworkState {
+    /// Tells how it is, and again each time that is other, for as long as the connection
+    /// is there.
+    public static async fn follow(_ connection: Connection, _ told: @escaping @Sendable (NetworkState) -> ()) throws {
+        let network = NetworkClient(connection)
+        // Before it is asked, or a change in between is missed.
+        let changes = try await network.changed.values()
+        told(try await network.state())
+        for await state in changes {
+            told(state)
+        }
+    }
+}

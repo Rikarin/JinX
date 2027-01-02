@@ -127,13 +127,19 @@ jinx_check() {
         CONFIG_TCG_TPM CONFIG_TCG_TIS           # and the TPM that unlocks it
         CONFIG_TCG_CRB
         CONFIG_HIDRAW                           # FIDO2 keys
+        CONFIG_NF_TABLES CONFIG_NF_TABLES_INET  # the firewall
+        CONFIG_NFT_CT CONFIG_NFT_LIMIT CONFIG_IPV6
+        CONFIG_IP_MULTIPLE_TABLES               # a private network for everything
+        CONFIG_IPV6_MULTIPLE_TABLES
+        CONFIG_KEY_DH_OPERATIONS                # what iwd reckons with
+        CONFIG_CRYPTO_USER_API_SKCIPHER CONFIG_CRYPTO_CMAC
         CONFIG_SECURITY_LANDLOCK                # the application sandbox
         CONFIG_SECURITY_YAMA                    # nobody debugs the shell
     )
     for option in "${required[@]}"; do
         grep -qx "$option=y" "$config" || missing="$missing $option"
     done
-    for option in CONFIG_WIREGUARD CONFIG_SND_VIRTIO CONFIG_SND_HDA_INTEL CONFIG_SND_USB_AUDIO; do
+    for option in CONFIG_WIREGUARD CONFIG_MAC80211 CONFIG_MAC80211_HWSIM CONFIG_TUN CONFIG_SND_VIRTIO CONFIG_SND_HDA_INTEL CONFIG_SND_USB_AUDIO; do
         grep -qx "$option=m" "$config" || missing="$missing $option"
     done
     grep -q '^CONFIG_LSM=".*landlock.*yama' "$config" || missing="$missing CONFIG_LSM's landlock and yama"

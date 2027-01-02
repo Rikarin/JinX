@@ -1,0 +1,105 @@
+module NetworkService
+
+import Sable.IO
+import Sable.Serialize
+import Sable.Serialize.Json
+import Services
+
+/// What is kept of what an administrator set.
+@derive(Serializable)
+struct Kept {
+    var servers: String[] = []
+    var hidesNames: Bool = false
+    var http: String = ""
+    var https: String = ""
+    var socks: String = ""
+    var exceptions: String[] = []
+    var privates: KeptPrivate[] = []
+}
+
+/// A private network that is kept: `text` is what was handed out, with its keys.
+@derive(Serializable)
+struct KeptPrivate {
+    var id: String
+    var name: String
+    var text: String
+}
+
+/// The files: what is kept on /data, and what networkd is given in /run, which is empty
+/// at each start.
+public struct NetworkFiles: Sendable {
+    public var folder: String = "/var/lib/jinx-network"
+    public var given: String = "/run/systemd/network"
+
+    public init() { }
+
+    var settings: String => "\(folder)/settings.json"
+
+    /// Is there where the firewall is off (jinx-firewall.service).
+    var noFirewall: String => "\(folder)/no-firewall"
+
+    /// Those of ours that say how a cable and Wi-Fi are used (base/recipes/jinx-network).
+    static let ours: String[] = ["80-jinx-wired.network", "80-jinx-wifi.network"]
+
+    fn read() throws -> Kept => File.exists(settings) ? try Json.decode(Kept.self, from: try File.read(settings)) : Kept()
+
+    fn write(_ kept: Kept) throws {
+        // There are keys in it.
+        try File.replaceContents(settings, try Json.encode(kept), permissions: FilePermissions(mode: 0o600))
+    }
+
+    /// Gives networkd who is asked for names, where that is not each network's to say.
+    /// Whether it is another than before.
+    fn give(_ kept: Kept) throws -> Bool {
+        var isOther = false
+        for name in NetworkFiles.ours {
+            let file = "\(given)/\(name).d/names.conf"
+            let text = NetworkFiles.names(kept)
+            if (File.exists(file) ? try File.read(file) : "") == text { continue }
+            isOther = true
+            if text.isEmpty {
+                try File.remove(file)
+                continue
+            }
+
+            try Directory.create("\(given)/\(name).d", recursive: true)
+            try File.replaceContents(file, text, permissions: FilePermissions(mode: 0o644))
+        }
+
+        return isOther
+    }
+
+    static fn names(_ kept: Kept) -> String {
+        if kept.servers.isEmpty && !kept.hidesNames { return "" }
+        var lines = ["[Network]"]
+        lines.append(contentsOf: kept.servers.map { "DNS=\($0)" })
+        if kept.hidesNames { lines.append("DNSOverTLS=yes") }
+        if !kept.servers.isEmpty {
+            for part in ["DHCPv4", "DHCPv6", "IPv6AcceptRA"] {
+                lines.append(contentsOf: ["", "[\(part)]", "UseDNS=no"])
+            }
+        }
+
+        return lines.joined(separator: "\n") + "\n"
+    }
+
+    fn files(of link: String) -> (device: String, network: String) => ("\(given)/50-\(link).netdev", "\(given)/50-\(link).network")
+
+    /// Gives networkd a tunnel. Its keys are for the group, which is networkd's own by the
+    /// unit of this service, and for nobody else.
+    fn give(_ tunnel: Tunnel, as link: String) throws {
+        let files = files(of: link)
+        try Directory.create(given, recursive: true)
+        try File.replaceContents(files.device, tunnel.device(link), permissions: FilePermissions(mode: 0o640))
+        try File.replaceContents(files.network, tunnel.network(link), permissions: FilePermissions(mode: 0o644))
+    }
+
+    fn take(_ link: String) {
+        let files = files(of: link)
+        _ = try? File.remove(files.device)
+        _ = try? File.remove(files.network)
+    }
+
+    /// Those that are given.
+    fn links() -> String[] => ((try? Directory.list(given)) ?? []).map { "\($0)" }.filter { $0.hasPrefix("50-\(Tunnel.prefix)") && $0.hasSuffix(".netdev") }.map { $0.dropFirst(3).dropLast(7).toString() }.toArray()
+}

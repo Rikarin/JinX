@@ -7,9 +7,9 @@
 # be installed in the container". So every one is answered explicitly below.
 #
 # The guiding rule: an immutable, image-based distribution with its own desktop on
-# top needs PID 1, udev, journald, logind and systemd-boot. It does not need
-# systemd's networking, DNS, home directory, or container management, and each
-# of those declined here is a dependency not built and an attack surface not
+# top needs PID 1, udev, journald, logind, systemd-boot, and its networking and DNS
+# (src/Network). It does not need systemd's home directories or container management,
+# and each of those declined here is a dependency not built and an attack surface not
 # shipped. They can be enabled later when something actually wants them.
 
 RECIPE_SOURCE="systemd"
@@ -86,6 +86,17 @@ jinx_build() {
         `# memory in /var/lib/systemd/coredump. Without elfutils there is no` \
         `# stack in it; the memory is there for a debugger.` \
         -Dcoredump=true \
+        `# Addresses, routes and private networks, and the names of the net. The` \
+        `# accounts are in /etc/passwd (jinx-system). A name is asked of whom the` \
+        `# network or the user says: with no server known, nobody is, where` \
+        `# upstream would ask Cloudflare and Google.` \
+        -Dnetworkd=true \
+        -Dsystemd-network-uid=35 \
+        -Dresolve=true \
+        -Dsystemd-resolve-uid=36 \
+        -Ddns-servers= \
+        -Ddefault-llmnr=no \
+        -Ddefault-mdns=no \
         \
         `# --- Declined: security frameworks the base image does not have ---` \
         -Dselinux=disabled \
@@ -99,8 +110,6 @@ jinx_build() {
         -Dp11kit=disabled \
         \
         `# --- Declined: subsystems JinX replaces or does not want --------` \
-        -Dnetworkd=false \
-        -Dresolve=false \
         -Dhomed=disabled \
         -Dportabled=false \
         -Dsysupdate=disabled \
@@ -147,6 +156,7 @@ jinx_build() {
         -Dtranslations=false \
         -Dinstall-tests=false \
         -Dnss-mymachines=disabled \
+        `# /etc/resolv.conf leads to resolved, which everything reads.` \
         -Dnss-resolve=disabled \
         -Dukify=disabled \
         -Dsysusers=true \
@@ -192,6 +202,7 @@ jinx_check() {
                     usr/bin/systemd-cryptenroll usr/lib/systemd/systemd-cryptsetup \
                     usr/lib/cryptsetup/libcryptsetup-token-systemd-tpm2.so \
                     usr/lib/cryptsetup/libcryptsetup-token-systemd-fido2.so \
+                    usr/lib/systemd/systemd-networkd usr/lib/systemd/systemd-resolved usr/bin/networkctl usr/bin/resolvectl \
                     usr/lib/systemd/systemd-coredump usr/bin/coredumpctl \
                     usr/lib/sysctl.d/50-coredump.conf \
                     usr/lib/systemd/system/sockets.target.wants/systemd-coredump.socket; do

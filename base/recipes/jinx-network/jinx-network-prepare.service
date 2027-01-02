@@ -1,0 +1,34 @@
+# Gives networkd what an administrator set, which is on /data, before that starts.
+
+[Unit]
+Description=JinX network settings
+Documentation=https://github.com/Rikarin/JinX
+DefaultDependencies=no
+Wants=network-pre.target
+Before=network-pre.target systemd-networkd.service shutdown.target
+Conflicts=shutdown.target
+RequiresMountsFor=/data/var/lib
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/jinx-network prepare
+StateDirectory=jinx-network
+RuntimeDirectory=systemd/network
+RuntimeDirectoryPreserve=yes
+
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+MemoryDenyWriteExecute=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes

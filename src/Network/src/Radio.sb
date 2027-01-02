@@ -1,0 +1,260 @@
+module NetworkService
+
+import DBus
+import Sable.Concurrency
+import Sable.Math
+import Services
+
+/// iwd, which has the radio. It finds networks, joins them and keeps their passwords.
+actor Radio {
+    static let service: String = "net.connman.iwd"
+    static let agentPath: String = "/io/jinx/Network/Agent"
+
+    /// One of its objects, with what each interface says.
+    struct Thing {
+        let path: String
+        let interfaces: Variant
+
+        subscript(_ interface: String) -> Variant? => interfaces["net.connman.iwd.\(interface)"]
+    }
+
+    let connection: Connection
+    let agent: Agent
+    var isReady: Bool = false
+
+    init(_ connection: Connection) {
+        self.connection = connection
+        agent = Agent(connection)
+    }
+
+    /// Has iwd ask here for passwords. Anew each time that it starts.
+    fn ready() async throws {
+        if isReady { return }
+        connection.serve(agent, at: ObjectPath.from(Radio.agentPath)!)
+        _ = try await connection.ask(Message.call(Radio.service, "/net/connman/iwd", "net.connman.iwd.AgentManager", "RegisterAgent").with(ObjectPath.from(Radio.agentPath)!))
+        isReady = true
+    }
+
+    /// iwd went, or came anew.
+    fn lost() {
+        isReady = false
+    }
+
+    fn things() async throws -> Thing[] {
+        // It is not started for this: where it is not, there is no Wi-Fi.
+        let all = try await connection.ask(.call(Radio.service, "/", "org.freedesktop.DBus.ObjectManager", "GetManagedObjects")).values()
+        var made: Thing[] = []
+        for entry in all.first?.held ?? [] where entry.held.count == 2 {
+            if let path = entry.held[0].text { made.append(Thing(path: path, interfaces: entry.held[1])) }
+        }
+
+        return made
+    }
+
+    /// What there is by radio.
+    struct Heard {
+        var hasWifi: Bool = false
+        var isOn: Bool = false
+        var isScanning: Bool = false
+        var networks: WifiNetwork[] = []
+    }
+
+    fn read() async throws -> Heard {
+        let things = try await things()
+        var made = Heard()
+        made.hasWifi = things.contains { $0["Adapter"] != none }
+        if !made.hasWifi { return made }
+        try await ready()
+        made.isOn = things.contains { $0["Device"]?["Powered"]?.isTrue ?? false }
+        made.isScanning = things.contains { $0["Station"]?["Scanning"]?.isTrue ?? false }
+        var strengths: [String: Int] = [:]
+        for station in things where station["Station"] != none {
+            for one in try await connection.ask(.call(Radio.service, station.path, "net.connman.iwd.Station", "GetOrderedNetworks")).values().first?.held ?? [] {
+                if one.held.count == 2, let path = one.held[0].text, let strength = one.held[1].number { strengths[path] = strength }
+            }
+        }
+
+        made.networks = Radio.networks(things, strengths)
+        return made
+    }
+
+    /// Of those with one name and one protection there is one. Strengths are a hundredth of
+    /// a decibel, below none.
+    static fn networks(_ things: Thing[], _ strengths: [String: Int]) -> WifiNetwork[] {
+        var made: (network: WifiNetwork, strength: Int)[] = []
+        var heard: [String: Bool] = [:]
+        for thing in things {
+            guard let its = thing["Network"], let name = its["Name"]?.text, !name.isEmpty else { continue }
+            let known = its["KnownNetwork"]?.text
+            if let known { heard[known] = true }
+            let strength = strengths[thing.path] ?? -10000
+            let joinsItself = known.flatMap { known in
+                things.first { $0.path == known }?["KnownNetwork"]?["AutoConnect"]?.isTrue
+            } ?? false
+
+            made.append((WifiNetwork {
+                name: name, security: security(its["Type"]?.text ?? ""), strength: bars(strength), isHeard: true, isKnown: known != none, isJoined: its["Connected"]?.isTrue ?? false, joinsItself: joinsItself,
+            }, strength))
+        }
+
+        made.sort { left, right in left.network.isJoined != right.network.isJoined ? left.network.isJoined : left.strength > right.strength }
+        var all = made.map { $0.network }.toArray()
+        for thing in things where heard[thing.path] == none {
+            guard let its = thing["KnownNetwork"], let name = its["Name"]?.text else { continue }
+            all.append(WifiNetwork {
+                name: name, security: security(its["Type"]?.text ?? ""), strength: 0, isHeard: false, isKnown: true, isJoined: false, joinsItself: its["AutoConnect"]?.isTrue ?? false,
+            })
+        }
+
+        return all
+    }
+
+    static fn security(_ type: String) -> String => match type {
+        case "open"             => WifiNetwork.open
+        case "psk"              => WifiNetwork.password
+        case "8021x", "hotspot" => WifiNetwork.company
+        case _                  => WifiNetwork.old
+    }
+
+    static fn bars(_ strength: Int) -> Int => strength >= -6000 ? 3 : strength >= -7000 ? 2 : strength >= -8000 ? 1 : 0
+
+    fn set(_ path: String, _ interface: String, _ property: String, _ value: Variant) async throws {
+        _ = try await connection.ask(Message.call(Radio.service, path, "org.freedesktop.DBus.Properties", "Set").with("net.connman.iwd.\(interface)").with(property).with(value))
+    }
+
+    fn turn(_ isOn: Bool) async throws {
+        let things = try await things()
+        let adapters = things.filter { $0["Adapter"] != none }.toArray()
+        if adapters.isEmpty { throw refused("there is no Wi-Fi on this computer") }
+        for one in adapters {
+            try await set(one.path, "Adapter", "Powered", .Flag(isOn))
+        }
+
+        for one in things where isOn && one["Device"] != none {
+            try await set(one.path, "Device", "Powered", .Flag(true))
+        }
+    }
+
+    fn station() async throws -> String {
+        guard let station = try await things().first(where: { $0["Station"] != none }) else { throw refused("Wi-Fi is off") }
+        return station.path
+    }
+
+    fn scan() async throws {
+        do {
+            _ = try await connection.ask(.call(Radio.service, try await station(), "net.connman.iwd.Station", "Scan"))
+        } catch let error as ServiceError {
+            // It listens already, which is as good.
+            if error.name != "net.connman.iwd.InProgress" && error.name != "net.connman.iwd.Busy" { throw error }
+        }
+    }
+
+    fn leave() async throws {
+        do {
+            _ = try await connection.ask(.call(Radio.service, try await station(), "net.connman.iwd.Station", "Disconnect"))
+        } catch let error as ServiceError {
+            if error.name != "net.connman.iwd.NotConnected" { throw error }
+        }
+    }
+
+    fn known(_ name: String) async throws -> Thing[] => try await things().filter { $0["KnownNetwork"]?["Name"]?.text == name }.toArray()
+
+    fn forget(_ name: String) async throws {
+        let known = try await known(name)
+        if known.isEmpty { throw refused("“\(name)” is not known here") }
+        for one in known {
+            _ = try await connection.ask(.call(Radio.service, one.path, "net.connman.iwd.KnownNetwork", "Forget"))
+        }
+    }
+
+    fn joinsItself(_ name: String, _ isOn: Bool) async throws {
+        let known = try await known(name)
+        if known.isEmpty { throw refused("“\(name)” is not known here") }
+        for one in known {
+            try await set(one.path, "KnownNetwork", "AutoConnect", .Flag(isOn))
+        }
+    }
+
+    fn join(_ name: String, _ password: String) async throws {
+        // As the standard has it: a passphrase, or the key that is made of one.
+        let count = password.utf8.count
+        if !password.isEmpty && (count < 8 || count > 63) { throw refused("a password for Wi-Fi has 8 to 63 letters") }
+        try await ready()
+        let station = try await station()
+        let things = try await things()
+        // Where the same name is there with and without protection, the better one.
+        let found = things.filter { $0["Network"]?["Name"]?.text == name }.sorted { left, right in left["Network"]?["Type"]?.text != "open" && right["Network"]?["Type"]?.text == "open" }.toArray().first
+        let its = found?["Network"]
+        let type = its?["Type"]?.text ?? "psk"
+        if Radio.security(type) == WifiNetwork.company { throw refused("“\(name)” asks for a name as well as a password, which cannot be given here yet") }
+        if Radio.security(type) == WifiNetwork.old { throw refused("“\(name)” is protected by WEP, which anyone can break, and is not joined") }
+        if let known = its?["KnownNetwork"]?.text, !password.isEmpty {
+            // What is kept would be taken, and not what was typed.
+            _ = try await connection.ask(.call(Radio.service, known, "net.connman.iwd.KnownNetwork", "Forget"))
+        } else if type == "psk" && password.isEmpty && its?["KnownNetwork"] == none {
+            throw ServiceError(Radio.needsPassword, "“\(name)” asks for a password")
+        }
+
+        let asks = found == none ? Message.call(Radio.service, station, "net.connman.iwd.Station", "ConnectHiddenNetwork").with(name) : .call(Radio.service, found!.path, "net.connman.iwd.Network", "Connect")
+        agent.begin(password)
+        defer {
+            agent.end()
+        }
+
+        do {
+            _ = try await connection.ask(asks, within: .seconds(60))
+        } catch let error as ServiceError {
+            match error.name {
+                case "net.connman.iwd.AlreadyConnected" => ()
+                case "net.connman.iwd.NotFound"         => throw refused("there is no “\(name)” here")
+                case "net.connman.iwd.Failed", "net.connman.iwd.Aborted", "net.connman.iwd.InvalidFormat" => {
+                    throw ServiceError(ServiceError.failed, type == "open" ? "“\(name)” could not be joined" : "“\(name)” could not be joined: the password may be another")
+                }
+                case _ => throw error
+            }
+        }
+    }
+
+    /// What `join` says where there is a password to be given.
+    static let needsPassword: String = "io.jinx.Network.NeedsPassword"
+}
+
+/// What iwd asks for a password, while something is joined. Anybody can call it on the
+/// bus: it answers iwd alone, and has nothing to say at any other time.
+@immutable
+final class Agent: ServedInterface {
+    let name: String = "net.connman.iwd.Agent"
+    let description: String = ""
+    let properties: String[] = []
+    let connection: Connection
+    let password: Mutex<String?> = Mutex(none)
+
+    init(_ connection: Connection) {
+        self.connection = connection
+    }
+
+    fn begin(_ password: String) => self.password.withLock { $0 = password }
+    fn end() => password.withLock { $0 = none }
+
+    async fn answer(_ call: Message) throws -> Message {
+        let owner = try await connection.ask(Message.call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetNameOwner").with(Radio.service)).value(String.self)
+        if call.sender != owner { throw ServiceError(ServiceError.accessDenied, "only iwd may ask") }
+        match call.member {
+            case "RequestPassphrase" => {
+                // Once: where it asks again, what was given is wrong.
+                let held = password.withLock { password in
+                    let given = password
+                    password = none
+                    return given
+                }
+
+                guard let given = held, !given.isEmpty else { throw ServiceError("net.connman.iwd.Agent.Error.Canceled", "nobody is there to ask") }
+                return call.answer().with(given)
+            }
+            case "Release", "Cancel" => return call.answer()
+            case _                   => throw ServiceError("net.connman.iwd.Agent.Error.Canceled", "it is not known here")
+        }
+    }
+
+    async fn property(_ name: String) throws -> Variant? => none
+}

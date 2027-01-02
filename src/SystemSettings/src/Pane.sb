@@ -6,6 +6,8 @@ import Services
 /// set, and none before that.
 @derive(Equatable)
 public enum Pane {
+    Wifi
+    Network
     General
     Appearance
     Dock
@@ -17,13 +19,15 @@ public enum Pane {
     Storage
 
     /// Those beside each other in the sidebar, a group each.
-    static let groups: Pane[][] = [[.General, .Appearance, .Dock, .Notifications, .Sound], [.Lock, .Users]]
+    static let groups: Pane[][] = [[.Wifi, .Network], [.General, .Appearance, .Dock, .Notifications, .Sound], [.Lock, .Users]]
 
     /// Those that General leads to.
     static let general: Pane[] = [.About, .Storage]
-    static let all: Pane[] = [.General, .Appearance, .Dock, .Notifications, .Sound, .Lock, .Users, .About, .Storage]
+    static let all: Pane[] = [.Wifi, .Network, .General, .Appearance, .Dock, .Notifications, .Sound, .Lock, .Users, .About, .Storage]
 
     var title: String => match self {
+        case .Wifi          => "Wi-Fi"
+        case .Network       => "Network"
         case .General       => "General"
         case .Appearance    => "Appearance"
         case .Dock          => "Desktop & Dock"
@@ -39,9 +43,11 @@ public enum Pane {
     public var parent: Pane? => Pane.general.contains(self) ? .General : none
 
     /// What a link calls it: `--pane=users`.
-    var word: String => self == .Dock ? "dock" : self == .Lock ? "lock" : title.lowercased()
+    var word: String => self == .Wifi ? "wifi" : self == .Dock ? "dock" : self == .Lock ? "lock" : title.lowercased()
 
     var icon: String => match self {
+        case .Wifi          => "mdi-wifi"
+        case .Network       => "mdi-lan"
         case .General       => "mdi-cog"
         case .Appearance    => "mdi-theme-light-dark"
         case .Dock          => "mdi-dock-bottom"

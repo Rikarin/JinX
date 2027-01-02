@@ -1,0 +1,104 @@
+module ControlCenter
+
+import Anbu
+import Anbu.Controls
+import Anbu.Input
+import Services
+
+/// Wi-Fi: its sign turns it on and off, and the networks that are heard unfold below.
+final class WifiTile {
+    let root: Element = Element("wifi-tile")
+    let sign: Button = Button(label: "Wi-Fi", classes: ["wifi-sign"])
+    let state: Element = Element("control-state")
+    let more: IconButton = IconButton(label: "Networks", classes: ["variant-subtle"])
+    let list: Element = Element("wifi-networks")
+    var does: (NetworkWish) -> () = { _ in }
+
+    /// One that asks for a password is wanted, by its name; with none, the settings.
+    var asks: (String) -> () = { _ in }
+    var now: NetworkState = .unknown
+    var joining: String = ""
+    var isOpen: Bool = false
+
+    // More are in the settings.
+    static let most: Int = 6
+
+    init() {
+        let (head, words, name) = (Element("wifi-head"), Element("control-words"), Element("label"))
+        // Beside it, and not within.
+        sign.labelPart.removeFromParent()
+        name.text = "Wi-Fi"
+        words.append(name)
+        words.append(state)
+        for part in [sign as Element, words, more] {
+            head.append(part)
+        }
+
+        root.append(head)
+        root.append(list)
+        EventRouter.addHandler(ClickEvent.self, on: sign, [weak self] { _, _ in
+            if let self { self.does(.Wifi(!self.now.isWifiOn)) }
+        })
+
+        for part in [more as Element, words] {
+            EventRouter.addHandler(ClickEvent.self, on: part, [weak self] { _, event in
+                event.handled = true
+                self?.unfold?()
+            })
+        }
+
+        fill()
+    }
+
+    fn unfold() {
+        isOpen = !isOpen
+        if isOpen && now.isWifiOn { does(.Scan) }
+        fill()
+    }
+
+    fn show(_ state: NetworkState, joining: String) {
+        if state == now && joining == self.joining { return }
+        now = state
+        self.joining = joining
+        fill()
+    }
+
+    fn fill() {
+        root.setStyle("display", now.hasWifi ? "flex" : "none")
+        if !now.hasWifi { return }
+        sign.leadingIcon.art = ControlTile.art(now.isWifiOn ? "wifi" : "wifi-off")
+        if now.isWifiOn { root.addClass("on") } else { root.removeClass("on") }
+        state.text = !now.isWifiOn ? "Off" : !joining.isEmpty ? "Joining \(joining)…" : now.joined?.name ?? "Not connected"
+        ControlTile.replace(more, with: isOpen ? "chevron-up" : "chevron-down")
+        for old in list.children {
+            old.removeFromParent()
+        }
+
+        list.setStyle("display", isOpen ? "flex" : "none")
+        if !isOpen { return }
+        for one in now.networks.filter({ $0.isHeard }).prefix(WifiTile.most) {
+            let row = Button(label: one.name, classes: ["wifi-network"])
+            row.leadingIcon.art = ControlTile.art(one.isJoined ? "check" : "")
+            if one.security != WifiNetwork.open { row.append(ControlTile.icon("lock")) }
+            row.append(ControlTile.icon(WifiTile.strength(one.strength)))
+            EventRouter.addHandler(ClickEvent.self, on: row, [weak self] { _, _ in self?.choose?(one) })
+            list.append(row)
+        }
+
+        let settings = Button(label: "Wi-Fi Settings…", classes: ["wifi-network"])
+        EventRouter.addHandler(ClickEvent.self, on: settings, [weak self] { _, _ in self?.asks?("") })
+        list.append(settings)
+    }
+
+    fn choose(_ one: WifiNetwork) {
+        if one.isJoined {
+            does(.Leave)
+        } else if one.isKnown || one.security == WifiNetwork.open {
+            does(.Join(one.name, ""))
+        } else {
+            asks(one.name)
+        }
+    }
+
+    static fn strength(_ bars: Int) -> String => bars == 0 ? "wifi-strength-outline" : "wifi-strength-\(bars == 3 ? 4 : bars + 1)"
+}

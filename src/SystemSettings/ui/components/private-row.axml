@@ -1,0 +1,27 @@
+@component PrivateRow
+@tag private-row
+@param networks: Networks
+@param network: PrivateNetwork
+<!-- A private network, which is on or off. -->
+<style>
+    :host { @apply flex items-center gap-3 py-2 border-b border-line; min-height: 44px; }
+    :host:last-child { border-width: 0px; }
+    private-text { @apply flex flex-col grow min-w-0 gap-0.5; }
+    private-more { @apply text-[11px] text-muted; }
+</style>
+<private-text>
+    <private-name>@network.name</private-name>
+    <private-more>@network.server</private-more>
+</private-text>
+<IconButton class="self-center" icon="mdi-minus" label="@("Remove \(network.name)")" on:click="@remove"/>
+<Switch use:name="@network.name" isChecked="@network.isOn" change:isChecked="@turn"/>
+
+@code {
+    fn remove() {
+        networks.ask(.RemovePrivate(network.id))
+    }
+
+    fn turn(_ isOn: Bool) {
+        if isOn != network.isOn { networks.ask(.TurnPrivate(network.id, isOn)) }
+    }
+}

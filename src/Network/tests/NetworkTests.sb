@@ -1,0 +1,366 @@
+module NetworkTests
+
+import DBus
+import DBusTesting
+import NetworkService
+import Sable.Concurrency
+import Sable.IO
+import Sable.Serialize.Json
+import Sable.Testing
+import Sable.Time
+import Services
+
+/// An object of another's, on a bus of ours.
+@immutable
+final class Thing: ServedInterface {
+    let name: String
+    let description: String = ""
+    let properties: String[] = []
+    let does: @Sendable async (Message) throws -> Message
+
+    init(_ name: String, _ does: @escaping @Sendable async (Message) throws -> Message) {
+        self.name = name
+        self.does = does
+    }
+
+    async fn answer(_ call: Message) throws -> Message => try await does(call)
+    async fn property(_ name: String) throws -> Variant? => none
+}
+
+/// iwd with a home's network, one with no protection, and what it remembers.
+@immutable
+final class Iwd {
+    let connection: Connection
+    let known: Mutex<[String: String]> = Mutex([:])
+    let joined: Mutex<String> = Mutex("")
+    let agent: Mutex<(name: String, path: String)?> = Mutex(none)
+
+    init(_ connection: Connection) {
+        self.connection = connection
+    }
+
+    static async fn start(_ bus: TestBus) throws -> Iwd {
+        let connection = try await Connection.open(bus.address)
+        let made = Iwd(connection)
+        fn at(_ path: String) -> ObjectPath => ObjectPath.from(path)!
+        connection.serve(Thing("org.freedesktop.DBus.ObjectManager", { call in call.answer().with(made.objects()) }), at: at("/"))
+        connection.serve(Thing("net.connman.iwd.AgentManager", { call in
+            made.agent.withLock { $0 = (call.sender, (try? call.value(ObjectPath.self))?.text ?? "") }
+            return call.answer()
+        }), at: at("/net/connman/iwd"))
+
+        connection.serve(Thing("net.connman.iwd.Station", { call in
+            if call.member == "GetOrderedNetworks" {
+                return call.answer().with([Strength { path: at("/net/home"), strength: -5000 }, Strength { path: at("/net/cafe"), strength: -7500 }])
+            }
+
+            if call.member == "Disconnect" {
+                made.joined.withLock { $0 = "" }
+            }
+
+            return call.answer()
+        }), at: at("/net/station"))
+
+        for (path, name) in [("/net/home", "Home"), ("/net/cafe", "Café")] {
+            connection.serve(Thing("net.connman.iwd.Network", { call in
+                if name == "Home" && made.known.withLock({ $0[name] }) == none {
+                    guard let agent = made.agent.withLock({ $0 }) else { throw ServiceError("net.connman.iwd.NoAgent", "") }
+                    let word = try await connection.ask(Message.call(agent.name, agent.path, "net.connman.iwd.Agent", "RequestPassphrase").with(at(path))).value(String.self)
+                    if word != "correct horse" { throw ServiceError("net.connman.iwd.Failed", "") }
+                }
+
+                made.known.withLock { $0[name] = "yes" }
+                made.joined.withLock { $0 = name }
+                connection.post(.signal(path, "org.freedesktop.DBus.Properties", "PropertiesChanged"))
+                return call.answer()
+            }), at: at(path))
+
+            connection.serve(Thing("net.connman.iwd.KnownNetwork", { call in
+                made.known.withLock { $0[name] = none }
+                return call.answer()
+            }), at: at("/known" + path))
+        }
+
+        try await connection.take(name: "net.connman.iwd")
+        return made
+    }
+
+    fn objects() -> [ObjectPath: [String: [String: Variant]]] {
+        fn at(_ path: String) -> ObjectPath => ObjectPath.from(path)!
+        let (known, joined) = (known.withLock { $0 }, joined.withLock { $0 })
+        var all: [ObjectPath: [String: [String: Variant]]] = [
+            at("/net/phy"): ["net.connman.iwd.Adapter": ["Powered": .Flag(true)]],
+            at("/net/station"): ["net.connman.iwd.Device": ["Powered": .Flag(true)], "net.connman.iwd.Station": ["Scanning": .Flag(false)]],
+        ]
+
+        for (path, name, type) in [("/net/home", "Home", "psk"), ("/net/cafe", "Café", "open")] {
+            var its: [String: Variant] = ["Name": .Text(name), "Type": .Text(type), "Connected": .Flag(joined == name)]
+            if known[name] != none {
+                its["KnownNetwork"] = .Path("/known" + path)
+                all[at("/known" + path)] = ["net.connman.iwd.KnownNetwork": ["Name": .Text(name), "Type": .Text(type), "AutoConnect": .Flag(true)]]
+            }
+
+            all[at(path)] = ["net.connman.iwd.Network": its]
+        }
+
+        return all
+    }
+}
+
+@record
+struct Strength {
+    var path: ObjectPath
+    var strength: I16
+}
+
+let description = """
+    {"Interfaces":[
+      {"Index":1,"Name":"lo","Type":"loopback","AdministrativeState":"unmanaged","OperationalState":"carrier"},
+      {"Index":2,"Name":"enp0s1","Type":"ether","AdministrativeState":"configured","OperationalState":"routable","HardwareAddress":[82,84,0,18,52,86],
+       "Addresses":[{"Family":2,"Address":[10,0,2,15],"PrefixLength":24,"ScopeString":"global"},{"Family":10,"Address":[254,128,0,0,0,0,0,0,0,0,0,0,0,0,0,1],"PrefixLength":64,"ScopeString":"link"}],
+       "Routes":[{"DestinationPrefixLength":0,"Gateway":[10,0,2,2],"TypeString":"unicast"},{"DestinationPrefixLength":24}],
+       "DNS":[{"Family":2,"Address":[10,0,2,3]}],"CaptivePortal":"https://log.in/here"},
+      {"Index":3,"Name":"enp0s2","Type":"ether","AdministrativeState":"configuring","OperationalState":"degraded","CaptivePortal":"file:///etc/passwd"},
+      {"Index":4,"Name":"enp0s3","Type":"ether","AdministrativeState":"configuring","OperationalState":"no-carrier"},
+      {"Index":5,"Name":"veth1","Type":"ether","AdministrativeState":"unmanaged","OperationalState":"routable"}
+    ]}
+    """
+
+let handed = """
+    # From the office
+    [Interface]
+    PrivateKey = yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk=
+    Address = 10.8.0.2/24, fd08::2
+    DNS = 10.8.0.1, office.example
+
+    [Peer]
+    PublicKey = xTIBA5rboUvnH4htodjb6e697QjLERt1NAB4mZqp8Dg=
+    AllowedIPs = 10.8.0.0/16
+    Endpoint = vpn.example.org:51820
+    PersistentKeepalive = 25
+    """
+
+final class Trial {
+    let bus: TestBus
+    let temp: TempDirectory // sable:allow unused_internal: it is there for as long as this is
+    let files: NetworkFiles
+    let keeper: NetworkKeeper
+    let iwd: Iwd
+
+    init(_ bus: TestBus, _ temp: TempDirectory, _ files: NetworkFiles, _ keeper: NetworkKeeper, _ iwd: Iwd) {
+        self.bus = bus
+        self.temp = temp
+        self.files = files
+        self.keeper = keeper
+        self.iwd = iwd
+    }
+
+    static async fn start(allows: Bool = true) throws -> Trial {
+        let bus = try TestBus.start()
+        let temp = try Temp.directory()
+        var files = NetworkFiles()
+        files.folder = "\(temp.path)"
+        files.given = "\(temp.path)/given"
+        let (asked, told) = (Channel<String>(), Channel<String>())
+        let links = try await Connection.open(bus.address)
+        links.serve(Thing("org.freedesktop.network1.Manager", { call in
+            if call.member != "Describe" { told.trySend(call.member) }
+            return call.member == "Describe" ? call.answer().with(description) : call.answer()
+        }), at: ObjectPath.from("/org/freedesktop/network1")!)
+
+        try await links.take(name: "org.freedesktop.network1")
+        links.serve(Thing("org.freedesktop.systemd1.Manager", { call in
+            told.trySend("\(call.member) \((try? call.values().first?.text) ?? "")")
+            return call.answer()
+        }), at: ObjectPath.from("/org/freedesktop/systemd1")!)
+
+        try await links.take(name: "org.freedesktop.systemd1")
+        let iwd = try await Iwd.start(bus)
+        let keeper = NetworkKeeper(try await Connection.open(bus.address), files: files, said: { _ in }, allows: { what in
+            asked.trySend(what)
+            return allows
+        }, removes: { link in told.trySend("remove \(link)") })
+
+        try await keeper.begin()
+        let made = Trial(bus, temp, files, keeper, iwd)
+        made.askedOf = asked
+        made.toldTo = told
+        return made
+    }
+
+    deinit {
+        // What follows others ends with its connection.
+        let bus = bus
+        _ = Task.detached { await bus.stop() }
+    }
+
+    var askedOf: Channel<String> = Channel()
+    var toldTo: Channel<String> = Channel()
+
+    /// What an administrator was asked since the last time, and what others were told.
+    var asked: String[] => Trial.all(askedOf)
+    var told: String[] => Trial.all(toldTo)
+
+    static fn all(_ channel: Channel<String>) -> String[] {
+        var made: String[] = []
+        while let one = channel.tryReceive() {
+            made.append(one)
+        }
+
+        return made
+    }
+
+    async fn until(_ holds: @escaping @Sendable (NetworkState) -> Bool) async throws {
+        let keeper = keeper
+        try await withTimeout(.seconds(10)) {
+            while !holds(try await keeper.state()) {
+                try await Task.sleep(for: .milliseconds(5))
+            }
+        }
+    }
+}
+
+async fn refusal(_ asked: async () throws -> ()) async -> String {
+    do {
+        try await asked()
+        return ""
+    } catch {
+        return (error as? ServiceError)?.message ?? "\(error)"
+    }
+}
+
+@test
+async fn aCableSaysHowFarItIs() async throws {
+    let state = try await (try await Trial.start()).keeper.state()
+    expect(state.links.map { "\($0.name) \($0.status)" }.toArray() == ["enp0s1 online", "enp0s2 joining", "enp0s3 away"])
+    let first = state.links[0]
+    expect(first.addresses == ["10.0.2.15/24"] && first.router == "10.0.2.2" && first.servers == ["10.0.2.3"] && first.hardware == "52:54:00:12:34:56")
+    // The network says it: only a web page is one.
+    expect(first.portal == "https://log.in/here" && state.links[1].portal == "")
+    expect(state.isOnline && state.hasFirewall)
+}
+
+@test
+async fn aNetworkIsJoinedByItsPassword() async throws {
+    let trial = try await Trial.start()
+    let keeper = trial.keeper
+    let state = try await keeper.state()
+    expect(state.hasWifi && state.isWifiOn && state.networks.map { "\($0.name) \($0.strength) \($0.security)" }.toArray() == ["Home 3 password", "Café 1 open"])
+    expect(await refusal { try await keeper.join("Home", "") } == "“Home” asks for a password")
+    expect(await refusal { try await keeper.join("Home", "short") }.contains("8 to 63"))
+    expect(await refusal { try await keeper.join("Home", "wrong horse") }.contains("the password may be another"))
+    expect(try await keeper.state().joined == none)
+    try await keeper.join("Home", "correct horse")
+    try await trial.until { $0.joined?.name == "Home" && $0.networks[0].isKnown }
+    // Now it is known, and takes none.
+    try await keeper.leave()
+    try await keeper.join("Home", "")
+    try await keeper.forget("Home")
+    expect(await refusal { try await keeper.join("Home", "") } == "“Home” asks for a password")
+    try await keeper.join("Café", "")
+    try await trial.until { $0.joined?.name == "Café" }
+    expect(trial.asked.isEmpty, "no administrator is asked for that")
+}
+
+@test
+async fn nobodyButIwdIsToldThePassword() async throws {
+    let trial = try await Trial.start()
+    let other = try await Connection.open(trial.bus.address)
+    let agent = trial.iwd.agent.withLock { $0 }!
+    let asks = Message.call(agent.name, agent.path, "net.connman.iwd.Agent", "RequestPassphrase").with(ObjectPath.from("/net/home")!)
+    expect(await refusal { _ = try await other.ask(asks) } == "only iwd may ask")
+    // And iwd only while something is joined.
+    expect(await refusal { _ = try await trial.iwd.connection.ask(asks) } == "nobody is there to ask")
+}
+
+@test
+async fn aPrivateNetworkIsGivenToNetworkd() async throws {
+    let trial = try await Trial.start()
+    let (keeper, files) = (trial.keeper, trial.files)
+    let id = try await keeper.addPrivate("Office", handed)
+    expect(trial.asked == ["Add the private network “Office”, which leads to vpn.example.org:51820."])
+    expect(try await keeper.state().privates == [PrivateNetwork { id: id, name: "Office", server: "vpn.example.org:51820", isOn: false }])
+    try await keeper.setPrivate(id, true)
+    expect(try await keeper.state().privates[0].isOn && trial.told.contains("Reload"))
+    let (device, network) = (try File.read("\(files.given)/50-jinx-vpn1.netdev"), try File.read("\(files.given)/50-jinx-vpn1.network"))
+    expect(device.contains("PrivateKey=yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk=\n") && device.contains("AllowedIPs=10.8.0.0/16\n") && device.contains("RouteTable=main\n"))
+    expect(network.contains("Address=10.8.0.2/24\nAddress=fd08::2/128\n") && network.contains("Domains=office.example\n") && !network.contains("~."))
+    // Its keys are for networkd's group, and where they are kept for root.
+    expect(((try File.metadata("\(files.given)/50-jinx-vpn1.netdev")).permissions.mode & 0o777) == 0o640)
+    expect(((try File.metadata("\(files.folder)/settings.json")).permissions.mode & 0o777) == 0o600)
+    try await keeper.setPrivate(id, false)
+    expect(!File.exists("\(files.given)/50-jinx-vpn1.netdev") && trial.told.contains("remove jinx-vpn1"))
+    try await keeper.removePrivate(id)
+    expect(try await keeper.state().privates.isEmpty)
+}
+
+@test
+fn allGoesThroughOneThatIsForAll() throws {
+    let all = try Tunnel.parse(handed.replacing("10.8.0.0/16", with: "0.0.0.0/0, ::/0"))
+    expect(all.isForAll && all.device("x").contains("FirewallMark=51820") && all.device("x").contains("RouteTable=51820"))
+    expect(all.network("x").contains("Domains=office.example ~.") && all.network("x").contains("InvertRule=yes"))
+}
+
+// Each of these would have networkd, or a shell as root, do something else.
+@test(
+    arguments: [
+        "[Interface]\nPostUp = touch /tmp/x", "[Interface]\nPrivateKey = a\u{d}b", "[NetDev]\nName=x", "Address = 1.2.3.4",
+        "[Interface]\nDNS = 1.1.1.1 [Network]", "[Interface]\nDNS = a;b", "[Interface]\nAddress = 10.0.0.1/33", "[Interface]\nMTU = 1420 x", "[Interface]\nTable = 7",
+        "[Peer]\nEndpoint = a b:1", "[Peer]\nEndpoint = host", "[Peer]\nAllowedIPs = all", "[Interface]\nFoo = 1", "[Interface]", "",
+    ])
+fn whatIsNotUnderstoodIsNotTaken(_ text: String) {
+    expect((try? Tunnel.parse(text)) == none)
+}
+
+@test
+async fn whatIsEveryonesTakesAnAdministrator() async throws {
+    let trial = try await Trial.start(allows: false)
+    let keeper = trial.keeper
+    let before = try await keeper.state()
+    for asks in [
+        { () async throws in _ = try await keeper.addPrivate("Office", handed) }, { () async throws in try await keeper.setServers(["9.9.9.9"], true) },
+        { () async throws in try await keeper.setFirewall(false) }, { () async throws in try await keeper.setProxy(NetworkProxy { http: "proxy:80", https: "", socks: "", exceptions: [] }) },
+    ] as (async () throws -> ())[] {
+        expect(await refusal(asks) == "an administrator has to say yes to that")
+    }
+
+    expect(try await keeper.state() == before && trial.asked.count == 4)
+    expect(!File.exists("\(trial.files.folder)/settings.json") && !File.exists("\(trial.files.folder)/no-firewall"))
+}
+
+@test(
+    arguments: [
+        ("https://example.com/a", "http://secure:3128"), ("http://example.com", "socks5://socks:1080"), ("ftp://example.com", "socks5://socks:1080"), ("https://example.org", "direct://"),
+        ("https://www.Example.org", "direct://"), ("https://notexample.org", "http://secure:3128"), ("https://10.1.2.3:8443", "direct://"), ("https://11.1.2.3", "http://secure:3128"),
+        ("http://localhost:8080", "direct://"), ("http://[::1]/", "direct://"), ("no address", ""),
+    ])
+fn anAddressHasItsProxy(_ address: String, _ way: String) {
+    let proxy = NetworkProxy { http: "", https: "secure:3128", socks: "socks:1080", exceptions: ["example.org", "10.0.0.0/8"] }
+    expect((proxy.ways(to: address) ?? []) == (way.isEmpty ? [] : [way]))
+    expect(way.isEmpty || NetworkProxy.direct.ways(to: address)! == ["direct://"])
+}
+
+@test
+async fn namesProxiesAndTheFirewallAreKept() async throws {
+    let trial = try await Trial.start()
+    let (keeper, files) = (trial.keeper, trial.files)
+    try await keeper.setServers(["9.9.9.9", "2620:FE::fe"], true)
+    let file = "\(files.given)/80-jinx-wired.network.d/names.conf"
+    expect(try File.read(file).hasPrefix("[Network]\nDNS=9.9.9.9\nDNS=2620:fe::fe\nDNSOverTLS=yes\n") && try File.read(file).contains("UseDNS=no"))
+    expect(await refusal { try await keeper.setServers(["9.9.9.9\nDNS=1.1.1.1"], false) }.contains("is no address"))
+    let proxy = NetworkProxy { http: "proxy.example:3128", https: "", socks: "[::1]:1080", exceptions: ["example.org", "10.0.0.0/8"] }
+    try await keeper.setProxy(proxy)
+    expect(await refusal { try await keeper.setProxy(NetworkProxy { http: "proxy", https: "", socks: "", exceptions: [] }) }.contains("port"))
+    try await keeper.setFirewall(false)
+    expect(File.exists("\(files.folder)/no-firewall") && trial.told.contains("StopUnit jinx-firewall.service"))
+    try await keeper.setFirewall(true)
+    expect(!File.exists("\(files.folder)/no-firewall") && trial.told.contains("StartUnit jinx-firewall.service"))
+    // At the next start /run is empty.
+    try Directory.remove(files.given, recursive: true)
+    try NetworkKeeper.prepare(files)
+    expect(File.exists(file))
+    let state = try await keeper.state()
+    expect(state.proxy == proxy && state.servers == ["9.9.9.9", "2620:fe::fe"] && state.hidesNames)
+    try await keeper.setServers([], false)
+    expect(!File.exists(file))
+}

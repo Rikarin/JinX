@@ -31,6 +31,11 @@ final class ControlPart {
     /// The sound, which the keys for it have too.
     let sound: SoundLink
 
+    let network: WifiLink
+
+    /// The settings of Wi-Fi are wanted, for the network of this name.
+    var opensWifi: (String) -> () = { _ in }
+
     /// Whether the dock hides, as the desktop's settings say.
     var hidesDock: Bool = false
 
@@ -44,6 +49,8 @@ final class ControlPart {
         self.whole = whole
         self.notices = notices
         let waker = whole.waker
+        network = WifiLink(wake: { waker.wake() })
+        network.begin()
         link = PlayersLink(wake: { waker.wake() }, said: { say($0) })
         link.begin()
         let asked = asked
@@ -100,10 +107,15 @@ final class ControlPart {
 
     fn does(_ deed: ControlDeed) {
         match deed {
-            case .Quiet(let isOn)        => notices.change { $0.isQuiet = isOn }
-            case .Dark(let isOn)         => asked.trySend(Wish(name: DesktopSettings.appearance, value: .Text(isOn ? "dark" : "light")))
-            case .HideDock(let isOn)     => asked.trySend(Wish(name: DesktopSettings.dockHiding, value: .Flag(isOn)))
-            case .Sound(let wish)        => sound.ask(wish)
+            case .Quiet(let isOn)    => notices.change { $0.isQuiet = isOn }
+            case .Dark(let isOn)     => asked.trySend(Wish(name: DesktopSettings.appearance, value: .Text(isOn ? "dark" : "light")))
+            case .HideDock(let isOn) => asked.trySend(Wish(name: DesktopSettings.dockHiding, value: .Flag(isOn)))
+            case .Sound(let wish)    => sound.ask(wish)
+            case .Network(let wish)  => network.ask(wish)
+            case .WifiSettings(let name) => {
+                opensWifi(name)
+                isClosing = true
+            }
             case .Play(let id, let deed) => link.tell(id, deed)
             case .Open(let player) => {
                 if !opens(player.application) { link.tell(player.id, .Raise) }
@@ -144,6 +156,8 @@ final class ControlPart {
         center.show(isDark: window.shade.isDark ?? false)
         center.show(hidesDock: hidesDock)
         center.show(sound.state)
+        let (connected, joining) = network.now.withLock { ($0.state, $0.joining) }
+        center.show(connected, joining: joining)
         center.show(link.players)
         // Laid out first, for what is drawn next to have its blur already.
         window.application.document.update()

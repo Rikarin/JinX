@@ -1,0 +1,5 @@
+[
+  {"name": "asked", "promise": "A call says how this computer is connected", "run": ["/usr/bin/bash", "-c", "[[ $(jinx-network list) == *firewall*on* ]] && echo said"], "says": "said"},
+  {"name": "cable", "promise": "A cable works with nothing to set up, and goes before Wi-Fi", "run": ["/usr/bin/bash", "-c", "grep -h ^RouteMetric /usr/lib/systemd/network/80-jinx-wired.network | sort -u"], "says": "RouteMetric=100"},
+  {"name": "sandbox", "promise": "It is root for the network, and for nothing else", "unit": "jinx-network.service", "has": {"NoNewPrivileges": "yes", "ProtectSystem": "strict"}}
+]

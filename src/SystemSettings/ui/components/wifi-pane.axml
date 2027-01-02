@@ -1,0 +1,61 @@
+@component WifiPane
+@tag wifi-pane
+@param networks: Networks
+<!-- The networks by radio: those that are heard, and those that are only known. -->
+<style>
+    :host { @apply flex flex-col grow min-h-0 px-5 gap-2; }
+    wifi-row { @apply flex items-center gap-3 py-2 border-b border-line; min-height: 44px; }
+    wifi-row.last { border-width: 0px; }
+    wifi-name { @apply grow; min-width: 0px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    wifi-title { @apply pt-4 pb-2 px-1 font-semibold; }
+    wifi-hint { @apply pt-2 px-1 text-[12px] text-muted; }
+    wifi-foot { @apply flex justify-end pt-2.5; }
+</style>
+<ScrollView class="grow min-h-0">
+    @if (!now.hasWifi) {
+        <wifi-hint>This computer has no Wi-Fi.</wifi-hint>
+    } else {
+        <settings-card>
+            <wifi-row class="last">
+                <wifi-name>Wi-Fi</wifi-name>
+                <Switch use:name="Wi-Fi" isChecked="@now.isWifiOn" change:isChecked="@turn"/>
+            </wifi-row>
+        </settings-card>
+    }
+    @if (now.isWifiOn) {
+        <wifi-title>Networks</wifi-title>
+        @if (heard.isEmpty) {
+            <wifi-hint>@(now.isScanning ? "Looking for networks…" : "No network is heard.")</wifi-hint>
+        } else {
+            <settings-card class="heard">
+                @for (var network in heard) {
+                    <NetworkRow key="@network.name" networks="@networks" network="@network"/>
+                }
+            </settings-card>
+        }
+        <wifi-foot><Button label="Other…" on:click="@other"/></wifi-foot>
+        @if (!known.isEmpty) {
+            <wifi-title>Known Networks</wifi-title>
+            <settings-card class="known">
+                @for (var network in known) {
+                    <NetworkRow key="@network.name" networks="@networks" network="@network"/>
+                }
+            </settings-card>
+        }
+    }
+    <pane-problem>@networks.problem.value</pane-problem>
+</ScrollView>
+
+@code {
+    var now: NetworkState => networks.state.value
+    var heard: WifiNetwork[] => now.networks.filter { $0.isHeard }.toArray()
+    var known: WifiNetwork[] => now.networks.filter { !$0.isHeard }.toArray()
+
+    fn turn(_ isOn: Bool) {
+        if isOn != now.isWifiOn { networks.ask(.Wifi(isOn)) }
+    }
+
+    fn other() {
+        networks.begin(.JoinHidden)
+    }
+}

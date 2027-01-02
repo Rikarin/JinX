@@ -1,0 +1,22 @@
+import Sable.Build
+
+// The network of this computer (`io.jinx.Network`, in src/Services), by those who do the
+// work: systemd-networkd for addresses and private networks, iwd for Wi-Fi, nftables for
+// the firewall. It tells them what the user wants and says how it is.
+
+let manifest = Package {
+    name: "network",
+    version: "0.1.0",
+    publish: false,
+    targets: [
+        .library(path: "src/Network.sb"),
+        .executable("jinx-network", path: "src/bin/jinx-network.sb"),
+    ],
+    modules: [.core("NetworkService")],
+    dependencies: [
+        .path("dbus", "../DBus"),
+        .path("service-host", "../ServiceHost"),
+        .path("services", "../Services"),
+    ],
+    devDependencies: [.path("dbus-testing", "../DBusTesting")],
+}

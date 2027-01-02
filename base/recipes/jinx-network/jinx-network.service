@@ -1,0 +1,38 @@
+# The network: io.jinx.Network on the system's D-Bus, which starts this.
+
+[Unit]
+Description=JinX network
+Documentation=https://github.com/Rikarin/JinX
+Wants=systemd-networkd.service
+After=systemd-networkd.service jinx-network-prepare.service
+
+[Service]
+Type=notify
+NotifyAccess=main
+ExecStart=/usr/bin/jinx-network
+
+# root for taking a private network's link away, and for what it keeps. The group is
+# networkd's, which is given the keys of a private network to read by it.
+Group=systemd-network
+CapabilityBoundingSet=CAP_NET_ADMIN
+StateDirectory=jinx-network
+RuntimeDirectory=systemd/network
+# It is networkd's as well.
+RuntimeDirectoryPreserve=yes
+
+NoNewPrivileges=yes
+MemoryDenyWriteExecute=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+
+Restart=on-failure
+RestartSec=1

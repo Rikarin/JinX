@@ -1,0 +1,105 @@
+module Services
+
+import DBus
+import Sable.Time
+
+/// What is to be otherwise with the network.
+@derive(Equatable)
+public union NetworkWish: Sendable {
+    Wifi(Bool)
+    Scan
+
+    /// By its name and the password, which is none where it is known or open.
+    Join(String, String)
+    Leave
+    Forget(String)
+    JoinItself(String, Bool)
+    AddPrivate(String, String)
+    RemovePrivate(String)
+    TurnPrivate(String, Bool)
+    Servers(String[], Bool)
+    Proxy(NetworkProxy)
+    Firewall(Bool)
+}
+
+extension NetworkWish {
+    public async fn tell(_ connection: Connection) throws {
+        // Someone may be asked for a password meanwhile, and a radio takes its time.
+        let network = NetworkClient(connection, patience: .minutes(3))
+        match self {
+            case .Wifi(let isOn)                 => try await network.setWifi(isOn)
+            case .Scan                           => try await network.scan()
+            case .Join(let name, let password)   => try await network.join(name, password)
+            case .Leave                          => try await network.leave()
+            case .Forget(let name)               => try await network.forget(name)
+            case .JoinItself(let name, let isOn) => try await network.setJoinsItself(name, isOn)
+            case .AddPrivate(let name, let text) => _ = try await network.addPrivate(name, text)
+            case .RemovePrivate(let id)          => try await network.removePrivate(id)
+            case .TurnPrivate(let id, let isOn)  => try await network.setPrivate(id, isOn)
+            case .Servers(let servers, let hide) => try await network.setServers(servers, hide)
+            case .Proxy(let proxy)               => try await network.setProxy(proxy)
+            case .Firewall(let isOn)             => try await network.setFirewall(isOn)
+        }
+    }
+}
+
+/// The network as whoever changes it is to see it, as `SoundHopes`: a switch is where it
+/// was put at once.
+public struct NetworkHopes: Sendable {
+    var heard: NetworkState = .unknown
+    var isWifiOn: Bool? = none
+    var hasFirewall: Bool? = none
+    var privates: [String: Bool] = [:]
+
+    /// What is being joined; empty where nothing is.
+    public var joining: String = ""
+
+    public init() { }
+
+    public mutating fn ask(_ wish: NetworkWish) {
+        match wish {
+            case .Wifi(let isOn)                => isWifiOn = isOn
+            case .Firewall(let isOn)            => hasFirewall = isOn
+            case .Join(let name, _)             => joining = name
+            case .TurnPrivate(let id, let isOn) => privates[id] = isOn
+            case _                              => ()
+        }
+    }
+
+    public mutating fn hear(_ state: NetworkState) {
+        heard = state
+        if state.isWifiOn == isWifiOn { isWifiOn = none }
+        if state.hasFirewall == hasFirewall { hasFirewall = none }
+        if state.joined?.name == joining { joining = "" }
+        for id in privates.keys.toArray() {
+            if (state.privates.first { $0.id == id }?.isOn ?? privates[id]) == privates[id] { privates[id] = none }
+        }
+    }
+
+    /// It is done, or will not come about: how it is was heard.
+    public mutating fn settle(_ wish: NetworkWish) {
+        match wish {
+            case .Wifi(_)                => isWifiOn = none
+            case .Firewall(_)            => hasFirewall = none
+            case .Join(let name, _)      => joining = joining == name ? "" : joining
+            case .TurnPrivate(let id, _) => privates[id] = none
+            case _                       => ()
+        }
+    }
+
+    public var state: NetworkState {
+        get {
+            var its = heard
+            its.isWifiOn = isWifiOn ?? its.isWifiOn
+            its.hasFirewall = hasFirewall ?? its.hasFirewall
+            if !its.isWifiOn { its.networks = [] }
+            // One is on at a time.
+            let isOneOn = privates.contains { $0.1 }
+            for at in its.privates.indices {
+                its.privates[at].isOn = privates[its.privates[at].id] ?? (its.privates[at].isOn && !isOneOn)
+            }
+
+            return its
+        }
+    }
+}

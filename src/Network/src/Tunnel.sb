@@ -1,0 +1,193 @@
+module NetworkService
+
+import Sable.Net
+import Sable.Text
+import Services
+
+/// What was wrong with what someone asked for, in words for them.
+fn refused(_ why: String) -> ServiceError => ServiceError(ServiceError.invalidArguments, why)
+
+/// A WireGuard tunnel, as its owner hands it out: the text of a `.conf` file.
+///
+/// Each thing in it is understood and written anew for networkd, or the whole is refused.
+/// Such a file may also name commands, for `wg-quick` to run as root. Here nobody runs
+/// them, and one that wants to is not taken, since it would do less than it says.
+public struct Tunnel {
+    /// What its links are called, for which the kernel has room for fifteen letters.
+    static let prefix: String = "jinx-vpn"
+
+    public struct Peer {
+        var key: String = ""
+        var shared: String = ""
+        var server: String = ""
+        var addresses: String[] = []
+        var keepalive: Int = 0
+    }
+
+    var key: String = ""
+    var addresses: String[] = []
+    var servers: String[] = []
+    var domains: String[] = []
+    var size: Int = 0
+    var port: Int = 0
+    var peers: Peer[] = []
+
+    var server: String => peers.map { $0.server }.filter { !$0.isEmpty }.toArray().first ?? ""
+
+    public static fn parse(_ text: String) throws -> Tunnel {
+        if text.utf8.count > 65536 { throw refused("this is too much for a WireGuard configuration") }
+        var made = Tunnel()
+        var part = ""
+        for line in text.split("\n", omittingEmpty: true) {
+            let line = (line.split("#", omittingEmpty: false).first?.toString() ?? "").trimmed().toString()
+            if line.isEmpty { continue }
+            if line.hasPrefix("[") {
+                part = line.lowercased()
+                match part {
+                    case "[interface]" => ()
+                    case "[peer]"      => made.peers.append(Peer())
+                    case _             => throw refused("“\(line)” is no part of a WireGuard configuration")
+                }
+
+                continue
+            }
+
+            guard let equals = line.firstIndex(of: "=") else { throw refused("“\(line)” is not understood") }
+            let name = line[..<equals].toString().trimmed().toString()
+            let value = line[line.index(after: equals)...].toString().trimmed().toString()
+            if part == "[interface]" {
+                try made.take(name, value)
+            } else if part == "[peer]" {
+                try made.peers[made.peers.count - 1].take(name, value)
+            } else {
+                throw refused("“\(name)” is before any part of it")
+            }
+        }
+
+        if made.key.isEmpty { throw refused("there is no private key in it") }
+        if made.addresses.isEmpty { throw refused("there is no address in it") }
+        if made.peers.isEmpty || made.peers.contains(where: { $0.key.isEmpty }) { throw refused("it does not say who is at the other end") }
+        return made
+    }
+
+    mutating fn take(_ name: String, _ value: String) throws {
+        match name.lowercased() {
+            case "privatekey" => key = try Tunnel.key(value)
+            case "address"    => addresses.append(contentsOf: try Tunnel.networks(value))
+            case "dns" => {
+                for one in Tunnel.list(value) {
+                    if let address = try? IpAddress.parse(one) {
+                        servers.append(address.toString())
+                    } else {
+                        domains.append(try Tunnel.host(one))
+                    }
+                }
+            }
+            case "mtu"        => size = try Tunnel.number(value, 1280...65535, name)
+            case "listenport" => port = try Tunnel.number(value, 0...65535, name)
+            // What wg-quick does of itself, and so does this.
+            case "table" where value.lowercased() == "auto" => ()
+            case "preup", "postup", "predown", "postdown"   => throw refused("it wants to run a command as it starts or ends, which a private network cannot do here: “\(name)”")
+            case _                                          => throw refused("“\(name)” is not understood")
+        }
+    }
+
+    static fn list(_ value: String) -> String[] => value.split(",", omittingEmpty: true).map { $0.toString().trimmed().toString() }.filter { !$0.isEmpty }.toArray()
+
+    /// Addresses with how much of each is the network's, written as they are read.
+    static fn networks(_ value: String) throws -> String[] => try list(value).map { one in
+        let parts = one.split("/", omittingEmpty: false).map { $0.toString() }.toArray()
+        guard parts.count <= 2, let address = try? IpAddress.parse(parts[0]), address.scope == 0 else { throw refused("“\(one)” is no address") }
+        let most = address.isV4 ? 32 : 128
+        return "\(address)/\(parts.count == 2 ? try number(parts[1], 0...most, "the length of \(one)") : most)"
+    }.toArray()
+
+    static fn key(_ value: String) throws -> String {
+        guard let bytes = try? Base64.decode(value), bytes.count == 32 else { throw refused("one of its keys is none") }
+        return Base64.encode(bytes)
+    }
+
+    static fn number(_ value: String, _ within: ClosedRange<Int>, _ name: String) throws -> Int {
+        guard let number = try? Int.parse(value), within.contains(number) else { throw refused("“\(value)” is no number for \(name)") }
+        return number
+    }
+
+    /// A name as the net has them, and nothing that would be more in a file.
+    static fn host(_ value: String) throws -> String {
+        let isName = !value.isEmpty && value.utf8.count <= 253 && !value.hasPrefix("-") && value.allSatisfy { $0.isAscii && ($0.isLetter || $0.isDigit) || $0 == '.' || $0 == '-' || $0 == '_' }
+        if !isName { throw refused("“\(value)” is no name of a computer") }
+        return value
+    }
+
+    /// "host:port", or "[address]:port".
+    static fn endpoint(_ value: String) throws -> String {
+        guard let colon = value.lastIndex(of: ":") else { throw refused("“\(value)” does not say the port") }
+        let port = try number(value[value.index(after: colon)...].toString(), 1...65535, "a port")
+        let host = value[..<colon].toString()
+        if host.hasPrefix("[") && host.hasSuffix("]") {
+            guard let address = try? IpAddress.parse(host.dropFirst(1).dropLast(1).toString()), address.isV6 else { throw refused("“\(host)” is no address") }
+            return "[\(address)]:\(port)"
+        }
+
+        return "\(try Tunnel.host(host)):\(port)"
+    }
+
+    /// Whether all goes through it that goes anywhere.
+    public var isForAll: Bool => peers.contains { $0.addresses.contains { $0.hasSuffix("/0") } }
+
+    /// The link, for networkd. It has the keys, so only that may read it.
+    public fn device(_ link: String) -> String {
+        var lines = ["[NetDev]", "Name=\(link)", "Kind=wireguard"]
+        if size > 0 { lines.append("MTUBytes=\(size)") }
+        lines.append(contentsOf: ["", "[WireGuard]", "PrivateKey=\(key)"])
+        if port > 0 { lines.append("ListenPort=\(port)") }
+        // By its mark the tunnel's own traffic is known, and goes out beside it.
+        if isForAll { lines.append("FirewallMark=\(Tunnel.mark)") }
+        for peer in peers {
+            lines.append(contentsOf: ["", "[WireGuardPeer]", "PublicKey=\(peer.key)"])
+            if !peer.shared.isEmpty { lines.append("PresharedKey=\(peer.shared)") }
+            if !peer.server.isEmpty { lines.append("Endpoint=\(peer.server)") }
+            if !peer.addresses.isEmpty { lines.append("AllowedIPs=\(peer.addresses.joined(separator: ","))") }
+            if peer.keepalive > 0 { lines.append("PersistentKeepalive=\(peer.keepalive)") }
+            lines.append("RouteTable=\(isForAll ? "\(Tunnel.mark)" : "main")")
+        }
+
+        return lines.joined(separator: "\n") + "\n"
+    }
+
+    static let mark: Int = 51820
+
+    /// What is on the link, for networkd.
+    public fn network(_ link: String) -> String {
+        var lines = ["[Match]", "Name=\(link)", "", "[Link]", "RequiredForOnline=no", "", "[Network]", "LinkLocalAddressing=no", "IPv6AcceptRA=no"]
+        lines.append(contentsOf: addresses.map { "Address=\($0)" })
+        lines.append(contentsOf: servers.map { "DNS=\($0)" })
+        // With a server of its own it is asked for every name, or who is outside would
+        // still hear them all.
+        var names = domains
+        if !servers.isEmpty && isForAll { names.append("~.") }
+        if !names.isEmpty { lines.append("Domains=\(names.joined(separator: " "))") }
+        if !servers.isEmpty { lines.append("DNSDefaultRoute=\(isForAll ? "yes" : "no")") }
+        if isForAll {
+            // What is not the tunnel's own goes by its table; before that, what has a
+            // nearer way than out, such as the printer next door.
+            lines.append(contentsOf: ["", "[RoutingPolicyRule]", "Family=both", "Table=main", "SuppressPrefixLength=0", "Priority=32000"])
+            lines.append(contentsOf: ["", "[RoutingPolicyRule]", "Family=both", "FirewallMark=\(Tunnel.mark)", "InvertRule=yes", "Table=\(Tunnel.mark)", "Priority=32001"])
+        }
+
+        return lines.joined(separator: "\n") + "\n"
+    }
+}
+
+extension Tunnel.Peer {
+    mutating fn take(_ name: String, _ value: String) throws {
+        match name.lowercased() {
+            case "publickey"           => key = try Tunnel.key(value)
+            case "presharedkey"        => shared = try Tunnel.key(value)
+            case "endpoint"            => server = try Tunnel.endpoint(value)
+            case "allowedips"          => addresses.append(contentsOf: try Tunnel.networks(value))
+            case "persistentkeepalive" => keepalive = value.lowercased() == "off" ? 0 : try Tunnel.number(value, 0...65535, name)
+            case _                     => throw refused("“\(name)” is not understood")
+        }
+    }
+}

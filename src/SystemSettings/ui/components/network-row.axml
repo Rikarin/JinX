@@ -1,0 +1,57 @@
+@component NetworkRow
+@tag network-row
+@param networks: Networks
+@param network: WifiNetwork
+<!-- A network by radio, and what can be done with it. -->
+<style>
+    :host { @apply flex items-center gap-2.5 py-2 border-b border-line; min-height: 44px; }
+    :host:last-child { border-width: 0px; }
+    network-text { @apply flex flex-col grow min-w-0 gap-0.5; }
+    network-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    network-more { @apply text-[11px] text-muted; }
+</style>
+<network-text>
+    <network-name>@network.name</network-name>
+    @if (!more.isEmpty) {
+        <network-more>@more</network-more>
+    }
+</network-text>
+@if (network.isKnown) {
+    <CheckBox class="self-center" label="Join by itself" isChecked="@network.joinsItself" change:isChecked="@joinItself"/>
+}
+@if (network.security != WifiNetwork.open) {
+    <Icon name="mdi-lock"/>
+}
+@if (network.isHeard) {
+    <Icon name="@Networks.strength(network.strength)"/>
+}
+@if (network.isJoined) {
+    <Button label="Leave" on:click="@leave"/>
+} else if (network.isHeard) {
+    <Button label="Join" isDisabled="@(isJoining || cannot)" on:click="@join"/>
+}
+@if (network.isKnown) {
+    <IconButton icon="mdi-minus" label="@("Forget \(network.name)")" on:click="@forget"/>
+}
+
+@code {
+    var isJoining: Bool => networks.joining.value == network.name
+    var cannot: Bool => network.security == WifiNetwork.company || network.security == WifiNetwork.old
+    var more: String => isJoining ? "Joining…" : network.isJoined ? "Connected" : network.security == WifiNetwork.old ? "Anyone can break its protection" : network.security == WifiNetwork.company ? "Takes a name and a password, which JinX cannot give yet" : ""
+
+    fn join() {
+        networks.join(network.name)
+    }
+
+    fn leave() {
+        networks.ask(.Leave)
+    }
+
+    fn forget() {
+        networks.ask(.Forget(network.name))
+    }
+
+    fn joinItself(_ isOn: Bool) {
+        if isOn != network.joinsItself { networks.ask(.JoinItself(network.name, isOn)) }
+    }
+}

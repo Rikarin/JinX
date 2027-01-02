@@ -1,0 +1,104 @@
+@component NetworkPane
+@tag network-pane
+@param networks: Networks
+<!-- How this computer is connected, and what it goes by wherever it is. -->
+<style>
+    :host { @apply flex flex-col grow min-h-0 px-5 gap-2; }
+    net-row { @apply flex items-center gap-3 py-2 border-b border-line; min-height: 44px; }
+    net-row:last-child { border-width: 0px; }
+    net-text { @apply flex flex-col grow min-w-0 gap-0.5; }
+    net-more { @apply text-[11px] text-muted; }
+    net-state { @apply text-muted; }
+    net-title { @apply pt-4 pb-2 px-1 font-semibold; }
+    net-title.first { padding-top: 0px; }
+    net-hint { @apply pt-2 px-1 text-[12px] text-muted; }
+    net-foot { @apply flex justify-end pt-2.5; }
+</style>
+<ScrollView class="grow min-h-0">
+    <net-title class="first">Connections</net-title>
+    @if (now.links.isEmpty) {
+        <net-hint>This computer has no way to a network.</net-hint>
+    } else {
+        <settings-card class="links-there">
+            @for (var link in now.links) {
+                <net-row key="@link.name">
+                    <net-text>
+                        <net-name>@Networks.title(link, among: now.links)</net-name>
+                        @if (!more(link).isEmpty) {
+                            <net-more>@more(link)</net-more>
+                        }
+                        @if (!link.portal.isEmpty) {
+                            <net-more>@("Log in first at \(link.portal)")</net-more>
+                        }
+                    </net-text>
+                    <net-state>@Networks.words(link.status)</net-state>
+                </net-row>
+            }
+        </settings-card>
+    }
+    <net-title>Private Networks</net-title>
+    @if (now.privates.isEmpty) {
+        <net-hint>None was added. Whoever runs one gives you its WireGuard configuration.</net-hint>
+    } else {
+        <settings-card class="privates">
+            @for (var one in now.privates) {
+                <PrivateRow key="@one.id" networks="@networks" network="@one"/>
+            }
+        </settings-card>
+    }
+    <net-foot><Button label="Add…" on:click="@add"/></net-foot>
+    <net-title>This Computer</net-title>
+    <settings-card class="machine">
+        <net-row>
+            <net-text>
+                <net-name>Firewall</net-name>
+                <net-more>Others on the network cannot reach what runs here.</net-more>
+            </net-text>
+            <Switch use:name="Firewall" isChecked="@now.hasFirewall" change:isChecked="@firewall"/>
+        </net-row>
+        <net-row>
+            <net-text>
+                <net-name>Name servers</net-name>
+                <net-more>@names</net-more>
+            </net-text>
+            <Button class="self-center" label="Change…" on:click="@changeNames"/>
+        </net-row>
+        <net-row>
+            <net-text>
+                <net-name>Proxies</net-name>
+                <net-more>@proxies</net-more>
+            </net-text>
+            <Button class="self-center" label="Change…" on:click="@changeProxies"/>
+        </net-row>
+    </settings-card>
+    <pane-problem>@networks.problem.value</pane-problem>
+</ScrollView>
+
+@code {
+    var now: NetworkState => networks.state.value
+    var names: String => (now.servers.isEmpty ? "Those of each network" : now.servers.joined(separator: ", ")) + (now.hidesNames ? " · encrypted" : "")
+    var proxies: String {
+        get {
+            let all = [now.proxy.http, now.proxy.https, now.proxy.socks].filter { !$0.isEmpty }.toArray()
+            return all.isEmpty ? "None" : all.joined(separator: ", ")
+        }
+    }
+
+    fn more(_ link: NetworkLink) -> String => link.addresses.map { $0.split("/", omittingEmpty: true).first?.toString() ?? "" }.joined(separator: " · ")
+
+    fn add() {
+        networks.begin(.AddPrivate)
+    }
+
+    fn changeNames() {
+        networks.begin(.Names)
+    }
+
+    fn changeProxies() {
+        networks.begin(.Proxies)
+    }
+
+    fn firewall(_ isOn: Bool) {
+        if isOn != now.hasFirewall { networks.ask(.Firewall(isOn)) }
+    }
+}

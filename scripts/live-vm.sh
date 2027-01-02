@@ -35,7 +35,7 @@ console="$live/console" log="$live/console.log" monitor="$live/monitor" qmp="$li
 size=1920x1080 scale=1
 [ "$(uname -s)" != Darwin ] || { size=3840x2160; scale=2; }
 applications='jinx-activity-monitor jinx-calculator jinx-chess jinx-console jinx-files jinx-hello jinx-meters jinx-system-settings jinx-terminal jinx-text-edit'
-programs="jinx-shell jinx-compositor jinx-settings jinx-sound $applications"
+programs="jinx-shell jinx-compositor jinx-settings jinx-sound jinx-network $applications"
 
 die() { echo "live-vm.sh: $*" >&2; exit 1; }
 is_running() { [ -s "$live/pid" ] && kill -0 "$(cat "$live/pid")" 2>/dev/null; }
@@ -154,8 +154,8 @@ start() {
     await 30 'Password' || die 'it asks for no password'
     mark; type_line "${JINX_ROOT_PASSWORD:-jinx}"
     await 30 'root@' || die 'no login as root'
-    # The network is this script's alone: there is nothing to give an address.
-    run 'stty -echo; for d in /sys/class/net/*; do d=${d##*/}; [ $d = lo ] || { ip link set $d up; ip address add 10.0.2.15/24 dev $d; }; done; mkdir -p /data/live'
+    # The network gives an address, which an image from before #41 does not ask for.
+    run 'stty -echo; systemctl -q is-active systemd-networkd || for d in /sys/class/net/*; do d=${d##*/}; [ $d = lo ] || { ip link set $d up; ip address add 10.0.2.15/24 dev $d; }; done; mkdir -p /data/live'
     # What crashes is in `coredumpctl`. An image from before that has it in
     # /data/cores, also what has a read-only system around it, as the shell.
     run "[ -e /usr/lib/systemd/systemd-coredump ]" || {

@@ -24,3 +24,9 @@ docker run --rm --init --security-opt seccomp=unconfined --security-opt systempa
         install -D -t /usr/lib/jinx Beacon/target/release/jinx-beacon-reader
         jinx-try Beacon "runuser -u tester -- env HOME=/home/tester tests/beacon.sh target/release/jinx-beacon /usr/lib/jinx/jinx-beacon-reader $confine /work/Settings/target/release/jinx-settings"
         jinx-try --report'
+# And the network, whose computers are namespaces that only an administrator makes. One of
+# the container's own is all that is touched.
+docker run --rm --init --network none --cap-add NET_ADMIN --cap-add SYS_ADMIN --security-opt seccomp=unconfined \
+    --security-opt apparmor=unconfined jinx/compositor-test bash -euc '
+        jinx-try Network "for _ in 1 2 3; do tests/network.sh target/release/jinx-network /recipes; done"
+        jinx-try --report'

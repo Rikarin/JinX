@@ -1,0 +1,27 @@
+# A cable: whoever is at the other end says what the address is, with nothing to set up.
+# What is no device but made by a program is that program's.
+
+[Match]
+Type=ether
+Kind=!*
+
+[Link]
+# Nothing waits for a cable that is not there.
+RequiredForOnline=no
+
+[Network]
+DHCP=yes
+IPv6PrivacyExtensions=yes
+
+[DHCPv4]
+RouteMetric=100
+UseDomains=yes
+# As iwd has it for Wi-Fi: who gives the address needs no name of this computer.
+SendHostname=no
+
+[DHCPv6]
+SendHostname=no
+
+[IPv6AcceptRA]
+RouteMetric=100
+UseDomains=yes

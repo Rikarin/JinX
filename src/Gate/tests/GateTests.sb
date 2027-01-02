@@ -153,6 +153,18 @@ fn aFileIsAskedForAtThePortal() {
 }
 
 @test
+fn whoIsOnTheNetworkAsksForItsProxy() {
+    let (ask, online) = (portal("org.freedesktop.portal.ProxyResolver", "Lookup").with("https://example.org"), GateRules("io.jinx.Chess", hasNetwork: true))
+    expect(!isLet(ask) && online.outgoing(ask) == .Passes)
+    let version = portal("org.freedesktop.DBus.Properties", "Get").with("org.freedesktop.portal.ProxyResolver").with("version")
+    expect(!isLet(version) && online.outgoing(version) == .Passes)
+    // How this computer is connected, and to whom, is for its settings.
+    let state = Message.call("io.jinx.Network", "/io/jinx/Network", "io.jinx.Network", "State")
+    expect(GateRules("io.jinx.Chess", isSystem: true, hasNetwork: true).outgoing(state) != .Passes)
+    expect(GateRules("io.jinx.SystemSettings", isSystem: true, changesSystem: true).outgoing(state) == .Passes)
+}
+
+@test
 fn itsTileIsItsOwn() {
     fn dock(_ member: String) -> Message => .call("io.jinx.Dock", "/io/jinx/Dock", "io.jinx.Dock", member)
     let state = DockState { badge: "9", progress: -1, items: [] }

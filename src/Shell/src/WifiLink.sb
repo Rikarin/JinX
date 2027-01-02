@@ -1,0 +1,62 @@
+module Main
+
+import DBus
+import Sable.Concurrency
+import Services
+
+/// Follows how this computer is connected, and has it be otherwise, on threads of its own.
+@immutable
+final class WifiLink {
+    let now: Mutex<NetworkHopes> = Mutex(NetworkHopes())
+    let asked: Channel<NetworkWish> = Channel()
+    let wake: @Sendable () -> ()
+
+    init(wake: @escaping @Sendable () -> ()) {
+        self.wake = wake
+    }
+
+    /// Nothing at all where nobody is there to ask.
+    fn begin() {
+        let me = self
+        _ = Task.detached {
+            while true {
+                if let connection = try? await Connection.system() {
+                    try? await NetworkState.follow(connection) { state in
+                        me.now.withLock { $0.hear(state) }
+                        me.wake()
+                    }
+
+                    connection.close()
+                }
+
+                me.now.withLock { $0 = NetworkHopes() }
+                me.wake()
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
+
+        _ = Task.detached {
+            while let wish = await me.asked.receive() {
+                do {
+                    let connection = try await Connection.system()
+                    defer {
+                        connection.close()
+                    }
+
+                    try await wish.tell(connection)
+                } catch {
+                    say("the network is as it was: \(error)")
+                }
+
+                me.now.withLock { $0.settle(wish) }
+                me.wake()
+            }
+        }
+    }
+
+    fn ask(_ wish: NetworkWish) {
+        now.withLock { $0.ask(wish) }
+        asked.trySend(wish)
+        wake()
+    }
+}

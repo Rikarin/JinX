@@ -1,0 +1,120 @@
+module Main
+
+import DBus
+import NetworkService
+import Sable.IO
+import Sable.Process
+import Sable.Text
+import ServiceHost
+import Services
+
+// The network of this computer.
+//
+//   jinx-network                       answers on the bus, for as long as the system runs
+//   jinx-network prepare               gives networkd what is kept, before that starts
+//   jinx-network list                  how it is connected, and what there is by radio
+//   jinx-network wifi on|off
+//   jinx-network scan
+//   jinx-network join <name>           the password, where it takes one, is read as a line
+//   jinx-network leave
+//   jinx-network forget <name>
+//   jinx-network vpn                   the private networks
+//   jinx-network vpn add <name>        its WireGuard configuration is read from the input
+//   jinx-network vpn on|off|remove <id>
+//   jinx-network dns [<address>...] [--private]
+//   jinx-network firewall on|off
+
+let usage = "usage: jinx-network [list | wifi on|off | scan | join <name> | leave | forget <name> | vpn [add <name> | on <id> | off <id> | remove <id>] | dns [<address>...] [--private] | firewall on|off]"
+
+async fn main() -> Int {
+    let arguments = Environment.arguments()
+    if arguments == ["prepare"] {
+        do {
+            try NetworkKeeper.prepare()
+            return 0
+        } catch {
+            Console.writeErrorLine("jinx-network: \(error)")
+            return 1
+        }
+    }
+
+    if !arguments.isEmpty { return await ask(arguments) }
+    await ServiceHost(.System).run { service in
+        let logger = service.logger("network")
+        let keeper = NetworkKeeper(service.connection, said: { logger.log(.Info, $0, []) }, allows: { try await service.allows("io.jinx.network.change", $0) })
+        try await keeper.begin()
+        service.serve(NetworkServer(keeper))
+    }
+}
+
+async fn ask(_ arguments: String[]) -> Int {
+    do {
+        let connection = try await Connection.system()
+        defer {
+            connection.close()
+        }
+
+        let network = NetworkClient(connection)
+        let more = arguments.dropFirst(1).toArray()
+        match (arguments[0], more.count) {
+            case ("list", 0)                                               => list(try await network.state())
+            case ("scan", 0)                                               => try await network.scan()
+            case ("leave", 0)                                              => try await network.leave()
+            case ("forget", 1)                                             => try await network.forget(more[0])
+            case ("join", 1)                                               => try await join(network, more[0])
+            case ("wifi", 1) where more[0] == "on" || more[0] == "off"     => try await network.setWifi(more[0] == "on")
+            case ("firewall", 1) where more[0] == "on" || more[0] == "off" => try await network.setFirewall(more[0] == "on")
+            case ("dns", _)                                                => try await network.setServers(more.filter { $0 != "--private" }.toArray(), more.contains("--private"))
+            case ("vpn", 0) => {
+                for one in try await network.state().privates {
+                    print("\(one.id)\t\(one.isOn ? "on" : "off")\t\(one.name)\t\(one.server)")
+                }
+            }
+            case ("vpn", 2) where more[0] == "add"                    => print(try await network.addPrivate(more[1], try input()))
+            case ("vpn", 2) where more[0] == "remove"                 => try await network.removePrivate(more[1])
+            case ("vpn", 2) where more[0] == "on" || more[0] == "off" => try await network.setPrivate(more[1], more[0] == "on")
+            case _ => {
+                Console.writeErrorLine(usage)
+                return 2
+            }
+        }
+
+        return 0
+    } catch let error as ServiceError {
+        Console.writeErrorLine("jinx-network: \(error.message)")
+    } catch {
+        Console.writeErrorLine("jinx-network: \(error)")
+    }
+
+    return 1
+}
+
+async fn join(_ network: NetworkClient, _ name: String) throws {
+    let its = try await network.state().networks.first { $0.name == name }
+    if its?.isKnown ?? false || its?.security == WifiNetwork.open {
+        try await network.join(name, "")
+        return
+    }
+
+    // Not among the arguments, which every program can read. In a terminal it is seen.
+    Console.writeError("Password for \(name): ")
+    try await network.join(name, Console.readLine() ?? "")
+}
+
+fn list(_ state: NetworkState) {
+    for one in state.links {
+        print("\(one.name)\t\(one.kind)\t\(one.status)\t\(one.addresses.joined(separator: " "))\t\(one.router)\t\(one.servers.joined(separator: " "))\t\(one.portal)")
+    }
+
+    if state.hasWifi { print("wifi\t\(state.isWifiOn ? "on" : "off")") }
+    for one in state.networks {
+        print("\(one.isJoined ? "joined" : one.isHeard ? "heard" : "known")\t\(one.strength)\t\(one.security)\t\(one.name)")
+    }
+
+    print("firewall\t\(state.hasFirewall ? "on" : "off")")
+}
+
+fn input() throws -> String {
+    var file = Console.standardInput
+    return try .fromUtf8(try file.readToEnd())
+}
