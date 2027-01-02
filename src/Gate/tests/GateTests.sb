@@ -36,6 +36,20 @@ fn onlyTheSettingsSayWhereSoundGoes() {
 }
 
 @test
+fn onlyTheSettingsArrangeTheDisplays() {
+    fn devices(_ member: String, at path: String = "/io/jinx/Devices") -> Message => .call("io.jinx.Devices", path, "io.jinx.Devices", member)
+    let (plain, settings) = (GateRules("io.jinx.Chess", hasAllFiles: true), GateRules("io.jinx.SystemSettings", changesSystem: true))
+    for member in ["State", "Arrange", "SetBrightness", "UseLayout"] {
+        expect(plain.outgoing(devices(member)) != .Passes, member)
+        expect(settings.outgoing(devices(member)) == .Passes, member)
+    }
+
+    expect(settings.outgoing(devices("State", at: "/")) != .Passes)
+    let changed = Message.signal("/io/jinx/Devices", "io.jinx.Devices", "Changed")
+    expect(plain.incoming(changed, for: ":1.5") == .Dropped && settings.incoming(changed, for: ":1.5") == .Passes)
+}
+
+@test
 fn itsOwnSettingsAreIts() {
     let values: [String: Variant] = ["sound": .Flag(true)]
     expect(isLet(settings("Write").with("io.jinx.Chess").with(values)))
@@ -109,6 +123,9 @@ fn systemSettingsChangesTheDesktopAndNoOther() {
     let rules = GateRules("io.jinx.SystemSettings", changesSystem: true)
     let values: [String: Variant] = ["appearance": .Text("dark")]
     expect(rules.outgoing(settings("Write").with(DesktopSettings.domain).with(values)) == .Passes)
+    // When the screen is locked, and how the keyboard is read.
+    let lock: [String: Variant] = ["lock.locks-after": .Long(5)]
+    expect(rules.outgoing(settings("Write").with(ShellSettings.domain).with(lock)) == .Passes)
     expect(rules.outgoing(settings("Declare").with(DesktopSettings.domain)) != .Passes)
     expect(rules.outgoing(settings("Write").with("io.jinx.Chess").with(values)) != .Passes)
     expect(rules.outgoing(settings("List").with("io.jinx.Chess")) != .Passes)

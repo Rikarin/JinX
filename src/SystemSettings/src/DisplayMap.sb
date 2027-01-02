@@ -1,0 +1,157 @@
+module SystemSettingsApp
+
+import JinX
+import Sable.Math
+
+/// Where displays are beside each other, and which of them is looked at.
+@derive(Equatable)
+public struct DisplayPlan: Sendable {
+    public var displays: DisplayState[]
+    public var chosen: String
+
+    /// How near an edge has to come to another to be along it, in units.
+    static let pull: Int = 60
+
+    /// The ones that are on, each with where it is and how big.
+    struct Part {
+        let name: String
+        var x: Int
+        var y: Int
+        let width: Int
+        let height: Int
+
+        fn covers(_ other: Part) -> Bool => x < other.x + other.width && other.x < x + width && y < other.y + other.height && other.y < y + height
+    }
+
+    var parts: Part[] => displays.filter { $0.isOn && !$0.isClosed }.map { Part { name: $0.name, x: Int($0.x), y: Int($0.y), width: $0.size.width, height: $0.size.height } }.toArray()
+
+    /// Where one comes to rest that is let go at a place: along the nearest edge of another,
+    /// since the pointer could not get to it otherwise, and level with that where it nearly is.
+    public fn settled(_ name: String, at place: (x: Int, y: Int)) -> (x: Int, y: Int) {
+        let others = parts.filter { $0.name != name }.toArray()
+        guard var its = parts.first(where: { $0.name == name }), !others.isEmpty else { return place }
+        // Along an edge, held where it still touches, and drawn to its two ends.
+        fn along(_ at: Int, _ size: Int, _ start: Int, _ length: Int) -> Int {
+            let held = max(start - size + DisplayPlan.pull, min(start + length - DisplayPlan.pull, at))
+            if (held - start).abs() < DisplayPlan.pull { return start }
+            return (held + size - start - length).abs() < DisplayPlan.pull ? start + length - size : held
+        }
+
+        var (best, least) = ((x: its.x, y: its.y), Int.max)
+        for other in others {
+            let (x, y) = (along(place.x, its.width, other.x, other.width), along(place.y, its.height, other.y, other.height))
+            for spot in [(x: other.x - its.width, y: y), (x: other.x + other.width, y: y), (x: x, y: other.y - its.height), (x: x, y: other.y + other.height)] {
+                (its.x, its.y) = (spot.x, spot.y)
+                let (wide, high) = (spot.x - place.x, spot.y - place.y)
+                let far = wide * wide + high * high
+                if far < least && !others.contains(where: { its.covers($0) }) { (best, least) = (spot, far) }
+            }
+        }
+
+        return best
+    }
+}
+
+/// The displays of this computer, to be dragged to where they are on the desk.
+@markupElement("DisplayMap")
+public final class DisplayMap: Element {
+    public static let valueProperty = ElementProperty<DisplayPlan>(
+        "value",
+        on: DisplayMap.self,
+        defaultValue: DisplayPlan(displays: [], chosen: ""),
+        invalidates: .Draw,
+        changed: (its: DisplayMap, _before: DisplayPlan, _after: DisplayPlan) => { its.fill() }
+    )
+
+    public var value: DisplayPlan {
+        get => DisplayMap.valueProperty.value(of: self)
+        set => DisplayMap.valueProperty.set(newValue, on: self)
+    }
+
+    /// What they are drawn in.
+    static let room: (width: F64, height: F64) = (420, 166)
+
+    /// That all tiles are in, in the middle of this.
+    var field: Element => children[0]
+
+    /// The one that is held: where the pointer took it, and where it was then.
+    var held: (name: String, x: F64, y: F64, left: F64, top: F64)? = none
+
+    /// Pixels to a unit, and where the first corner of all is.
+    var zoom: F64 = 1
+    var origin: (x: F64, y: F64) = (0, 0)
+
+    init() {
+        super.init("display-map")
+        append(Element("display-field"))
+        fill()
+    }
+
+    fn fill() {
+        held = none
+        for old in field.children {
+            old.removeFromParent()
+        }
+
+        let parts = value.parts
+        if parts.isEmpty { return }
+        let (left, top) = (parts.map { $0.x }.min()!, parts.map { $0.y }.min()!)
+        let (width, height) = (parts.map { $0.x + $0.width }.max()! - left, parts.map { $0.y + $0.height }.max()! - top)
+        // With room around them to drag one to.
+        zoom = min(DisplayMap.room.width * 0.8 / F64(width), DisplayMap.room.height * 0.8 / F64(height))
+        origin = (F64(left) - (DisplayMap.room.width / zoom - F64(width)) / 2, F64(top) - (DisplayMap.room.height / zoom - F64(height)) / 2)
+        for part in parts {
+            let tile = Element("display-tile")
+            let name = Element("display-name")
+            name.text = part.name
+            tile.append(name)
+            let (x, y) = ((F64(part.x) - origin.x) * zoom, (F64(part.y) - origin.y) * zoom)
+            DisplayMap.put(tile, x, y)
+            tile.setStyle("width", "\((F64(part.width) * zoom).rounded())px")
+            tile.setStyle("height", "\((F64(part.height) * zoom).rounded())px")
+            if part.name == value.chosen { tile.addClass("chosen") }
+            EventRouter.addHandler(PointerEvent.self, on: tile, [weak self] { _, event in self?.point(event, part.name, tile, x, y) })
+            field.append(tile)
+        }
+    }
+
+    static fn put(_ tile: Element, _ x: F64, _ y: F64) {
+        tile.setStyle("left", "\(x.rounded())px")
+        tile.setStyle("top", "\(y.rounded())px")
+    }
+
+    fn point(_ event: RoutedEvent<PointerEvent>, _ name: String, _ tile: Element, _ left: F64, _ top: F64) {
+        let (x, y) = (F64(event.args.x), F64(event.args.y))
+        match event.args.phase {
+            case .Down where event.args.button == .Primary => {
+                // Wherever it goes from here on, out of the window too.
+                document?.capturePointer(tile)
+                held = (name, x, y, left, top)
+                event.handled = true
+            }
+            case .Move => {
+                guard let held, field.children.count > 1 else { return }
+                tile.addClass("held")
+                DisplayMap.put(tile, held.left + x - held.x, held.top + y - held.y)
+                event.handled = true
+            }
+            case .Up => {
+                guard let held else { return }
+                self.held = none
+                document?.releasePointer()
+                event.handled = true
+                var next = value
+                next.chosen = name
+                if (x - held.x).abs() + (y - held.y).abs() > 3, let at = next.displays.firstIndex(where: { $0.name == name }) {
+                    let place = next.settled(name, at: (Int((held.left + x - held.x) / zoom + origin.x), Int((held.top + y - held.y) / zoom + origin.y)))
+                    (next.displays[at].x, next.displays[at].y) = (I32(place.x), I32(place.y))
+                }
+
+                // Where it is put back to where it was, too.
+                if next == value { fill() } else { value = next }
+            }
+            case .Cancel => fill()
+            case _ => ()
+        }
+    }
+}

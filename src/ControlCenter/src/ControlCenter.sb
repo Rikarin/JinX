@@ -22,6 +22,12 @@ public union ControlDeed {
     /// The dock is to hide until it is wanted, or to stay.
     HideDock(Bool)
 
+    /// The display is to be so bright, from 0 to 1.
+    Brightness(F64)
+
+    /// The displays are to have a warmer light.
+    Night(Bool)
+
     /// The sound is to be otherwise.
     Sound(SoundWish)
 
@@ -62,6 +68,7 @@ public final class ControlCenter {
     let dark: ControlTile
     let dock: ControlTile
     let wifi: WifiTile = WifiTile()
+    let light: LightTile = LightTile()
     let sound: SoundTile = SoundTile()
     let list: Element = Element("control-players")
     var players: Player[] = []
@@ -82,6 +89,8 @@ public final class ControlCenter {
             panel.append(line)
         }
 
+        panel.append(light.root)
+        light.does = [weak self] { deed in self?.does?(deed) }
         panel.append(sound.root)
         panel.append(list)
         sound.does = [weak self] { wish in self?.does?(.Sound(wish)) }
@@ -110,6 +119,10 @@ public final class ControlCenter {
     public fn show(isDark: Bool) => dark.show(isDark)
 
     public fn show(hidesDock: Bool) => dock.show(hidesDock)
+
+    /// How bright the display is, less than 0 where that cannot be set from here, and whether
+    /// its light is warmer, none where it cannot be.
+    public fn show(brightness: F64, isWarm: Bool?) => light.show(brightness, isWarm: isWarm)
 
     /// What there is to hear it on; where there is nothing, there is no tile.
     public fn show(_ state: SoundState) => sound.show(state)

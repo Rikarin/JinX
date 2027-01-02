@@ -13,6 +13,7 @@ jinx_build() {
         "$RECIPE_DIR"/{jinx-login,jinx-session@,jinx-desktop-ended@}.service
     # The login window is a desktop as well, of an account that is nobody's (34).
     install -D -m 644 "$RECIPE_DIR/login-window.conf" "$DESTDIR/usr/lib/systemd/system/jinx-shell@34.service.d/jinx.conf"
+    install -D -m 644 "$RECIPE_DIR/window-keyboard.conf" "$DESTDIR/usr/lib/systemd/system/jinx-compositor@34.service.d/jinx.conf"
     install -D -m 644 "$RECIPE_DIR/session-window.conf" "$DESTDIR/usr/lib/systemd/system/jinx-session@34.service.d/jinx.conf"
     install -D -m 644 -t "$DESTDIR/usr/share/dbus-1/system.d" "$RECIPE_DIR/io.jinx.Login.conf"
     install -D -m 644 "$RECIPE_DIR/jinx-session.pam" "$DESTDIR/usr/lib/pam.d/jinx-session"

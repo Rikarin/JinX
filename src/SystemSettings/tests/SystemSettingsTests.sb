@@ -82,11 +82,13 @@ final class Trial {
     let locks: Mutex<LockSettings[]> = Mutex([])
     let sounds: Mutex<SoundWish[]> = Mutex([])
     let wishes: Mutex<NetworkWish[]> = Mutex([])
+    let asked: Mutex<DeviceWish[]> = Mutex([])
+    let inputs: Mutex<DeviceSettings[]> = Mutex([])
 
     init(isGiven: Bool = true) {
         let house = Household([jinx, ada, grace], isGiven: isGiven)
         self.house = house
-        let (dark, docks, notices, locks, sounds, wishes) = (dark, docks, notices, locks, sounds, wishes)
+        let (dark, docks, notices, locks, sounds, wishes, asked, inputs) = (dark, docks, notices, locks, sounds, wishes, asked, inputs)
         var made: Settings? = none
         base = AppTrial(.InsetWindow(Int2(760, 540)), views: views()) { app in
             let waker = app.platform.waker
@@ -107,6 +109,11 @@ final class Trial {
             }, setEffects: { _, _ in }, setNetwork: { wish in
                 if wish == .Join("Office", "wrong horse") { throw SystemError("the password may be another") }
                 wishes.withLock { $0.append(wish) }
+            }, tellDevices: { wish in
+                if wish == .Keep { throw SystemError("the disk is full") }
+                asked.withLock { $0.append(wish) }
+            }, setInputs: { _, next in
+                inputs.withLock { $0.append(next) }
             })
         }
 
@@ -162,7 +169,7 @@ final class Trial {
 @test
 fn aPaneIsFoundByWhatIsInIt() {
     let trial = Trial()
-    expect(trial.all("settings-row").count == 9)
+    expect(trial.all("settings-row").count == 13)
     trial.base.type("passw", into: trial.base.first("search-box"))
     expect(trial.settings.found.map { $0.0 } == [.Users] && trial.settings.found[0].1 == ["Change password"], "\(trial.settings.found)")
     trial.base.press(.Enter, .None)
@@ -195,7 +202,7 @@ fn generalLeadsToOthersAndBack() {
     trial.base.choose("View", "General")
     trial.base.turn()
     let links = trial.all("link-row")
-    expect(links.count == 2 && trial.all("settings-row").count == 9)
+    expect(links.count == 2 && trial.all("settings-row").count == 13)
     trial.base.click("Storage")
     expect(trial.settings.pane.peek() == .Storage)
     trial.base.choose("View", "Back")
@@ -407,7 +414,7 @@ fn whatIsUnlockedIsLockedWithTheWindow() {
     var made: Settings? = none
     let base = AppTrial(.InsetWindow(Int2(760, 540)), views: views()) { app in
         let waker = app.platform.waker
-        made = build(app, wake: { waker.wake() }, people: { Household([ada], isGiven: true, gone: gone) }, setDark: { _ in }, setDock: { _, _ in }, setNotices: { _, _ in }, setLock: { _, _ in }, setSound: { _ in }, setEffects: { _, _ in }, setNetwork: { _ in })
+        made = build(app, wake: { waker.wake() }, people: { Household([ada], isGiven: true, gone: gone) }, setDark: { _ in }, setDock: { _, _ in }, setNotices: { _, _ in }, setLock: { _, _ in }, setSound: { _ in }, setEffects: { _, _ in }, setNetwork: { _ in }, tellDevices: { _ in }, setInputs: { _, _ in })
     }
 
     let settings = made!

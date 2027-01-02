@@ -1,0 +1,55 @@
+module Main
+
+import Wire
+
+/// The shell, that says what displays there are, has those be otherwise that are given,
+/// each "<name> <on> <x> <y> <scale> <turns> <width> <height> <refresh>", and says it again.
+async fn displays(_ wishes: String[]) throws {
+    let client = try await Connection.open()
+    let shell = JinxDesktopV1 { connection: client, object: try await client.bind(JinxDesktopV1.name) }
+
+    async fn read() throws {
+        while true {
+            match shell.heard(try await client.next()) {
+                case .Display(let name, _, let flags, let x, let y, let scale, let turns, let width, let height, _) => tell("display \(name) \(flags) at \(x),\(y) scale \(scale) turns \(turns) \(width)x\(height)")
+                case .DisplayMode(let width, let height, _, _)                                                      => tell("mode \(width)x\(height)")
+                case .DisplaysDone                                                                                  => return
+                case _                                                                                              => ()
+            }
+        }
+    }
+
+    try await read()
+    if wishes.isEmpty { return }
+    for wish in wishes {
+        let parts = wish.split(separator: ' ').map { String($0) }.toArray()
+        let numbers = parts.dropFirst(1).compactMap { try? I32.parse($0) }.toArray()
+        if numbers.count != 8 { throw ClientError("not a display: \(wish)") }
+        shell.setDisplay(name: parts[0], isOn: U32(numbers[0]), x: numbers[1], y: numbers[2], scale: U32(numbers[3]), turns: U32(numbers[4]), width: numbers[5], height: numbers[6], refresh: numbers[7])
+    }
+
+    shell.applyDisplays()
+    try await client.flush()
+    tell("applied")
+    try await read()
+}
+
+/// The shell, that has the keyboards be otherwise and says which layout is used then.
+async fn keyboard(_ layouts: String, _ variants: String) throws {
+    let client = try await Connection.open()
+    let shell = JinxDesktopV1 { connection: client, object: try await client.bind(JinxDesktopV1.name) }
+    try await client.sync()
+    shell.setKeyboard(layouts: layouts, variants: variants, options: "", after: 300, rate: 40)
+    shell.useKeyboardLayout(index: 1)
+    shell.useKeyboardLayout(index: 7)
+    shell.setPointing(kind: JinxDesktopV1.InputKind.mouse, speed: 400, flags: 1)
+    try await client.flush()
+    for _ in 0..<2 {
+        while true {
+            if case .KeyboardLayout(let index, let count) = shell.heard(try await client.next()) {
+                tell("layout \(index) of \(count)")
+                break
+            }
+        }
+    }
+}

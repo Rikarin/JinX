@@ -30,7 +30,8 @@ jinx_check() {
     # baked into libxkbcommon.
     local root="$DESTDIR/usr/share/xkeyboard-config-2"
     local missing=''
-    for required in rules/evdev symbols/us keycodes/evdev compat/complete; do
+    # base.lst has their names, for the settings (src/Readings).
+    for required in rules/evdev rules/base.lst symbols/us keycodes/evdev compat/complete; do
         [ -e "$root/$required" ] || missing="$missing $required"
     done
     [ -z "$missing" ] || { echo "xkeyboard-config: missing$missing" >&2; return 1; }

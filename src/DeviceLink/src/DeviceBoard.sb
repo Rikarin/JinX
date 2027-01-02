@@ -1,0 +1,204 @@
+module DeviceLink
+
+import DBus
+public import Readings
+import Sable.Concurrency
+public import Sable.Time
+public import Services
+
+/// What the compositor is to do.
+@derive(Equatable)
+public union DeviceAsk: Sendable {
+    /// All displays there are, and how each is to be.
+    Arrange(DisplayWish[])
+    Layout(U32)
+}
+
+/// The displays, keyboards and pointers as the compositor tells of them, and what others
+/// want of them.
+@immutable
+public final class DeviceBoard: Devices {
+    /// How long a user has to say that they see what is on a display.
+    public static let patience: Duration = .seconds(15)
+
+    struct State {
+        var now: DevicesState = .unknown
+
+        /// As it was before a trial, and when that is over.
+        var before: DisplayWish[]? = none
+        var until: Instant = .now()
+
+        /// How bright what is to be, by name, until it is.
+        var levels: [String: F64] = [:]
+    }
+
+    let all: Mutex<State> = Mutex(State())
+    public let lights: Lights
+    public let asked: Channel<DeviceAsk> = Channel()
+
+    /// That a light is to be otherwise.
+    let lit: Channel<Bool> = Channel()
+    let wake: @Sendable () -> ()
+    public let changed: Signal<DevicesState> = Signal()
+
+    /// `wake` has the shell take another turn, on whatever thread.
+    public init(_ lights: Lights, wake: @escaping @Sendable () -> ()) {
+        self.lights = lights
+        self.wake = wake
+    }
+
+    /// As it is, with what was just asked of the lights.
+    public var now: DevicesState {
+        get {
+            let (held, levels) = all.withLock { ($0.now, $0.levels) }
+            var its = held
+            its.keyLight = lights.level(of: lights.keys)
+            if let level = levels[""], its.keyLight >= 0 { its.keyLight = level }
+            let level = lights.level(of: lights.display)
+            let own = its.displays.firstIndex { $0.isBuiltIn }
+            for at in its.displays.indices {
+                its.displays[at].brightness = at == own ? levels[its.displays[at].name] ?? level : -1
+            }
+
+            return its
+        }
+    }
+
+    /// The compositor says what there is.
+    public fn hear(_ displays: DisplayState[], canWarm: Bool) {
+        change { state in
+            state.now.displays = displays
+            state.now.canWarm = canWarm
+            // Another one came, or went: there is nothing to go back to.
+            if let before = state.before, before.map({ $0.name }).toArray() != displays.map({ $0.name }).toArray() {
+                state.before = none
+                state.now.isTrial = false
+            }
+        }
+    }
+
+    public fn hear(hasMouse: Bool, hasTrackpad: Bool) => change { state in
+        state.now.hasMouse = hasMouse
+        state.now.hasTrackpad = hasTrackpad
+    }
+
+    /// Nothing where the computer has none, as it then is for good.
+    public fn hear(_ battery: BatteryReading?, canSleep: Bool) => change { state in
+        state.now.canSleep = canSleep
+        state.now.batteries = [battery].compactMap { $0 }.map { its in
+            BatteryState { charge: its.charge, isCharging: its.isCharging, isPluggedIn: its.isPluggedIn, health: its.health ?? -1, cycles: I32(its.cycles ?? -1), minutesLeft: I32(its.minutesLeft ?? -1) }
+        }.toArray()
+    }
+
+    public fn hear(canSave: Bool) => change { $0.now.canSave = canSave }
+
+    public fn hear(layout: U32) => change { $0.now.layout = layout }
+
+    fn change(_ how: (inout State) -> ()) {
+        let isOther = all.withLock { state in
+            let before = state.now
+            how(&state)
+            return state.now != before
+        }
+
+        if isOther { tell() }
+    }
+
+    fn tell() {
+        changed.send(now)
+        wake()
+    }
+
+    /// Undoes a trial that nobody kept.
+    public fn turn(at now: Instant) {
+        let isOver = all.withLock { $0.before != none && now >= $0.until }
+        if isOver { goBack() }
+    }
+
+    fn goBack() {
+        let earlier = all.withLock { state in
+            let before = state.before
+            state.before = none
+            state.now.isTrial = false
+            return before
+        }
+
+        guard let before = earlier else { return }
+        asked.trySend(.Arrange(before))
+        tell()
+    }
+
+    public async fn state() throws -> DevicesState => now
+
+    public async fn arrange(_ displays: DisplayWish[]) throws {
+        let wishes = try all.withLock { state in
+            var wishes = state.now.displays.map { $0.wish }.toArray()
+            var isTrial = false
+            for wish in displays {
+                guard let at = wishes.firstIndex(where: { $0.name == wish.name }) else { throw ServiceError(ServiceError.failed, "there is no display “\(wish.name)”") }
+                let its = state.now.displays[at]
+                guard wish.scale >= 4, wish.scale <= 16, wish.turns < 4, its.modes.isEmpty || its.modes.contains(wish.mode) else { throw ServiceError(ServiceError.failed, "“\(wish.name)” cannot be like that") }
+                isTrial = isTrial || (wish.isOn && its.isOn && (wish.mode != its.mode || wish.turns != its.turns))
+                wishes[at] = wish
+            }
+
+            guard wishes.contains(where: { $0.isOn }) else { throw ServiceError(ServiceError.failed, "one display has to stay on") }
+            if isTrial {
+                // Of several in a row, back to what was there before the first.
+                state.before = state.before ?? state.now.displays.map { $0.wish }.toArray()
+                state.until = Instant.now() + DeviceBoard.patience
+                state.now.isTrial = true
+            }
+
+            return wishes
+        }
+
+        asked.trySend(.Arrange(wishes))
+        tell()
+    }
+
+    public async fn keep() throws => change { state in
+        state.before = none
+        state.now.isTrial = false
+    }
+
+    public async fn undo() throws => goBack()
+
+    public async fn useLayout(_ index: U32) throws => use(layout: index)
+
+    public fn use(layout: U32) {
+        asked.trySend(.Layout(layout))
+        wake()
+    }
+
+    public async fn setBrightness(_ name: String, _ level: F64) throws {
+        let now = now
+        let has = name.isEmpty ? now.keyLight >= 0 : now.displays.contains { $0.name == name && $0.brightness >= 0 }
+        guard has, level == level else { throw ServiceError(ServiceError.failed, "that has no light to set") }
+        dim(name, level)
+    }
+
+    /// Has the built-in display, or the light below the keys with an empty name, be so
+    /// bright. It is so at once for who asks.
+    public fn dim(_ name: String, _ level: F64) {
+        all.withLock { $0.levels[name] = level < 0 ? 0 : level > 1 ? 1 : level }
+        lit.trySend(true)
+        tell()
+    }
+
+    /// For as long as there is this: sets the lights one after another, the last that was asked of each: a slider asks
+    /// for more of them than there are pictures.
+    public async fn light(_ set: @Sendable async (Lights.Light, Int) -> ()) {
+        while await lit.receive() != none {
+            let levels = all.withLock { $0.levels }
+            for (name, level) in levels {
+                if let light = name.isEmpty ? lights.keys : lights.display { await set(light, light.value(at: level)) }
+                all.withLock { state in
+                    if state.levels[name] == level { state.levels[name] = none }
+                }
+            }
+
+            if !levels.isEmpty { tell() }
+        }
+    }
+}

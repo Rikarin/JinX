@@ -1,6 +1,7 @@
 module Main
 
 import ControlCenter
+import DeviceLink
 import DBus
 import Notices
 import Platform
@@ -33,6 +34,13 @@ final class ControlPart {
 
     let network: WifiLink
 
+    /// What has a light, and the wish for a warmer one.
+    var devices: DeviceBoard? = none
+    var turnsNight: (Bool) -> () = { _ in }
+
+    /// Whether that is on.
+    var isWarm: Bool = false
+
     /// The settings of Wi-Fi are wanted, for the network of this name.
     var opensWifi: (String) -> () = { _ in }
 
@@ -43,6 +51,9 @@ final class ControlPart {
     var opens: (String) -> Bool = { _ in false }
     var side: (window: PanelWindow, center: ControlCenter, display: U32)? = none
     var isClosing: Bool = false
+
+    /// Whether the press that is being heard has closed it.
+    var wasOpen: Bool = false
 
     init(on whole: WaylandPlatform, _ notices: NoticeLink, _ sound: SoundLink) {
         self.sound = sound
@@ -76,8 +87,9 @@ final class ControlPart {
 
     /// Opens it on a screen, or closes it.
     fn toggle(on display: DisplayInfo) {
-        if side != none {
-            isClosing = true
+        if wasOpen || side != none {
+            close()
+            wasOpen = false
             return
         }
 
@@ -105,13 +117,23 @@ final class ControlPart {
         if side != none { isClosing = true }
     }
 
+    /// A press in the bar or the dock closes it. Where that was on its own sign it stays closed.
+    fn pressElsewhere() {
+        wasOpen = side != none
+        close()
+    }
+
     fn does(_ deed: ControlDeed) {
         match deed {
             case .Quiet(let isOn)    => notices.change { $0.isQuiet = isOn }
             case .Dark(let isOn)     => asked.trySend(Wish(name: DesktopSettings.appearance, value: .Text(isOn ? "dark" : "light")))
             case .HideDock(let isOn) => asked.trySend(Wish(name: DesktopSettings.dockHiding, value: .Flag(isOn)))
             case .Sound(let wish)    => sound.ask(wish)
-            case .Network(let wish)  => network.ask(wish)
+            case .Night(let isOn)    => turnsNight(isOn)
+            case .Brightness(let level) => {
+                if let devices, let display = devices.now.displays.first(where: { $0.brightness >= 0 }) { devices.dim(display.name, level) }
+            }
+            case .Network(let wish) => network.ask(wish)
             case .WifiSettings(let name) => {
                 opensWifi(name)
                 isClosing = true
@@ -156,6 +178,11 @@ final class ControlPart {
         center.show(isDark: window.shade.isDark ?? false)
         center.show(hidesDock: hidesDock)
         center.show(sound.state)
+        if let devices {
+            let state = devices.now
+            center.show(brightness: state.displays.first { $0.brightness >= 0 }?.brightness ?? -1, isWarm: state.canWarm ? isWarm : none)
+        }
+
         let (connected, joining) = network.now.withLock { ($0.state, $0.joining) }
         center.show(connected, joining: joining)
         center.show(link.players)

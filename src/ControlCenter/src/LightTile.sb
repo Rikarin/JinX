@@ -1,0 +1,47 @@
+module ControlCenter
+
+import Anbu
+import Anbu.Controls
+import Anbu.Input
+
+/// How bright the display is, and whether its light is warmer. What this computer's display
+/// cannot do is not there.
+final class LightTile {
+    let root: Element = Element("light-tile")
+    let name: Element = Element("light-name")
+    let line: Element = Element("light-line")
+    let slider: Slider = Slider(minimum: 0, maximum: 1)
+    let night: ControlTile = ControlTile("Night Light", "brightness-4")
+    var does: (ControlDeed) -> () = { _ in }
+
+    /// What is shown is not what the user wants.
+    var isShowing: Bool = false
+
+    init() {
+        name.text = "Display"
+        line.append(ControlTile.icon("brightness-7"))
+        line.append(slider)
+        for part in [name, line, night.root as Element] {
+            root.append(part)
+        }
+
+        EventRouter.addHandler(ValueChangedEvent<F64>.self, on: slider, [weak self] { _, event in
+            if let self, !self.isShowing { self.does(.Brightness(event.args.value)) }
+        })
+
+        night.turned = [weak self] { isOn in self?.does?(.Night(isOn)) }
+        show(-1, isWarm: none)
+    }
+
+    fn show(_ brightness: F64, isWarm: Bool?) {
+        root.setStyle("display", brightness < 0 && isWarm == none ? "none" : "flex")
+        line.setStyle("display", brightness < 0 ? "none" : "flex")
+        night.root.setStyle("display", isWarm == none ? "none" : "flex")
+        if let isWarm { night.show(isWarm) }
+        // One that is being moved is where the hand has it.
+        if brightness < 0 || slider.value == brightness { return }
+        isShowing = true
+        slider.value = brightness
+        isShowing = false
+    }
+}

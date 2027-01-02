@@ -1,0 +1,57 @@
+module JinX
+
+import Sable.IO
+public import Services.{ BatteryState, DeviceSettings, DevicesState, DeviceWish, DisplayState, DisplayWish, KeyboardSettings, NightSettings, PointingSettings, PowerSettings, ScreenMode }
+import Services
+
+/// The displays, keyboards and pointers of the desktop, for the settings of the system; no
+/// other application hears of them or changes them.
+public enum SystemDevices {
+    /// Tells what there is, and again each time it is other, on a thread of its own; nothing
+    /// where there is no such desktop.
+    ///
+    /// ```sable ignore
+    /// SystemDevices.follow { state in heard.trySend(state) }
+    /// ```
+    public static fn follow(_ told: @escaping @Sendable (DevicesState) -> ()) {
+        _ = Task.detached {
+            do {
+                try await DevicesState.follow(try await Connection.session(), told)
+            } catch {
+                Console.writeErrorLine("which displays there are is not known: \(error)")
+            }
+        }
+    }
+
+    /// Has one of them be otherwise.
+    public static async fn change(_ wish: DeviceWish) throws {
+        let connection = try await Connection.session()
+        defer {
+            connection.close()
+        }
+
+        try await wish.tell(connection)
+    }
+
+    /// How the user wants to work with them, in the same way.
+    public static fn followSettings(_ told: @escaping @Sendable (DeviceSettings) -> ()) {
+        _ = Task.detached {
+            do {
+                try await DeviceSettings.follow(try await Connection.session(), told)
+            } catch {
+                Console.writeErrorLine("how the keyboard is to be read is not known: \(error)")
+            }
+        }
+    }
+
+    /// Has those be otherwise. What is the same in both is not written.
+    public static async fn change(_ now: DeviceSettings, to next: DeviceSettings) throws {
+        let connection = try await Connection.session()
+        defer {
+            connection.close()
+        }
+
+        let values = next.values(besides: now)
+        if !values.isEmpty { try await SettingsClient(connection).write(ShellSettings.domain, values) }
+    }
+}

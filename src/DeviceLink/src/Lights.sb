@@ -1,0 +1,85 @@
+module DeviceLink
+
+import Sable.IO
+import Sable.Math
+
+/// The lights that this computer can make brighter and darker: behind its display, and below
+/// its keys. Everybody reads how they are; logind sets them for who is at the screen.
+public struct Lights: Sendable {
+    /// One of them, as logind is told of it.
+    @derive(Equatable)
+    public struct Light: Sendable {
+        /// "backlight" or "leds".
+        public let kind: String
+        public let name: String
+        public let most: Int
+
+        /// A display is never so dark that nobody finds the way back; the keys may be.
+        public let least: Int
+
+        /// Whether it is as bright as its number says. A display's is not: the eye sees more
+        /// steps in the dark. Keys have three or four in all.
+        var isEven: Bool => kind == "leds"
+
+        /// From 0 to 1, in equal steps for the eye.
+        public fn level(of value: Int) -> F64 {
+            if most <= least { return 1 }
+            let share = F64(max(0, value - least)) / F64(most - least)
+            return isEven ? share : share.squareRoot()
+        }
+
+        public fn value(at level: F64) -> Int {
+            let held = level >= 0 ? min(level, 1) : 0
+            return least + Int(((isEven ? held : held * held) * F64(most - least)).rounded())
+        }
+
+        /// The next of so many steps in which it is another than at a level.
+        public fn next(from level: F64, isUp: Bool, of steps: F64) -> F64 {
+            let now = value(at: level)
+            // What was rounded is no step.
+            var at = isUp ? (level * steps + 0.1).floor() : (level * steps - 0.1).ceiling()
+            while true {
+                at += isUp ? 1 : -1
+                if at <= 0 { return 0 }
+                if at >= steps { return 1 }
+                if value(at: at / steps) != now { return at / steps }
+            }
+        }
+    }
+
+    /// "/sys/class", but in tests.
+    let folder: String
+
+    public init(in folder: String = "/sys/class") {
+        self.folder = folder
+    }
+
+    /// Behind the built-in display. The firmware's own comes first, and a driver's raw one
+    /// last, as the kernel advises where there are more.
+    public var display: Light? {
+        get {
+            let all = names("backlight").compactMap { light("backlight", $0) }.toArray()
+            for kind in ["firmware", "platform", "raw"] {
+                if let its = all.first(where: { text("backlight/\($0.name)/type") == kind }) { return its }
+            }
+
+            return all.first
+        }
+    }
+
+    public var keys: Light? => names("leds").filter { $0.hasSuffix("kbd_backlight") }.compactMap { light("leds", $0) }.toArray().first
+
+    public fn level(of light: Light?) -> F64 {
+        guard let light, let value = number("\(light.kind)/\(light.name)/brightness") else { return -1 }
+        return light.level(of: value)
+    }
+
+    fn light(_ kind: String, _ name: String) -> Light? {
+        guard let most = number("\(kind)/\(name)/max_brightness"), most > 0 else { return none }
+        return Light { kind: kind, name: name, most: most, least: kind == "leds" ? 0 : max(1, most / 100) }
+    }
+
+    fn names(_ kind: String) -> String[] => ((try? Directory.list("\(folder)/\(kind)")) ?? []).map { "\($0)" }.toArray().sorted()
+    fn text(_ path: String) -> String => ((try? File.read("\(folder)/\(path)")) ?? "").trimmed()
+    fn number(_ path: String) -> Int? => try? Int.parse(text(path))
+}

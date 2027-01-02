@@ -1,0 +1,211 @@
+module DeviceLinkTests
+
+import DBus
+import DBusTesting
+import DeviceLink
+import Readings
+import Sable.Concurrency
+import Sable.IO
+import Sable.Math
+import Sable.Testing
+import Sable.Time
+import Services
+
+let full: ScreenMode = ScreenMode { width: 2560, height: 1600, refresh: 60_000, isPreferred: true }
+let small: ScreenMode = ScreenMode { width: 1280, height: 800, refresh: 60_000, isPreferred: false }
+
+fn display(_ name: String, x: I32 = 0, scale: U32 = 8) -> DisplayState =>
+    DisplayState { name: name, title: "JinX \(name)", isOn: true, isBuiltIn: name == "eDP-1", isClosed: false, x: x, y: 0, scale: scale, turns: 0, mode: full, modes: [full, small], brightness: -1 }
+
+/// A folder that is as /sys/class, with a display and keys that have a light.
+final class Computer {
+    let folder: String = "\(Environment.temporaryDirectory)/jinx-lights-\(U64.random(in: 0...U64.max))"
+
+    init() throws {
+        for (path, text) in [
+            ("backlight/raw/type", "raw\n"), ("backlight/raw/max_brightness", "9999\n"), ("backlight/raw/brightness", "9999\n"),
+            ("backlight/screen/type", "firmware\n"), ("backlight/screen/max_brightness", "1000\n"), ("backlight/screen/brightness", "1000\n"),
+            ("leds/input3::capslock/max_brightness", "1\n"), ("leds/a::kbd_backlight/max_brightness", "3\n"), ("leds/a::kbd_backlight/brightness", "0\n"),
+        ] {
+            let path = FilePath("\(folder)/\(path)")
+            try Directory.create(path.parent!, recursive: true)
+            try File.write(path, text)
+        }
+    }
+
+    deinit {
+        try? Directory.remove(folder, recursive: true)
+    }
+
+    var lights: Lights => Lights(in: folder)
+}
+
+fn write(_ folder: String, _ light: Lights.Light, _ value: Int) {
+    try? File.write("\(folder)/\(light.kind)/\(light.name)/brightness", "\(value)\n")
+}
+
+@test
+fn aLightGoesInStepsForTheEye() throws {
+    let computer = try Computer()
+    let (screen, keys) = (computer.lights.display!, computer.lights.keys!)
+    expect(screen.name == "screen" && keys.name == "a::kbd_backlight")
+    expect(screen.value(at: 0) == 10 && screen.value(at: 1) == 1000 && screen.value(at: 7) == 1000 && screen.value(at: -1) == 10)
+    expect(screen.value(at: 0.5) < 300, "half as bright for the eye is much less light")
+    for step in 0...16 {
+        let level = F64(step) / 16
+        let back = screen.level(of: screen.value(at: level))
+        expect(back - level < 0.01 && level - back < 0.01)
+    }
+
+    expect(keys.value(at: 0) == 0 && computer.lights.level(of: keys) == 0 && computer.lights.level(of: screen) == 1)
+    // Each press of a key is another light, though there are only three.
+    var (at, seen): (F64, Int[]) = (0, [])
+    while at < 1 {
+        at = keys.level(of: keys.value(at: keys.next(from: at, isUp: true, of: 16)))
+        seen.append(keys.value(at: at))
+    }
+
+    expect(seen == [1, 2, 3] && keys.value(at: keys.next(from: 1, isUp: false, of: 16)) == 2)
+    expect(screen.next(from: 0.5, isUp: true, of: 16) == 9.0 / 16 && screen.next(from: 0.51, isUp: false, of: 16) == 0.5)
+    expect(screen.next(from: 1, isUp: true, of: 64) == 1 && screen.next(from: 0, isUp: false, of: 64) == 0)
+    let dark = Lights(in: "/nowhere")
+    expect(dark.display == none && dark.keys == none && dark.level(of: dark.display) == -1)
+}
+
+@test(timeout: .seconds(20))
+async fn displaysAreArrangedAndATrialIsUndone() throws {
+    let board = DeviceBoard(Lights(in: "/nowhere"), wake: { })
+    board.hear([display("eDP-1"), display("DP-2", x: 1280)], canWarm: true)
+    let state = try await board.state()
+    expect(state.canWarm && !state.isTrial && state.displays[1].size == (width: 1280, height: 800))
+
+    // Only what is named is otherwise, and a place is no trial.
+    var wish = display("DP-2").wish
+    wish.x = -1280
+    try await board.arrange([wish])
+    expect(board.asked.tryReceive() == .Arrange([display("eDP-1").wish, wish]) && !board.now.isTrial)
+    board.turn(at: Instant.now() + .minutes(5))
+    expect(board.asked.tryReceive() == none)
+
+    // Turned it is, and is as it was after a while.
+    wish.turns = 1
+    try await board.arrange([wish])
+    _ = board.asked.tryReceive()
+    expect(board.now.isTrial)
+    board.turn(at: .now())
+    expect(board.asked.tryReceive() == none, "there is still time")
+    board.turn(at: Instant.now() + .seconds(20))
+    expect(board.asked.tryReceive() == .Arrange([display("eDP-1").wish, display("DP-2", x: 1280).wish]) && !board.now.isTrial)
+
+    // Kept, it stays.
+    wish.mode = small
+    try await board.arrange([wish])
+    _ = board.asked.tryReceive()
+    try await board.keep()
+    board.turn(at: Instant.now() + .seconds(20))
+    expect(board.asked.tryReceive() == none && !board.now.isTrial)
+
+    // One that is pulled out meanwhile leaves nothing to go back to.
+    try await board.arrange([wish])
+    _ = board.asked.tryReceive()
+    board.hear([display("eDP-1")], canWarm: true)
+    try await board.undo()
+    expect(board.asked.tryReceive() == none && !board.now.isTrial)
+}
+
+@test
+async fn whatADisplayCannotBeIsRefused() throws {
+    let board = DeviceBoard(Lights(in: "/nowhere"), wake: { })
+    board.hear([display("eDP-1")], canWarm: false)
+    var (elsewhere, off, sharp, other) = (display("DP-9").wish, display("eDP-1").wish, display("eDP-1").wish, display("eDP-1").wish)
+    off.isOn = false
+    sharp.scale = 99
+    other.mode.width = 7
+    elsewhere.x = 1
+    for wish in [elsewhere, off, sharp, other] {
+        var isRefused = false
+        do {
+            try await board.arrange([wish])
+        } catch {
+            isRefused = true
+        }
+
+        expect(isRefused, "\(wish)")
+    }
+
+    expect(board.asked.tryReceive() == none)
+}
+
+@test(timeout: .seconds(20))
+async fn othersSeeWhatThereIsAndSetTheLight() throws {
+    let bus = try TestBus.start()
+    let computer = try Computer()
+    let link = DeviceLink(computer.lights, wake: { }, said: { _ in })
+    link.board.hear([display("DP-2"), display("eDP-1")], canWarm: false)
+    let connection = try await Connection.open(bus.address)
+    let task = Task.detached { try? await link.attend(connection) }
+    let other = try await Connection.open(bus.address)
+    let client = DevicesClient(other)
+    var state: DevicesState? = none
+    while state == none {
+        state = try? await client.state()
+    }
+
+    expect(state!.displays[0].brightness == -1 && state!.displays[1].brightness == 1 && state!.keyLight == 0)
+    let folder = computer.folder
+    let lit = Task.detached { await link.board.light { light, value in write(folder, light, value) } }
+    let changes = try await client.changed.values()
+    try await client.setBrightness("eDP-1", 0.5)
+    while let next = await changes.receive() {
+        if computer.lights.level(of: computer.lights.display) < 0.6 && next.displays[1].brightness < 0.6 { break }
+    }
+
+    var isRefused = false
+    do {
+        try await client.setBrightness("DP-2", 0.5)
+    } catch {
+        isRefused = true
+    }
+
+    expect(isRefused)
+    link.board.hear(layout: 2)
+    while let next = await changes.receive() {
+        if next.layout == 2 { break }
+    }
+
+    lit.cancel()
+    other.close()
+    connection.close()
+    _ = await task.value
+    await bus.stop()
+}
+
+@test
+fn anEmptyBatteryIsToldOnceAtEachStep() {
+    fn reading(_ charge: F64, isPluggedIn: Bool = false) -> BatteryReading => BatteryReading(charge: charge, isCharging: isPluggedIn, isPluggedIn: isPluggedIn, health: none, cycles: none, minutesLeft: 12)
+    var watch = BatteryWatch()
+    expect(watch.look(none) == none && !watch.isOnBattery)
+    expect(watch.look(reading(0.5)) == none && watch.isOnBattery)
+    expect(watch.look(reading(0.1)) == "10% is left, which is about 12 minutes. Plug the computer in, or it will turn off.")
+    expect(watch.look(reading(0.08)) == none)
+    expect(watch.look(reading(0.05)) != none && watch.look(reading(0.03)) == none)
+    expect(watch.look(reading(0.03, isPluggedIn: true)) == none && !watch.isOnBattery)
+    expect(watch.look(reading(0.03)) != none, "it was plugged in since")
+}
+
+@test
+fn settingsAreWrittenAndReadAgain() {
+    var wanted = DeviceSettings()
+    wanted.keyboard.layouts = ["de(nodeadkeys)", "us", "ru"]
+    wanted.keyboard.capsLock = "escape"
+    wanted.keyboard.swapsCommand = true
+    wanted.trackpad.taps = true
+    wanted.mouse.speed = -20
+    wanted.night.isScheduled = true
+    wanted.power.saves = "battery"
+    let values = wanted.values(besides: DeviceSettings())
+    expect(values.count == 7 && DeviceSettings().with(values) == wanted)
+    expect(wanted.keyboard.names == (layouts: "de,us,ru", variants: "nodeadkeys,,", options: "caps:escape,altwin:swap_alt_win"))
+    expect(wanted.power.isSaving(isOnBattery: true) && !wanted.power.isSaving(isOnBattery: false))
+    expect(DeviceSettings().values(besides: DeviceSettings()).isEmpty)
+}

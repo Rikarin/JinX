@@ -118,10 +118,7 @@ extension Compositor {
     /// itself, else where it is plugged in. One of the tests' has another name
     /// each time.
     fn identity(of output: RawPtr<wlr_output>) -> String {
-        if testing {
-            return "screen \(screens.firstIndex { $0.output == output } ?? 0)"
-        }
-
+        if testing, let display = displays.first(where: { $0.output == output }) { return display.identity }
         unsafe {
             let its = output.load()
             if its.serial.isNull { return name(of: output) }

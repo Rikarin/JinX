@@ -4,7 +4,7 @@ import Anbu.Symbols
 import JinX
 import Readings
 import Sable.Concurrency
-import Theme
+import Theme // sable:allow unused_import: the pages have its logo
 
 /// The documents in `ui`, compiled with the program.
 @markupCode
@@ -15,6 +15,7 @@ public fn views() -> AppViews {
     let icons = IconSet.standard()
     icons.include(SymbolLibrary.material, prefix: "mdi-")
     var types = ControlTypes.registry(icons: icons)
+    types.register(ElementType("DisplayMap") { DisplayMap() })
     // What a screen reader says of a control whose caption is beside it: Anbu
     // has no such directive yet (https://github.com/SableLang/Anbu/issues/6431).
     types.register(directive: MarkupDirective("name", String.self) { target, name in
@@ -30,7 +31,20 @@ public fn views() -> AppViews {
 /// The window on this computer.
 public fn start(_ app: App) {
     let wake = app.platform.waker
-    let settings = build(app, wake: { wake.wake() }, people: { try await SystemPeople.open() }, setDark: { try await SystemAppearance.setDark($0) }, setDock: { try await SystemDock.change($0, to: $1) }, setNotices: { try await SystemNotices.change($0, to: $1) }, setLock: { try await SystemLock.change($0, to: $1) }, setSound: { try await SystemAudio.change($0) }, setEffects: { try await SystemAudio.change($0, to: $1) }, setNetwork: { try await SystemNetwork.change($0) })
+    let settings = build(app, wake: { wake.wake() }, people: { try await SystemPeople.open() }, setDark: { try await SystemAppearance.setDark($0) }, setDock: { try await SystemDock.change($0, to: $1) }, setNotices: { try await SystemNotices.change($0, to: $1) }, setLock: { try await SystemLock.change($0, to: $1) }, setSound: { try await SystemAudio.change($0) }, setEffects: { try await SystemAudio.change($0, to: $1) }, setNetwork: { try await SystemNetwork.change($0) },
+        tellDevices: { try await SystemDevices.change($0) }, setInputs: { try await SystemDevices.change($0, to: $1) })
+    let devices = settings.heardDevices
+    SystemDevices.follow { next in
+        devices.trySend(next)
+        wake.wake()
+    }
+
+    let inputs = settings.heardInputs
+    SystemDevices.followSettings { next in
+        inputs.trySend(next)
+        wake.wake()
+    }
+
     let networks = settings.networks.heard
     SystemNetwork.follow { next in
         networks.trySend(next)
@@ -90,11 +104,15 @@ public fn build(
     setDark: @escaping @Sendable async (Bool) throws -> (), setDock: @escaping @Sendable async (DockSettings, DockSettings) throws -> (),
     setNotices: @escaping @Sendable async (NoticeSettings, NoticeSettings) throws -> (), setLock: @escaping @Sendable async (LockSettings, LockSettings) throws -> (),
     setSound: @escaping @Sendable async (SoundWish) throws -> (), setEffects: @escaping @Sendable async (SoundSettings, SoundSettings) throws -> (),
-    setNetwork: @escaping @Sendable async (NetworkWish) throws -> ()) -> Settings {
+    setNetwork: @escaping @Sendable async (NetworkWish) throws -> (), tellDevices: @escaping @Sendable async (DeviceWish) throws -> (),
+    setInputs: @escaping @Sendable async (DeviceSettings, DeviceSettings) throws -> ()) -> Settings {
     let errands = Errands(wake)
     let users = Users(errands, open: people)
     // One may take as long as someone types, and a scan has not to wait for that.
-    let networks = Networks({ wish, then in errands.run({ try await setNetwork(wish) }, then: then) })
+    let networks = Networks({ wish, then in
+        errands.run({ try await setNetwork(wish) }, then: then)
+    })
+
     let settings = Settings(users, networks, setDark: { isDark, then in
         errands.runInOrder({ try await setDark(isDark) }, then: then)
     }, setDock: { now, next, then in
@@ -107,6 +125,10 @@ public fn build(
         errands.runInOrder({ try await setSound(wish) }, then: then)
     }, setEffects: { now, next, then in
         errands.runInOrder({ try await setEffects(now, next) }, then: then)
+    }, tellDevices: { wish, then in
+        errands.runInOrder({ try await tellDevices(wish) }, then: then)
+    }, setInputs: { now, next, then in
+        errands.runInOrder({ try await setInputs(now, next) }, then: then)
     })
 
     users.asks = { person, then in ask(app, person, then) }
@@ -135,6 +157,14 @@ public fn build(
 
         while let next = networks.heard.tryReceive() {
             networks.hear(next)
+        }
+
+        while let next = settings.heardDevices.tryReceive() {
+            settings.devices.value = next
+        }
+
+        while let next = settings.heardInputs.tryReceive() {
+            settings.inputs.value = next
         }
 
         while let next = settings.heardEffects.tryReceive() {

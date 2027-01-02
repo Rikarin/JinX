@@ -69,6 +69,8 @@ final class Bars {
     let captures: CapturePart
     let sound: SoundPart
 
+    let devices: DevicePart
+
     /// Whether the user is asked something that comes before all else.
     var isBusy: () -> Bool = { false }
     var deskState = DeskState()
@@ -77,7 +79,8 @@ final class Bars {
     /// What waits for the windows to close.
     var departure: Departure? = none
 
-    init(on platform: WaylandPlatform, _ applications: Applications, _ computer: Computer, _ backdrops: Backdrops, _ arrangement: ShellLink) {
+    init(on platform: WaylandPlatform, _ applications: Applications, _ computer: Computer, _ backdrops: Backdrops, _ arrangement: ShellLink, _ devices: DevicePart) {
+        self.devices = devices
         self.arrangement = arrangement
         self.platform = platform
         self.computer = computer
@@ -109,6 +112,15 @@ final class Bars {
         controls.opens = [weak self] { application in self?.bring(application) ?? false }
         controls.opensWifi = [weak self] { name in self?.openSettings?("wifi", name.isEmpty ? [] : ["--join=\(name)"]) }
         sound.players = [controls] { controls.link }
+        sound.devices = [devices] { devices.link.board }
+        controls.devices = devices.link.board
+        controls.turnsNight = [arrangement] { isOn in
+            arrangement.change { $0.devices.night.isOn = isOn }
+        }
+
+        devices.types = [login] { layouts, variants, options in login.types(layouts, variants, options) }
+        devices.warns = [weak self] { title, text in self?.notices.link.board.tell(title, text, from: SettingsPages.application) }
+        devices.sleeps = [computer, devices] { Computer.canSleep(devices.files) && computer.ask(.Sleep) }
         captures.plays = [sound] { sound.link.play(SystemSound.capture) }
         captures.link = [weak self] { self?.link }
         captures.glances = [weak self] { file in
@@ -231,6 +243,11 @@ final class Bars {
                 bar.deskState = deskState
                 bar.show(active, isSame: false)
                 bar.choseDesktop = [weak self] { id in self?.chose(id) }
+                bar.top.canSleep = Computer.canSleep(devices.files)
+                bar.choseOwn = [weak self] { id in
+                    if id == DevicePart.settings { self?.openSettings?("keyboard") } else { self?.devices.link.board.use(layout: id) }
+                }
+
                 bar.top.choseContext = [weak self] { id in self?.chose(id) }
                 bar.top.show(recent: applications.recent)
                 bar.top.show(status: status)
@@ -299,6 +316,16 @@ final class Bars {
         return applications.bundles[application] != none && applications.open(application)
     }
 
+    /// The items of applications, and the shell's own.
+    fn showStatus() {
+        let its = [devices.item].compactMap { $0 }
+        let others = status.filter { $0.id != DevicePart.itemId }
+        status = StatusOrder(arranged.status).arranged([its, others].flatMap { $0 }.toArray())
+        for bar in all.values {
+            bar.top.show(status: status)
+        }
+    }
+
     fn showRecent() {
         for bar in all.values {
             bar.top.show(recent: applications.recent)
@@ -315,16 +342,19 @@ final class Bars {
     }
 
     /// What the compositor was told of when to dim and lock.
-    var idleTold: LockSettings? = none
+    var idleTold: (LockSettings, Int)? = none
 
     /// Has everything as the settings arrange it, where that is otherwise by now.
     fn arrange() {
         let (next, before) = (arrangement.settings, arranged)
-        if let link, idleTold != next.lock {
-            idleTold = next.lock
-            link.desktop.setIdle(dim: U32(next.lock.dimsAfter * 60_000), lock: U32(next.lock.locksAfter * 60_000))
+        let sleeps = next.devices.power.sleepsAfter(isOnBattery: devices.battery.isOnBattery)
+        if let link, idleTold?.0 != next.lock || idleTold?.1 != sleeps {
+            idleTold = (next.lock, sleeps)
+            link.desktop.setIdle(dim: U32(next.lock.dimsAfter * 60_000), lock: U32(next.lock.locksAfter * 60_000), sleep: U32(sleeps * 60_000))
             link.flush()
         }
+
+        devices.arrange(next.devices, link)
 
         if next == before { return }
         arranged = next
@@ -338,10 +368,7 @@ final class Bars {
         }
 
         if next.status != before.status {
-            status = StatusOrder(next.status).arranged(status)
-            for bar in all.values {
-                bar.top.show(status: status)
-            }
+            showStatus()
         }
 
         for desk in desks.values {
@@ -485,8 +512,8 @@ final class Bars {
         sound.take(event)
         let isPress = event.kind == .MouseButtonDown || event.kind == .TouchDown
         if isPress && (all.values.contains { $0.window.id == event.windowId } || docks.values.contains { $0.window.id == event.windowId }) {
-            notices.close()
-            controls.close()
+            notices.pressElsewhere()
+            controls.pressElsewhere()
         }
 
         for (id, bar) in all {
@@ -782,10 +809,8 @@ final class Bars {
             }
 
             if case .Status(let now) = heard {
-                status = StatusOrder(arranged.status).arranged(now)
-                for bar in all.values {
-                    bar.top.show(status: status)
-                }
+                status = now
+                showStatus()
 
                 for dock in docks.values {
                     dock.dock.show(windows, inBar: inBar, hidden: hidden)
@@ -840,6 +865,7 @@ final class Bars {
             if case .CaptureEnded(let serial) = heard { captures.ended(serial, at: now) }
             if case .Key(let key, let isDown, let isFine) = heard { sound.take(key, isDown: isDown, isFine: isFine) }
             if case .LockAsked = heard, canLogOut { login.lock() }
+            if devices.take(heard) { showStatus() }
             if case .SearchAsked(let output) = heard { search(on: output) }
             if case .MenusAsked(let output) = heard {
                 all.values.first { $0.name == output }?.top.goToMenus()
@@ -914,6 +940,7 @@ final class Bars {
         wantsFrames = notices.turn(now) || wantsFrames
         wantsFrames = captures.turn() || wantsFrames
         wantsFrames = sound.turn() || wantsFrames
+        devices.turn(now, link, arrangement)
         controls.hidesDock = look.isHiding
         wantsFrames = controls.turn() || wantsFrames
         refresh()
@@ -983,6 +1010,9 @@ final class Bar {
     var isDesktop = false
     var deskState = DeskState()
     var choseDesktop: (U32) -> () = { _ in }
+
+    /// What was chosen in the menu of the shell's own status item.
+    var choseOwn: (U32) -> () = { _ in }
     var isTall = false
     var isFrosted = false
 
@@ -1071,27 +1101,35 @@ final class Bar {
         }
 
         top.openedStatus = [weak self] { item, id in
+            if item == DevicePart.itemId { return }
             self?.tell { desktop, _ in desktop.openStatusMenu(item: item, id: id) }
         }
 
         top.choseStatus = [weak self] { item, id in
+            if item == DevicePart.itemId {
+                self?.choseOwn?(id)
+                return
+            }
+
             self?.tell { desktop, _ in desktop.chooseStatus(item: item, id: id) }
         }
 
         top.dismissedStatus = [weak self] { item in
+            if item == DevicePart.itemId { return }
             self?.tell { desktop, _ in desktop.closeStatusMenu(item: item) }
         }
 
         let screen = name
         top.pressedStatus = [weak self] { item, x in
+            if item == DevicePart.itemId { return }
             self?.tell { desktop, _ in desktop.pressStatus(item: item, output: screen, x: I32(x)) }
         }
 
         top.placedStatus = [weak self] { item, x in
+            if item == DevicePart.itemId { return }
             self?.tell { desktop, _ in desktop.placeStatus(item: item, output: screen, x: I32(x), height: U32(TopBar.height)) }
         }
 
-        top.canSleep = Computer.canSleep
         top.computer = { Computer.facts() }
         top.forced = [weak self] { application in
             self?.tell { desktop, _ in desktop.endApplication(application: application) }

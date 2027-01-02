@@ -4,6 +4,7 @@ import Dock
 import Platform
 import Sable.Collections
 import Sable.Concurrency
+import Services
 import TopBar
 import Wire
 
@@ -71,6 +72,18 @@ union Heard: Sendable {
     Captured(U32, TakenPicture)
     CaptureEnded(U32)
 
+    /// Nothing was done for so long that the computer is to sleep.
+    SleepAsked
+
+    /// The displays there are, and whether one can have a warmer light.
+    Displays(DisplayState[], Bool)
+
+    /// What there is to point with: a mouse, a trackpad.
+    Pointers(Bool, Bool)
+
+    /// Which of the keyboard's layouts is typed with, and of how many.
+    Layout(U32, U32)
+
     /// One of the keys for the machine went down or up, and whether its step is small.
     Key(U32, Bool, Bool)
 }
@@ -105,6 +118,7 @@ final class DesktopLink {
                     var item = StatusItem(id: 0)
                     var candidates: String[] = []
                     var labels: OverviewLabel[] = []
+                    var (displays, canWarm): (DisplayState[], Bool) = ([], false)
                     while true {
                         match desktop.heard(try await connection.next()) {
                             case .MenuBar(let serial, let application, let isDesktop) => next = ActiveMenus(serial: serial, application: application, isDesktop: isDesktop == 1 || application == ActiveMenus.own)
@@ -211,6 +225,39 @@ final class DesktopLink {
                             }
                             case .LockAsked => {
                                 heard.trySend(.LockAsked)
+                                waker.wake()
+                            }
+                            case .SleepAsked => {
+                                heard.trySend(.SleepAsked)
+                                waker.wake()
+                            }
+                            case .InputDevices(let kinds) => {
+                                heard.trySend(.Pointers((kinds & JinxDesktopV1.InputKind.mouse) != 0, (kinds & JinxDesktopV1.InputKind.trackpad) != 0))
+                                waker.wake()
+                            }
+                            case .KeyboardLayout(let index, let count) => {
+                                heard.trySend(.Layout(index, count))
+                                waker.wake()
+                            }
+                            case .Display(let name, let title, let flags, let x, let y, let scale, let turns, let width, let height, let refresh) => {
+                                canWarm = canWarm || (flags & JinxDesktopV1.DisplayFlag.warms) != 0
+                                displays.append(DisplayState {
+                                    name: name, title: title,
+                                    isOn: (flags & JinxDesktopV1.DisplayFlag.on) != 0, isBuiltIn: (flags & JinxDesktopV1.DisplayFlag.builtIn) != 0, isClosed: (flags & JinxDesktopV1.DisplayFlag.closed) != 0,
+                                    x: x, y: y, scale: scale, turns: turns, mode: ScreenMode { width: width, height: height, refresh: refresh, isPreferred: false }, modes: [], brightness: -1,
+                                })
+                            }
+                            case .DisplayMode(let width, let height, let refresh, let isPreferred) where !displays.isEmpty => {
+                                let (mode, last) = (ScreenMode { width: width, height: height, refresh: refresh, isPreferred: isPreferred == 1 }, displays.count - 1)
+                                displays[last].modes.append(mode)
+                                // The same one, for it to be found among them.
+                                let now = displays[last].mode
+                                if (now.width, now.height, now.refresh) == (width, height, refresh) { displays[last].mode = mode }
+                            }
+                            case .DisplayMode(_, _, _, _) => ()
+                            case .DisplaysDone => {
+                                heard.trySend(.Displays(displays, canWarm))
+                                (displays, canWarm) = ([], false)
                                 waker.wake()
                             }
                             case .SearchAsked(let output) => {

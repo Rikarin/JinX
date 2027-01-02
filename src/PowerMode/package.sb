@@ -1,0 +1,16 @@
+import Sable.Build
+
+// `io.jinx.PowerMode` on the system's bus: whether the computer saves power. What the
+// kernel has for that are files that only root writes.
+
+let manifest = Package {
+    name: "power-mode",
+    version: "0.1.0",
+    publish: false,
+    targets: [
+        .library(path: "src/PowerMode.sb"),
+        .executable("jinx-power-mode", path: "src/bin/jinx-power-mode.sb"),
+    ],
+    modules: [.core("PowerModeService")],
+    dependencies: [.path("service-host", "../ServiceHost"), .path("services", "../Services")],
+}

@@ -3,6 +3,7 @@
     --tile-graphite: #6e6e76;
     --tile-blue: #1b7ff0;
     --tile-red: #e5433a;
+    --tile-green: #2fa84f;
     --tile-ink: #3a3a40;
 }
 
@@ -42,11 +43,15 @@ settings-row > button.users icon {
     background-color: var(--tile-blue);
 }
 settings-row > button.wifi icon,
-settings-row > button.network icon {
+settings-row > button.network icon,
+settings-row > button.displays icon {
     background-color: var(--tile-blue);
 }
 settings-row > button.notifications icon {
     background-color: var(--tile-red);
+}
+settings-row > button.power icon {
+    background-color: var(--tile-green);
 }
 settings-row > button.appearance icon,
 settings-row > button.dock icon {
@@ -164,4 +169,39 @@ textarea.configuration {
 :root dialog.user-form:has(dialog-footer > button) dialog-body {
     text-align: left;
     padding-top: 10px;
+}
+
+/* The displays beside each other, as small as they fit. */
+display-map {
+    @apply flex w-full justify-center items-center;
+    height: 182px;
+    border-radius: 8px;
+    background-color: var(--fill);
+}
+display-field {
+    @apply relative flex;
+    width: 420px;
+    height: 166px;
+}
+display-field > display-tile {
+    @apply absolute flex items-center justify-center overflow-hidden text-[11px];
+    box-sizing: border-box;
+    border-radius: 5px;
+    border: 1px solid #0000004d;
+    color: #ffffff;
+    background-image: linear-gradient(160deg, #5b9bd8, #2f5f9e);
+    white-space: nowrap;
+}
+display-tile > display-name {
+    max-width: 100%;
+    padding: 0px 3px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+display-field > display-tile.chosen {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+}
+display-field > display-tile.held {
+    opacity: 0.8;
 }

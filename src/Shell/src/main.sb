@@ -1,7 +1,9 @@
 module Main
 
 import Bundle
+import DeviceLink
 import Platform.Wayland
+import Readings
 import Sable.Concurrency
 import Sable.Hosting
 import Sable.IO
@@ -16,6 +18,7 @@ fn main() -> Int {
     var applications = Bundle.folders(home: Environment.variables()["HOME"])
     var socket = OpenRequest.socket
     var power = "/run/jinx/power"
+    var machine = "/sys/class"
     // systemd hands it over, but in the tests.
     var approval: String? = none
     // The login window in place of a desktop.
@@ -30,6 +33,7 @@ fn main() -> Int {
             case "--applications" where !arguments.isEmpty => applications = [FilePath(arguments.remove(at: 0))]
             case "--socket" where !arguments.isEmpty       => socket = arguments.remove(at: 0)
             case "--power" where !arguments.isEmpty        => power = arguments.remove(at: 0)
+            case "--machine" where !arguments.isEmpty      => machine = arguments.remove(at: 0)
             case "--approval" where !arguments.isEmpty     => approval = arguments.remove(at: 0)
             case "--wallpaper" where !arguments.isEmpty    => picture = arguments.remove(at: 0)
             case "--login"                                 => isLogin = true
@@ -37,7 +41,7 @@ fn main() -> Int {
             // For the tests: it stays that time, and the same day.
             case "--time" where !arguments.isEmpty => time = try? TimeOfDay.parse(arguments.remove(at: 0), pattern: "H:mm")
             case _ => {
-                say("usage: jinx-shell [--pictures <folder>] [--applications <folder>] [--socket <path>] [--power <folder>] [--approval <path>] [--wallpaper <name>] [--login | --lock] [--time <hour>:<minute>]")
+                say("usage: jinx-shell [--pictures <folder>] [--applications <folder>] [--socket <path>] [--power <folder>] [--machine <folder>] [--approval <path>] [--wallpaper <name>] [--login | --lock] [--time <hour>:<minute>]")
                 return 2
             }
         }
@@ -58,7 +62,7 @@ fn main() -> Int {
         let arrangement = ShellLink(wake: { waker.wake() }, said: { say($0) })
         arrangement.begin()
         let backdrops = try Backdrops(on: platform, pictures: folder, always: picture)
-        let bars = Bars(on: platform, Applications(in: applications, socket: socket), Computer(folder: power), backdrops, arrangement)
+        let bars = Bars(on: platform, Applications(in: applications, socket: socket), Computer(folder: power), backdrops, arrangement, DevicePart(on: platform, in: machine))
         let approvals = Approvals(on: platform, socket: approval)
         // Nothing is over that question.
         bars.isBusy = { approvals.isOpen }

@@ -1,0 +1,99 @@
+/// The devices on the session's bus.
+module DeviceLink
+
+import DBus
+import Sable.Concurrency
+public import Sable.Time
+public import Services
+
+/// Answers for the displays, keyboards and pointers on the session's bus, and has logind set
+/// the lights and the power service save power, on threads of its own.
+@immutable
+public final class DeviceLink {
+    public let board: DeviceBoard
+    let said: @Sendable (String) -> ()
+
+    /// Whether power is to be saved, in this order.
+    let saving: Channel<Bool> = Channel()
+
+    /// `wake` has the shell take another turn, and `said` is for its log.
+    public init(_ lights: Lights, wake: @escaping @Sendable () -> (), said: @escaping @Sendable (String) -> ()) {
+        self.said = said
+        board = DeviceBoard(lights, wake: wake)
+    }
+
+    /// Stays on the bus. The session's may come after the shell, and go: it is asked for
+    /// again after `pause`.
+    public fn begin(pause: Duration = .seconds(2)) {
+        _ = Task.detached {
+            var last = ""
+            while true {
+                do {
+                    let connection = try await Connection.session()
+                    last = ""
+                    try await self.attend(connection)
+                } catch {
+                    let why = "\(error)"
+                    if why != last { self.said("the displays are not on the bus: \(why)") }
+                    last = why
+                }
+
+                try? await Task.sleep(for: pause)
+            }
+        }
+
+        _ = Task.detached {
+            await self.board.light { light, value in
+                do {
+                    try await self.onSystem { try await DeviceLink.set(light, value, $0) }
+                } catch {
+                    self.said("the light stays as it is: \(error)")
+                }
+            }
+        }
+
+        _ = Task.detached {
+            // Without the service nothing can be saved.
+            try? await self.onSystem { self.board.hear(canSave: try await PowerModeClient($0).canSave()) }
+            while let isSaving = await self.saving.receive() {
+                do {
+                    try await self.onSystem { try await PowerModeClient($0).setSaving(isSaving) }
+                    self.said(isSaving ? "saves power" : "saves no power")
+                } catch {
+                    // Most that have no such service were never to save any.
+                    if isSaving { self.said("power is used as it was: \(error)") }
+                }
+            }
+        }
+    }
+
+    /// Serves a connection for as long as it is there.
+    public async fn attend(_ connection: Connection) throws {
+        defer {
+            connection.close()
+        }
+
+        connection.serve(DevicesServer(board))
+        try await connection.take(name: DevicesServer.bus)
+        await connection.untilClosed()
+    }
+
+    async fn onSystem(_ deed: @Sendable async (Connection) throws -> ()) throws {
+        let connection = try await Connection.system()
+        defer {
+            connection.close()
+        }
+
+        try await deed(connection)
+    }
+
+    /// Of the session that is at the screen, which for a unit of the system is its user's.
+    public static async fn set(_ light: Lights.Light, _ value: Int, _ connection: Connection) throws {
+        let logind = "org.freedesktop.login1"
+        _ = try await connection.ask(Message.call(logind, "/org/freedesktop/login1/session/auto", "\(logind).Session", "SetBrightness").with(light.kind).with(light.name).with(U32(value)))
+    }
+
+    public fn save(_ isSaving: Bool) {
+        saving.trySend(isSaving)
+    }
+}

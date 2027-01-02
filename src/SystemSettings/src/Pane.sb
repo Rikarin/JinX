@@ -11,19 +11,23 @@ public enum Pane {
     General
     Appearance
     Dock
+    Displays
     Notifications
     Sound
     Lock
+    Power
     Users
+    Keyboard
+    Pointers
     About
     Storage
 
     /// Those beside each other in the sidebar, a group each.
-    static let groups: Pane[][] = [[.Wifi, .Network], [.General, .Appearance, .Dock, .Notifications, .Sound], [.Lock, .Users]]
+    static let groups: Pane[][] = [[.Wifi, .Network], [.General, .Appearance, .Dock, .Displays, .Notifications, .Sound], [.Lock, .Power, .Users], [.Keyboard, .Pointers]]
 
     /// Those that General leads to.
     static let general: Pane[] = [.About, .Storage]
-    static let all: Pane[] = [.Wifi, .Network, .General, .Appearance, .Dock, .Notifications, .Sound, .Lock, .Users, .About, .Storage]
+    static let all: Pane[] = [.Wifi, .Network, .General, .Appearance, .Dock, .Displays, .Notifications, .Sound, .Lock, .Power, .Users, .Keyboard, .Pointers, .About, .Storage]
 
     var title: String => match self {
         case .Wifi          => "Wi-Fi"
@@ -31,10 +35,14 @@ public enum Pane {
         case .General       => "General"
         case .Appearance    => "Appearance"
         case .Dock          => "Desktop & Dock"
+        case .Displays      => "Displays"
         case .Notifications => "Notifications"
         case .Sound         => "Sound"
         case .Lock          => "Lock Screen"
+        case .Power         => "Power"
         case .Users         => "Users"
+        case .Keyboard      => "Keyboard"
+        case .Pointers      => "Mouse & Trackpad"
         case .About         => "About"
         case .Storage       => "Storage"
     }
@@ -43,7 +51,7 @@ public enum Pane {
     public var parent: Pane? => Pane.general.contains(self) ? .General : none
 
     /// What a link calls it: `--pane=users`.
-    var word: String => self == .Wifi ? "wifi" : self == .Dock ? "dock" : self == .Lock ? "lock" : title.lowercased()
+    var word: String => self == .Wifi ? "wifi" : self == .Dock ? "dock" : self == .Lock ? "lock" : self == .Pointers ? "pointers" : title.lowercased()
 
     var icon: String => match self {
         case .Wifi          => "mdi-wifi"
@@ -51,10 +59,14 @@ public enum Pane {
         case .General       => "mdi-cog"
         case .Appearance    => "mdi-theme-light-dark"
         case .Dock          => "mdi-dock-bottom"
+        case .Displays      => "mdi-monitor"
         case .Notifications => "mdi-bell-badge"
         case .Sound         => "mdi-volume-high"
         case .Lock          => "mdi-lock"
+        case .Power         => "mdi-battery-charging"
         case .Users         => "mdi-account-multiple"
+        case .Keyboard      => "mdi-keyboard"
+        case .Pointers      => "mdi-mouse"
         case .About         => "mdi-information-outline"
         case .Storage       => "mdi-harddisk"
     }

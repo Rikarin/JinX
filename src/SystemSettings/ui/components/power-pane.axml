@@ -1,0 +1,87 @@
+@component PowerPane
+@tag power-pane
+@param settings: Settings
+<!-- The battery, and when the computer rests. -->
+<style>
+    :host { @apply flex flex-col grow min-h-0 px-5 gap-2; }
+    entry-row { @apply flex items-center gap-3 py-2 border-b border-line; min-height: 44px; }
+    entry-row:last-child { border-width: 0px; }
+    device-name { @apply grow; min-width: 0px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    device-slider { @apply flex flex-col; }
+    device-ends { @apply flex justify-between text-[11px] text-muted; }
+    device-title { @apply pt-4 pb-2 px-1 font-semibold; }
+    device-hint { @apply pt-2 px-1 text-[12px] text-muted; }
+    device-value { @apply text-muted; }
+</style>
+<ScrollView class="grow min-h-0">
+    @if (battery != none) {
+        <settings-card class="battery">
+            <entry-row>
+                <device-name>Battery</device-name>
+                <device-value>@(battery.map { DeviceWords.state(of: $0) } ?? "")</device-value>
+            </entry-row>
+            @if ((battery?.health ?? -1) >= 0) {
+                <entry-row>
+                    <device-name>Maximum capacity</device-name>
+                    <device-value>@DeviceWords.percent(battery?.health ?? 0)</device-value>
+                </entry-row>
+            }
+            @if ((battery?.cycles ?? -1) > 0) {
+                <entry-row>
+                    <device-name>Cycle count</device-name>
+                    <device-value>@cycles</device-value>
+                </entry-row>
+            }
+        </settings-card>
+    }
+    @if (now.canSave) {
+        <device-title>Low Power Mode</device-title>
+        <settings-card class="saving">
+            <entry-row>
+                <device-name>Save power, and be slower for it</device-name>
+                <Select class="w-44" use:name="Save power, and be slower for it" items="@times" value="@DeviceWords.time(its.saves)" change:value="@save"/>
+            </entry-row>
+        </settings-card>
+    }
+    @if (now.canSleep) {
+        <device-title>Sleep</device-title>
+        <settings-card class="sleep">
+            @if (battery != none) {
+                <entry-row>
+                    <device-name>Sleep on battery when inactive</device-name>
+                    <Select class="w-44" use:name="Sleep on battery when inactive" items="@LockWords.texts(with: its.onBattery)" value="@LockWords.text(its.onBattery)" change:value="@sleepOnBattery"/>
+                </entry-row>
+            }
+            <entry-row>
+                <device-name>Sleep when plugged in and inactive</device-name>
+                <Select class="w-44" use:name="Sleep when plugged in and inactive" items="@LockWords.texts(with: its.onMains)" value="@LockWords.text(its.onMains)" change:value="@sleepOnMains"/>
+            </entry-row>
+        </settings-card>
+        @if (battery != none) {
+            <device-hint>The computer also sleeps when it is closed, unless another display is connected.</device-hint>
+        }
+    } else {
+        <device-hint>This computer cannot sleep.</device-hint>
+    }
+    <pane-problem>@settings.deviceProblem.value</pane-problem>
+</ScrollView>
+
+@code {
+    var now: DevicesState => settings.devices.value
+    var its: PowerSettings => settings.inputs.value.power
+    var battery: BatteryState? => now.batteries.first
+    var cycles: String => battery.map { "\($0.cycles)" } ?? ""
+    var times: String[] => battery == none ? [DeviceWords.times[0], DeviceWords.times[2]] : DeviceWords.times
+
+    fn save(_ text: String) {
+        if let at = DeviceWords.times.firstIndex(of: text) { settings.changeInputs { $0.power.saves = PowerSettings.times[at] } }
+    }
+
+    fn sleepOnBattery(_ text: String) {
+        if let minutes = LockWords.minutes(text, with: its.onBattery) { settings.changeInputs { $0.power.onBattery = minutes } }
+    }
+
+    fn sleepOnMains(_ text: String) {
+        if let minutes = LockWords.minutes(text, with: its.onMains) { settings.changeInputs { $0.power.onMains = minutes } }
+    }
+}

@@ -1,0 +1,186 @@
+module Main
+
+import DeviceLink
+import Platform.Wayland
+import Readings
+import Sable.IO
+import Sable.Time
+import Services
+import ShellLink
+import TopBar
+
+/// The displays, keyboards, pointers, lights and the battery: how the user wants them goes
+/// to the compositor at once, and what there is to those who ask on the bus.
+final class DevicePart {
+    /// That of the keyboard's layout, which no application has: the compositor counts from 1.
+    static let itemId: U32 = .max
+
+    /// The entry in its menu that leads to its settings; those before are the layouts.
+    static let settings: U32 = 91
+
+    let link: DeviceLink
+    let files: SystemFiles
+    var battery: BatteryWatch = BatteryWatch()
+
+    /// What has to be told of the battery: its title and its text.
+    var warns: (String, String) -> () = { _, _ in }
+
+    /// Has the computer sleep. Whether it can.
+    var sleeps: () -> Bool = { false }
+
+    /// What the compositor was told last, and that it knows of the night.
+    var told: DeviceSettings? = none
+    var warmth: U32 = 0
+
+    /// Whether power is saved.
+    var isSaving: Bool? = none
+    var layout: U32 = 0
+    var layouts: U32 = 1
+
+    /// Tells the login by what the user types.
+    var types: (String, String, String) -> () = { _, _, _ in }
+
+    /// The minute in which the night was looked at last, and when the battery was.
+    var minute: Int? = none
+    var looked: Instant? = none
+
+    /// The names of the layouts, read as they are wanted.
+    lazy var names: KeyboardLayouts = .system
+
+    /// `folder` is where the lights and batteries are, but in the tests.
+    init(on whole: WaylandPlatform, in folder: String) {
+        let waker = whole.waker
+        link = DeviceLink(Lights(in: folder), wake: { waker.wake() }, said: { say($0) })
+        files = folder == "/sys/class" ? .machine : SystemFiles(
+            read: { try? File.read($0.replacing("/sys/class", with: folder)) },
+            list: { ((try? Directory.list($0.replacing("/sys/class", with: folder))) ?? []).map { "\($0)" }.toArray() })
+        link.begin()
+        look()
+    }
+
+    fn look() {
+        looked = .now()
+        let wasOnBattery = battery.isOnBattery
+        let reading = BatteryReading.read(files)
+        let warning = battery.look(reading)
+        link.board.hear(reading, canSleep: Computer.canSleep(files))
+        if battery.isOnBattery != wasOnBattery { say(battery.isOnBattery ? "on its battery" : "plugged in") }
+        if let warning {
+            say("the battery is nearly empty")
+            warns("Low Battery", warning)
+        }
+    }
+
+    /// Has the compositor do what the settings say, where that is another by now.
+    fn arrange(_ next: DeviceSettings, _ desktop: DesktopLink?) {
+        let saves = next.power.isSaving(isOnBattery: battery.isOnBattery)
+        if saves != isSaving {
+            isSaving = saves
+            link.save(saves)
+        }
+
+        guard let desktop, next != told else { return }
+        if next.keyboard != told?.keyboard {
+            let names = next.keyboard.names
+            desktop.desktop.setKeyboard(layouts: names.layouts, variants: names.variants, options: names.options, after: U32(next.keyboard.after), rate: U32(next.keyboard.rate))
+            types(names.layouts, names.variants, names.options)
+            say("keyboard \(next.keyboard.layouts.joined(separator: " "))")
+        }
+
+        for (kind, its, before) in [(JinxDesktopV1.InputKind.mouse, next.mouse, told?.mouse), (JinxDesktopV1.InputKind.trackpad, next.trackpad, told?.trackpad)] where its != before {
+            desktop.desktop.setPointing(kind: kind, speed: I32(its.speed), flags: DevicePart.flags(of: its))
+        }
+
+        let warm = next.night.isOn ? U32(next.night.warmth) : 0
+        if warm != warmth {
+            warmth = warm
+            desktop.desktop.setWarmth(percent: warm)
+            say("night light \(warm)")
+        }
+
+        told = next
+        desktop.flush()
+    }
+
+    static fn flags(of settings: PointingSettings) -> U32 {
+        var flags: U32 = 0
+        if settings.isNatural { flags |= JinxDesktopV1.Pointing.natural }
+        if settings.isLeftHanded { flags |= JinxDesktopV1.Pointing.leftHanded }
+        if settings.isEven { flags |= JinxDesktopV1.Pointing.even }
+        if settings.taps { flags |= JinxDesktopV1.Pointing.taps }
+        if settings.usesCorner { flags |= JinxDesktopV1.Pointing.corner }
+        if settings.drags { flags |= JinxDesktopV1.Pointing.drags }
+        return flags
+    }
+
+    /// Takes what the compositor says of them. Whether the item in the menu bar is another.
+    fn take(_ heard: Heard) -> Bool {
+        match heard {
+            case .Displays(let displays, let canWarm) => {
+                link.board.hear(displays, canWarm: canWarm)
+                say("displays: \(displays.map { "\($0.name) \($0.size.width)x\($0.size.height)+\($0.x)+\($0.y)\($0.isOn ? "" : " off")" }.joined(separator: ", "))")
+            }
+            case .Pointers(let hasMouse, let hasTrackpad) => link.board.hear(hasMouse: hasMouse, hasTrackpad: hasTrackpad)
+            case .Layout(let index, let count) => {
+                if index != layout { say("layout \(index)") }
+                (layout, layouts) = (index, count)
+                link.board.hear(layout: index)
+                return true
+            }
+            case .SleepAsked => {
+                if !sleeps() { say("nothing was done for long, and the computer cannot sleep") }
+            }
+            case _ => ()
+        }
+
+        return false
+    }
+
+    /// Which layout is typed with, in the menu bar, where there are more.
+    var item: StatusItem? {
+        get {
+            guard let all = told?.keyboard.layouts, layouts > 1, Int(layout) < all.count else { return none }
+            var entries: MenuEntry[] = []
+            for (at, one) in all.prefix(Int(layouts)).enumerated() {
+                entries.append(MenuEntry(id: U32(at), .Radio, names.title(of: one), isChecked: at == Int(layout)))
+            }
+
+            entries.append(MenuEntry(id: 90, .Separator))
+            entries.append(MenuEntry(id: DevicePart.settings, .Item, "Keyboard Settings…"))
+            return StatusItem(id: DevicePart.itemId, text: KeyboardLayouts.sign(of: all[Int(layout)]), description: "Keyboard layout", program: ActiveMenus.own, entries: entries)
+        }
+    }
+
+    /// What was asked on the bus, and what comes with time.
+    fn turn(_ now: ZonedDateTime, _ desktop: DesktopLink?, _ arrangement: ShellLink) {
+        if looked.map({ Instant.now() - $0 > .seconds(10) }) ?? true { look() }
+        link.board.turn(at: .now())
+        while let ask = link.board.asked.tryReceive() {
+            guard let desktop else { continue }
+            match ask {
+                case .Arrange(let displays) => {
+                    for its in displays {
+                        desktop.desktop.setDisplay(name: its.name, isOn: its.isOn ? 1 : 0, x: its.x, y: its.y, scale: its.scale, turns: its.turns, width: its.mode.width, height: its.mode.height, refresh: its.mode.refresh)
+                    }
+
+                    desktop.desktop.applyDisplays()
+                }
+                case .Layout(let index) => desktop.desktop.useKeyboardLayout(index: index)
+                case _                  => ()
+            }
+
+            desktop.flush()
+        }
+
+        let minute = now.date.daysSinceEpoch * 24 * 60 + now.hour * 60 + now.minute
+        if minute == self.minute { return }
+        // When the desktop starts, as the last turn before that had it.
+        let since = self.minute ?? minute - 24 * 60
+        self.minute = minute
+        let night = arrangement.settings.devices.night
+        if night.isScheduled, let isOn = Schedule.turned(from: night.from, until: night.until, since: since < minute ? since : minute, now: minute), isOn != night.isOn {
+            arrangement.change { $0.devices.night.isOn = isOn }
+            say("the night light turned \(isOn ? "on" : "off") by itself")
+        }
+    }
+}

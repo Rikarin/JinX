@@ -1,0 +1,99 @@
+@component KeyboardPane
+@tag keyboard-pane
+@param settings: Settings
+<!-- How keys are read, and by which layouts. -->
+<style>
+    :host { @apply flex flex-col grow min-h-0 px-5 gap-2; }
+    entry-row { @apply flex items-center gap-3 py-2 border-b border-line; min-height: 44px; }
+    entry-row:last-child { border-width: 0px; }
+    device-name { @apply grow; min-width: 0px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    device-slider { @apply flex flex-col; }
+    device-ends { @apply flex justify-between text-[11px] text-muted; }
+    device-title { @apply pt-4 pb-2 px-1 font-semibold; }
+    device-hint { @apply pt-2 px-1 text-[12px] text-muted; }
+    device-value { @apply text-muted; }
+</style>
+<ScrollView class="grow min-h-0">
+    <settings-card class="keys">
+        <entry-row>
+            <device-name>Key repeat rate</device-name>
+            <device-slider>
+                <Slider class="w-56" use:name="Key repeat rate" minimum="0" maximum="60" value="@F64(its.rate)" change:value="@rate"/>
+                <device-ends><device-end>Off</device-end><device-end>Fast</device-end></device-ends>
+            </device-slider>
+        </entry-row>
+        <entry-row>
+            <device-name>Delay until repeat</device-name>
+            <device-slider>
+                <Slider class="w-56" use:name="Delay until repeat" minimum="150" maximum="1200" value="@F64(1350 - its.after)" change:value="@after"/>
+                <device-ends><device-end>Long</device-end><device-end>Short</device-end></device-ends>
+            </device-slider>
+        </entry-row>
+        @if (settings.devices.value.keyLight >= 0) {
+            <entry-row>
+                <device-name>Keyboard brightness</device-name>
+                <device-slider>
+                    <Slider class="w-56" use:name="Keyboard brightness" minimum="0" maximum="1" value="@settings.devices.value.keyLight" change:value="@light"/>
+                    <device-ends><device-end>Dark</device-end><device-end>Bright</device-end></device-ends>
+                </device-slider>
+            </entry-row>
+        }
+        <entry-row>
+            <device-name>Caps Lock key</device-name>
+            <Select class="w-44" use:name="Caps Lock key" items="@DeviceWords.capitals" value="@DeviceWords.capital(its.capsLock)" change:value="@capital"/>
+        </entry-row>
+        <entry-row>
+            <device-name>Swap Command and Option</device-name>
+            <Switch use:name="Swap Command and Option" isChecked="@its.swapsCommand" change:isChecked="@swap"/>
+        </entry-row>
+    </settings-card>
+    <device-title>Layouts</device-title>
+    <settings-card class="layouts">
+        @for (var layout in its.layouts) {
+            <LayoutRow key="@layout" settings="@settings" layout="@layout"/>
+        }
+        @if (its.layouts.count < KeyboardSettings.most) {
+            <entry-row>
+                <device-name>Add a layout</device-name>
+                <ComboBox class="w-56" use:name="Add a layout" placeholder="Type or choose" items="@others" value="@added" change:value="@add"/>
+            </entry-row>
+        }
+    </settings-card>
+    @if (its.layouts.count > 1) {
+        <device-hint>Control and Space go to the next one, as does its sign in the menu bar.</device-hint>
+    }
+    <pane-problem>@settings.deviceProblem.value</pane-problem>
+</ScrollView>
+
+@code {
+    var added = ""
+    var its: KeyboardSettings => settings.inputs.value.keyboard
+    var others: String[] => settings.layouts.all.filter { !its.layouts.contains($0.name) }.map { $0.title }.toArray()
+
+    fn rate(_ value: F64) {
+        settings.changeInputs { $0.keyboard.rate = Int(value.rounded()) }
+    }
+
+    fn after(_ value: F64) {
+        settings.changeInputs { $0.keyboard.after = 1350 - Int(value.rounded()) }
+    }
+
+    fn light(_ level: F64) {
+        if level != settings.devices.peek().keyLight { settings.ask(.Brightness("", level)) }
+    }
+
+    fn capital(_ text: String) {
+        if let at = DeviceWords.capitals.firstIndex(of: text) { settings.changeInputs { $0.keyboard.capsLock = KeyboardSettings.capitals[at] } }
+    }
+
+    fn swap(_ isOn: Bool) {
+        settings.changeInputs { $0.keyboard.swapsCommand = isOn }
+    }
+
+    fn add(_ text: String) {
+        added = text
+        guard let layout = settings.layouts.all.first(where: { $0.title == text }), !its.layouts.contains(layout.name) else { return }
+        settings.changeInputs { $0.keyboard.layouts.append(layout.name) }
+        added = ""
+    }
+}

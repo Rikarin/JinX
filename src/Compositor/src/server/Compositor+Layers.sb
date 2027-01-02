@@ -211,6 +211,8 @@ extension Compositor {
     /// Puts every part where it says, and the windows that fill a screen into
     /// what is left of it.
     fn arrange() {
+        // Once they all are where they are to be.
+        if isMovingDisplays { return }
         for index in 0..<screens.count {
             var screen = screens[index]
             Memory.withPointer(to: &screen.area) { area in

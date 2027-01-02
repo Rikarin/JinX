@@ -42,6 +42,10 @@ public protocol Login: Sendable {
     /// back with their password.
     fn switchUser() async throws
 
+    /// By which layouts the caller types, for their password to be typed in the login
+    /// window as they know it: names of xkeyboard-config's, with commas between.
+    fn types(_ layouts: String, _ variants: String, _ options: String) async throws
+
     /// As 'logIn', without a password: only root asks.
     fn open(_ name: String) async throws
 

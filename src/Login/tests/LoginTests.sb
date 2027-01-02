@@ -46,6 +46,7 @@ final class Paper: Machine {
 
     fn consoles() -> [Int: Int] => state.withLock { $0.consoles }
     fn write(console: Int?, of user: Int) => state.withLock { $0.consoles[user] = console }
+    fn keep(keyboard: String) => state.withLock { $0.said.append("keyboard \(keyboard.replacing("\n", with: "/"))") }
     fn front() -> Int => state.withLock { $0.front }
 
     async fn show(_ console: Int) {
@@ -362,4 +363,26 @@ fn aServiceThatIsStartedAgainEndsNobodysWork() async throws {
     asking.be(1000)
     try await desks.logOut()
     expect(machine.said == ["show 1", "start 34", "stop 1000"])
+}
+
+@test
+fn theLoginWindowIsTypedInAsTheLastDesktopWas() async throws {
+    let (machine, asking) = (Paper(), Asking())
+    let desks = asking.desks(machine)
+    try await desks.open("ada")
+    _ = machine.said
+    asking.be(1000)
+    try await desks.types("us,de", ",nodeadkeys", "caps:escape")
+    expect(machine.said == ["keyboard us,de/,nodeadkeys/caps:escape/600/25/"])
+    for names in ["", "us\nde", "us".repeated(300)] {
+        expect(await refusal { try await desks.types(names, "", "") } == ServiceError.invalidArguments, names)
+    }
+
+    // Who has no desktop, and the window itself, have no say in it.
+    for other in [1001, Desks.window] {
+        asking.be(other)
+        expect(await refusal { try await desks.types("fr", "", "") } == denied)
+    }
+
+    expect(machine.said.isEmpty)
 }

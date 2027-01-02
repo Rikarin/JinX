@@ -1,0 +1,181 @@
+@component DisplaysPane
+@tag displays-pane
+@param settings: Settings
+<!-- The displays: where each is, how it is, and the light of the evening. -->
+<style>
+    :host { @apply flex flex-col grow min-h-0 px-5 gap-2; }
+    entry-row { @apply flex items-center gap-3 py-2 border-b border-line; min-height: 44px; }
+    entry-row:last-child { border-width: 0px; }
+    device-name { @apply grow; min-width: 0px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    device-slider { @apply flex flex-col; }
+    device-ends { @apply flex justify-between text-[11px] text-muted; }
+    device-title { @apply pt-4 pb-2 px-1 font-semibold; }
+    device-hint { @apply pt-2 px-1 text-[12px] text-muted; }
+    device-value { @apply text-muted; }
+</style>
+<ScrollView class="grow min-h-0">
+    @if (now.isTrial) {
+        <settings-card class="trial">
+            <entry-row>
+                <device-name>Keep the displays like this?</device-name>
+                <Button label="Revert" on:click="@undo"/>
+                <Button variant="primary" label="Keep" on:click="@keep"/>
+            </entry-row>
+        </settings-card>
+        <device-hint class="trial">They are as before in a few seconds otherwise.</device-hint>
+    }
+    @if (now.displays.count > 1) {
+        <settings-card class="map">
+            <DisplayMap class="my-3" value="@DisplayPlan(displays: now.displays, chosen: its?.name ?? "")" change:value="@arrange"/>
+            <entry-row>
+                <device-name>Display</device-name>
+                <Select class="w-56" use:name="Display" items="@titles" value="@shownTitle" change:value="@look"/>
+            </entry-row>
+        </settings-card>
+        <device-hint>Drag the displays to where they are on your desk.</device-hint>
+    }
+    @if (its != none) {
+        <device-title>@shownTitle</device-title>
+        <settings-card class="display">
+            @if (now.displays.count > 1) {
+                <entry-row>
+                    <device-name>Use this display</device-name>
+                    <Switch use:name="Use this display" isChecked="@(its?.isOn ?? true)" change:isChecked="@use"/>
+                </entry-row>
+            }
+            @if ((its?.brightness ?? -1) >= 0) {
+                <entry-row>
+                    <device-name>Brightness</device-name>
+                    <device-slider>
+                        <Slider class="w-56" use:name="Brightness" minimum="0" maximum="1" value="@(its?.brightness ?? 0)" change:value="@dim"/>
+                        <device-ends><device-end>Dark</device-end><device-end>Bright</device-end></device-ends>
+                    </device-slider>
+                </entry-row>
+            }
+            <entry-row>
+                <device-name>Scale</device-name>
+                <Select class="w-44" use:name="Scale" items="@DeviceWords.scales(with: its?.scale ?? 4)" value="@DeviceWords.scale(its?.scale ?? 4)" change:value="@scale"/>
+            </entry-row>
+            @if (sizes.count > 1) {
+                <entry-row>
+                    <device-name>Resolution</device-name>
+                    <Select class="w-44" use:name="Resolution" items="@sizes" value="@(its.map { DeviceWords.size($0.mode) } ?? "")" change:value="@resize"/>
+                </entry-row>
+            }
+            @if (rates.count > 1) {
+                <entry-row>
+                    <device-name>Refresh rate</device-name>
+                    <Select class="w-44" use:name="Refresh rate" items="@rates" value="@(its.map { DeviceWords.rate($0.mode.refresh) } ?? "")" change:value="@refresh"/>
+                </entry-row>
+            }
+            <entry-row>
+                <device-name>Rotation</device-name>
+                <Select class="w-44" use:name="Rotation" items="@DeviceWords.turns" value="@DeviceWords.turns[Int(its?.turns ?? 0) % 4]" change:value="@turn"/>
+            </entry-row>
+        </settings-card>
+    } else {
+        <device-hint>There is no display.</device-hint>
+    }
+    @if (now.canWarm) {
+        <device-title>Night Light</device-title>
+        <settings-card class="night">
+            <entry-row>
+                <device-name>Warmer colors</device-name>
+                <Switch use:name="Warmer colors" isChecked="@night.isOn" change:isChecked="@warm"/>
+            </entry-row>
+            <entry-row>
+                <device-name>Turn on and off by itself</device-name>
+                @if (night.isScheduled) {
+                    <Select class="w-24" use:name="From" items="@NoticeWords.times(with: night.from)" value="@NoticeWords.time(night.from)" change:value="@from"/>
+                    <device-to>to</device-to>
+                    <Select class="w-24" use:name="Until" items="@NoticeWords.times(with: night.until)" value="@NoticeWords.time(night.until)" change:value="@until"/>
+                }
+                <Switch use:name="Turn on and off by itself" isChecked="@night.isScheduled" change:isChecked="@schedule"/>
+            </entry-row>
+            <entry-row>
+                <device-name>Color temperature</device-name>
+                <device-slider>
+                    <Slider class="w-56" use:name="Color temperature" minimum="1" maximum="100" value="@F64(night.warmth)" change:value="@temper"/>
+                    <device-ends><device-end>Less warm</device-end><device-end>More warm</device-end></device-ends>
+                </device-slider>
+            </entry-row>
+        </settings-card>
+    }
+    <pane-problem>@settings.deviceProblem.value</pane-problem>
+</ScrollView>
+
+@code {
+    var now: DevicesState => settings.devices.value
+    var its: DisplayState? => settings.shownDisplay
+    var night: NightSettings => settings.inputs.value.night
+    var sizes: String[] => its.map { DeviceWords.sizes(of: $0) } ?? []
+    var rates: String[] => its.map { DeviceWords.rates(of: $0) } ?? []
+
+    var titles: String[] => now.displays.map { display -> String in title(display) }.toArray()
+    var shownTitle: String => if let its { title(its) } else { "" }
+
+    fn title(_ display: DisplayState) -> String => display.isBuiltIn ? "Built-in Display" : display.title.isEmpty ? display.name : "\(display.title) (\(display.name))"
+
+    fn undo() {
+        settings.ask(.Undo)
+    }
+
+    fn keep() {
+        settings.ask(.Keep)
+    }
+
+    fn arrange(_ plan: DisplayPlan) {
+        settings.display.value = plan.chosen
+        let before = now.displays
+        let moved = plan.displays.filter { next in before.contains { $0.name == next.name && ($0.x, $0.y) != (next.x, next.y) } }.map { $0.wish }.toArray()
+        if !moved.isEmpty { settings.ask(.Arrange(moved)) }
+    }
+
+    fn look(_ text: String) {
+        if let display = now.displays.first(where: { title($0) == text }) { settings.display.value = display.name }
+    }
+
+    fn use(_ isOn: Bool) {
+        settings.changeDisplay { $0.isOn = isOn }
+    }
+
+    fn dim(_ level: F64) {
+        if let its, level != its.brightness { settings.ask(.Brightness(its.name, level)) }
+    }
+
+    fn scale(_ text: String) {
+        if let scale = DeviceWords.quarters.first(where: { DeviceWords.scale($0) == text }) { settings.changeDisplay { $0.scale = scale } }
+    }
+
+    fn resize(_ text: String) {
+        if let its, text != DeviceWords.size(its.mode), let mode = DeviceWords.mode(of: its, size: text) { settings.changeDisplay { $0.mode = mode } }
+    }
+
+    fn refresh(_ text: String) {
+        if let its, let mode = DeviceWords.mode(of: its, rate: text) { settings.changeDisplay { $0.mode = mode } }
+    }
+
+    fn turn(_ text: String) {
+        if let turns = DeviceWords.turns.firstIndex(of: text) { settings.changeDisplay { $0.turns = U32(turns) } }
+    }
+
+    fn warm(_ isOn: Bool) {
+        settings.changeInputs { $0.night.isOn = isOn }
+    }
+
+    fn schedule(_ isOn: Bool) {
+        settings.changeInputs { $0.night.isScheduled = isOn }
+    }
+
+    fn from(_ text: String) {
+        if let minute = NoticeWords.minute(text) { settings.changeInputs { $0.night.from = minute } }
+    }
+
+    fn until(_ text: String) {
+        if let minute = NoticeWords.minute(text) { settings.changeInputs { $0.night.until = minute } }
+    }
+
+    fn temper(_ value: F64) {
+        settings.changeInputs { $0.night.warmth = Int(value.rounded()) }
+    }
+}

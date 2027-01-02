@@ -1,0 +1,124 @@
+@component PointersPane
+@tag pointers-pane
+@param settings: Settings
+<!-- How a mouse and a trackpad point and scroll. -->
+<style>
+    :host { @apply flex flex-col grow min-h-0 px-5 gap-2; }
+    entry-row { @apply flex items-center gap-3 py-2 border-b border-line; min-height: 44px; }
+    entry-row:last-child { border-width: 0px; }
+    device-name { @apply grow; min-width: 0px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    device-slider { @apply flex flex-col; }
+    device-ends { @apply flex justify-between text-[11px] text-muted; }
+    device-title { @apply pt-4 pb-2 px-1 font-semibold; }
+    device-hint { @apply pt-2 px-1 text-[12px] text-muted; }
+    device-value { @apply text-muted; }
+</style>
+<ScrollView class="grow min-h-0">
+    @if (settings.devices.value.hasTrackpad) {
+        <device-title>Trackpad</device-title>
+        <settings-card class="trackpad">
+            <entry-row>
+                <device-name>Tracking speed</device-name>
+                <device-slider>
+                    <Slider class="w-56" use:name="Tracking speed" minimum="-100" maximum="100" value="@F64(trackpad.speed)" change:value="@trackpadSpeed"/>
+                    <device-ends><device-end>Slow</device-end><device-end>Fast</device-end></device-ends>
+                </device-slider>
+            </entry-row>
+            <entry-row>
+                <device-name>Tap to click</device-name>
+                <Switch use:name="Tap to click" isChecked="@trackpad.taps" change:isChecked="@taps"/>
+            </entry-row>
+            <entry-row>
+                <device-name>Secondary click</device-name>
+                <Select class="w-44" use:name="Secondary click" items="@sides" value="@(trackpad.usesCorner ? sides[1] : sides[0])" change:value="@corner"/>
+            </entry-row>
+            <entry-row>
+                <device-name>Natural scrolling</device-name>
+                <Switch use:name="Natural scrolling" isChecked="@trackpad.isNatural" change:isChecked="@trackpadNatural"/>
+            </entry-row>
+            <entry-row>
+                <device-name>Drag with three fingers</device-name>
+                <Switch use:name="Drag with three fingers" isChecked="@trackpad.drags" change:isChecked="@drags"/>
+            </entry-row>
+            <entry-row>
+                <device-name>Primary button</device-name>
+                <Select class="w-44" use:name="Primary button" items="@hands" value="@(trackpad.isLeftHanded ? hands[1] : hands[0])" change:value="@trackpadHand"/>
+            </entry-row>
+        </settings-card>
+    }
+    @if (settings.devices.value.hasMouse) {
+        <device-title>Mouse</device-title>
+        <settings-card class="mouse">
+            <entry-row>
+                <device-name>Tracking speed</device-name>
+                <device-slider>
+                    <Slider class="w-56" use:name="Tracking speed" minimum="-100" maximum="100" value="@F64(mouse.speed)" change:value="@mouseSpeed"/>
+                    <device-ends><device-end>Slow</device-end><device-end>Fast</device-end></device-ends>
+                </device-slider>
+            </entry-row>
+            <entry-row>
+                <device-name>Natural scrolling</device-name>
+                <Switch use:name="Natural scrolling" isChecked="@mouse.isNatural" change:isChecked="@mouseNatural"/>
+            </entry-row>
+            <entry-row>
+                <device-name>Pointer acceleration</device-name>
+                <Switch use:name="Pointer acceleration" isChecked="@(!mouse.isEven)" change:isChecked="@accelerate"/>
+            </entry-row>
+            <entry-row>
+                <device-name>Primary button</device-name>
+                <Select class="w-44" use:name="Primary button" items="@hands" value="@(mouse.isLeftHanded ? hands[1] : hands[0])" change:value="@mouseHand"/>
+            </entry-row>
+        </settings-card>
+    }
+    @if (!settings.devices.value.hasMouse && !settings.devices.value.hasTrackpad) {
+        <device-hint>No mouse or trackpad is connected.</device-hint>
+    }
+    <pane-problem>@settings.deviceProblem.value</pane-problem>
+</ScrollView>
+
+@code {
+    let hands: String[] = ["Left", "Right"]
+    let sides: String[] = ["With Two Fingers", "In the Right Corner"]
+    var mouse: PointingSettings => settings.inputs.value.mouse
+    var trackpad: PointingSettings => settings.inputs.value.trackpad
+
+    fn mouseSpeed(_ value: F64) {
+        settings.changeInputs { $0.mouse.speed = Int(value.rounded()) }
+    }
+
+    fn mouseNatural(_ isOn: Bool) {
+        settings.changeInputs { $0.mouse.isNatural = isOn }
+    }
+
+    fn accelerate(_ isOn: Bool) {
+        settings.changeInputs { $0.mouse.isEven = !isOn }
+    }
+
+    fn mouseHand(_ text: String) {
+        settings.changeInputs { $0.mouse.isLeftHanded = text == hands[1] }
+    }
+
+    fn trackpadSpeed(_ value: F64) {
+        settings.changeInputs { $0.trackpad.speed = Int(value.rounded()) }
+    }
+
+    fn trackpadNatural(_ isOn: Bool) {
+        settings.changeInputs { $0.trackpad.isNatural = isOn }
+    }
+
+    fn taps(_ isOn: Bool) {
+        settings.changeInputs { $0.trackpad.taps = isOn }
+    }
+
+    fn corner(_ text: String) {
+        settings.changeInputs { $0.trackpad.usesCorner = text == sides[1] }
+    }
+
+    fn drags(_ isOn: Bool) {
+        settings.changeInputs { $0.trackpad.drags = isOn }
+    }
+
+    fn trackpadHand(_ text: String) {
+        settings.changeInputs { $0.trackpad.isLeftHanded = text == hands[1] }
+    }
+}

@@ -26,6 +26,9 @@ final class NoticePart {
     var corner: (window: PanelWindow, banners: NoticeBanners)? = none
     var side: (window: PanelWindow, center: NoticeCenter, display: U32)? = none
     var isClosing: Bool = false
+
+    /// Whether the press that is being heard has closed it.
+    var wasOpen: Bool = false
     var hasKeys: Bool = false
 
     init(on whole: WaylandPlatform, _ applications: Applications, home: String?) {
@@ -85,8 +88,9 @@ final class NoticePart {
 
     /// Opens the center on a screen, or closes it.
     fn toggle(on display: DisplayInfo) {
-        if side != none {
-            isClosing = true
+        if wasOpen || side != none {
+            close()
+            wasOpen = false
             return
         }
 
@@ -115,6 +119,12 @@ final class NoticePart {
 
     fn close() {
         if side != none { isClosing = true }
+    }
+
+    /// A press in the bar or the dock closes it. Where that was on its own sign it stays closed.
+    fn pressElsewhere() {
+        wasOpen = side != none
+        close()
     }
 
     fn ask(at now: Instant) {

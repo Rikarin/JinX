@@ -59,20 +59,19 @@ extension Compositor {
             match its.type {
                 case .WLR_INPUT_DEVICE_KEYBOARD => {
                     let keyboard = wlr_keyboard_from_input_device(device)
-                    let context = xkb_context_new(xkb_context_flags(rawValue: 0))
-                    let keymap = Keymap.make(in: context)
-                    if keymap.isNull {
+                    if !read([keyboard]) {
                         say("no keymap: is xkeyboard-config installed?")
-                    } else {
-                        _ = wlr_keyboard_set_keymap(keyboard, keymap)
-                        xkb_keymap_unref(keymap)
                     }
 
-                    xkb_context_unref(context)
-                    wlr_keyboard_set_repeat_info(keyboard, 25, 600)
+                    keyboards.append(keyboard)
                     add(keyboard: keyboard)
+                    tellKinds()
                 }
-                case .WLR_INPUT_DEVICE_POINTER => wlr_cursor_attach_input_device(cursor, device)
+                case .WLR_INPUT_DEVICE_POINTER => {
+                    wlr_cursor_attach_input_device(cursor, device)
+                    watch(pointer: device)
+                }
+                case .WLR_INPUT_DEVICE_SWITCH => watch(switch: wlr_switch_from_input_device(device))
                 case .WLR_INPUT_DEVICE_TOUCH => {
                     wlr_cursor_attach_input_device(cursor, device)
                     hasTouch = true
@@ -98,6 +97,7 @@ extension Compositor {
                         wlr_seat_keyboard_notify_modifiers(self.seat, keyboard.pointer(to: \.modifiers))
                     }
 
+                    self.followLayout(of: keyboard)
                     self.tellCommand()
                     if (self.modifiers & JinxMenuV1.Modifier.logo) == 0 {
                         self.endSwitching(isMeant: true)
@@ -111,6 +111,8 @@ extension Compositor {
                 Listener(keyboard.pointer(to: \.base.events.destroy), [weak self] { _ in
                     self?.endSwitching(isMeant: false)
                     self?.watches[keyboard.address] = none
+                    self?.keyboards.removeAll { $0 == keyboard }
+                    self?.tellKinds()
                     self?.tellCommand()
                 }),
             ]
@@ -146,7 +148,10 @@ extension Compositor {
                     return
                 }
 
-                if takes(symbol, wlr_keyboard_get_modifiers(keyboard) & Compositor.menuModifiers) {
+                let held = wlr_keyboard_get_modifiers(keyboard) & Compositor.menuModifiers
+                let isShortcut = (held & ~JinxMenuV1.Modifier.shift) != 0
+                let meant = isShortcut ? Keymap.latin(symbol, event.keycode + 8, keyboard.load().keymap, keyboard.load().xkb_state) : symbol
+                if takes(meant, held) {
                     keptKeys.insert(event.keycode)
                     return
                 }
@@ -171,7 +176,7 @@ extension Compositor {
         }
     }
 
-    /// The keys with a speaker or the signs of a player on them, as xkb calls them.
+    /// The keys with a speaker, a sun or the signs of a player on them, as xkb calls them.
     static fn machineKey(_ symbol: U32) -> U32? {
         match symbol {
             case 0x1008_ff13              => return JinxDesktopV1.MachineKey.volumeUp
@@ -181,6 +186,10 @@ extension Compositor {
             case 0x1008_ff14, 0x1008_ff31 => return JinxDesktopV1.MachineKey.play
             case 0x1008_ff17              => return JinxDesktopV1.MachineKey.next
             case 0x1008_ff16              => return JinxDesktopV1.MachineKey.previous
+            case 0x1008_ff02              => return JinxDesktopV1.MachineKey.brighter
+            case 0x1008_ff03              => return JinxDesktopV1.MachineKey.darker
+            case 0x1008_ff05              => return JinxDesktopV1.MachineKey.keysBrighter
+            case 0x1008_ff06              => return JinxDesktopV1.MachineKey.keysDarker
             case _                        => return none
         }
     }

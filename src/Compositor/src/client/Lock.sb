@@ -64,13 +64,17 @@ async fn lock(_ arguments: String[]) throws {
     }
 }
 
-/// As the shell does, has the screen dimmed and locked after so many milliseconds in
-/// which nothing was done, and says when it is asked to lock.
-async fn waiting(dims: U32, locks: U32) throws {
+/// As the shell does, has the screen dimmed and locked and the computer sleep after so many
+/// milliseconds in which nothing was done, and says when it is asked for that.
+async fn waiting(dims: U32, locks: U32, sleeps: U32) throws {
     let client = try await Connection.open()
     let desktop = JinxDesktopV1 { connection: client, object: try await client.bind(JinxDesktopV1.name) }
-    desktop.setIdle(dim: dims, lock: locks)
+    desktop.setIdle(dim: dims, lock: locks, sleep: sleeps)
     while true {
-        if case .LockAsked = desktop.heard(try await client.next()) { tell("lock asked") }
+        match desktop.heard(try await client.next()) {
+            case .LockAsked  => tell("lock asked")
+            case .SleepAsked => tell("sleep asked")
+            case _           => ()
+        }
     }
 }

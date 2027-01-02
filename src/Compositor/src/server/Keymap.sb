@@ -1,20 +1,109 @@
 module Main
 
 import Sable.Interop
+import Sable.IO
+import Sable.Process
 import Wlroots
 
-/// How the keys of a keyboard are read: as xkeyboard-config's default has it, but
-/// that the keypad always has its digits, as on a mac, whatever Num Lock says.
+/// How the keyboards are read, and how a key that is held repeats.
+@derive(Equatable)
+struct KeyboardSetting {
+    var layouts = "us"
+    var variants = ""
+    var options = ""
+    var after: U32 = 600
+    var rate: U32 = 25
+
+    /// A name of xkeyboard-config's, or some with commas between. It reads files by them.
+    static fn isSound(_ names: String) -> Bool => names.count <= 400 && names.utf8.allSatisfy { byte in
+        (byte >= 0x30 && byte <= 0x3a) || (byte >= 0x41 && byte <= 0x5a) || (byte >= 0x61 && byte <= 0x7a) || [0x2c as U8, 0x2d, 0x5f, 0x2b].contains(byte)
+    }
+
+    var isSound: Bool => !layouts.isEmpty && [layouts, variants, options].allSatisfy { KeyboardSetting.isSound($0) } && after >= 100 && after <= 5_000 && rate <= 200
+
+    /// As it was last, so that what is typed before there is a shell is right already.
+    /// The login window's is in a file of the login's (`JINX_KEYBOARD`): there, whoever had
+    /// the last desktop is to be able to type their password.
+    static fn kept(in folder: String?) -> KeyboardSetting {
+        guard let path = Environment.variables()["JINX_KEYBOARD"] ?? folder.map({ "\($0)/keyboard" }), let text = try? File.read(path) else { return KeyboardSetting() }
+        let parts = text.split("\n").map { String($0) }.toArray()
+        guard parts.count == 6, let after = try? U32.parse(parts[3]), let rate = try? U32.parse(parts[4]) else { return KeyboardSetting() }
+        let its = KeyboardSetting { layouts: parts[0], variants: parts[1], options: parts[2], after: after, rate: rate }
+        return its.isSound ? its : KeyboardSetting()
+    }
+
+    fn keep(in folder: String?) throws {
+        if let folder { try File.write("\(folder)/keyboard", "\(layouts)\n\(variants)\n\(options)\n\(after)\n\(rate)\n") }
+    }
+}
+
+/// The keys as xkeyboard-config has them, but that the keypad always has its digits, as
+/// on a mac, whatever Num Lock says.
 enum Keymap {
     static let options: String = "numpad:mac"
 
-    /// Null where xkeyboard-config is not there. It is the caller's to give back.
-    static unsafe fn make(in context: RawPtr<xkb_context>) -> RawPtr<xkb_keymap> {
-        return options.withCString { options in
-            var names = xkb_rule_names()
-            names.options = options.pointer
-            return Memory.withPointer(to: &names) { xkb_keymap_new_from_names(context, $0, xkb_keymap_compile_flags(rawValue: 0)) }
+    /// By these keys the next of the layouts is typed with, as on a mac.
+    static let turns: String = "grp:ctrl_space_toggle"
+
+    /// Null where there is no such layout, or xkeyboard-config is not there. It is the
+    /// caller's to give back.
+    static unsafe fn make(in context: RawPtr<xkb_context>, _ setting: KeyboardSetting = KeyboardSetting()) -> RawPtr<xkb_keymap> {
+        let all = [Keymap.options, setting.layouts.contains(",") ? Keymap.turns : "", setting.options].filter { !$0.isEmpty }.joined(separator: ",")
+        return all.withCString { options in
+            setting.layouts.withCString { layouts in
+                setting.variants.withCString { variants in
+                    var names = xkb_rule_names()
+                    names.layout = layouts.pointer
+                    names.variant = variants.pointer
+                    names.options = options.pointer
+                    return Memory.withPointer(to: &names) { xkb_keymap_new_from_names(context, $0, xkb_keymap_compile_flags(rawValue: 0)) }
+                }
+            }
         }
+    }
+
+    /// For the tests: what the letters of a keyboard type in each of its layouts, a line
+    /// for each, from Q to P, A to L and Z to M; and what Command with the first of them is.
+    static fn letters(_ setting: KeyboardSetting) -> String {
+        var lines: String[] = []
+        unsafe {
+            let context = xkb_context_new(xkb_context_flags(rawValue: 0))
+            let keymap = setting.isSound ? make(in: context, setting) : .null
+            if keymap.isNull { return "no such layout" }
+            let state = xkb_state_new(keymap)
+            for layout in 0..<xkb_keymap_num_layouts(keymap) {
+                _ = xkb_state_update_mask(state, 0, 0, 0, 0, 0, layout)
+                var typed = ""
+                for key in [16...25, 30...38, 44...50].flatMap({ $0 }) {
+                    let character = xkb_keysym_to_utf32(xkb_state_key_get_one_sym(state, U32(key + 8)))
+                    typed += "\(character == 0 ? '?' : Char.fromCodePoint(value: Int(character)) ?? '?')"
+                }
+
+                let first = xkb_keysym_to_utf32(latin(xkb_state_key_get_one_sym(state, 24), 24, keymap, state))
+                lines.append("\(typed) \(Char.fromCodePoint(value: Int(first)) ?? '?')")
+            }
+
+            xkb_state_unref(state)
+            xkb_keymap_unref(keymap)
+            xkb_context_unref(context)
+        }
+
+        return lines.joined(separator: "\n")
+    }
+
+    /// What a shortcut is known by: where a layout has no Latin letter on a key, that of
+    /// another of the user's layouts.
+    static unsafe fn latin(_ symbol: U32, _ key: U32, _ keymap: RawPtr<xkb_keymap>, _ state: RawPtr<xkb_state>) -> U32 {
+        // A letter of another alphabet, and neither a key such as F1 nor one of the machine's.
+        guard (symbol >= 0x100 && symbol < 0xfd00) || (symbol >= 0x100_0100 && symbol <= 0x110_ffff) else { return symbol }
+        for layout in 0..<xkb_keymap_num_layouts_for_key(keymap, key) {
+            var symbols = RawPtr<xkb_keysym_t>.null
+            let level = xkb_state_key_get_level(state, key, layout)
+            let count = Memory.withPointer(to: &symbols) { xkb_keymap_key_get_syms_by_level(keymap, key, layout, level, $0) }
+            if count > 0 && symbols.load() >= 0x20 && symbols.load() <= 0x7e { return symbols.load() }
+        }
+
+        return symbol
     }
 
     /// What the keypad types on a keyboard that was only just plugged in, by the

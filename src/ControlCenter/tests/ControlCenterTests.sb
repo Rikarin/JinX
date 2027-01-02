@@ -54,13 +54,31 @@ fn aTileAsksForTheOtherAndShowsWhatIs() {
     press(ui, tiles[2])
     expect(said.deeds == [.Quiet(true), .Dark(true), .HideDock(true)])
     // Nothing is otherwise before it is heard of.
-    expect(ui.query(".control-tile control-state").elements.map { $0.text }.toArray() == ["Off", "Off", "Off"])
+    expect(ui.query("control-row control-state").elements.map { $0.text }.toArray() == ["Off", "Off", "Off"])
     center.show(isQuiet: true)
     center.show(isDark: true)
     center.show(hidesDock: true)
-    expect(ui.query(".control-tile control-state").elements.map { $0.text }.toArray() == ["On", "On", "On"] && tiles[0].hasClass("on"))
+    expect(ui.query("control-row control-state").elements.map { $0.text }.toArray() == ["On", "On", "On"] && tiles[0].hasClass("on"))
     press(ui, tiles[1])
     expect(said.deeds.last == .Dark(false) && !said.isLeft)
+}
+
+@test
+fn theDisplayHasWhatItCanDo() {
+    let (ui, center, said) = shown()
+    let tile = ui.query("light-tile").single()
+    ui.run(.Layout)
+    expect(tile.bounds.height == 0)
+    center.show(brightness: -1, isWarm: false)
+    ui.run(.Layout)
+    expect(tile.bounds.height > 0 && ui.query("light-line").single().bounds.height == 0)
+    press(ui, ui.query("light-tile .control-tile").single())
+    expect(said.deeds == [.Night(true)])
+    center.show(brightness: 0.5, isWarm: true)
+    let slider = ui.query("light-line slider").single() as! Slider
+    expect(slider.value == 0.5 && said.deeds.count == 1, "showing it asks for nothing")
+    slider.value = 0.75
+    expect(said.deeds.last == .Brightness(0.75))
 }
 
 @test
@@ -74,7 +92,7 @@ fn theSoundHasASliderAndItsOutputs() {
     center.show(SoundState { devices: [device(1, "Speakers", isChosen: true)], streams: [] })
     ui.run(.Layout)
     expect(tile.bounds.height > 0 && ui.query("sound-name").single().text == "Sound")
-    let slider = ui.query("slider").elements[0] as! Slider
+    let slider = ui.query("sound-line slider").elements[0] as! Slider
     expect(slider.value == 0.5 && said.deeds.isEmpty, "showing it asks for nothing")
     slider.value = 0.25
     expect(said.deeds == [.Sound(.Volume(1, 0.25))])

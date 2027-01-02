@@ -42,15 +42,8 @@ extension Compositor {
     /// the one it prefers.
     unsafe fn mode(for output: RawPtr<wlr_output>) -> RawPtr<wlr_output_mode> {
         if let (width, height) = size {
-            let modes = output.pointer(to: \.modes)
-            var next = modes.load().next
-            while !next.isNull && next != modes {
-                let mode = next.cast(to: U8.self).advanced(by: -MemoryLayout<wlr_output_mode>.offset(of: \.link)).cast(to: wlr_output_mode.self)
-                if mode.load().width == width && mode.load().height == height {
-                    return mode
-                }
-
-                next = next.load().next
+            for mode in modes(of: output) where mode.load().width == width && mode.load().height == height {
+                return mode
             }
         }
 
@@ -80,93 +73,56 @@ extension Compositor {
         return Int(mode.load().width) * 254 / (across * 10) >= 192 ? 2 : 1
     }
 
-    fn add(output: RawPtr<wlr_output>) {
-        unsafe {
-            _ = wlr_output_init_render(output, allocator, renderer)
-            var state = wlr_output_state()
-            let committed = Memory.withPointer(to: &state) { state in
+    /// Puts a screen that is on into the scene: what is at its place in the layout is seen
+    /// on it from now on.
+    unsafe fn show(_ output: RawPtr<wlr_output>, _ at: RawPtr<wlr_output_layout_output>) -> RawPtr<wlr_scene_output> {
+        dropSurvey()
+        screens.append(Screen { output: output })
+        _ = addDesktop(on: output)
+        let shown = wlr_scene_output_create(scene, output)
+        wlr_scene_output_layout_add_output(sceneLayout, at, shown)
+        let watch = Watch()
+        watch.isWarmthDue = warmth > 0
+        watches[output.address] = watch
+        watch.listeners = [
+            Listener(output.pointer(to: \.events.frame), [weak self, weak watch] { _ in
+                let start = monotonicTime()
                 unsafe {
-                    wlr_output_state_init(state)
-                    wlr_output_state_set_enabled(state, true)
-                    let mode = mode(for: output)
-                    if !mode.isNull {
-                        wlr_output_state_set_mode(state, mode)
-                    } else if let (width, height) = size {
-                        wlr_output_state_set_custom_mode(state, width, height, 0)
-                    }
-
-                    wlr_output_state_set_scale(state, CFloat(scale(for: output, mode)))
-
-                    let committed = wlr_output_commit_state(output, state)
-                    wlr_output_state_finish(state)
-                    return committed
-                }
-            }
-
-            if !committed {
-                say("output \(CStr.viewing(output.load().name).string) refused its mode")
-                return
-            }
-
-            dropSurvey()
-            screens.append(Screen { output: output })
-            _ = addDesktop(on: output)
-            let at = wlr_output_layout_add_auto(layout, output)
-            let shown = wlr_scene_output_create(scene, output)
-            wlr_scene_output_layout_add_output(sceneLayout, at, shown)
-
-            let watch = Watch()
-            watches[output.address] = watch
-            watch.listeners = [
-                Listener(output.pointer(to: \.events.frame), [weak self, weak watch] { _ in
-                    let start = monotonicTime()
-                    unsafe {
-                        self?.turnSails(on: output)
-                        self?.slideSpaces(on: output)
-                        self?.placeFlights(on: output)
-                        self?.placeSurvey(on: output, shown)
-                        self?.placeWindows(on: output)
-                        self?.placeShade(on: output)
-                        self?.placeGlass(on: shown)
-                        // Where nothing has changed there is no frame to measure.
-                        if wlr_scene_output_needs_frame(shown) {
-                            self?.keepSlides(from: output, false)
-                            watch?.times.measure(since: start, refresh: output.load().refresh) { options in
-                                unsafe {
-                                    _ = wlr_scene_output_commit(shown, options)
-                                }
-                            }
-
-                            self?.keepSlides(from: output, true)
-                        }
-
-                        self?.drew(on: output)
-
-                        self?.keepFlying(on: output)
-                        var now = monotonicTime()
-                        Memory.withPointer(to: &now) { time in
+                    self?.turnSails(on: output)
+                    self?.slideSpaces(on: output)
+                    self?.placeFlights(on: output)
+                    self?.placeSurvey(on: output, shown)
+                    self?.placeWindows(on: output)
+                    self?.placeShade(on: output)
+                    self?.placeGlass(on: shown)
+                    // Where nothing has changed there is no frame to measure.
+                    let warms = watch?.isWarmthDue ?? false
+                    if warms || wlr_scene_output_needs_frame(shown) {
+                        watch?.isWarmthDue = false
+                        self?.keepSlides(from: output, false)
+                        watch?.times.measure(since: start, refresh: output.load().refresh) { options in
                             unsafe {
-                                wlr_scene_output_send_frame_done(shown, time)
+                                self?.commit(shown, options, warms: warms)
                             }
                         }
-                    }
-                }),
-                Listener(output.pointer(to: \.events.request_state)) { event in
-                    unsafe {
-                        _ = wlr_output_commit_state(output, event.cast(to: wlr_output_event_request_state.self).load().state)
-                    }
-                },
-                Listener(output.pointer(to: \.events.destroy), [weak self] { _ in
-                    self?.lose(output)
-                    self?.watches[output.address] = none
-                }),
-            ]
 
-            let its = output.load()
-            say("output \(CStr.viewing(its.name).string) \(its.width)x\(its.height)\(its.scale > 1 ? ", \(named(scale(of: output))) to a unit" : "")")
-            arrange()
-            showCursorAnew()
-        }
+                        self?.keepSlides(from: output, true)
+                    }
+
+                    self?.drew(on: output)
+
+                    self?.keepFlying(on: output)
+                    var now = monotonicTime()
+                    Memory.withPointer(to: &now) { time in
+                        unsafe {
+                            wlr_scene_output_send_frame_done(shown, time)
+                        }
+                    }
+                }
+            }),
+        ]
+
+        return shown
     }
 
     /// At SIGHUP it says how long the frames took since it was asked last.
@@ -187,7 +143,8 @@ extension Compositor {
     }
 
     /// For the tests: a screen is plugged in at SIGUSR1, and the last pulled out
-    /// at SIGUSR2. At SIGALRM it is as if the GPU had been reset.
+    /// at SIGUSR2. At SIGALRM it is as if the GPU had been reset, and at SIGURG the
+    /// lid is closed, or opened.
     fn plugOnSignals(_ loop: RawPtr<wl_event_loop>) {
         unsafe {
             let act = RawPtr<SignalAct>.allocate(count: 1)
@@ -196,6 +153,8 @@ extension Compositor {
                 unsafe {
                     if signal == 14 {
                         self.renewRenderer()
+                    } else if signal == 23 {
+                        self.lid(isClosed: !self.isLidClosed)
                     } else if signal == 10 {
                         _ = wlr_headless_add_output(last.load().backend, 640, 480)
                     } else {
@@ -204,7 +163,7 @@ extension Compositor {
                 }
             } })
 
-            for signal in [10 as CInt, 12, 14] { // SIGUSR1, SIGUSR2, SIGALRM
+            for signal in [10 as CInt, 12, 14, 23] { // SIGUSR1, SIGUSR2, SIGALRM, SIGURG
                 _ = wl_event_loop_add_signal(loop, signal, cFunction(actOnSignal), act.cast(to: Opaque.self))
             }
         }

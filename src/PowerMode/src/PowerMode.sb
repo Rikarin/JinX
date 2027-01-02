@@ -1,0 +1,59 @@
+/// Has the computer save power.
+module PowerModeService
+
+import Sable.IO
+public import Services
+
+/// What there is for it: the firmware's own word where it has one, which also slows the
+/// fans and cools the lap, or else that of each processor. `PowerMode` is the contract.
+public struct Saver: PowerMode {
+    /// "/sys", but in the tests.
+    let folder: String
+
+    public init(in folder: String = "/sys") {
+        self.folder = folder
+    }
+
+    var profile: String => "\(folder)/firmware/acpi/platform_profile"
+
+    /// A file for each of the processor's policies, that take the words of them all.
+    var policies: String[] {
+        get {
+            let root = "\(folder)/devices/system/cpu/cpufreq"
+            return ((try? Directory.list(root)) ?? []).map { "\(root)/\($0)/energy_performance_preference" }.filter { File.exists($0) }.toArray().sorted()
+        }
+    }
+
+    /// What is to be written to save power and to save none, and where.
+    var files: (paths: String[], saving: String, usual: String)? {
+        get {
+            let choices = Saver.words(of: "\(profile)_choices")
+            for word in ["low-power", "quiet"] {
+                if choices.contains(word) && choices.contains("balanced") { return ([profile], word, "balanced") }
+            }
+
+            let policies = policies
+            guard let first = policies.first, Saver.words(of: first.replacing("_preference", with: "_available_preferences")).contains("power") else { return none }
+            return (policies, "power", "default")
+        }
+    }
+
+    static fn words(of path: String) -> String[] => ((try? File.read(path)) ?? "").trimmed().split(separator: ' ').map { String($0) }.toArray()
+
+    public async fn canSave() throws -> Bool => files != none
+    public async fn isSaving() throws -> Bool => files.map { its in Saver.words(of: its.paths[0]) == [its.saving] } ?? false
+
+    public async fn setSaving(_ isSaving: Bool) throws {
+        let now = try await self.isSaving()
+        // As it is set by whoever made the computer, where nothing was saved before.
+        if isSaving == now { return }
+        guard let files else { throw ServiceError(ServiceError.failed, "this computer cannot save power") }
+        for path in files.paths {
+            do {
+                try File.write(path, isSaving ? files.saving : files.usual)
+            } catch {
+                throw ServiceError(ServiceError.failed, "\(path) is not written: \(error)")
+            }
+        }
+    }
+}

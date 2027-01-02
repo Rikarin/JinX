@@ -1,0 +1,51 @@
+module Readings
+
+import Sable.IO
+
+/// The layouts that a keyboard can have, as xkeyboard-config lists them.
+public struct KeyboardLayouts: Sendable {
+    @derive(Equatable)
+    public struct Layout: Sendable {
+        /// "de", or "de(nodeadkeys)".
+        public let name: String
+
+        /// In English, as they have it: "German (no dead keys)".
+        public let title: String
+    }
+
+    /// In the order of their titles.
+    public let all: Layout[]
+
+    public static var system: KeyboardLayouts => KeyboardLayouts((try? File.read("/usr/share/X11/xkb/rules/base.lst")) ?? "")
+
+    /// Of such a list.
+    public init(_ text: String) {
+        var (found, part): (Layout[], String) = ([], "")
+        for line in text.split("\n") {
+            if line.hasPrefix("!") {
+                part = String(line.dropFirst(1)).trimmed()
+                continue
+            }
+
+            let its = line.trimmed()
+            guard let end = its.firstIndex(of: ' ') else { continue }
+            let (name, rest) = (String(its[..<end]), String(its[end...]).trimmed())
+            if part == "layout" {
+                // Made by the user, where there is none.
+                if name != "custom" { found.append(Layout { name: name, title: rest }) }
+            } else if part == "variant", let colon = rest.firstIndex(of: ':') {
+                found.append(Layout { name: "\(rest[..<colon])(\(name))", title: String(rest[colon...].dropFirst(1)).trimmed() })
+            }
+        }
+
+        all = found.sorted { $0.title < $1.title }
+    }
+
+    public fn title(of name: String) -> String => all.first { $0.name == name }?.title ?? name
+
+    /// Two or three letters for the menu bar.
+    public static fn sign(of name: String) -> String {
+        let end = name.firstIndex(of: '(')
+        return String((end.map { String(name[..<$0]) } ?? name).prefix(3)).uppercased()
+    }
+}

@@ -1,0 +1,295 @@
+module Services
+
+import DBus
+
+// What the user has of what the computer is used by, and of when it rests. Settings of the
+// shell, which has the compositor and the system do them.
+
+/// How the keyboards are read.
+@derive(Equatable)
+public struct KeyboardSettings: Sendable {
+    /// As xkeyboard-config calls them, a variant behind it: "us", "de(nodeadkeys)". The
+    /// first is the one that is typed with after logging in.
+    public var layouts: String[] = ["us"]
+
+    /// Milliseconds until a key that is held repeats, and how often a second it then does,
+    /// 0 for never.
+    public var after: Int = 600
+    public var rate: Int = 25
+
+    /// What Caps Lock is, a word of `capitals`.
+    public var capsLock: String = "caps"
+
+    /// Whether Command is where Alt is, beside the space bar, as on a mac's keyboard.
+    public var swapsCommand: Bool = false
+
+    public init() { }
+
+    public static let capitals: String[] = ["caps", "control", "escape", "none"]
+
+    /// The most that there can be at once.
+    public static let most: Int = 4
+
+    /// A layout's name and its variant's.
+    public static fn parts(of layout: String) -> (name: String, variant: String) {
+        guard let open = layout.firstIndex(of: '('), layout.hasSuffix(")") else { return (layout, "") }
+        return (String(layout[..<open]), String(layout[open...].dropFirst(1).dropLast(1)))
+    }
+
+    /// As xkeyboard-config has them, each with commas between.
+    public var names: (layouts: String, variants: String, options: String) {
+        get {
+            let parts = layouts.prefix(KeyboardSettings.most).map { KeyboardSettings.parts(of: $0) }.toArray()
+            var options: String[] = []
+            match capsLock {
+                case "control" => options.append("ctrl:nocaps")
+                case "escape"  => options.append("caps:escape")
+                case "none"    => options.append("caps:none")
+                case _         => ()
+            }
+
+            if swapsCommand { options.append("altwin:swap_alt_win") }
+            return (parts.map { $0.name }.joined(separator: ","), parts.map { $0.variant }.joined(separator: ","), options.joined(separator: ","))
+        }
+    }
+
+    fn with(_ values: [String: Variant]) -> KeyboardSettings {
+        var its = self
+        if let list = values["keyboard.layouts"] {
+            let layouts = list.held.compactMap { $0.text }.filter { !$0.isEmpty }.toArray()
+            its.layouts = layouts.isEmpty ? ["us"] : layouts
+        }
+
+        its.after = values["keyboard.repeats-after"]?.number ?? after
+        its.rate = values["keyboard.repeat-rate"]?.number ?? rate
+        its.capsLock = values["keyboard.caps-lock"]?.text ?? capsLock
+        its.swapsCommand = values["keyboard.swaps-command"]?.isTrue ?? swapsCommand
+        return its
+    }
+
+    fn values(besides others: KeyboardSettings) -> [String: Variant] {
+        var values: [String: Variant] = [:]
+        if layouts != others.layouts {
+            values["keyboard.layouts"] = .List("s", layouts.map { Variant.Text($0) }.toArray())
+        }
+
+        if after != others.after { values["keyboard.repeats-after"] = .Long(after) }
+        if rate != others.rate { values["keyboard.repeat-rate"] = .Long(rate) }
+        if capsLock != others.capsLock { values["keyboard.caps-lock"] = .Text(capsLock) }
+        if swapsCommand != others.swapsCommand { values["keyboard.swaps-command"] = .Flag(swapsCommand) }
+        return values
+    }
+
+    static let declarations: SettingDeclaration[] = [
+        SettingDeclaration { name: "keyboard.layouts", standard: .List("s", [.Text("us")]), limits: [], choices: [], summary: "The layouts of the keyboards, as xkeyboard-config calls them" },
+        SettingDeclaration { name: "keyboard.repeats-after", standard: .Long(600), limits: [150, 2000], choices: [], summary: "After how many milliseconds a key that is held repeats" },
+        SettingDeclaration { name: "keyboard.repeat-rate", standard: .Long(25), limits: [0, 100], choices: [], summary: "How often a second it repeats, or 0" },
+        SettingDeclaration { name: "keyboard.caps-lock", standard: .Text("caps"), limits: [], choices: capitals, summary: "What Caps Lock is" },
+        SettingDeclaration { name: "keyboard.swaps-command", standard: .Flag(false), limits: [], choices: [], summary: "Whether Command and Option are the other way round, as on a PC's keyboard they are" },
+    ]
+}
+
+/// How mice, or trackpads, point and scroll.
+@derive(Equatable)
+public struct PointingSettings: Sendable {
+    /// From -100 to 100.
+    public var speed: Int = 0
+
+    /// Whether what is scrolled goes with the fingers.
+    public var isNatural: Bool
+    public var isLeftHanded: Bool = false
+
+    /// A mouse's: whether it goes as far as the hand did, however fast that was.
+    public var isEven: Bool = false
+
+    /// A trackpad's: whether a tap is a press, whether the other button is the lower right
+    /// corner and not two fingers, and whether three fingers drag.
+    public var taps: Bool = false
+    public var usesCorner: Bool = false
+    public var drags: Bool = false
+
+    public init(isNatural: Bool) {
+        self.isNatural = isNatural
+    }
+
+    fn with(_ values: [String: Variant], _ kind: String) -> PointingSettings {
+        var its = self
+        its.speed = values["\(kind).speed"]?.number ?? speed
+        its.isNatural = values["\(kind).natural"]?.isTrue ?? isNatural
+        its.isLeftHanded = values["\(kind).left-handed"]?.isTrue ?? isLeftHanded
+        its.isEven = values["\(kind).even"]?.isTrue ?? isEven
+        its.taps = values["\(kind).taps"]?.isTrue ?? taps
+        its.usesCorner = values["\(kind).corner"]?.isTrue ?? usesCorner
+        its.drags = values["\(kind).drags"]?.isTrue ?? drags
+        return its
+    }
+
+    fn values(besides others: PointingSettings, _ kind: String) -> [String: Variant] {
+        var values: [String: Variant] = [:]
+        if speed != others.speed { values["\(kind).speed"] = .Long(speed) }
+        if isNatural != others.isNatural { values["\(kind).natural"] = .Flag(isNatural) }
+        if isLeftHanded != others.isLeftHanded { values["\(kind).left-handed"] = .Flag(isLeftHanded) }
+        if isEven != others.isEven { values["\(kind).even"] = .Flag(isEven) }
+        if taps != others.taps { values["\(kind).taps"] = .Flag(taps) }
+        if usesCorner != others.usesCorner { values["\(kind).corner"] = .Flag(usesCorner) }
+        if drags != others.drags { values["\(kind).drags"] = .Flag(drags) }
+        return values
+    }
+
+    static let declarations: SettingDeclaration[] = [
+        SettingDeclaration { name: "mouse.speed", standard: .Long(0), limits: [-100, 100], choices: [], summary: "How fast a mouse is" },
+        SettingDeclaration { name: "mouse.natural", standard: .Flag(false), limits: [], choices: [], summary: "Whether what is scrolled with a mouse goes with the finger" },
+        SettingDeclaration { name: "mouse.left-handed", standard: .Flag(false), limits: [], choices: [], summary: "Whether the buttons of a mouse are the other way round" },
+        SettingDeclaration { name: "mouse.even", standard: .Flag(false), limits: [], choices: [], summary: "Whether a mouse goes as far as the hand did, however fast" },
+        SettingDeclaration { name: "trackpad.speed", standard: .Long(0), limits: [-100, 100], choices: [], summary: "How fast a trackpad is" },
+        SettingDeclaration { name: "trackpad.natural", standard: .Flag(true), limits: [], choices: [], summary: "Whether what is scrolled on a trackpad goes with the fingers" },
+        SettingDeclaration { name: "trackpad.left-handed", standard: .Flag(false), limits: [], choices: [], summary: "Whether the buttons of a trackpad are the other way round" },
+        SettingDeclaration { name: "trackpad.taps", standard: .Flag(false), limits: [], choices: [], summary: "Whether a tap on a trackpad is a press" },
+        SettingDeclaration { name: "trackpad.corner", standard: .Flag(false), limits: [], choices: [], summary: "Whether the lower right corner is a trackpad's other button, and not two fingers" },
+        SettingDeclaration { name: "trackpad.drags", standard: .Flag(false), limits: [], choices: [], summary: "Whether three fingers on a trackpad drag" },
+    ]
+}
+
+/// A warmer light in the evening.
+@derive(Equatable)
+public struct NightSettings: Sendable {
+    public var isOn: Bool = false
+
+    /// Whether it turns on and off by itself, and when, in minutes of the day.
+    public var isScheduled: Bool = false
+    public var from: Int = 22 * 60
+    public var until: Int = 7 * 60
+
+    /// How much, in percent.
+    public var warmth: Int = 50
+
+    public init() { }
+
+    fn with(_ values: [String: Variant]) -> NightSettings {
+        var its = self
+        its.isOn = values["night.on"]?.isTrue ?? isOn
+        its.isScheduled = values["night.schedule"]?.isTrue ?? isScheduled
+        its.from = values["night.from"]?.number ?? from
+        its.until = values["night.until"]?.number ?? until
+        its.warmth = values["night.warmth"]?.number ?? warmth
+        return its
+    }
+
+    fn values(besides others: NightSettings) -> [String: Variant] {
+        var values: [String: Variant] = [:]
+        if isOn != others.isOn { values["night.on"] = .Flag(isOn) }
+        if isScheduled != others.isScheduled { values["night.schedule"] = .Flag(isScheduled) }
+        if from != others.from { values["night.from"] = .Long(from) }
+        if until != others.until { values["night.until"] = .Long(until) }
+        if warmth != others.warmth { values["night.warmth"] = .Long(warmth) }
+        return values
+    }
+
+    static let declarations: SettingDeclaration[] = [
+        SettingDeclaration { name: "night.on", standard: .Flag(false), limits: [], choices: [], summary: "Whether the displays have a warmer light" },
+        SettingDeclaration { name: "night.schedule", standard: .Flag(false), limits: [], choices: [], summary: "Whether that turns on and off by itself" },
+        SettingDeclaration { name: "night.from", standard: .Long(1320), limits: [0, 1439], choices: [], summary: "When it turns on, in minutes of the day" },
+        SettingDeclaration { name: "night.until", standard: .Long(420), limits: [0, 1439], choices: [], summary: "When it turns off, in minutes of the day" },
+        SettingDeclaration { name: "night.warmth", standard: .Long(50), limits: [1, 100], choices: [], summary: "How much warmer, in percent" },
+    ]
+}
+
+/// When the computer rests. A closed lid is not among it: the computer always sleeps then,
+/// unless it has another display.
+@derive(Equatable)
+public struct PowerSettings: Sendable {
+    /// After how many minutes without doing anything it sleeps, 0 for never.
+    public var onBattery: Int = 15
+    public var onMains: Int = 0
+
+    /// When it saves power and is slower for it, a word of `times`.
+    public var saves: String = "never"
+
+    public init() { }
+
+    public static let times: String[] = ["never", "battery", "always"]
+
+    public fn sleepsAfter(isOnBattery: Bool) -> Int => isOnBattery ? onBattery : onMains
+    public fn isSaving(isOnBattery: Bool) -> Bool => saves == "always" || (saves == "battery" && isOnBattery)
+
+    fn with(_ values: [String: Variant]) -> PowerSettings {
+        var its = self
+        its.onBattery = values["sleep.on-battery"]?.number ?? onBattery
+        its.onMains = values["sleep.on-mains"]?.number ?? onMains
+        its.saves = values["power.saves"]?.text ?? saves
+        return its
+    }
+
+    fn values(besides others: PowerSettings) -> [String: Variant] {
+        var values: [String: Variant] = [:]
+        if onBattery != others.onBattery { values["sleep.on-battery"] = .Long(onBattery) }
+        if onMains != others.onMains { values["sleep.on-mains"] = .Long(onMains) }
+        if saves != others.saves { values["power.saves"] = .Text(saves) }
+        return values
+    }
+
+    static let declarations: SettingDeclaration[] = [
+        SettingDeclaration { name: "sleep.on-battery", standard: .Long(15), limits: [0, 720], choices: [], summary: "After how many minutes without doing anything the computer sleeps on its battery, or 0" },
+        SettingDeclaration { name: "sleep.on-mains", standard: .Long(0), limits: [0, 720], choices: [], summary: "After how many minutes without doing anything the computer sleeps when it is plugged in, or 0" },
+        SettingDeclaration { name: "power.saves", standard: .Text("never"), limits: [], choices: times, summary: "When the computer saves power, and is slower for it" },
+    ]
+}
+
+/// All of them.
+@derive(Equatable)
+public struct DeviceSettings: Sendable {
+    public var keyboard: KeyboardSettings = KeyboardSettings()
+    public var mouse: PointingSettings = PointingSettings(isNatural: false)
+    public var trackpad: PointingSettings = PointingSettings(isNatural: true)
+    public var night: NightSettings = NightSettings()
+    public var power: PowerSettings = PowerSettings()
+
+    public init() { }
+
+    /// Of values of the shell's settings. What is not among them is as `self` has it.
+    public fn with(_ values: [String: Variant]) -> DeviceSettings {
+        var its = self
+        its.keyboard = keyboard.with(values)
+        its.mouse = mouse.with(values, "mouse")
+        its.trackpad = trackpad.with(values, "trackpad")
+        its.night = night.with(values)
+        its.power = power.with(values)
+        return its
+    }
+
+    /// What of them is another than in others, as the settings have it.
+    public fn values(besides others: DeviceSettings) -> [String: Variant] {
+        var all: [String: Variant] = [:]
+        for values in [keyboard.values(besides: others.keyboard), mouse.values(besides: others.mouse, "mouse"), trackpad.values(besides: others.trackpad, "trackpad"), night.values(besides: others.night), power.values(besides: others.power)] {
+            for (name, value) in values {
+                all[name] = value
+            }
+        }
+
+        return all
+    }
+
+    /// Tells how they are, and again each time that is other, for as long as the connection
+    /// is there.
+    public static async fn follow(_ connection: Connection, _ told: @escaping @Sendable (DeviceSettings) -> ()) throws {
+        let store = SettingsClient(connection)
+        // Before it is read, or a change in between is missed.
+        let changes = try await store.changed.values()
+        var values: [String: Variant] = [:]
+        for state in try await store.list(ShellSettings.domain) {
+            values[state.declaration.name] = state.value
+        }
+
+        var now = DeviceSettings().with(values)
+        told(now)
+        for await change in changes where change.domain == ShellSettings.domain {
+            let next = now.with(change.values)
+            if next != now {
+                now = next
+                told(next)
+            }
+        }
+    }
+
+    static let declarations: SettingDeclaration[] = [KeyboardSettings.declarations, PointingSettings.declarations, NightSettings.declarations, PowerSettings.declarations].flatMap { $0 }.toArray()
+}

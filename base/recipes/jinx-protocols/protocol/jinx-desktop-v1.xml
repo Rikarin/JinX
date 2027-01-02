@@ -255,6 +255,79 @@
       </description>
       <arg name="dim" type="uint" summary="when the screen is dimmed"/>
       <arg name="lock" type="uint" summary="when lock_asked is sent"/>
+      <arg name="sleep" type="uint" summary="when sleep_asked is sent"/>
+    </request>
+
+    <enum name="input_kind" bitfield="true">
+      <entry name="keyboard" value="1"/>
+      <entry name="mouse" value="2"/>
+      <entry name="trackpad" value="4"/>
+    </enum>
+
+    <enum name="pointing" bitfield="true">
+      <entry name="natural" value="1" summary="what is scrolled goes with the fingers"/>
+      <entry name="left_handed" value="2" summary="the buttons are the other way round"/>
+      <entry name="even" value="4" summary="as far as the hand went, however fast"/>
+      <entry name="taps" value="8" summary="a tap is a press"/>
+      <entry name="corner" value="16" summary="the lower right corner is the other button, and not two fingers"/>
+      <entry name="drags" value="32" summary="three fingers drag"/>
+    </enum>
+
+    <request name="set_keyboard">
+      <description summary="how all keyboards are read">
+        At once, also by what has the keyboard. It is kept for the next start. Where a
+        layout is not known nothing changes. keyboard_layout follows.
+      </description>
+      <arg name="layouts" type="string" summary="as xkeyboard-config calls them, with commas between: us,de"/>
+      <arg name="variants" type="string" summary="as many, each of which may be empty"/>
+      <arg name="options" type="string" summary="xkeyboard-config's, with commas between"/>
+      <arg name="after" type="uint" summary="milliseconds until a key that is held repeats"/>
+      <arg name="rate" type="uint" summary="how often a second it does, 0 for never"/>
+    </request>
+
+    <request name="use_keyboard_layout">
+      <description summary="type with another of the layouts"/>
+      <arg name="index" type="uint"/>
+    </request>
+
+    <request name="set_pointing">
+      <description summary="how all mice or all trackpads point and scroll">
+        At once, and for each that is plugged in later. What a device cannot do is
+        ignored.
+      </description>
+      <arg name="kind" type="uint" enum="input_kind" summary="mouse or trackpad"/>
+      <arg name="speed" type="int" summary="-100 to 100, 0 is the device's own"/>
+      <arg name="flags" type="uint" enum="pointing"/>
+    </request>
+
+    <request name="set_display">
+      <description summary="how a display is to be">
+        Nothing changes before apply_displays.
+      </description>
+      <arg name="name" type="string" summary="as display calls it"/>
+      <arg name="is_on" type="uint"/>
+      <arg name="x" type="int" summary="where its upper left corner is, in units of the desktop"/>
+      <arg name="y" type="int"/>
+      <arg name="scale" type="uint" summary="pixels to a unit, in quarters"/>
+      <arg name="turns" type="uint" summary="quarter turns counterclockwise, 0 to 3"/>
+      <arg name="width" type="int" summary="of its mode, in pixels"/>
+      <arg name="height" type="int"/>
+      <arg name="refresh" type="int" summary="in thousandths of a hertz"/>
+    </request>
+
+    <request name="apply_displays">
+      <description summary="all that set_display said">
+        It is kept for this set of displays, and is so again whenever exactly these are
+        there. What a display refuses it does not do, one always stays on, and two
+        never overlap: how all are then is sent, as after any other change.
+      </description>
+    </request>
+
+    <request name="set_warmth">
+      <description summary="less blue light">
+        0 is as it is, 100 the least. Only a display with a table for its colors can.
+      </description>
+      <arg name="percent" type="uint"/>
     </request>
 
     <enum name="capture_part">
@@ -506,6 +579,61 @@
       <arg name="serial" type="uint"/>
     </event>
 
+    <event name="sleep_asked">
+      <description summary="nothing was done for as long as set_idle says"/>
+    </event>
+
+    <event name="input_devices">
+      <description summary="what there is to type and point with">
+        Right after binding, and as one comes or goes.
+      </description>
+      <arg name="kinds" type="uint" enum="input_kind"/>
+    </event>
+
+    <event name="keyboard_layout">
+      <description summary="which of the layouts is typed with">
+        Right after binding, after set_keyboard, and as the keys for it were pressed.
+      </description>
+      <arg name="index" type="uint"/>
+      <arg name="count" type="uint"/>
+    </event>
+
+    <enum name="display_flag" bitfield="true">
+      <entry name="on" value="1"/>
+      <entry name="built_in" value="2" summary="the computer's own"/>
+      <entry name="warms" value="4" summary="set_warmth does something"/>
+      <entry name="closed" value="8" summary="the lid is over it"/>
+    </enum>
+
+    <event name="display">
+      <description summary="a display, and how it is">
+        Each there is, followed by its modes and, after the last, displays_done: right
+        after binding and after any change.
+      </description>
+      <arg name="name" type="string" summary="of its connector, as wl_output has it"/>
+      <arg name="title" type="string" summary="who made it, and what"/>
+      <arg name="flags" type="uint" enum="display_flag"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="scale" type="uint"/>
+      <arg name="turns" type="uint"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+      <arg name="refresh" type="int"/>
+    </event>
+
+    <event name="display_mode">
+      <description summary="one of the modes of the display before"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+      <arg name="refresh" type="int"/>
+      <arg name="is_preferred" type="uint"/>
+    </event>
+
+    <event name="displays_done">
+      <description summary="those were all"/>
+    </event>
+
     <enum name="machine_key">
       <entry name="volume_up" value="1"/>
       <entry name="volume_down" value="2"/>
@@ -514,6 +642,10 @@
       <entry name="play" value="5" summary="or pause"/>
       <entry name="next" value="6"/>
       <entry name="previous" value="7"/>
+      <entry name="brighter" value="8" summary="the display"/>
+      <entry name="darker" value="9"/>
+      <entry name="keys_brighter" value="10" summary="the light below the keys"/>
+      <entry name="keys_darker" value="11"/>
     </enum>
 
     <event name="machine_key">

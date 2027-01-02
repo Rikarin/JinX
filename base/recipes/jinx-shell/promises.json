@@ -7,5 +7,6 @@
   {"name": "suspend", "promise": "Sleeping is asked for at a socket", "unit": "jinx-power@suspend.socket"},
   {"name": "suspend-socket", "promise": "Only a shell asks for it", "file": "/run/jinx/power/suspend", "is": "socket", "mode": "0660", "owner": "root:jinx-power"},
   {"name": "approval-socket", "promise": "Only the system has the shell ask for a password", "file": "/run/jinx/approval/1000", "is": "socket", "mode": "0600", "owner": "root:root"},
+  {"name": "devices", "promise": "The settings hear which displays there are", "run": ["/usr/bin/systemd-run", "--quiet", "--pipe", "--wait", "--uid=1000", "--setenv=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus", "/usr/bin/bash", "-c", "[[ $(busctl --user call io.jinx.Devices /io/jinx/Devices io.jinx.Devices State) == '('*Virtual-* ]] && echo known"], "says": "known"},
   {"name": "power-group", "promise": "Nobody's programs are in the group that restarts and shuts down", "run": ["/usr/bin/bash", "-c", "while IFS=: read -r name _ _ members; do [ \"$name\" != jinx-power ] || echo \"members: $members.\"; done < /etc/group"], "says": "members: ."}
 ]

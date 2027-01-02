@@ -8,6 +8,7 @@ import Wlroots
 /// The listeners of one object, let go of together.
 final class Watch {
     let times: FrameTimes = FrameTimes()
+    var isWarmthDue = false
     var listeners: Listener[] = [] // sable:allow unused_internal: each hears for as long as it is kept
 }
 
@@ -62,6 +63,27 @@ final class Compositor {
     /// The shell's surfaces, and the screens there are.
     var parts: DesktopPart[] = []
     var screens: Screen[] = []
+
+    /// All that are plugged in; `screens` are those that are on.
+    var displays: Display[] = []
+    let arrangements: Arrangements = Arrangements(in: Environment.variables()["STATE_DIRECTORY"])
+
+    /// What set_display said since the last apply_displays.
+    var displayWishes: [String: DisplaySetting] = [:]
+    var isLidClosed = false
+
+    /// While some are where they are to be, and others are not yet.
+    var isMovingDisplays = false
+
+    /// How much less blue the screens show, in percent.
+    var warmth: U32 = 0
+
+    /// How keys are read, and by what is pointed.
+    var keyboardSetting: KeyboardSetting = .kept(in: Environment.variables()["STATE_DIRECTORY"])
+    var keyboards: RawPtr<wlr_keyboard>[] = []
+    var layoutUsed: U32 = 0
+    var pointers: RawPtr<wlr_input_device>[] = []
+    var pointing: [U32: PointingSetting] = [:]
     weak var clickedPart: DesktopPart? = none
 
     /// In the order they were last active, the active one last.
@@ -260,7 +282,7 @@ final class Compositor {
                 plugOnSignals(loop)
             }
 
-            listen(backend.pointer(to: \.events.new_output), [weak self] { self?.add(output: $0.cast(to: wlr_output.self)) })
+            listen(backend.pointer(to: \.events.new_output), [weak self] { self?.plug($0.cast(to: wlr_output.self)) })
             watchInput()
             offerExtensions()
             offerRequests()

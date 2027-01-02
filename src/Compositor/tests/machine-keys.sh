@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The keys with a speaker on them are the shell's: no window hears of them, and the shell
+# The keys with a speaker or a sun on them are the shell's: no window hears of them, and the shell
 # is told as each goes down and up, also while the screen is locked.
 # usage: machine-keys.sh <program> <client>
 set -euo pipefail
@@ -21,8 +21,10 @@ wtype -M shift -k XF86AudioMute -m shift
 says 'key 3 down'
 wtype -k XF86AudioMicMute -k XF86AudioPlay -k XF86AudioNext -k XF86AudioPrev
 for key in 4 5 6 7; do says "key $key down"; says "key $key up"; done
+wtype -k XF86MonBrightnessUp -k XF86MonBrightnessDown
+for key in 8 9; do says "key $key down"; says "key $key up"; done
 # Any other is no such key.
 wtype a
-[ "$(grep -c '^key' "$work/said-shell")" = 14 ] || fail 'something else was a key of the machine'
+[ "$(grep -c '^key' "$work/said-shell")" = 18 ] || fail 'something else was a key of the machine'
 stop
 echo 'machine-keys: the shell hears of them, and nobody else'

@@ -1,0 +1,28 @@
+module ReadingsTests
+
+import Readings
+import Sable.Testing
+
+@test
+fn theLayoutsAreReadWithTheirVariants() {
+    let list = KeyboardLayouts("""
+        ! model
+          pc105           Generic 105-key PC
+
+        ! layout
+          us              English (US)
+          de              German
+          custom          A user-defined custom Layout
+
+        ! variant
+          nodeadkeys      de: German (no dead keys)
+          dvorak          us: English (Dvorak)
+
+        ! option
+          grp             Switching to another layout
+        """)
+    expect(list.all.map { $0.name }.toArray() == ["us(dvorak)", "us", "de", "de(nodeadkeys)"])
+    expect(list.title(of: "de(nodeadkeys)") == "German (no dead keys)" && list.title(of: "xx") == "xx")
+    expect(KeyboardLayouts.sign(of: "de(nodeadkeys)") == "DE" && KeyboardLayouts.sign(of: "latam") == "LAT")
+    expect(KeyboardLayouts("").all.isEmpty)
+}

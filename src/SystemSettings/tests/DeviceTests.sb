@@ -1,0 +1,123 @@
+module SystemSettingsTests
+
+import Anbu
+import Anbu.Controls
+import JinX
+import Sable.Testing
+import SystemSettingsApp
+
+let sharp: ScreenMode = ScreenMode { width: 2560, height: 1600, refresh: 60_000, isPreferred: true }
+let fast: ScreenMode = ScreenMode { width: 2560, height: 1600, refresh: 120_000, isPreferred: false }
+let coarse: ScreenMode = ScreenMode { width: 1280, height: 800, refresh: 59_940, isPreferred: false }
+
+fn display(_ name: String, x: I32 = 0, y: I32 = 0) -> DisplayState =>
+    DisplayState { name: name, title: "Acme \(name)", isOn: true, isBuiltIn: name == "eDP-1", isClosed: false, x: x, y: y, scale: 8, turns: 0, mode: sharp, modes: [sharp, fast, coarse], brightness: name == "eDP-1" ? 0.5 : -1 }
+
+fn state(_ displays: DisplayState[]) -> DevicesState {
+    var its = DevicesState.unknown
+    its.displays = displays
+    return its
+}
+
+@test
+fn aDisplayIsPutAlongAnother() {
+    let plan = DisplayPlan(displays: [display("eDP-1"), display("DP-2", x: 1280)], chosen: "")
+    // Each is 1280 by 800. Dropped a little off, it is level with the other.
+    expect(plan.settled("DP-2", at: (x: 1310, y: 40)) == (x: 1280, y: 0))
+    expect(plan.settled("DP-2", at: (x: -1100, y: 300)) == (x: -1280, y: 300))
+    expect(plan.settled("DP-2", at: (x: 20, y: -900)) == (x: 0, y: -800))
+    expect(plan.settled("DP-2", at: (x: 200, y: 700)) == (x: 200, y: 800))
+    // Far away it still touches, and it is never over a third.
+    expect(plan.settled("DP-2", at: (x: 9000, y: 5000)).x <= 1280)
+    let three = DisplayPlan(displays: [display("eDP-1"), display("DP-2", x: 1280), display("DP-3", x: 2560)], chosen: "")
+    expect(three.settled("DP-3", at: (x: 1200, y: 10)) != (x: 1280, y: 0))
+}
+
+@test(timeout: .seconds(30))
+fn aDisplayIsChangedHere() {
+    let trial = Trial()
+    trial.base.choose("View", "Displays")
+    expect(trial.all("display-map").isEmpty && trial.all("select").isEmpty)
+    var now = state([display("eDP-1")])
+    trial.settings.devices.value = now
+    trial.base.turn()
+    // One display has nothing to be arranged with: its light, scale, resolution, rate and rotation.
+    expect(trial.all("display-map").isEmpty && trial.all("select").count == 4 && trial.all("slider").count == 1)
+    (trial.all("slider")[0] as! Slider).value = 0.25
+    (trial.all("select")[1] as! Select).value = "1280 × 800"
+    trial.base.turn { trial.asked.withLock { $0.count == 2 } }
+    var wish = display("eDP-1").wish
+    wish.mode = coarse
+    expect(trial.asked.withLock { $0 } == [.Brightness("eDP-1", 0.25), .Arrange([wish])])
+
+    // Another, which is dragged to the left of it.
+    now.displays.append(display("DP-2", x: 1280))
+    now.isTrial = true
+    trial.settings.devices.value = now
+    trial.base.turn()
+    expect(trial.button("Keep") != none && trial.all("display-tile").count == 2)
+    // By hand, over the other one and beyond the edge of the map.
+    let (document, tile) = (trial.base.running.document, trial.all("display-tile")[1])
+    let (x, y) = (tile.bounds.x + 10, tile.bounds.y + 10)
+    document.dispatch(PointerEvent(phase: .Move, x: x, y: y))
+    document.dispatch(PointerEvent(phase: .Down, x: x, y: y, button: .Primary))
+    for step in [-100, -250, -400] as F32[] {
+        document.dispatch(PointerEvent(phase: .Move, x: x + step, y: y + 3))
+    }
+
+    document.dispatch(PointerEvent(phase: .Up, x: x - 400, y: y + 3, button: .Primary))
+    trial.base.turn { trial.asked.withLock { $0.count == 3 } }
+    var moved = display("DP-2").wish
+    moved.x = -1280
+    expect(trial.asked.withLock { $0.last! } == .Arrange([moved]))
+    trial.base.click("Keep")
+    trial.base.turn { !words(in: trial.all("pane-problem")[0]).isEmpty }
+    expect(words(in: trial.all("pane-problem")[0]) == "The disk is full.")
+    trial.end()
+}
+
+@test(timeout: .seconds(30))
+fn theKeyboardAndWhatPointsAreSetHere() {
+    let trial = Trial()
+    trial.base.choose("View", "Keyboard")
+    trial.base.turn()
+    expect(trial.all("layout-row").count == 1 && trial.button("Remove us") == none, "one always stays")
+    trial.settings.changeInputs { $0.keyboard.layouts = ["us", "de"] }
+    trial.base.turn()
+    expect(trial.all("layout-row").count == 2)
+    (trial.all("select")[0] as! Select).value = "Escape"
+    trial.base.turn { trial.inputs.withLock { $0.count == 2 } }
+    expect(trial.inputs.withLock { $0.last! }.keyboard.capsLock == "escape")
+
+    trial.base.choose("View", "Mouse & Trackpad")
+    trial.base.turn()
+    expect(trial.all("settings-card").isEmpty)
+    var now = state([])
+    now.hasTrackpad = true
+    trial.settings.devices.value = now
+    trial.base.turn()
+    expect(trial.all("settings-card").count == 1 && trial.all("switch", in: trial.all("pointers-pane")[0]).count == 3)
+    (trial.all("switch", in: trial.all("pointers-pane")[0])[0] as! Switch).isChecked = true
+    trial.base.turn { trial.inputs.withLock { $0.count == 3 } }
+    expect(trial.inputs.withLock { $0.last! }.trackpad.taps)
+    trial.end()
+}
+
+@test(timeout: .seconds(30))
+fn thePowerPageHasWhatTheComputerHas() {
+    let trial = Trial()
+    trial.base.choose("View", "Power")
+    trial.base.turn()
+    expect(trial.all("settings-card").isEmpty)
+    var now = state([])
+    now.canSleep = true
+    now.batteries = [BatteryState { charge: 0.82, isCharging: false, isPluggedIn: false, health: 0.91, cycles: 120, minutesLeft: 125 }]
+    trial.settings.devices.value = now
+    trial.base.turn()
+    expect(trial.all("device-value").map { words(in: $0) }.toArray() == ["82%, 2:05 until empty", "91%", "120"])
+    expect(trial.all("select").count == 2)
+    (trial.all("select")[1] as! Select).value = "For 30 minutes"
+    trial.base.turn { trial.inputs.withLock { $0.count == 1 } }
+    expect(trial.inputs.withLock { $0.last! }.power.onMains == 30)
+    trial.end()
+}

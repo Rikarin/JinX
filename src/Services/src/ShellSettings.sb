@@ -32,6 +32,9 @@ public struct ShellSettings: Sendable {
     /// When the screen is dimmed and locked.
     public var lock: LockSettings = LockSettings()
 
+    /// The keyboards, the pointers, the light of the evening, and when the computer rests.
+    public var devices: DeviceSettings = DeviceSettings()
+
     /// How pictures of the screen are taken.
     public var capture: CaptureSettings = CaptureSettings()
 
@@ -50,7 +53,10 @@ public struct ShellSettings: Sendable {
                 case CaptureSettings.targetName  => capture.target = value.text ?? capture.target
                 case CaptureSettings.delayName   => capture.delay = value.number ?? 0
                 case CaptureSettings.showsName   => capture.showsPicture = value.isTrue
-                case _                           => lock = lock.with([state.declaration.name: value])
+                case _ => {
+                    lock = lock.with([state.declaration.name: value])
+                    devices = devices.with([state.declaration.name: value])
+                }
             }
         }
     }
@@ -67,6 +73,10 @@ public struct ShellSettings: Sendable {
         if capture.delay != others.capture.delay { values[CaptureSettings.delayName] = .Long(capture.delay) }
         if capture.showsPicture != others.capture.showsPicture { values[CaptureSettings.showsName] = .Flag(capture.showsPicture) }
         for (name, value) in lock.values(besides: others.lock) {
+            values[name] = value
+        }
+
+        for (name, value) in devices.values(besides: others.devices) {
             values[name] = value
         }
 
@@ -92,7 +102,7 @@ public struct ShellSettings: Sendable {
         SettingDeclaration { name: statusName, standard: list([]), limits: [], choices: [], summary: "The status items of the menu bar, in their order" },
         SettingDeclaration { name: orderName, standard: .Text(""), limits: [], choices: [[""], orders].flatMap { $0 }.toArray(), summary: "By what the icons of the desktop are sorted, or nothing" },
         SettingDeclaration { name: snapsName, standard: .Flag(true), limits: [], choices: [], summary: "Whether the icons of the desktop are in a grid" },
-    ], CaptureSettings.declarations, LockSettings.declarations, SoundSettings.declarations].flatMap { $0 }.toArray()
+    ], CaptureSettings.declarations, LockSettings.declarations, DeviceSettings.declarations, SoundSettings.declarations].flatMap { $0 }.toArray()
 }
 
 /// How the user wants pictures of the screen.

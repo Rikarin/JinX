@@ -386,6 +386,10 @@ async fn main() -> Int {
             try await copies(arguments[1], arguments.dropFirst(2).toArray())
         } else if arguments.first == "pastes" {
             try await pastes(arguments[1], into: arguments[2], how: arguments.count > 3 ? arguments[3] : "")
+        } else if arguments.first == "displays" {
+            try await displays(arguments.dropFirst(1).toArray())
+        } else if arguments.first == "keyboard" {
+            try await keyboard(arguments[1], arguments[2])
         } else if arguments.first == "idle" {
             try await idle(try U32.parse(arguments[1]))
         } else if arguments.first == "covered" {
@@ -419,7 +423,7 @@ async fn main() -> Int {
         } else if arguments.first == "part" {
             try await part(arguments.dropFirst(1).toArray())
         } else if arguments.first == "waiting" {
-            try await waiting(dims: U32.parse(arguments[1]), locks: U32.parse(arguments[2]))
+            try await waiting(dims: U32.parse(arguments[1]), locks: U32.parse(arguments[2]), sleeps: U32.parse(arguments[3]))
         } else if arguments.first == "lock" {
             try await lock(arguments.dropFirst(1).toArray())
         } else if arguments.first == "glass" {

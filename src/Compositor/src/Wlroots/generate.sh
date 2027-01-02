@@ -11,7 +11,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 # Says what is missing; --variable says nothing.
-pkg-config --print-errors --exists wlroots-0.19 wayland-server wayland-protocols pixman-1 xkbcommon egl glesv2
+pkg-config --print-errors --exists wlroots-0.19 wayland-server wayland-protocols pixman-1 xkbcommon libinput egl glesv2
 # <package> <variable>, under the sysroot where the package does not say so.
 directory() {
     local found root=${PKG_CONFIG_SYSROOT_DIR:-}
@@ -23,6 +23,7 @@ wlroots=$(directory wlroots-0.19 includedir)/wlroots-0.19
 wayland=$(directory wayland-server includedir)
 pixman=$(directory pixman-1 includedir)/pixman-1
 xkb=$(directory xkbcommon includedir)/xkbcommon
+input=$(directory libinput includedir)
 gles=$(directory glesv2 includedir)
 egl=$(directory egl includedir)
 
@@ -40,11 +41,11 @@ wayland-scanner server-header \
 wayland-scanner server-header "$protocols/wlr-layer-shell-unstable-v1.xml" "$work/shared/wlr-layer-shell-unstable-v1-protocol.h"
 
 sed 's/.*/#include <&>/' headers.txt > "$work/jinx_wlroots.h"
-read -ra flags <<< "$(pkg-config --cflags wlroots-0.19 wayland-server xkbcommon)"
+read -ra flags <<< "$(pkg-config --cflags wlroots-0.19 wayland-server xkbcommon libinput)"
 sable bindgen "$work/jinx_wlroots.h" -o Wlroots.sb --module Wlroots \
     --bind-from "$wlroots" --bind-from "$work/shared" --bind-from "$xkb" \
     --bind-from "$wayland/wayland-server-core.h" --bind-from "$wayland/wayland-server-protocol.h" \
-    --bind-from "$wayland/wayland-util.h" --bind-from "$pixman/pixman.h" \
+    --bind-from "$input/libinput.h" --bind-from "$wayland/wayland-util.h" --bind-from "$pixman/pixman.h" \
     --bind-from "$gles/GLES2/gl2.h" --bind-from "$egl/EGL/egl.h" \
     -- -DWLR_USE_UNSTABLE -I"$work/shared" "${flags[@]}" "$@"
 

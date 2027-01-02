@@ -35,6 +35,11 @@ final class LoginLink {
         ask(none, failed: none) { login in try await login.switchUser() }
     }
 
+    /// Has the login window be typed in as this desktop is.
+    fn types(_ layouts: String, _ variants: String, _ options: String) {
+        ask(none, failed: none) { login in try await login.types(layouts, variants, options) }
+    }
+
     fn ask(_ done: Heard?, failed: Heard?, _ question: @escaping @Sendable async (LoginClient) throws -> ()) {
         let heard = heard
         let wake = wake

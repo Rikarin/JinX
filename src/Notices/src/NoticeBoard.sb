@@ -151,6 +151,14 @@ public final class NoticeBoard {
         return id
     }
 
+    /// Something that the desktop itself has to say, in the name of one of its applications.
+    public fn tell(_ title: String, _ body: String, from application: String) {
+        var notice = Notice(0, application, title)
+        notice.body = body
+        notice.urgency = .Critical
+        _ = post(notice, replacing: 0, from: "", picture: none)
+    }
+
     fn admit(_ its: Notice, _ state: inout State) {
         state.notices.removeAll { $0.id == its.id }
         let isLasting = its.urgency == .Critical || its.stay == 0 || state.settings.style(of: its.application) == .Alert

@@ -1,0 +1,17 @@
+import Sable.Build
+
+// What the shell does with displays, keyboards, pointers, lights and the battery, and what
+// it tells of them on the session's bus. Apart from the shell for its tests.
+
+let manifest = Package {
+    name: "device-link",
+    version: "0.1.0",
+    publish: false,
+    targets: [.library(path: "src/DeviceLink.sb")],
+    dependencies: [
+        .path("dbus", "../DBus"),
+        .path("readings", "../Readings"),
+        .path("services", "../Services"),
+    ],
+    devDependencies: [.path("dbus-testing", "../DBusTesting")],
+}

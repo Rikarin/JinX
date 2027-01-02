@@ -107,6 +107,8 @@ RUN jinx-try ServiceHost 'sable fmt --check' 'sable test --locked --offline'
 RUN jinx-try GlanceService 'sable fmt --check' 'sable test --locked --offline' 'sable build --release --locked --offline'
 RUN jinx-try Beacon 'sable fmt --check' 'sable test --locked --offline' 'sable build --release --locked --offline'
 RUN jinx-try Services 'sable fmt --check' && jinx-try SystemInfo 'sable fmt --check' 'sable test --locked --offline'
+RUN jinx-try PowerMode 'sable fmt --check' 'sable test --locked --offline' 'sable build --locked --offline'
+RUN jinx-try DeviceLink 'sable fmt --check' 'sable test --locked --offline'
 RUN jinx-try Accounts 'sable fmt --check' 'sable test --locked --offline'
 RUN jinx-try Approval 'sable fmt --check' && jinx-try Approvals 'sable fmt --check' 'sable test --locked --offline' 'sable build --locked --offline'
 RUN jinx-try ApprovalDialog 'sable fmt --check' 'sable test --locked --offline'
@@ -139,6 +141,7 @@ RUN jinx-try Shell './generate.sh /protocol && sable build --release --locked --
       'for _ in 1 2 3; do tests/notices.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Settings/target/release/jinx-settings /work/Compositor/target/release/compositor-test-client; done' \
       'for _ in 1 2 3; do tests/controls.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Settings/target/release/jinx-settings /work/Compositor/target/release/compositor-test-client; done' \
       'for _ in 1 2 3; do tests/capture.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Settings/target/release/jinx-settings /work/Compositor/target/release/compositor-test-client; done' \
+      'for _ in 1 2 3; do tests/devices.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Settings/target/release/jinx-settings /work/Compositor/target/release/compositor-test-client; done' \
       'for _ in 1 2 3; do tests/sound.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Settings/target/release/jinx-settings /work/Compositor/target/release/compositor-test-client /work/Sound/target/release/jinx-sound; done' \
       'for _ in 1 2 3; do tests/wifi.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Settings/target/release/jinx-settings /work/Compositor/target/release/compositor-test-client /work/Network/target/release/jinx-network; done'
 # After all that has a window: with a driver for Vulkan those would draw by it.

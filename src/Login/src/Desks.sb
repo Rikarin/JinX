@@ -131,6 +131,15 @@ public actor Desks: Login {
         }
     }
 
+    public async fn types(_ layouts: String, _ variants: String, _ options: String) throws {
+        let person = try await caller()
+        guard open[person.id] != none else { throw refused("\(person.name) has no desktop") }
+        // The compositor looks at what they are. Here it is that they stay a line each.
+        let names = [layouts, variants, options]
+        guard !layouts.isEmpty, names.allSatisfy({ name in name.count <= 400 && !name.contains("\n") }) else { throw ServiceError(ServiceError.invalidArguments, "those are no layouts") }
+        try machine.keep(keyboard: names.joined(separator: "\n") + "\n600\n25\n")
+    }
+
     public async fn open(_ name: String) throws {
         guard case .System = try await asker() else { throw refused("only root needs no password") }
         guard let person = try persons().first(where: { $0.name == name }) else { throw ServiceError(ServiceError.invalidArguments, "nobody is called \(name)") }

@@ -1,0 +1,190 @@
+module Main
+
+import Sable.Interop
+import Sable.IO
+import Sable.Math
+import Sable.Process
+import Wlroots
+
+/// How all mice, or all trackpads, point and scroll.
+@derive(Equatable)
+struct PointingSetting {
+    var speed: I32 = 0
+    var flags: U32 = 0
+
+    fn has(_ flag: U32) -> Bool => (flags & flag) != 0
+}
+
+// What the user has of their keyboards, mice and trackpads, as the shell has it from the
+// settings.
+extension Compositor {
+    /// Has keyboards read as the setting says; not where there is no such layout.
+    fn read(_ keyboards: RawPtr<wlr_keyboard>[], as other: KeyboardSetting? = none) -> Bool {
+        let setting = other ?? keyboardSetting
+        unsafe {
+            let context = xkb_context_new(xkb_context_flags(rawValue: 0))
+            defer {
+                unsafe {
+                    xkb_context_unref(context)
+                }
+            }
+
+            let keymap = Keymap.make(in: context, setting)
+            if keymap.isNull { return false }
+            for keyboard in keyboards {
+                _ = wlr_keyboard_set_keymap(keyboard, keymap)
+                wlr_keyboard_set_repeat_info(keyboard, I32(setting.rate), I32(setting.after))
+            }
+
+            xkb_keymap_unref(keymap)
+            return true
+        }
+    }
+
+    fn setKeyboard(_ object: JinxDesktopV1, layouts: String, variants: String, options: String, after: U32, rate: U32) {
+        let setting = KeyboardSetting { layouts: layouts, variants: variants, options: options, after: after, rate: rate }
+        if setting != keyboardSetting {
+            guard setting.isSound, read(keyboards, as: setting) else {
+                say("there is no such keyboard: \(layouts) \(variants) \(options)")
+                tellLayout()
+                return
+            }
+
+            keyboardSetting = setting
+            layoutUsed = 0
+            say("keyboard \(layouts)")
+            do {
+                try setting.keep(in: Environment.variables()["STATE_DIRECTORY"])
+            } catch {
+                say("the keyboard is not kept: \(error)")
+            }
+        }
+
+        tellLayout()
+    }
+
+    fn useKeyboardLayout(_ object: JinxDesktopV1, index: U32) {
+        guard Int(index) < keyboardSetting.layouts.split(separator: ',').count else { return }
+        layoutUsed = index
+        unsafe {
+            for keyboard in keyboards {
+                let held = keyboard.load().modifiers
+                wlr_keyboard_notify_modifiers(keyboard, held.depressed, held.latched, held.locked, index)
+            }
+        }
+
+        tellLayout()
+    }
+
+    /// The keys for another layout were pressed, perhaps.
+    fn followLayout(of keyboard: RawPtr<wlr_keyboard>) {
+        unsafe {
+            let used = keyboard.load().modifiers.group
+            guard used != layoutUsed, keyboards.contains(keyboard) else { return }
+            layoutUsed = used
+            tellLayout()
+        }
+    }
+
+    fn tellLayout() {
+        for shell in desktop.shells {
+            shell.sendKeyboardLayout(index: layoutUsed, count: U32(keyboardSetting.layouts.split(separator: ',').count))
+        }
+    }
+
+    fn setPointing(_ object: JinxDesktopV1, kind: U32, speed: I32, flags: U32) {
+        pointing[kind] = PointingSetting { speed: min(100, max(-100, speed)), flags: flags }
+        for device in pointers {
+            set(device)
+        }
+    }
+
+    fn watch(pointer device: RawPtr<wlr_input_device>) {
+        pointers.append(device)
+        unsafe {
+            let watch = Watch()
+            watches[device.address] = watch
+            watch.listeners = [Listener(device.pointer(to: \.events.destroy), [weak self] { _ in
+                self?.pointers.removeAll { $0 == device }
+                self?.watches[device.address] = none
+                self?.tellKinds()
+            })]
+        }
+
+        set(device)
+        tellKinds()
+    }
+
+    fn watch(switch its: RawPtr<wlr_switch>) {
+        unsafe {
+            let watch = Watch()
+            watches[its.address] = watch
+            watch.listeners = [
+                Listener(its.pointer(to: \.events.toggle), [weak self] { event in
+                    unsafe {
+                        let told = event.cast(to: wlr_switch_toggle_event.self).load()
+                        if told.switch_type == .WLR_SWITCH_TYPE_LID { self?.lid(isClosed: told.switch_state == .WLR_SWITCH_STATE_ON) }
+                    }
+                }),
+                Listener(its.pointer(to: \.base.events.destroy), [weak self] { _ in
+                    self?.watches[its.address] = none
+                    self?.lid(isClosed: false)
+                }),
+            ]
+        }
+    }
+
+    /// libinput's own of a device, which a virtual one has not.
+    unsafe fn handle(of device: RawPtr<wlr_input_device>) -> RawPtr<libinput_device> => wlr_input_device_is_libinput(device) ? wlr_libinput_get_device_handle(device) : .null
+
+    fn isTrackpad(_ device: RawPtr<wlr_input_device>) -> Bool {
+        unsafe {
+            let its = handle(of: device)
+            return !its.isNull && libinput_device_config_tap_get_finger_count(its) > 0
+        }
+    }
+
+    /// What it cannot do it refuses, and that is all.
+    fn set(_ device: RawPtr<wlr_input_device>) {
+        let isTrackpad = isTrackpad(device)
+        guard let setting = pointing[isTrackpad ? JinxDesktopV1.InputKind.trackpad : JinxDesktopV1.InputKind.mouse] else { return }
+        unsafe {
+            let its = handle(of: device)
+            if its.isNull { return }
+            configure(its, setting, isTrackpad)
+        }
+    }
+
+    unsafe fn configure(_ its: RawPtr<libinput_device>, _ setting: PointingSetting, _ isTrackpad: Bool) {
+        _ = libinput_device_config_accel_set_speed(its, F64(setting.speed) / 100)
+        _ = libinput_device_config_accel_set_profile(its, setting.has(JinxDesktopV1.Pointing.even) ? .LIBINPUT_CONFIG_ACCEL_PROFILE_FLAT : .LIBINPUT_CONFIG_ACCEL_PROFILE_ADAPTIVE)
+        _ = libinput_device_config_scroll_set_natural_scroll_enabled(its, setting.has(JinxDesktopV1.Pointing.natural) ? 1 : 0)
+        _ = libinput_device_config_left_handed_set(its, setting.has(JinxDesktopV1.Pointing.leftHanded) ? 1 : 0)
+        if !isTrackpad { return }
+        _ = libinput_device_config_tap_set_enabled(its, setting.has(JinxDesktopV1.Pointing.taps) ? .LIBINPUT_CONFIG_TAP_ENABLED : .LIBINPUT_CONFIG_TAP_DISABLED)
+        _ = libinput_device_config_click_set_method(its, setting.has(JinxDesktopV1.Pointing.corner) ? .LIBINPUT_CONFIG_CLICK_METHOD_BUTTON_AREAS : .LIBINPUT_CONFIG_CLICK_METHOD_CLICKFINGER)
+        _ = libinput_device_config_3fg_drag_set_enabled(its, setting.has(JinxDesktopV1.Pointing.drags) ? .LIBINPUT_CONFIG_3FG_DRAG_ENABLED_3FG : .LIBINPUT_CONFIG_3FG_DRAG_DISABLED)
+    }
+
+    var inputKinds: U32 {
+        get {
+            var kinds = keyboards.isEmpty ? 0 : JinxDesktopV1.InputKind.keyboard
+            for device in pointers {
+                kinds |= isTrackpad(device) ? JinxDesktopV1.InputKind.trackpad : JinxDesktopV1.InputKind.mouse
+            }
+
+            return kinds
+        }
+    }
+
+    fn tellKinds() {
+        for shell in desktop.shells {
+            shell.sendInputDevices(kinds: inputKinds)
+        }
+    }
+
+    fn describeDevices(to shell: JinxDesktopV1) {
+        shell.sendInputDevices(kinds: inputKinds)
+        shell.sendKeyboardLayout(index: layoutUsed, count: U32(keyboardSetting.layouts.split(separator: ',').count))
+    }
+}

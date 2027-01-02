@@ -1,0 +1,61 @@
+module PowerModeTests
+
+import PowerModeService
+import Sable.IO
+import Sable.Math
+import Sable.Process
+import Sable.Testing
+
+fn folder(_ files: (String, String)[]) throws -> String {
+    let root = "\(Environment.temporaryDirectory)/jinx-power-\(U64.random(in: 0...U64.max))"
+    try Directory.create(root, recursive: true)
+    for (name, text) in files {
+        let path = FilePath("\(root)/\(name)")
+        try Directory.create(path.parent!, recursive: true)
+        try File.write(path, text)
+    }
+
+    return root
+}
+
+@test
+async fn theFirmwareIsToldWhereItHasAWord() throws {
+    let root = try folder([
+        ("firmware/acpi/platform_profile_choices", "low-power balanced performance\n"), ("firmware/acpi/platform_profile", "performance\n"),
+        ("devices/system/cpu/cpufreq/policy0/energy_performance_preference", "default\n"),
+    ])
+    defer { try? Directory.remove(root, recursive: true) }
+    let saver = Saver(in: root)
+    fn word() -> String => (try? File.read("\(root)/firmware/acpi/platform_profile")) ?? ""
+    expect(try await saver.canSave() && !(try await saver.isSaving()))
+    try await saver.setSaving(false)
+    expect(word() == "performance\n", "nothing was saved, so nothing is otherwise")
+    try await saver.setSaving(true)
+    expect(word() == "low-power" && try await saver.isSaving())
+    try await saver.setSaving(false)
+    expect(word() == "balanced")
+}
+
+@test
+async fn orEachProcessor() throws {
+    let root = try folder([0, 1].flatMap { at in [
+        ("devices/system/cpu/cpufreq/policy\(at)/energy_performance_preference", "default\n"),
+        ("devices/system/cpu/cpufreq/policy\(at)/energy_performance_available_preferences", "default performance power\n"),
+    ] }.toArray())
+    defer { try? Directory.remove(root, recursive: true) }
+    let saver = Saver(in: root)
+    try await saver.setSaving(true)
+    expect([0, 1].allSatisfy { (try? File.read("\(root)/devices/system/cpu/cpufreq/policy\($0)/energy_performance_preference")) == "power" })
+}
+
+@test
+async fn orNobody() throws {
+    let root = try folder([])
+    defer { try? Directory.remove(root, recursive: true) }
+    let saver = Saver(in: root)
+    expect(!(try await saver.canSave()))
+    try await saver.setSaving(false)
+    var isRefused = false
+    do { try await saver.setSaving(true) } catch { isRefused = true }
+    expect(isRefused)
+}

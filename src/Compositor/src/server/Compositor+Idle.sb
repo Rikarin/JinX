@@ -5,15 +5,17 @@ import Sable.Math
 import Wlroots
 
 /// What becomes of the screen when nothing is done for long: first it is dimmed, then
-/// the shell is asked to lock it. Each in milliseconds, 0 for never.
+/// the shell is asked to lock it, and to have the computer sleep. Each in milliseconds, 0 for never.
 struct Idle {
     var dims: U32 = 0
     var locks: U32 = 0
+    var sleeps: U32 = 0
     var timer: RawPtr<wl_event_source> = .null
 
     /// When something was done last, and whether the shell was asked since.
     var since: U32 = 0
     var isAsked = false
+    var isSleepAsked = false
 
     /// Over all there is, a locked screen as well, and since when.
     var shade: RawPtr<wlr_scene_rect>? = none
@@ -38,9 +40,10 @@ struct TimerAct {
 
 extension Compositor {
     /// As the shell has it from the settings.
-    fn setIdle(_ object: JinxDesktopV1, dim: U32, lock: U32) {
+    fn setIdle(_ object: JinxDesktopV1, dim: U32, lock: U32, sleep: U32) {
         idle.dims = dim
         idle.locks = lock
+        idle.sleeps = sleep
         if idle.timer.isNull {
             unsafe {
                 let act = RawPtr<TimerAct>.allocate(count: 1)
@@ -56,6 +59,7 @@ extension Compositor {
     fn stir() {
         idle.since = milliseconds()
         idle.isAsked = false
+        idle.isSleepAsked = false
         undim()
         sit()
     }
@@ -79,6 +83,18 @@ extension Compositor {
                 }
             } else {
                 let left = idle.locks - passed
+                next = next == 0 ? left : min(next, left)
+            }
+        }
+
+        if idle.sleeps > 0 && !idle.isSleepAsked {
+            if passed >= idle.sleeps {
+                idle.isSleepAsked = true
+                for shell in desktop.shells {
+                    shell.sendSleepAsked()
+                }
+            } else {
+                let left = idle.sleeps - passed
                 next = next == 0 ? left : min(next, left)
             }
         }

@@ -535,8 +535,7 @@ are Do Not Disturb, the dark look, whether the dock hides, and what plays: each 
 that speaks MPRIS, as players on Linux do. Of such a program's picture only a file is
 read, and nothing is fetched for it. The sound has a slider and its outputs there, and Wi-Fi
 its networks, of which one with a password is joined in System Settings. Bluetooth comes
-with its service ([#42](https://github.com/Rikarin/JinX/issues/42)), and the brightness of a screen with
-[#44](https://github.com/Rikarin/JinX/issues/44), and sharing between devices with
+with its service ([#42](https://github.com/Rikarin/JinX/issues/42)), and sharing between devices with
 [#115](https://github.com/Rikarin/JinX/issues/115). An application that is closed in
 cannot say that it plays something: its gate lets it take no name.
 
@@ -597,6 +596,29 @@ It is loaded before there is a network, and does not know of applications yet.
 An application asks for its proxy at the desktop portal, as on other Linux desktops. One
 that is closed in gets it where it declared the network. What reads only the
 environment of its process is not told of a proxy.
+
+**Displays, keyboards and pointers are the compositor's, and the shell says how they are
+to be** ([#44](https://github.com/Rikarin/JinX/issues/44)). What the user wants of
+keyboards, pointers, the night light and sleep is in the settings like the rest, and is
+so at once. How displays are arranged the compositor keeps itself, since it needs that
+before there is a shell: once for each set of displays, known by what they say of
+themselves. Another arrangement is asked about, and is as before after fifteen seconds
+in which nobody says yes, as the user may see nothing of it. Windows go along with their display.
+
+System Settings asks the shell, by the contract `io.jinx.Devices` on the session's bus
+(`src/DeviceLink`), and no other application gets past the gate with that. How bright a
+display or the keys are logind sets, for who is at the screen. The layouts are
+xkeyboard-config's; Control and Space go to the next. The login window is typed in by
+those of whoever had the last desktop, so that a password is the same keys everywhere.
+
+logind has a computer sleep as its lid is closed, and not while another display is
+connected: then the lid's display goes off, and its windows go to the other. One that
+nobody uses sleeps after the time that was set, unless a program holds it awake; on
+mains that is never, until the user wants it. It is locked first.
+
+To save power is the firmware's business where it has a word for that, and else the
+processor's. Both are files that root writes, so `jinx-power-mode` (`src/PowerMode`)
+does no more than that. The shell says when: never, on the battery, or always.
 
 Not here yet: a window for a network that wants one to log in (it is said that it does,
 and there is no browser), companies' Wi-Fi (802.1X), and proxies by a script.

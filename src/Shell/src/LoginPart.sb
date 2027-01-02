@@ -49,7 +49,7 @@ final class LoginPart {
         if side != none || whole.displays.displays.isEmpty { return }
         do {
             let window = try PanelWindow(on: whole, 0, "login", Int2(0, 0), WaylandLayer(level: .Overlay, edges: .All, reserved: -1, keyboard: .Always, isTransparent: true), sheet: LoginPanel.sheet)
-            let panel = LoginPanel(in: window.application.document, wishes: Computer.canSleep ? [.Sleep, .Restart, .ShutDown] : [.Restart, .ShutDown])
+            let panel = LoginPanel(in: window.application.document, wishes: Computer.canSleep() ? [.Sleep, .Restart, .ShutDown] : [.Restart, .ShutDown])
             panel.given = [weak self] { name, password in
                 self?.ask { login in try await login.logIn(name, password) ? .Done : .Refused }
             }

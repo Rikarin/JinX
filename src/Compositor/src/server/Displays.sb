@@ -1,0 +1,487 @@
+module Main
+
+import Sable.Collections
+import Sable.Interop
+import Sable.IO
+import Sable.Math
+import Wlroots
+
+/// How one display is to be.
+@derive(Equatable)
+struct DisplaySetting {
+    var isOn = true
+    var x: CInt = 0
+    var y: CInt = 0
+
+    /// Pixels to a unit, in quarters.
+    var scale: U32 = 4
+
+    /// Quarter turns counterclockwise.
+    var turns: U32 = 0
+    var width: I32 = 0
+    var height: I32 = 0
+    var refresh: I32 = 0
+
+    var isSound: Bool => scale >= 4 && scale <= U32(Rounding.largestScale * 4) && turns < 4 && width > 0 && height > 0 && x.magnitude < 100_000 && y.magnitude < 100_000
+}
+
+/// A display that is plugged in, whether it is on or not.
+final class Display {
+    /// How the connectors of a computer's own display are called.
+    static let builtIn: String[] = ["eDP-", "LVDS-", "DSI-"]
+    let output: RawPtr<wlr_output>
+    let identity: String
+    var shown: RawPtr<wlr_scene_output>? = none
+    var listeners: Listener[] = [] // sable:allow unused_internal: each hears for as long as it is kept
+
+    init(_ output: RawPtr<wlr_output>, _ identity: String) {
+        self.output = output
+        self.identity = identity
+    }
+}
+
+/// How the displays were arranged, for each set of them, and kept in a file. Of a
+/// display there is no more than a number in it.
+final class Arrangements {
+    static let most = 200
+
+    /// By set and display; the set that was arranged last is the last.
+    var entries: (set: U64, display: U64, setting: DisplaySetting)[] = []
+    let file: String?
+
+    init(in folder: String?) {
+        file = folder.map { "\($0)/displays" }
+        guard let file, let text = try? File.read(file) else { return }
+        for line in text.split(separator: '\n') {
+            let parts = line.split(separator: ' ').map { String($0) }.toArray()
+            guard parts.count == 10, let set = try? U64.parse(parts[0]), let display = try? U64.parse(parts[1]) else { continue }
+            let numbers = parts.dropFirst(2).compactMap { try? I32.parse($0) }.toArray()
+            guard numbers.count == 8, numbers[3] >= 0, numbers[4] >= 0 else { continue }
+            let setting = DisplaySetting { isOn: numbers[0] == 1, x: numbers[1], y: numbers[2], scale: U32(numbers[3]), turns: U32(numbers[4]), width: numbers[5], height: numbers[6], refresh: numbers[7] }
+            if setting.isSound { entries.append((set, display, setting)) }
+        }
+    }
+
+    static fn number(ofAll identities: String[]) -> U64 => Places.number(of: identities.sorted().joined(separator: "\n"))
+
+    fn setting(of identity: String, among all: String[]) -> DisplaySetting? {
+        let (set, display) = (Arrangements.number(ofAll: all), Places.number(of: identity))
+        return entries.first { $0.set == set && $0.display == display }?.setting
+    }
+
+    fn keep(_ settings: [String: DisplaySetting], among all: String[]) {
+        let set = Arrangements.number(ofAll: all)
+        entries.removeAll { $0.set == set }
+        for identity in all {
+            if let setting = settings[identity] { entries.append((set, Places.number(of: identity), setting)) }
+        }
+
+        entries = entries.suffix(Arrangements.most).toArray()
+        guard let file else { return }
+        do {
+            try File.write(file, entries.map { number, display, its in
+                "\(number) \(display) \(its.isOn ? 1 : 0) \(its.x) \(its.y) \(its.scale) \(its.turns) \(its.width) \(its.height) \(its.refresh)\n"
+            }.joined())
+        } catch {
+            say("the displays are not kept: \(error)")
+        }
+    }
+}
+
+/// Where displays are beside each other, by what each was given.
+enum DisplayPlaces {
+    /// Those that are on, each with its size in units and where it is to be, or nowhere
+    /// yet. None is over another, and the whole begins at 0,0.
+    static fn settle(_ all: (width: CInt, height: CInt, at: (CInt, CInt)?)[]) -> (CInt, CInt)[] {
+        var placed: (x: CInt, y: CInt, width: CInt, height: CInt)[] = []
+        for (width, height, at) in all {
+            var (x, y) = at ?? (placed.map { $0.x + $0.width }.max() ?? 0, 0 as CInt)
+            let isOver = placed.contains { x < $0.x + $0.width && $0.x < x + width && y < $0.y + $0.height && $0.y < y + height }
+            if isOver {
+                (x, y) = (placed.map { $0.x + $0.width }.max() ?? 0, 0)
+            }
+
+            placed.append((x, y, width, height))
+        }
+
+        let (left, top) = (placed.map { $0.x }.min() ?? 0, placed.map { $0.y }.min() ?? 0)
+        return placed.map { ($0.x - left, $0.y - top) }.toArray()
+    }
+}
+
+// Which displays there are, and how they are arranged.
+extension Compositor {
+    fn plug(_ output: RawPtr<wlr_output>) {
+        unsafe {
+            _ = wlr_output_init_render(output, allocator, renderer)
+        }
+
+        // One of the tests' has another name each time.
+        let display = Display(output, testing ? "screen \(displays.count)" : identity(of: output))
+        unsafe {
+            display.listeners = [
+                Listener(output.pointer(to: \.events.request_state)) { event in
+                    unsafe {
+                        _ = wlr_output_commit_state(output, event.cast(to: wlr_output_event_request_state.self).load().state)
+                    }
+                },
+                Listener(output.pointer(to: \.events.destroy), [weak self] { _ in
+                    guard let self, let at = self.displays.firstIndex(where: { $0.output == output }) else { return }
+                    let wasShown = self.displays.remove(at: at).shown != none
+                    if wasShown { self.lose(output) }
+                    self.watches[output.address] = none
+                    self.settleDisplays()
+                }),
+            ]
+        }
+
+        displays.append(display)
+        settleDisplays()
+    }
+
+    fn isBuiltIn(_ display: Display) -> Bool {
+        // The first of the tests' is that of a laptop.
+        if testing { return display.identity == "screen 0" }
+        let name = name(of: display.output)
+        return Display.builtIn.contains { name.hasPrefix($0) }
+    }
+
+    /// Whether the lid is over it, and there is another to look at.
+    fn isCovered(_ display: Display) -> Bool => isLidClosed && isBuiltIn(display) && displays.contains { !isBuiltIn($0) }
+
+    /// As it is where nobody said anything.
+    fn standard(for display: Display) -> DisplaySetting {
+        unsafe {
+            let mode = mode(for: display.output)
+            var setting = DisplaySetting()
+            setting.scale = U32(scale(for: display.output, mode) * 4)
+            if !mode.isNull {
+                let its = mode.load()
+                (setting.width, setting.height, setting.refresh) = (its.width, its.height, its.refresh)
+            } else if let (width, height) = size {
+                (setting.width, setting.height) = (width, height)
+            }
+
+            return setting
+        }
+    }
+
+    /// Turns on, off and into place what is to be otherwise than it is.
+    fn settleDisplays() {
+        if isEnding { return }
+        let all = displays.map { $0.identity }.toArray()
+        var wanted: (Display, DisplaySetting, Bool)[] = []
+        for display in displays {
+            let kept = arrangements.setting(of: display.identity, among: all)
+            wanted.append((display, kept ?? standard(for: display), kept != none))
+        }
+
+        var on = wanted.filter { $0.1.isOn && !isCovered($0.0) }.toArray()
+        if on.isEmpty {
+            on = wanted.filter { !isCovered($0.0) }.toArray()
+        }
+
+        let staying = on.map { $0.0.output.address }.toArray()
+        var places: (Display, (CInt, CInt)?)[] = []
+        // What a display that goes had is to have somewhere to go to.
+        for (display, setting, isKept) in on where turnOn(display, setting) {
+            places.append((display, isKept ? (setting.x, setting.y) : none))
+        }
+
+        let sizes = places.map { display, at in
+            var (width, height): (CInt, CInt) = (0, 0)
+            Memory.withPointer(to: &width) { width in
+                Memory.withPointer(to: &height) { height in
+                    unsafe {
+                        wlr_output_effective_resolution(display.output, width, height)
+                    }
+                }
+            }
+
+            return (width: width, height: height, at: at)
+        }.toArray()
+
+        moveDisplays(zip(places, DisplayPlaces.settle(sizes)).map { place, at in (place.0, at.0, at.1) }.toArray())
+
+        for (display, _, _) in wanted where display.shown != none && !staying.contains(display.output.address) && !places.isEmpty {
+            turnOff(display)
+        }
+
+        arrange()
+        showCursorAnew()
+        for shell in desktop.shells {
+            describeDisplays(to: shell)
+        }
+    }
+
+    /// Puts each where it is to be, and the windows on it with it.
+    fn moveDisplays(_ places: (Display, CInt, CInt)[]) {
+        let before = windows.compactMap { window in
+            screen(of: window).map { (window, $0) }
+        }.toArray()
+
+        isMovingDisplays = true
+        for (display, x, y) in places {
+            put(display, x, y)
+        }
+
+        isMovingDisplays = false
+        for (window, screen) in before where places.contains(where: { $0.0.output == screen.output }) {
+            var now = wlr_box()
+            Memory.withPointer(to: &now) { now in
+                unsafe {
+                    wlr_output_layout_get_box(layout, screen.output, now)
+                }
+            }
+
+            let (x, y) = (now.x - screen.area.x, now.y - screen.area.y)
+            window.move(x: window.box.x + x, y: window.box.y + y)
+            window.before?.x += x
+            window.before?.y += y
+        }
+    }
+
+    /// Whether it is on then.
+    fn turnOn(_ display: Display, _ setting: DisplaySetting) -> Bool {
+        let output = display.output
+        unsafe {
+            let its = output.load()
+            let isSame = its.enabled && U32(F64(its.scale) * 4) == setting.scale && U32(its.transform.rawValue) == setting.turns && (setting.width == 0 || (its.width == setting.width && its.height == setting.height)) && (setting.refresh == 0 || its.refresh == setting.refresh)
+            if display.shown != none && isSame { return true }
+            let mode = mode(of: output, setting)
+            var state = wlr_output_state()
+            let committed = Memory.withPointer(to: &state) { state in
+                unsafe {
+                    wlr_output_state_init(state)
+                    wlr_output_state_set_enabled(state, true)
+                    if !mode.isNull {
+                        wlr_output_state_set_mode(state, mode)
+                    } else if setting.width > 0 {
+                        wlr_output_state_set_custom_mode(state, setting.width, setting.height, setting.refresh)
+                    }
+
+                    wlr_output_state_set_scale(state, CFloat(setting.scale) / 4)
+                    wlr_output_state_set_transform(state, wl_output_transform(rawValue: I32(setting.turns)))
+                    let committed = wlr_output_commit_state(output, state)
+                    wlr_output_state_finish(state)
+                    return committed
+                }
+            }
+
+            if !committed {
+                say("output \(name(of: output)) refused its mode")
+                return display.shown != none
+            }
+
+            let now = output.load()
+            say("output \(name(of: output)) \(now.width)x\(now.height)\(now.scale > 1 ? ", \(named(scale(of: output))) to a unit" : "")\(setting.turns > 0 ? ", turned \(setting.turns * 90)" : "")")
+            return true
+        }
+    }
+
+    unsafe fn mode(of output: RawPtr<wlr_output>, _ setting: DisplaySetting) -> RawPtr<wlr_output_mode> {
+        for mode in modes(of: output) {
+            let its = mode.load()
+            if its.width == setting.width && its.height == setting.height && (setting.refresh == 0 || its.refresh == setting.refresh) { return mode }
+        }
+
+        return .null
+    }
+
+    unsafe fn modes(of output: RawPtr<wlr_output>) -> RawPtr<wlr_output_mode>[] {
+        var all: RawPtr<wlr_output_mode>[] = []
+        let modes = output.pointer(to: \.modes)
+        var next = modes.load().next
+        while !next.isNull && next != modes {
+            all.append(next.cast(to: U8.self).advanced(by: -MemoryLayout<wlr_output_mode>.offset(of: \.link)).cast(to: wlr_output_mode.self))
+            next = next.load().next
+        }
+
+        return all
+    }
+
+    fn put(_ display: Display, _ x: CInt, _ y: CInt) {
+        unsafe {
+            let at = wlr_output_layout_add(layout, display.output, x, y)
+            if display.shown == none { display.shown = show(display.output, at) }
+        }
+    }
+
+    fn turnOff(_ display: Display) {
+        guard let shown = display.shown else { return }
+        let output = display.output
+        display.shown = none
+        lose(output)
+        watches[output.address] = none
+        unsafe {
+            wlr_scene_output_destroy(shown)
+            wlr_output_layout_remove(layout, output)
+            var state = wlr_output_state()
+            Memory.withPointer(to: &state) { state in
+                unsafe {
+                    wlr_output_state_init(state)
+                    wlr_output_state_set_enabled(state, false)
+                    _ = wlr_output_commit_state(output, state)
+                    wlr_output_state_finish(state)
+                }
+            }
+        }
+    }
+
+    fn lid(isClosed: Bool) {
+        if isLidClosed == isClosed { return }
+        isLidClosed = isClosed
+        say(isClosed ? "the lid is closed" : "the lid is open")
+        settleDisplays()
+    }
+
+    /// How it is now, or was to be while the lid is over it.
+    fn setting(of display: Display) -> DisplaySetting {
+        let all = displays.map { $0.identity }.toArray()
+        guard display.shown != none else {
+            var its = arrangements.setting(of: display.identity, among: all) ?? standard(for: display)
+            its.isOn = isCovered(display) && its.isOn
+            return its
+        }
+
+        var box = wlr_box()
+        unsafe {
+            Memory.withPointer(to: &box) { wlr_output_layout_get_box(layout, display.output, $0) }
+            let its = display.output.load()
+            return DisplaySetting { isOn: true, x: box.x, y: box.y, scale: U32(F64(its.scale) * 4), turns: U32(its.transform.rawValue), width: its.width, height: its.height, refresh: its.refresh }
+        }
+    }
+
+    fn describeDisplays(to shell: JinxDesktopV1) {
+        for display in displays {
+            let its = setting(of: display)
+            var flags = its.isOn ? JinxDesktopV1.DisplayFlag.on : 0
+            if isBuiltIn(display) { flags |= JinxDesktopV1.DisplayFlag.builtIn }
+            if isCovered(display) { flags |= JinxDesktopV1.DisplayFlag.closed }
+            unsafe {
+                if wlr_output_get_gamma_size(display.output) > 0 { flags |= JinxDesktopV1.DisplayFlag.warms }
+                let output = display.output.load()
+                let title = [output.make, output.model].map { part in
+                    unsafe {
+                        return part.isNull ? "" : CStr.viewing(part).string
+                    }
+                }.filter { !$0.isEmpty }.joined(separator: " ")
+
+                shell.sendDisplay(name: name(of: display.output), title: title, flags: flags, x: its.x, y: its.y, scale: its.scale, turns: its.turns, width: its.width, height: its.height, refresh: its.refresh)
+                for mode in modes(of: display.output) {
+                    let size = mode.load()
+                    shell.sendDisplayMode(width: size.width, height: size.height, refresh: size.refresh, isPreferred: size.preferred ? 1 : 0)
+                }
+            }
+        }
+
+        shell.sendDisplaysDone()
+    }
+
+    fn setDisplay(_ object: JinxDesktopV1, name: String, isOn: U32, x: I32, y: I32, scale: U32, turns: U32, width: I32, height: I32, refresh: I32) {
+        displayWishes[name] = DisplaySetting { isOn: isOn == 1, x: x, y: y, scale: scale, turns: turns, width: width, height: height, refresh: refresh }
+    }
+
+    fn applyDisplays(_ object: JinxDesktopV1) {
+        let wishes = displayWishes
+        displayWishes = [:]
+        var settings: [String: DisplaySetting] = [:]
+        for display in displays {
+            let wish = wishes[name(of: display.output)]
+            settings[display.identity] = wish.flatMap { $0.isSound && (!$0.isOn || takes(display, $0)) ? $0 : none } ?? setting(of: display)
+        }
+
+        if settings.values.contains(where: { $0.isOn }) {
+            arrangements.keep(settings, among: displays.map { $0.identity }.toArray())
+        }
+
+        settleDisplays()
+    }
+
+    /// Whether a display has such a mode, and would do it.
+    fn takes(_ display: Display, _ setting: DisplaySetting) -> Bool {
+        unsafe {
+            let (output, mode) = (display.output, mode(of: display.output, setting))
+            // A virtual one has none, and takes any.
+            if mode.isNull && !modes(of: output).isEmpty { return false }
+            var state = wlr_output_state()
+            return Memory.withPointer(to: &state) { state in
+                unsafe {
+                    wlr_output_state_init(state)
+                    wlr_output_state_set_enabled(state, true)
+                    if mode.isNull {
+                        wlr_output_state_set_custom_mode(state, setting.width, setting.height, setting.refresh)
+                    } else {
+                        wlr_output_state_set_mode(state, mode)
+                    }
+
+                    let isTaken = wlr_output_test_state(output, state)
+                    wlr_output_state_finish(state)
+                    if !isTaken { say("output \(name(of: output)) cannot do that") }
+                    return isTaken
+                }
+            }
+        }
+    }
+}
+
+/// The table by which a display shows less blue.
+enum Warmth {
+    /// What is left of green and of blue at the warmest, which is about the light of a bulb.
+    static let green: F64 = 0.34
+    static let blue: F64 = 0.66
+
+    /// Red, green and blue after each other.
+    static fn table(_ size: Int, percent: U32) -> U16[] {
+        let part = F64(min(percent, 100)) / 100
+        var all = U16[]()
+        for most in [1, 1 - Warmth.green * part, 1 - Warmth.blue * part] {
+            for step in 0..<size {
+                all.append(U16((F64(step) / F64(max(size - 1, 1)) * most * 65535).rounded()))
+            }
+        }
+
+        return all
+    }
+}
+
+extension Compositor {
+    fn setWarmth(_ object: JinxDesktopV1, percent: U32) {
+        let most = min(percent, 100)
+        if warmth == most { return }
+        warmth = most
+        for screen in screens {
+            watches[screen.output.address]?.isWarmthDue = true
+            unsafe {
+                wlr_output_schedule_frame(screen.output)
+            }
+        }
+    }
+
+    /// One picture, with the table for its colors where that is another. They go together:
+    /// a display that is about to show one takes nothing else meanwhile.
+    unsafe fn commit(_ shown: RawPtr<wlr_scene_output>, _ options: RawPtr<wlr_scene_output_state_options>, warms: Bool) {
+        let output = shown.load().output
+        let size = Int(wlr_output_get_gamma_size(output))
+        guard warms, size > 0 else {
+            _ = wlr_scene_output_commit(shown, options)
+            return
+        }
+
+        let table = Warmth.table(size, percent: warmth)
+        var state = wlr_output_state()
+        Memory.withPointer(to: &state) { state in
+            table.withPointer { table in
+                unsafe {
+                    wlr_output_state_init(state)
+                    if wlr_scene_output_build_state(shown, state, options) {
+                        _ = wlr_output_state_set_gamma_lut(state, CSize(size), table, table.advanced(by: size), table.advanced(by: size * 2))
+                        if !wlr_output_commit_state(output, state) { say("output \(name(of: output)) does not take the colors") }
+                    }
+
+                    wlr_output_state_finish(state)
+                }
+            }
+        }
+    }
+}

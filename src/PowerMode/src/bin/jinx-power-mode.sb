@@ -1,0 +1,10 @@
+module Main
+
+import PowerModeService
+import ServiceHost
+import Services
+
+// Answers on the system's bus, which starts it for a call.
+async fn main() -> Int => await ServiceHost(.System, stopsAfter: .seconds(10)).run { service in
+    service.serve(PowerModeServer(Saver()))
+}

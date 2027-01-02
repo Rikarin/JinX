@@ -1,0 +1,55 @@
+module SystemSettingsApp
+
+import JinX
+
+/// What the pages of the displays, the keyboard and the power have to choose from.
+enum DeviceWords {
+    /// By quarter turns counterclockwise.
+    static let turns: String[] = ["Standard", "90°", "180°", "270°"]
+    static let quarters: U32[] = [4, 5, 6, 7, 8, 10, 12, 14, 16]
+
+    static fn scale(_ quarters: U32) -> String => "\(quarters * 25)%"
+    static fn scales(with now: U32) -> String[] => (quarters.contains(now) ? quarters : [[now], quarters].flatMap { $0 }.toArray()).map { scale($0) }.toArray()
+    static fn size(_ mode: ScreenMode) -> String => "\(mode.width) × \(mode.height)"
+
+    /// "60 Hz", "59.94 Hz".
+    static fn rate(_ refresh: I32) -> String {
+        if refresh == 0 { return "Automatic" }
+        let hundredths = (Int(refresh) + 5) / 10
+        let rest = hundredths % 100
+        return rest == 0 ? "\(hundredths / 100) Hz" : "\(hundredths / 100).\(rest < 10 ? "0" : "")\(rest) Hz"
+    }
+
+    /// Each once, in the order that the display has them.
+    static fn once(_ texts: String[]) -> String[] => texts.reduce([] as String[]) { all, text in
+        all.contains(text) ? all : [all, [text]].flatMap { $0 }.toArray()
+    }
+
+    static fn sizes(of display: DisplayState) -> String[] => once([[display.mode], display.modes].flatMap { $0 }.sorted { Int($0.width) * Int($0.height) > Int($1.width) * Int($1.height) }.map { size($0) }.toArray())
+    static fn rates(of display: DisplayState) -> String[] => once([[display.mode], display.modes].flatMap { $0 }.filter { size($0) == size(display.mode) }.sorted { $0.refresh > $1.refresh }.map { rate($0.refresh) }.toArray())
+
+    /// The mode of another size, as often a second as now where it has that.
+    static fn mode(of display: DisplayState, size text: String) -> ScreenMode? {
+        let those = display.modes.filter { size($0) == text }.sorted { $0.refresh > $1.refresh }
+        return those.first { $0.refresh == display.mode.refresh } ?? those.first { $0.isPreferred } ?? those.first
+    }
+
+    static fn mode(of display: DisplayState, rate text: String) -> ScreenMode? => display.modes.first { size($0) == size(display.mode) && rate($0.refresh) == text }
+
+    /// In the order of `KeyboardSettings.capitals`.
+    static let capitals: String[] = ["Caps Lock", "Control", "Escape", "No Action"]
+    static fn capital(_ word: String) -> String => capitals[KeyboardSettings.capitals.firstIndex(of: word) ?? 0]
+
+    /// In the order of `PowerSettings.times`.
+    static let times: String[] = ["Never", "Only on Battery", "Always"]
+    static fn time(_ word: String) -> String => times[PowerSettings.times.firstIndex(of: word) ?? 0]
+
+    static fn percent(_ share: F64) -> String => "\(Int((share * 100).rounded()))%"
+
+    /// "82%, 2:05 until empty".
+    static fn state(of battery: BatteryState) -> String {
+        let left = battery.minutesLeft
+        let time = left > 0 ? ", \(left / 60):\(left % 60 < 10 ? "0" : "")\(left % 60) until \(battery.isCharging ? "full" : "empty")" : ""
+        return "\(percent(battery.charge))\(battery.isCharging ? ", charging" : battery.isPluggedIn ? ", plugged in" : "")\(time)"
+    }
+}

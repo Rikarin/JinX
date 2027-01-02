@@ -127,10 +127,10 @@ public final class Networks {
 
     /// Whether something has still to be typed.
     public var isMissing: Bool => match form.value {
-        case .Join(_)          => password.value.isEmpty
-        case .JoinHidden       => name.value.isEmpty
-        case .AddPrivate       => name.value.isEmpty || text.value.isEmpty
-        case .Names, .Proxies  => false
+        case .Join(_)         => password.value.isEmpty
+        case .JoinHidden      => name.value.isEmpty
+        case .AddPrivate      => name.value.isEmpty || text.value.isEmpty
+        case .Names, .Proxies => false
     }
 
     static fn list(_ text: String) -> String[] => text.replacing("\n", with: " ").replacing(",", with: " ").split(" ", omittingEmpty: true).map { $0.toString() }.toArray()
@@ -140,7 +140,7 @@ public final class Networks {
         case .JoinHidden     => .Join(name.peek(), password.peek())
         case .AddPrivate     => .AddPrivate(name.peek(), text.peek())
         case .Names          => .Servers(Networks.list(text.peek()), hides.peek())
-        case .Proxies        => .Proxy(NetworkProxy {
+        case .Proxies => .Proxy(NetworkProxy {
             http: http.peek().trimmed().toString(), https: https.peek().trimmed().toString(), socks: socks.peek().trimmed().toString(), exceptions: Networks.list(text.peek()),
         })
     }

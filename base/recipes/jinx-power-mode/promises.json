@@ -1,0 +1,4 @@
+[
+  {"name": "asked", "promise": "A call says whether this computer can save power", "run": ["/usr/bin/bash", "-c", "[[ $(busctl call io.jinx.PowerMode /io/jinx/PowerMode io.jinx.PowerMode CanSave) == 'b '* ]] && echo known"], "says": "known"},
+  {"name": "sandbox", "promise": "It is root for the power mode, and for nothing else", "unit": "jinx-power-mode.service", "has": {"NoNewPrivileges": "yes", "ProtectSystem": "strict", "CapabilityBoundingSet": ""}}
+]

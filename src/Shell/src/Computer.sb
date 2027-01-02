@@ -40,9 +40,10 @@ struct Computer {
         }
     }
 
-    /// Whether its firmware can sleep. Without that there is only a sleep that
-    /// a virtual machine has nothing to wake up from.
-    static var canSleep: Bool => ((try? File.read("/sys/power/mem_sleep")) ?? "").contains("deep")
+    /// Whether its firmware can sleep, or it is a laptop: those of today rest with the
+    /// processor on, and are woken by their lid and keys. A virtual machine has nothing
+    /// to wake it up from that.
+    static fn canSleep(_ files: SystemFiles = .machine) -> Bool => ((try? File.read("/sys/power/mem_sleep")) ?? "").contains("deep") || BatteryReading.read(files) != none
 
     /// A line for each thing that is known of it.
     static fn facts() -> (name: String, value: String)[] {

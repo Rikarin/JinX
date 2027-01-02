@@ -70,12 +70,13 @@ wtype again -k Return
 wait_for 'cat "$work/heard" "$work/heard-two" | grep -q again'
 
 # Nothing done: dimmed, which ends with the next key, and then the shell is asked.
-"$client" waiting 200 900 > "$work/said-idle" 2>&1 &
+"$client" waiting 200 900 1200 > "$work/said-idle" 2>&1 &
 wait_for 'grep -q "^dimmed" "$log"'
 wait_for 'color 640 10 006600'
 wtype -k F1
 wait_for 'grep -q "^no longer dimmed" "$log"'
 says idle '^lock asked'
+says idle '^sleep asked'
 # The keys for it.
 asked=$(grep -c '^lock asked' "$work/said-idle")
 wtype -M logo -M ctrl -k q -m ctrl -m logo

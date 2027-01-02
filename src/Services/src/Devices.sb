@@ -1,0 +1,199 @@
+module Services
+
+import DBus
+
+/// A size that a display has.
+@record
+@derive(Equatable)
+public struct ScreenMode: Sendable {
+    public var width: I32
+    public var height: I32
+
+    /// In thousandths of a hertz.
+    public var refresh: I32
+    public var isPreferred: Bool
+}
+
+/// A display that is plugged in, and how it is.
+@record
+@derive(Equatable)
+public struct DisplayState: Sendable {
+    /// Of its connector: "eDP-1".
+    public var name: String
+
+    /// Who made it, and what: for the user.
+    public var title: String
+    public var isOn: Bool
+    public var isBuiltIn: Bool
+
+    /// Whether the lid is over it, so that it is off for as long.
+    public var isClosed: Bool
+
+    /// Where its upper left corner is, in units of the desktop.
+    public var x: I32
+    public var y: I32
+
+    /// Pixels to a unit, in quarters.
+    public var scale: U32
+
+    /// Quarter turns counterclockwise.
+    public var turns: U32
+    public var mode: ScreenMode
+    public var modes: ScreenMode[]
+
+    /// From 0 to 1; less than 0 where it cannot be set from here.
+    public var brightness: F64
+}
+
+extension DisplayState {
+    /// How much of the desktop is on it, in units.
+    public var size: (width: Int, height: Int) {
+        get {
+            let (width, height) = (Int(mode.width) * 4 / Int(scale == 0 ? 4 : scale), Int(mode.height) * 4 / Int(scale == 0 ? 4 : scale))
+            return turns % 2 == 0 ? (width, height) : (height, width)
+        }
+    }
+}
+
+/// How a display is to be.
+@record
+@derive(Equatable)
+public struct DisplayWish: Sendable {
+    public var name: String
+    public var isOn: Bool
+    public var x: I32
+    public var y: I32
+    public var scale: U32
+    public var turns: U32
+    public var mode: ScreenMode
+}
+
+extension DisplayState {
+    /// For it to stay as it is.
+    public var wish: DisplayWish => DisplayWish { name: name, isOn: isOn, x: x, y: y, scale: scale, turns: turns, mode: mode }
+}
+
+/// How the computer's battery is.
+@record
+@derive(Equatable)
+public struct BatteryState: Sendable {
+    /// From 0 to 1.
+    public var charge: F64
+    public var isCharging: Bool
+    public var isPluggedIn: Bool
+
+    /// What it can still hold of what it could when it was new, from 0 to 1; less than 0
+    /// where it does not say, as the others.
+    public var health: F64
+    public var cycles: I32
+
+    /// Until it is empty, or full while it charges.
+    public var minutesLeft: I32
+}
+
+/// What the desktop is looked at and worked with.
+@record
+@derive(Equatable)
+public struct DevicesState: Sendable {
+    public var displays: DisplayState[]
+
+    /// Whether the displays are soon as they were before, unless the user says that they
+    /// see what is on them.
+    public var isTrial: Bool
+
+    /// Whether a display can have a warmer light.
+    public var canWarm: Bool
+    public var hasMouse: Bool
+    public var hasTrackpad: Bool
+
+    /// Which of the keyboard's layouts is typed with.
+    public var layout: U32
+
+    /// How bright the light below the keys is, from 0 to 1; less than 0 without one.
+    public var keyLight: F64
+
+    /// One, or none where the computer has none.
+    public var batteries: BatteryState[]
+
+    /// Whether the computer can sleep, and save power.
+    public var canSleep: Bool
+    public var canSave: Bool
+}
+
+extension DevicesState {
+    /// Where nobody was asked yet.
+    public static var unknown: DevicesState => DevicesState { displays: [], isTrial: false, canWarm: false, hasMouse: false, hasTrackpad: false, layout: 0, keyLight: -1, batteries: [], canSleep: false, canSave: false }
+}
+
+/// The displays, keyboards and pointers of the user's desktop, for System Settings. How they
+/// are to be read is in the settings (`DeviceSettings`); this is what there is. The shell
+/// answers.
+@service("io.jinx.Devices", name: "io.jinx.Devices", path: "/io/jinx/Devices", version: 1)
+public protocol Devices: Sendable {
+    fn state() async throws -> DevicesState
+
+    /// Has displays be like that, and remembers it for this set of them. One that is not
+    /// named stays as it is. With another mode or turned it is a trial: where `keep` is not
+    /// asked within fifteen seconds, it is undone.
+    fn arrange(_ displays: DisplayWish[]) async throws
+    fn keep() async throws
+
+    /// Undoes a trial at once.
+    fn undo() async throws
+
+    /// Of a display, by its name, or of the light below the keys with an empty one.
+    fn setBrightness(_ name: String, _ level: F64) async throws
+
+    /// Types with another of the layouts.
+    fn useLayout(_ index: U32) async throws
+
+    /// Something is another than it was: all there is now.
+    var changed: Signal<DevicesState> { get }
+}
+
+extension DevicesState {
+    /// Tells how it is, and again each time that is other, for as long as the connection
+    /// is there.
+    public static async fn follow(_ connection: Connection, _ told: @escaping @Sendable (DevicesState) -> ()) throws {
+        let devices = DevicesClient(connection)
+        // Before it is asked, or a change in between is missed.
+        let changes = try await devices.changed.values()
+        told(try await devices.state())
+        for await state in changes {
+            told(state)
+        }
+    }
+}
+
+/// What is asked of them.
+@derive(Equatable)
+public union DeviceWish: Sendable {
+    Arrange(DisplayWish[])
+    Keep
+    Undo
+    Brightness(String, F64)
+    Layout(U32)
+
+    public async fn tell(_ connection: Connection) throws {
+        let devices = DevicesClient(connection)
+        match self {
+            case .Arrange(let displays)           => try await devices.arrange(displays)
+            case .Keep                            => try await devices.keep()
+            case .Undo                            => try await devices.undo()
+            case .Brightness(let name, let level) => try await devices.setBrightness(name, level)
+            case .Layout(let index)               => try await devices.useLayout(index)
+        }
+    }
+}
+
+/// Whether the computer saves power, for which there is a service of the system: the
+/// processor and the fans are told by files that are root's.
+@service("io.jinx.PowerMode", name: "io.jinx.PowerMode", path: "/io/jinx/PowerMode", version: 1)
+public protocol PowerMode: Sendable {
+    /// Whether this computer can.
+    fn canSave() async throws -> Bool
+    fn isSaving() async throws -> Bool
+
+    /// For whoever is logged in: it harms nobody, and is undone by the next.
+    fn setSaving(_ isSaving: Bool) async throws
+}

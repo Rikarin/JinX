@@ -1,0 +1,30 @@
+@component LayoutRow
+@tag layout-row
+@param settings: Settings
+@param layout: String
+<!-- One of the keyboard's layouts. The first is the one after logging in. -->
+<style>
+    :host { @apply flex items-center gap-3 py-2 border-b border-line; min-height: 44px; }
+    :host:last-child { border-width: 0px; }
+    layout-name { @apply grow; min-width: 0px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+</style>
+<layout-name>@settings.layouts.title(of: layout)</layout-name>
+@if (all.count > 1) {
+    @if (all.first != layout) {
+        <IconButton class="self-center" icon="mdi-arrow-up" label="@("Move \(settings.layouts.title(of: layout)) up")" on:click="@up"/>
+    }
+    <IconButton class="self-center" icon="mdi-minus" label="@("Remove \(settings.layouts.title(of: layout))")" on:click="@remove"/>
+}
+
+@code {
+    var all: String[] => settings.inputs.value.keyboard.layouts
+
+    fn remove() {
+        settings.changeInputs { $0.keyboard.layouts.removeAll { $0 == layout } }
+    }
+
+    fn up() {
+        guard let at = all.firstIndex(of: layout), at > 0 else { return }
+        settings.changeInputs { $0.keyboard.layouts.swapAt(at, at - 1) }
+    }
+}

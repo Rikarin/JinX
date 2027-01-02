@@ -68,6 +68,22 @@ public final class Settings {
     let setSound: (SoundWish, @escaping (SystemError?) -> ()) -> ()
     let setEffects: (SoundSettings, SoundSettings, @escaping (SystemError?) -> ()) -> ()
 
+    /// The displays, keyboards and pointers there are, how the user wants to work with
+    /// them, whoever changed it, and why it did not become otherwise.
+    public let devices: Signal<DevicesState> = Signal(.unknown)
+    public let inputs: Signal<DeviceSettings> = Signal(DeviceSettings())
+    let heardDevices: Channel<DevicesState> = Channel()
+    let heardInputs: Channel<DeviceSettings> = Channel()
+    let deviceProblem: Signal<String> = Signal("")
+    let tellDevices: (DeviceWish, @escaping (SystemError?) -> ()) -> ()
+    let setInputs: (DeviceSettings, DeviceSettings, @escaping (SystemError?) -> ()) -> ()
+
+    /// The display that is looked at, by its name.
+    public let display: Signal<String> = Signal("")
+
+    /// The layouts that a keyboard can have.
+    lazy var layouts: KeyboardLayouts = .system
+
     /// What is known of the machine, of the system and of the displays, a line
     /// for each thing.
     let machine: Signal<Fact[]> = Signal([])
@@ -80,7 +96,8 @@ public final class Settings {
 
     init(_ users: Users, _ networks: Networks, setDark: @escaping (Bool, @escaping (SystemError?) -> ()) -> (), setDock: @escaping (DockSettings, DockSettings, @escaping (SystemError?) -> ()) -> (),
         setNotices: @escaping (NoticeSettings, NoticeSettings, @escaping (SystemError?) -> ()) -> (), setLock: @escaping (LockSettings, LockSettings, @escaping (SystemError?) -> ()) -> (),
-        setSound: @escaping (SoundWish, @escaping (SystemError?) -> ()) -> (), setEffects: @escaping (SoundSettings, SoundSettings, @escaping (SystemError?) -> ()) -> ()) {
+        setSound: @escaping (SoundWish, @escaping (SystemError?) -> ()) -> (), setEffects: @escaping (SoundSettings, SoundSettings, @escaping (SystemError?) -> ()) -> (),
+        tellDevices: @escaping (DeviceWish, @escaping (SystemError?) -> ()) -> (), setInputs: @escaping (DeviceSettings, DeviceSettings, @escaping (SystemError?) -> ()) -> ()) {
         self.users = users
         self.networks = networks
         self.setDock = setDock
@@ -89,6 +106,8 @@ public final class Settings {
         self.setSound = setSound
         self.setEffects = setEffects
         self.setDark = setDark
+        self.tellDevices = tellDevices
+        self.setInputs = setInputs
     }
 
     /// Whoever this window is of, once it is known who there is.
@@ -205,6 +224,47 @@ public final class Settings {
             guard let self, let problem else { return }
             self.effects.value = now
             self.soundProblem.value = Users.sentence(problem)
+        })
+    }
+
+    /// Has a display, a light or the keyboard be otherwise. It is shown once it is: a
+    /// display may not be what was asked of it.
+    public fn ask(_ wish: DeviceWish) {
+        deviceProblem.value = ""
+        tellDevices(wish, [weak self] { problem in
+            if let problem { self?.deviceProblem.value = Users.sentence(problem) }
+        })
+    }
+
+    /// The display that is looked at: the one that was chosen, or the first.
+    public var shownDisplay: DisplayState? {
+        get {
+            let all = devices.value.displays
+            return all.first { $0.name == display.value } ?? all.first
+        }
+    }
+
+    /// Has that be otherwise.
+    public fn changeDisplay(_ how: (inout DisplayWish) -> ()) {
+        guard let its = shownDisplay else { return }
+        var wish = its.wish
+        how(&wish)
+        if wish != its.wish { ask(.Arrange([wish])) }
+    }
+
+    /// Has the keyboards, pointers, the night light or the power be otherwise, which is
+    /// shown at once.
+    public fn changeInputs(_ how: (inout DeviceSettings) -> ()) {
+        let now = inputs.peek()
+        var next = now
+        how(&next)
+        if next == now { return }
+        inputs.value = next
+        deviceProblem.value = ""
+        setInputs(now, next, [weak self] { problem in
+            guard let self, let problem else { return }
+            self.inputs.value = now
+            self.deviceProblem.value = Users.sentence(problem)
         })
     }
 

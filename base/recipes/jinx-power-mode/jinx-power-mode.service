@@ -1,0 +1,35 @@
+# Whether the computer saves power: io.jinx.PowerMode on the system's D-Bus, which
+# starts this.
+
+[Unit]
+Description=JinX power mode
+Documentation=https://github.com/Rikarin/JinX
+
+[Service]
+Type=notify
+NotifyAccess=main
+ExecStart=/usr/bin/jinx-power-mode
+
+# root, whose files these are, with none of its other rights. The two places that it
+# writes in, of which a computer may have either or none.
+CapabilityBoundingSet=
+ReadWritePaths=-/sys/firmware/acpi/platform_profile -/sys/devices/system/cpu/cpufreq
+
+NoNewPrivileges=yes
+MemoryDenyWriteExecute=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+# ProtectKernelTunables= would have those read only as well: the rest of /sys is by
+# ProtectSystem=strict.
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+
+# Not when it stops by itself, which is no failure.
+Restart=on-failure
+RestartSec=1

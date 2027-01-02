@@ -14,6 +14,9 @@ public protocol Machine: Sendable {
     /// Gives one to a user, or takes it back.
     fn write(console: Int?, of user: Int) throws
 
+    /// Keeps how the login window's keyboard is read, as the compositor has it.
+    fn keep(keyboard: String) throws
+
     /// Which one is in front.
     fn front() -> Int
 
@@ -69,6 +72,11 @@ public final class LinuxMachine: Machine {
 
         try Directory.create(LinuxMachine.folder, recursive: true)
         try File.replaceContents(path, "XDG_VTNR=\(console)\n")
+    }
+
+    public fn keep(keyboard: String) throws {
+        // Where the login window's compositor looks (`window-keyboard.conf`).
+        try File.replaceContents("/var/lib/jinx-login/keyboard", keyboard)
     }
 
     public fn front() -> Int {

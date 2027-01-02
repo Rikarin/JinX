@@ -1,0 +1,32 @@
+module DeviceLink
+
+public import Readings
+
+/// What is to be known of the battery as it runs down.
+public struct BatteryWatch: Sendable {
+    /// Whether the computer runs on it.
+    public private(set) var isOnBattery: Bool = false
+
+    /// At which of `steps` the user was warned last; none since it was plugged in.
+    var warned: F64? = none
+
+    /// When there is a warning.
+    static let steps: F64[] = [0.1, 0.05]
+
+    public init() { }
+
+    /// Looks at it, or at a computer that has none. What the user is to be told, if anything.
+    public mutating fn look(_ reading: BatteryReading?) -> String? {
+        guard let reading, !reading.isPluggedIn else {
+            isOnBattery = false
+            warned = none
+            return none
+        }
+
+        isOnBattery = true
+        guard let step = BatteryWatch.steps.last(where: { reading.charge <= $0 }), warned.map({ step < $0 }) ?? true else { return none }
+        warned = step
+        let left = reading.minutesLeft.map { $0 > 0 ? ", which is about \($0) minutes" : "" } ?? ""
+        return "\(Int((reading.charge * 100).rounded()))% is left\(left). Plug the computer in, or it will turn off."
+    }
+}

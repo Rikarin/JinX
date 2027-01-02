@@ -26,6 +26,7 @@ public struct GateRules: Sendable {
     static let search = "io.jinx.Search"
     static let dock = "io.jinx.Dock"
     static let sound = "io.jinx.Sound"
+    static let devices = "io.jinx.Devices"
     static let notices = "org.freedesktop.Notifications"
 
     /// Answered at the gate.
@@ -73,7 +74,7 @@ public struct GateRules: Sendable {
     var services: String[] {
         get {
             if !isSystem {
-                return [[GateRules.bus, GateRules.settings, GateRules.portal, GateRules.search, GateRules.dock, GateRules.sound, GateRules.notices], hasAllFiles ? [GateRules.glances] : []].flatMap { $0 }.toArray()
+                return [[GateRules.bus, GateRules.settings, GateRules.portal, GateRules.search, GateRules.dock, GateRules.sound, GateRules.notices], hasAllFiles ? [GateRules.glances] : [], changesSystem ? [GateRules.devices] : []].flatMap { $0 }.toArray()
             }
 
             return changesSystem ? [GateRules.bus, GateRules.about, GateRules.accounts, GateRules.approval, GateRules.network] : [GateRules.bus, GateRules.about]
@@ -95,7 +96,8 @@ public struct GateRules: Sendable {
             case "io.jinx.Dock" => return message.path == "/io/jinx/Dock" && message.interface == GateRules.dock && message.member == "Show" && first(message) == application ? .Passes : what
             // Anyone may use the system's sounds, and only the settings say where sound goes
             // and who is heard.
-            case "io.jinx.Sound" => return message.path == "/io/jinx/Sound" && message.interface == GateRules.sound && (message.member == "Play" || changesSystem) ? .Passes : what
+            case "io.jinx.Sound"                       => return message.path == "/io/jinx/Sound" && message.interface == GateRules.sound && (message.member == "Play" || changesSystem) ? .Passes : what
+            case "io.jinx.Devices" where changesSystem => return message.path == "/io/jinx/Devices" && message.interface == GateRules.devices ? .Passes : what
             case "org.freedesktop.Notifications" => {
                 let isKnown = ["Notify", "CloseNotification", "GetCapabilities", "GetServerInformation"].contains(message.member)
                 return message.path == "/org/freedesktop/Notifications" && message.interface == GateRules.notices && isKnown && sealed(message) != none ? .Passes : what
@@ -209,14 +211,14 @@ public struct GateRules: Sendable {
         if message.path != GateRules.portalPath { return refused }
         match message.interface {
             case "org.freedesktop.portal.Settings", "org.freedesktop.portal.FileChooser" => return .Passes
-            case GateRules.proxies where hasNetwork => return message.member == "Lookup" ? .Passes : refused
+            case GateRules.proxies where hasNetwork                                      => return message.member == "Lookup" ? .Passes : refused
             // The user is asked each time, by the name that `sealed` gives.
-            case GateRules.screenshot              => return message.member == "Screenshot" && sealed(message) != none ? .Passes : refused
+            case GateRules.screenshot => return message.member == "Screenshot" && sealed(message) != none ? .Passes : refused
             case "org.freedesktop.DBus.Properties" => {
                 let open = ["org.freedesktop.portal.Settings", "org.freedesktop.portal.FileChooser", GateRules.screenshot]
                 return toProperties(message, hasNetwork ? [open, [GateRules.proxies]].flatMap { $0 }.toArray() : open)
             }
-            case _                                 => return refused
+            case _ => return refused
         }
     }
 
@@ -247,7 +249,8 @@ public struct GateRules: Sendable {
             }
             case "org.freedesktop.portal.Settings" => return .Passes
             // Which says what else plays.
-            case "io.jinx.Sound" => return changesSystem ? .Passes : .Dropped
+            case "io.jinx.Sound"   => return changesSystem ? .Passes : .Dropped
+            case "io.jinx.Devices" => return changesSystem ? .Passes : .Dropped
             case "io.jinx.Network" => return changesSystem ? .Passes : .Dropped
             // What the user chose of one, which nobody else has to know.
             case "io.jinx.Dock", "org.freedesktop.Notifications" => return message.destination == name ? .Passes : .Dropped
@@ -256,7 +259,7 @@ public struct GateRules: Sendable {
         }
     }
 
-    fn isHeard(_ domain: String) -> Bool => domain == application || domain == DesktopSettings.domain || changesSystem && domain == NoticeSettings.domain
+    fn isHeard(_ domain: String) -> Bool => domain == application || domain == DesktopSettings.domain || changesSystem && (domain == NoticeSettings.domain || domain == ShellSettings.domain)
 
     fn first(_ message: Message) -> String? => (try? message.values())?.first?.text
 }
