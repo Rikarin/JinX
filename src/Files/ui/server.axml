@@ -1,0 +1,30 @@
+@param ask: ServerQuestion
+<!-- Which folder of another computer is to be shown. `ask` is in src/Volumes.sb. -->
+<ask-strip class="window-bar flex items-center justify-center shrink-0 h-9 text-[13px] font-semibold">Connect to Server</ask-strip>
+<ask-fields class="flex flex-col gap-3 px-4 pt-1 text-[13px]">
+    <LabeledContent label="Server"><TextBox class="w-60" label="Server" bind:value="@ask.address" on:submit="@connect"/></LabeledContent>
+    <LabeledContent label="Name"><TextBox class="w-60" label="Name" placeholder="Empty for a guest" bind:value="@ask.user" on:submit="@connect"/></LabeledContent>
+    <LabeledContent label="Password"><SecureTextBox class="w-60" label="Password" bind:value="@ask.password" on:submit="@connect"/></LabeledContent>
+</ask-fields>
+@if (!ask.problem.value.isEmpty) {
+    <ask-problem class="px-4 pt-3 text-[12px] text-danger">@ask.problem.value</ask-problem>
+}
+<ask-buttons class="flex justify-end gap-2 p-4">
+    <Button class="w-24 h-7 text-[13px]" label="Cancel" on:click="@cancel"/>
+    <Button class="w-24 h-7 text-[13px]" variant="primary" label="@(ask.isBusy.value ? "Connecting…" : "Connect")" isDisabled="@ask.isBusy.value" on:click="@press"/>
+</ask-buttons>
+
+@code {
+    fn cancel() {
+        ask.closes()
+    }
+
+    fn press() {
+        ask.connect()
+    }
+
+    fn connect(_ event: RoutedEvent<SubmitEvent>) {
+        event.handled = true
+        ask.connect()
+    }
+}

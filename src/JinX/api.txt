@@ -221,6 +221,12 @@ JinX/SystemDevices/change	public static fn change(_ wish: DeviceWish) async thro
 JinX/SystemDevices/change-2	public static fn change(_ now: DeviceSettings, to next: DeviceSettings) async throws
 JinX/SystemDevices/follow	public static fn follow(_ told: @escaping @Sendable (DevicesState) -> Void)
 JinX/SystemDevices/followSettings	public static fn followSettings(_ told: @escaping @Sendable (DeviceSettings) -> Void)
+JinX/SystemDisks	public enum SystemDisks
+JinX/SystemDisks/connect	public static fn connect(_ host: String, _ share: String, user: String = "", password: String = "") async throws -> FilePath
+JinX/SystemDisks/eject	public static fn eject(_ volume: Volume) async throws
+JinX/SystemDisks/follow	public static fn follow(_ told: @escaping @Sendable (Volume[]) -> Void)
+JinX/SystemDisks/mount	public static fn mount(_ volume: Volume) async throws -> FilePath
+JinX/SystemDisks/open	public static fn open(_ image: FilePath) async throws -> FilePath
 JinX/SystemDock	public enum SystemDock
 JinX/SystemDock/change	public static fn change(_ now: DockSettings, to next: DockSettings) async throws
 JinX/SystemDock/follow	public static fn follow(_ told: @escaping @Sendable (DockSettings) -> Void)
@@ -229,6 +235,8 @@ JinX/SystemError/==	public operator == (lhs: SystemError, rhs: SystemError) -> B
 JinX/SystemError/init	public init(_ message: String, isRefused: Bool = false)
 JinX/SystemError/isRefused	public let isRefused: Bool
 JinX/SystemError/message	public let message: String
+JinX/SystemInstaller	public enum SystemInstaller
+JinX/SystemInstaller/install	public static fn install(_ application: FilePath) async throws -> FilePath
 JinX/SystemKeptFiles	public enum SystemKeptFiles
 JinX/SystemKeptFiles/all	public static fn all() async throws -> KeptFile[]
 JinX/SystemKeptFiles/revoke	public static fn revoke(_ file: KeptFile) async throws

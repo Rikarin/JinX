@@ -1,0 +1,23 @@
+module JinX
+
+import Sable.Concurrency
+public import Sable.IO
+import Sable.Time
+import Services
+
+/// Installing for everybody on this computer, for an application of the system.
+public enum SystemInstaller {
+    /// Puts an application into `/Applications`, which waits for an administrator's password.
+    public static async fn install(_ application: FilePath) throws -> FilePath {
+        let connection = try await Connection.system()
+        defer {
+            connection.close()
+        }
+
+        do {
+            return FilePath(try await InstallerClient(connection, patience: .minutes(30)).install(try BusFile.folder(application)))
+        } catch let error as ServiceError {
+            throw SystemError(error.message, isRefused: error.name == ServiceError.accessDenied)
+        }
+    }
+}

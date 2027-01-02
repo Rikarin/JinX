@@ -698,3 +698,24 @@ fn aPictureOfTheScreenIsAskedForByTheNameItHas() {
     // The shell would not answer it, and it does not get there.
     expect(rules.outgoing(.call("io.jinx.Capture", "/io/jinx/Capture", "io.jinx.Capture", "Take")) != .Passes)
 }
+
+@test
+fn `who sees all files shows disks, and erases none`() {
+    fn isRefused(_ rules: GateRules, _ message: Message) -> Bool => if case .Refused(_) = rules.outgoing(message) { true } else { false }
+    fn disks(_ member: String) -> Message => .call("io.jinx.Disks", "/io/jinx/Disks", "io.jinx.Disks", member)
+    let changed = Message.signal("/io/jinx/Disks", "io.jinx.Disks", "Changed")
+    let (files, chess) = (GateRules("io.jinx.Files", isSystem: true, hasAllFiles: true), GateRules("io.jinx.Chess", isSystem: true, hasNetwork: true))
+    for member in ["List", "Mount", "Eject", "OpenImage", "Connect"] {
+        expect(files.outgoing(disks(member)) == .Passes && isRefused(chess, disks(member)), member)
+    }
+
+    // An administrator is asked there.
+    let install = Message.call("io.jinx.Installer", "/io/jinx/Installer", "io.jinx.Installer", "Install")
+    expect(files.outgoing(install) == .Passes && isRefused(chess, install))
+    for member in ["Erase", "Check", "Else"] {
+        expect(isRefused(files, disks(member)), member)
+    }
+
+    expect(isRefused(files, Message.call("io.jinx.Disks", "/io/jinx/Disks", "org.freedesktop.DBus.Properties", "GetAll").with("io.jinx.Disks")))
+    expect(files.incoming(changed, for: ":1.5") == .Passes && chess.incoming(changed, for: ":1.5") == .Dropped)
+}

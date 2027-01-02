@@ -1,0 +1,50 @@
+module JinX
+
+import Sable.Concurrency
+public import Sable.IO
+import Sable.Time
+public import Services.{ Volume }
+import Services
+
+/// Sticks, disks, images and shared folders, for an application of the system that shows
+/// them: to the others they are folders like any.
+public enum SystemDisks {
+    /// Tells which are there, and again each time others are, on a thread of its own; nothing
+    /// where there is no such service.
+    public static fn follow(_ told: @escaping @Sendable (Volume[]) -> ()) {
+        _ = Task.detached {
+            do {
+                try await VolumeList.follow(try await Connection.system(), told)
+            } catch {
+                Console.writeErrorLine("which disks are there is not known: \(error)")
+            }
+        }
+    }
+
+    /// Has the files of one be there, and says where.
+    public static async fn mount(_ volume: Volume) throws -> FilePath => FilePath(try await ask { try await $0.mount(volume.id) })
+
+    /// Lets go of one and of all else on its drive, which can be taken out then.
+    public static async fn eject(_ volume: Volume) throws => try await ask { try await $0.eject(volume.id) }
+
+    /// Shows what is in an application's image, and says where.
+    public static async fn open(_ image: FilePath) throws -> FilePath => FilePath(try await ask { try await $0.openImage(try BusFile.of(try File.open(image)), image.stem ?? "Image") })
+
+    /// Shows a folder that another computer shares, and says where. Without a name it is asked
+    /// as a guest.
+    public static async fn connect(_ host: String, _ share: String, user: String = "", password: String = "") throws -> FilePath => FilePath(try await ask { try await $0.connect(host, share, user, password) })
+
+    static async fn ask<T: Sendable>(_ what: @Sendable async (DisksClient) throws -> T) throws -> T {
+        let connection = try await Connection.system()
+        defer {
+            connection.close()
+        }
+
+        do {
+            // A disk has much to write at times, and someone types a password at others.
+            return try await what(DisksClient(connection, patience: .minutes(10)))
+        } catch let error as ServiceError {
+            throw SystemError(error.message, isRefused: error.name == ServiceError.accessDenied)
+        }
+    }
+}

@@ -251,6 +251,10 @@ is mounted: that is when the kernel reads what somebody else wrote. Blocks are o
 4096 bytes, since the kernel mounts none larger than its pages, and `mkfs.erofs`
 would take the page size of the machine that builds.
 
+A double click on one in Files shows what is in it, below `/Volumes`, and the
+application is installed by dragging it onto Applications; `jinx-disks open` and
+`jinx-installer` do the same in a terminal.
+
 ## What differs from trinix2
 
 - The image is `.jdi` and ends with `JINXDIMG`; `.tdi` and `TRINIXDI` stood for

@@ -1,0 +1,27 @@
+module DiskKeeping
+
+import Sable.IO
+import Sable.Text
+
+/// Who still has a file open, for a user to know what to close.
+enum Holders {
+    static fn of(_ place: String, processes: String = "/proc") -> String[] {
+        var names: String[] = []
+        for process in (try? Directory.list(processes)) ?? [] {
+            guard let id = try? Int.parse(process) else { continue }
+            let its = "\(processes)/\(id)"
+            let open = ((try? Directory.list("\(its)/fd")) ?? []).map { "\(its)/fd/\($0)" }.toArray()
+            if [["\(its)/cwd"], open].flatMap({ $0 }).contains(where: { isIn($0, place) }) {
+                let name = ((try? File.read("\(its)/comm")) ?? "").trimmed()
+                if !name.isEmpty && !names.contains(name) { names.append(name) }
+            }
+        }
+
+        return names
+    }
+
+    static fn isIn(_ link: String, _ place: String) -> Bool {
+        guard let path = try? File.readLink(link) else { return false }
+        return "\(path)" == place || "\(path)".hasPrefix("\(place)/")
+    }
+}

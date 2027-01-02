@@ -48,6 +48,7 @@ public fn build(_ app: App, _ files: Files, recent: RecentFolders? = none, begin
     files.work.asks = { question in ask(app, question, files) }
     files.menus = { menu in fill(menu, app, files) }
     files.placeMenus = { menu, place in fill(menu, app, files, place) }
+    files.volumeMenus = { menu, volume in fill(menu, files, volume) }
     files.waits = { app.document.requestFrames(for: app.root) }
     var drag: DragSession? = none
     files.drags = { _, paths in
@@ -276,6 +277,7 @@ fn addCommands(_ app: App, _ files: Files, _ glancing: Glancing?) {
     add("go.forward", "Forward", KeyChord(.RightBracket, .Control), to: "Go", if: { files.now.canGoForward }) { files.goForward() }
     add("go.up", "Enclosing Folder", KeyChord(.Up, .Control), to: "Go", if: { files.now.canGoUp }) { files.goUp() }
     app.separate(in: "Go")
+    add("go.connect", "Connect to Server…", KeyChord(.K, .Control), to: "Go") { askForServer(app, files) }
     add("go.to", "Go to Folder…", KeyChord(.G, shift), to: "Go") { askWhereTo(app, files) }
     app.separate(in: "Go")
     let keys: [String: KeyCode] = ["Applications": .A, "Desktop": .D, "Documents": .O, "Downloads": .L, "Computer": .C]
@@ -450,6 +452,34 @@ fn fill(_ menu: ContextMenu, _ app: App, _ files: Files) {
     if !files.toKeep().isEmpty || !files.chosenFolders.isEmpty { menu.addSeparator() }
     if !files.toKeep().isEmpty { add("Add to Sidebar", "file.keep") }
     if files.chosenFolders.contains(where: { !files.isDocked($0) }) { add("Add to Dock", "file.dock") }
+}
+
+/// The menu of a disk at the side.
+fn fill(_ menu: ContextMenu, _ files: Files, _ volume: Volume) {
+    fn add(_ title: String, _ act: @escaping () -> ()) {
+        EventRouter.addHandler(ClickEvent.self, on: menu.addItem(title)) { _, _ in act() }
+    }
+
+    if volume.place.isEmpty {
+        add("Use “\(volume.name)”") { files.volumes.use(volume) }
+        return
+    }
+
+    let place = FilePath(volume.place)
+    add("Open in New Tab") { files.addTab(place) }
+    menu.addSeparator()
+    if volume.isRemovable {
+        add("\(volume.kind == "share" ? "Disconnect" : "Eject") “\(volume.name)”") { files.volumes.eject(volume) }
+    }
+
+    add("Get Info") { files.informs([place]) }
+}
+
+/// Asks for a folder that another computer shares.
+fn askForServer(_ app: App, _ files: Files) {
+    let question = ServerQuestion(files.volumes)
+    let window = app.openWindow("Connect to Server", width: 380, "ui/server.axml", "ask", question)
+    question.closes = { window?.close() }
 }
 
 /// The menu of a place at the side.

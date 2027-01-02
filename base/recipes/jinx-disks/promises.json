@@ -1,0 +1,6 @@
+[
+  {"name": "answers", "promise": "Disks and sticks are known, and the system's own are left out", "run": ["/usr/bin/bash", "-c", "said=$(jinx-disks list) && [[ $said != *jinx-* ]] && echo known"], "says": "known"},
+  {"name": "volumes", "promise": "Only the system puts something into /Volumes", "run": ["/usr/bin/stat", "-c", "%U %a", "/Volumes"], "says": "root 755"},
+  {"name": "systems", "promise": "The kernel knows the file systems of sticks and shared folders", "run": ["/usr/bin/bash", "-c", "for one in vfat exfat ntfs3 btrfs ext4 cifs erofs; do grep -qw $one /proc/filesystems || exit 1; done; echo all"], "says": "all"},
+  {"name": "sandbox", "promise": "It gets no more rights than it has", "unit": "jinx-disks.service", "has": {"NoNewPrivileges": "yes"}}
+]

@@ -1,0 +1,31 @@
+module DiskKeeping
+
+import Sable.Text
+
+/// Folders that other computers share, by SMB, which the kernel speaks itself.
+public enum Shares {
+    public static fn isHost(_ text: String) -> Bool =>
+        !text.isEmpty && text.utf8.count < 254 && !text.hasPrefix("-") && !text.hasPrefix(".") && text.utf8.allSatisfy { $0 >= 0x30 && $0 <= 0x39 || $0 >= 0x41 && $0 <= 0x5A || $0 >= 0x61 && $0 <= 0x7A || $0 == 0x2D || $0 == 0x2E || $0 == 0x5F || $0 == 0x3A }
+
+    /// A folder's name there, which leads to no other.
+    public static fn isName(_ text: String) -> Bool =>
+        !text.trimmed().isEmpty && text.utf8.count <= 80 && text != "." && text != ".." && !text.utf8.contains { $0 < 0x20 || "/\\:*?\"<>|".utf8.contains($0) }
+
+    static fn options(_ address: String, _ user: String, _ password: String, owner: Int) -> (String, String)[] {
+        let common = [("ip", address), ("uid", "\(owner)"), ("gid", "\(owner)"), ("file_mode", "0600"), ("dir_mode", "0700"), ("iocharset", "utf8")]
+        // "HOME\ada" is of a domain.
+        let parts = user.split("\\", maxSplits: 1).map { String($0) }.toArray()
+        if user.isEmpty { return common }
+        let who = parts.count == 2 ? [("domain", parts[0]), ("username", parts[1])] : [("username", user)]
+        return [common, who, [("password", password)]].flatMap { $0 }.toArray()
+    }
+
+    static fn flags(_ user: String) -> String[] => [["forceuid", "forcegid"], user.isEmpty ? ["guest"] : []].flatMap { $0 }.toArray()
+
+    static fn why(_ error: KernelError, _ host: String, _ share: String) -> String => match error.number {
+        case 1, 13, 126, 127, 128, 129 => "the name or the password is wrong, or “\(share)” is not for this user"
+        case 2, 6, 53                  => "“\(host)” shares no folder “\(share)”"
+        case 110, 111, 112, 113, 115   => "“\(host)” does not answer"
+        case _                         => "“\(host)” cannot be used: \(DiskKeeper.why(error))"
+    }
+}

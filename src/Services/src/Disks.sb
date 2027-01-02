@@ -1,0 +1,92 @@
+module Services
+
+public import DBus
+
+/// Where files are kept besides the system's own disk: a part of a stick or a disk, an
+/// application's image, a folder that another computer shares.
+@record
+@derive(Equatable)
+public struct Volume: Sendable {
+    /// What it goes by here, for as long as it is there.
+    public var id: String
+
+    /// As its owner calls it: "Photos".
+    public var name: String
+
+    /// "disk", "image" or "share".
+    public var kind: String
+
+    /// Its file system, as the kernel has it: "vfat", "exfat", "ext4", "btrfs", "ntfs3".
+    public var format: String
+
+    /// What it is a part of: volumes of the same drive leave together.
+    public var drive: String
+
+    /// Where its files are. Empty as long as it is not in use.
+    public var place: String
+    public var size: Int
+
+    /// Whether it can be taken out of the computer.
+    public var isRemovable: Bool
+    public var canWrite: Bool
+}
+
+@record
+@derive(Equatable)
+public struct VolumeList: Sendable {
+    public var volumes: Volume[]
+}
+
+/// What was found in a volume that was looked through.
+@record
+@derive(Equatable)
+public struct VolumeReport: Sendable {
+    public var isGood: Bool
+
+    /// What the file system's own program said.
+    public var said: String
+}
+
+extension VolumeList {
+    /// Tells which are there, and again each time others are, for as long as the connection
+    /// is there.
+    public static async fn follow(_ connection: Connection, _ told: @escaping @Sendable (Volume[]) -> ()) throws {
+        let disks = DisksClient(connection)
+        // Before it is asked, or a change in between is missed.
+        let changes = try await disks.changed.values()
+        told((try await disks.list()).volumes)
+        for await next in changes {
+            told(next.volumes)
+        }
+    }
+}
+
+/// Sticks, disks, images and shared folders, all below `/Volumes`.
+@service("io.jinx.Disks", name: "io.jinx.Disks", path: "/io/jinx/Disks", version: 1)
+public protocol Disks: Sendable {
+    fn list() async throws -> VolumeList
+
+    /// Has its files be there, for the caller's user, and says where. One that can be taken
+    /// out is so by itself when it is put in.
+    fn mount(_ id: String) async throws -> String
+
+    /// Writes what is left to write and lets go of it, and of all else on its drive, which
+    /// can be taken out then. Refused while a program has a file of it open, and says which.
+    fn eject(_ id: String) async throws
+
+    /// Shows what is in an application's image, if it is as its signer made it. The caller
+    /// opens it, for none to be read that they cannot.
+    fn openImage(_ image: BusFile, _ name: String) async throws -> String
+
+    /// Shows a folder that another computer shares, by SMB. Without a name it is asked as a
+    /// guest.
+    fn connect(_ host: String, _ share: String, _ user: String, _ password: String) async throws -> String
+
+    /// Looks whether a volume is sound, and repairs it if it is to. It is not in use meanwhile.
+    fn check(_ id: String, _ repairs: Bool) async throws -> VolumeReport
+
+    /// Makes an empty volume of it: all that was there is gone.
+    fn erase(_ id: String, _ format: String, _ name: String) async throws
+
+    var changed: Signal<VolumeList> { get }
+}

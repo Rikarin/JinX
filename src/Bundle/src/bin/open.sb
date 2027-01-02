@@ -92,7 +92,7 @@ fn serve() async -> Int {
         let roots = try TrustedRoots.ofSystem(damaged: { Console.writeErrorLine("open: \($0)") })
         let isSystem = whole("\(bundle.path)").hasPrefix("\(whole("\(folders[0])"))/")
         let verified = try Bundle.verify(bundle.path, by: roots, isSealed: isSystem)
-        try verified.requireSystem(systemVersion())
+        try verified.requireSystem(SystemVersion.current)
         let starts = FirstStarts.ofUser(home: home)
         if !isSystem && !starts.contains(verified) {
             if !(await dialog.agrees(to: verified)) {
@@ -153,13 +153,6 @@ fn answer(_ line: String, isHeard: Bool) {
     Console.writeErrorLine(line)
     if !isHeard { return }
     try? Console.standardInput.write("\(line)\n".utf8.toArray())
-}
-
-/// `VERSION_ID` of os-release.
-fn systemVersion() -> String? {
-    let lines = ((try? File.read("/usr/lib/os-release")) ?? "").split(separator: '\n')
-    guard let line = lines.first(where: { $0.hasPrefix("VERSION_ID=") }) else { return none }
-    return String(line.dropFirst(11)).split("\"").first.map { String($0) }
 }
 
 /// The window that asks or tells, a program of its own: this one is to stay small.

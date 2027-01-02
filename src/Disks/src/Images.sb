@@ -1,0 +1,98 @@
+module DiskKeeping
+
+import Bundle
+import Sable.Interop
+public import Sable.IO
+import Sable.Text
+
+/// Applications' images that are open. Each is copied to where only root writes, and is
+/// looked at and mounted there: whoever gave it could change theirs in between.
+public struct Images: Sendable {
+    let folder: FilePath
+    let roots: @Sendable () throws -> TrustedRoots
+
+    public init(_ folder: FilePath = FilePath("/var/lib/jinx-disks/images"), roots: @escaping @Sendable () throws -> TrustedRoots = { try TrustedRoots.ofSystem() }) {
+        self.folder = folder
+        self.roots = roots
+    }
+
+    fn path(of id: String) -> FilePath => folder.appending("\(id).jdi")
+
+    /// Which one is at a path; none where that is no image of ours.
+    fn id(of source: String) -> String? => source.hasPrefix("\(folder)/image-") && source.hasSuffix(".jdi") ? FilePath(source).stem : none
+
+    /// Copies one that is as its signer made it, and says what it goes by.
+    fn take(_ given: FileHandle) throws -> String {
+        guard try given.metadata().isFile else { throw Refusal("it is no image of an application") }
+        let size = try given.metadata().size
+        let magic = size > 64 ? try given.read(at: size - 8, upTo: 8) : []
+        guard magic == "JINXDIMG".utf8.toArray() else { throw Refusal("it is no image of an application") }
+        try Directory.create(folder, recursive: true, permissions: FilePermissions(mode: 0o700))
+        let made = folder.appending("new")
+        if File.exists(made) { try File.remove(made) }
+        do {
+            var options = OpenOptions()
+            options.write = true
+            options.createNew = true
+            options.permissions = 0o600
+            let copy = try File.open(made, options: options)
+            defer {
+                copy.close()
+            }
+
+            if !Images.clone(given, to: copy) {
+                var at = 0
+                while at < size {
+                    let part = try given.read(at: at, upTo: 1 << 20)
+                    if part.isEmpty { break }
+                    try copy.write(part[0...])
+                    at += part.count
+                }
+            }
+        }
+
+        do {
+            _ = try BundleImage.verify(made, by: try roots())
+            let hash = try BundleImage.read(made).payloadHash
+            let id = "image-\(Hex.encode(hash[..<8]))"
+            // One that is mounted stays the file that it is.
+            if File.exists(path(of: id)) { try File.remove(made) } else { try File.rename(from: made, to: path(of: id)) }
+            return id
+        } catch let error as BundleError {
+            try? File.remove(made)
+            throw Refusal(error.reason)
+        }
+    }
+
+    fn drop(_ id: String) {
+        try? File.remove(path(of: id))
+    }
+
+    /// Those that were open when this or the computer stopped.
+    fn clean(except open: String[]) {
+        for name in (try? Directory.list(folder)) ?? [] where !open.contains("\(folder.appending(name))") {
+            try? File.remove(folder.appending(name))
+        }
+    }
+
+    /// The same bytes on the same disk, which takes no time and no room where the file system
+    /// can do that: FICLONE.
+    static fn clone(_ from: FileHandle, to: FileHandle) -> Bool {
+        unsafe {
+            guard let source = try? from.systemHandle(), let target = try? to.systemHandle() else { return false }
+            return ioctl(target as CInt, 0x4004_9409, source) == 0
+        }
+    }
+}
+
+/// Why something is not done, for the user.
+public struct Refusal: Error {
+    public let text: String
+
+    public init(_ text: String) {
+        self.text = text
+    }
+}
+
+@extern("c")
+unsafe fn ioctl(_ file: CInt, _ what: U64, _ with: Int) -> CInt

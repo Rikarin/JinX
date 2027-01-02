@@ -1,0 +1,134 @@
+module DiskKeeping
+
+import Sable.Interop
+import Sable.IO
+import Sable.Text
+
+/// What the kernel did not do.
+public struct KernelError: Error {
+    public let number: Int
+    public let what: String
+
+    /// What the file system says besides.
+    public let more: String
+
+    public var isBusy: Bool => number == 16
+    public var isRefused: Bool => number == 13 || number == 1 || number == 126 || number == 127 || number == 128 || number == 129
+}
+
+/// Mounting, by the calls that take each option by itself: a name or a password with a comma
+/// in it is no further option, and none is where others could read it.
+public enum Kernel {
+    /// A file system at a folder that is there. Nothing on it is a device or runs as another
+    /// user than who starts it.
+    static fn mount(_ source: String, as format: String, at place: String, options: (String, String)[] = [], flags: String[] = [], canWrite: Bool) throws(KernelError) {
+        unsafe {
+            let files = try check("no file system \(format)", with(format) { fsopen(430, $0, 1) })
+            defer {
+                _ = close(files as CInt)
+            }
+
+            try set(files, "source", source)
+            for (name, value) in options {
+                try set(files, name, value)
+            }
+
+            for flag in canWrite ? flags : [flags, ["ro"]].flatMap({ $0 }).toArray() {
+                try check("option \(flag)", with(flag) { fsconfig(431, files, 0, $0, .null, 0) }, files)
+            }
+
+            // FSCONFIG_CMD_CREATE, and what is made of it: MOUNT_ATTR_NOSUID | NODEV, RDONLY.
+            try check("reading it", fsconfig(431, files, 6, .null, .null, 0), files)
+            let made = try check("making it", fsmount(432, files, 1, canWrite ? 6 : 7), files)
+            defer {
+                _ = close(made as CInt)
+            }
+
+            // MOVE_MOUNT_F_EMPTY_PATH, from that file to a path of the whole system.
+            try check("putting it at \(place)", with("") { empty in with(place) { move_mount(429, made, empty, -100, $0, 4) } })
+        }
+    }
+
+    unsafe static fn set(_ files: Int, _ name: String, _ value: String) throws(KernelError) {
+        try check("option \(name)", with(name) { key in with(value) { fsconfig(431, files, 1, key, $0, 0) } }, files)
+    }
+
+    /// Takes one away. At once if its disk is gone: MNT_DETACH. Never what a link leads to.
+    static fn unmount(_ place: String, isGone: Bool = false) throws(KernelError) {
+        try check("letting go of \(place)", unsafe { with(place) { umount2($0, isGone ? 10 : 8) } as Int })
+    }
+
+    static fn give(_ place: String, to user: Int, _ group: Int) throws(KernelError) {
+        try check("giving \(place) to its user", unsafe { with(place) { lchown($0, user as U32, group as U32) } as Int })
+    }
+
+    @discardable
+    static fn check(_ what: String, _ said: Int, _ files: Int? = none) throws(KernelError) -> Int {
+        if said >= 0 { return said }
+        let number = unsafe { __errno_location().load() } as Int
+        throw KernelError { number: number, what: what, more: files.map { log($0) } ?? "" }
+    }
+
+    /// What a file system that was being made says of why it is not.
+    static fn log(_ files: Int) -> String {
+        unsafe {
+            let place = RawPtr<U8>.allocate(count: 1024)
+            defer {
+                place.deallocate()
+            }
+
+            var said: String[] = []
+            while said.count < 8 {
+                let count = read(files as CInt, place, 1024)
+                if count <= 0 { break }
+                said.append(String.fromUtf8Lossy((0..<count).map { place.advanced(by: $0).load() }.toArray()).trimmed())
+            }
+
+            return said.joined(separator: "; ")
+        }
+    }
+
+    /// A text as C has it, for as long as it is used.
+    unsafe static fn with<T>(_ text: String, _ use: (RawPtr<U8>) -> T) -> T {
+        let bytes = text.utf8.toArray()
+        let place = RawPtr<U8>.allocate(count: bytes.count + 1)
+        defer {
+            place.deallocate()
+        }
+
+        for (at, byte) in bytes.enumerated() {
+            place.advanced(by: at).store(byte)
+        }
+
+        place.advanced(by: bytes.count).store(0)
+        return use(place)
+    }
+}
+
+@extern("c")
+unsafe fn __errno_location() -> RawPtr<CInt>
+
+@extern("c")
+unsafe fn close(_ file: CInt) -> CInt
+
+@extern("c")
+unsafe fn read(_ file: CInt, _ bytes: RawPtr<U8>, _ count: U64) -> Int
+
+@extern("c")
+unsafe fn umount2(_ place: RawPtr<U8>, _ flags: CInt) -> CInt
+
+@extern("c")
+unsafe fn lchown(_ path: RawPtr<U8>, _ user: U32, _ group: U32) -> CInt
+
+// The same numbers on every machine.
+@extern("c", "syscall")
+unsafe fn fsopen(_ number: Int, _ format: RawPtr<U8>, _ flags: Int) -> Int
+
+@extern("c", "syscall")
+unsafe fn fsconfig(_ number: Int, _ files: Int, _ what: Int, _ key: RawPtr<U8>, _ value: RawPtr<U8>, _ more: Int) -> Int
+
+@extern("c", "syscall")
+unsafe fn fsmount(_ number: Int, _ files: Int, _ flags: Int, _ attributes: Int) -> Int
+
+@extern("c", "syscall")
+unsafe fn move_mount(_ number: Int, _ from: Int, _ path: RawPtr<U8>, _ to: Int, _ target: RawPtr<U8>, _ flags: Int) -> Int

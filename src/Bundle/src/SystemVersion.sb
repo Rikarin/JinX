@@ -1,7 +1,18 @@
 module Bundle
 
+import Sable.IO
+
 /// Whether a system is new enough for an application.
 public struct SystemVersion {
+    /// This system's: `VERSION_ID` of os-release.
+    public static var current: String? {
+        get {
+            let lines = ((try? File.read("/usr/lib/os-release")) ?? "").split(separator: '\n')
+            guard let line = lines.first(where: { $0.hasPrefix("VERSION_ID=") }) else { return none }
+            return String(line.dropFirst(11)).split("\"").first.map { String($0) }
+        }
+    }
+
     /// Whether a system of one version is at least another. Parts are numbers,
     /// and one that is not there is 0. What comes after the numbers is passed
     /// over: 0.4-rc1 has all that applications for 0.4 need, to be tried there.

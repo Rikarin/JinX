@@ -71,6 +71,8 @@ PowerShell. JinX keeps its build system and its base, and does the rest again.
 | `src/Services/` | The contracts of the services, which the SDK asks for an application |
 | `src/Network/` | `jinx-network`, which has systemd-networkd, iwd, WireGuard and the firewall do what the user wants, and says how the computer is connected |
 | `src/Bluetooth/` | `jinx-bluetooth`, which has BlueZ connect the devices that the user wants, and asks what a pairing needs |
+| `src/Disks/` | `jinx-disks`, which mounts sticks, disks, images and folders that other computers share, and lets go of them |
+| `src/Installer/` | `jinx-installer`, which puts an application into `/Applications` |
 | `src/Nearby/` | `jinx-nearby`, which has Avahi find what others on the local network offer, and announce this computer and what its applications offer |
 | `src/Printing/` | `jinx-printing`, which has CUPS print for the user, and finds the printers that need no driver |
 | `src/PrintPanel/` | The dialog for how something is printed, for every application |

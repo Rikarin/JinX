@@ -67,6 +67,9 @@ public final class Files {
     /// Icons that are what is in the files.
     var thumbnails: Thumbnails? = none
 
+    /// What is put in or connected.
+    public let volumes: Volumes
+
     // What the window does for it.
     var begins: () -> () = { }
     var tells: (String, String) -> () = { _, _ in }
@@ -80,6 +83,7 @@ public final class Files {
     public var asksWith: (FilePath[]) -> () = { _ in }
     var menus: (ContextMenu) -> () = { _ in }
     var placeMenus: (ContextMenu, Place) -> () = { _, _ in }
+    var volumeMenus: (ContextMenu, Volume) -> () = { _, _ in }
     var drags: (Element, FilePath[]) -> () = { _, _ in }
 
     /// Fills the list again: whether it is another list, whose selection goes.
@@ -103,6 +107,7 @@ public final class Files {
         self.bundles = bundles
         self.defaults = defaults
         self.launch = launch
+        volumes = Volumes(wake)
         reader = Reader(trash: trash, wake)
         panes = [Pane(folder, look: look, showsHidden: showsHidden)]
         reader.read(folder)
@@ -143,6 +148,7 @@ public final class Files {
             }
         }
 
+        // One that is asked for an image begins where that is, and looks into it then.
         return Directory.exists(its) || its == Trash.ofUser().folder ? its : its.parent
     }
 
@@ -167,6 +173,7 @@ public final class Files {
         endNaming()
         turnSpring()
         sweeping?.turn()
+        volumes.turn(self)
         var isOther = false
         for reading in reader.take() {
             for pane in panes {
@@ -439,6 +446,27 @@ public final class Files {
         pointed.value = place
     }
 
+    fn openMenu(_ event: PointerEvent, on element: Element, for volume: Volume) {
+        guard let document = element.document else { return }
+        let menu = ContextMenu()
+        volumeMenus(menu, volume)
+        menu.open(at: event.point, in: document, on: document.surface(of: element))
+    }
+
+    /// Shows what is in an application's image.
+    public fn look(into image: FilePath) => volumes.open(image)
+
+    /// Shows the home instead of what is in a folder that is gone.
+    fn leave(_ place: FilePath) {
+        let home = Environment.homeDirectory ?? FilePath("/")
+        for pane in panes where pane.folder == place || Pane.isIn(pane.folder, place) {
+            pane.open(home, asPlace: true)
+            reader.read(home)
+        }
+
+        change(isOther: true)
+    }
+
     fn drag(_ item: FolderItem, from element: Element) {
         point(at: item)
         held = now.targets
@@ -501,17 +529,28 @@ public final class Files {
         return answer
     }
 
+    /// Where applications are for everybody, which a service of the system puts there.
+    package var shared: FilePath = FilePath("/Applications")
+
+    // It is a link to where there is room, and may be open by either name.
+    fn isShared(_ folder: FilePath) -> Bool => folder == shared || folder == (try? shared.canonical())
+
+    /// Another application may say only at the drop which files it has.
+    package fn canTake(_ files: FilePath[], in folder: FilePath) -> Bool => isShared(folder) ? files.allSatisfy { Files.isApplication($0) } : canWrite(folder)
+
+    static fn isApplication(_ path: FilePath) -> Bool => path.pathExtension?.lowercased() == "app" && Directory.exists(path)
+
     /// Whether it can be dropped on a folder.
     fn hover(_ event: DragOverEvent, over folder: FilePath, asPlace: Bool = false) -> DragEffect? {
         let isOurs = event.kind == Files.dragged
-        if event.hasLeft || !(isOurs || event.hasFiles) || (isOurs && held.contains(where: { Pane.isIn(folder, $0) })) || !canWrite(folder) {
+        if event.hasLeft || !(isOurs || event.hasFiles) || (isOurs && held.contains(where: { Pane.isIn(folder, $0) })) || !canTake(isOurs ? held : event.files, in: folder) {
             let lit = asPlace ? droppingAtSide : dropping
             if lit.peek() == folder { lit.value = none }
             return none
         }
 
         endDropping()
-        return event.modifiers.contains(.Alt) || !isOurs ? .Copy : .Move
+        return event.modifiers.contains(.Alt) || !isOurs || isShared(folder) ? .Copy : .Move
     }
 
     /// Nothing is lit up any more.
@@ -738,8 +777,14 @@ public final class Files {
 
     fn openFiles(_ files: FilePath[], with bundle: Bundle? = none) {
         let all = bundle == none ? bundles() : []
+        // An application to be handed on is a disk to look into.
+        let isImage: (FilePath) -> Bool = { bundle == none && $0.pathExtension?.lowercased() == "jdi" }
+        for file in files where isImage(file) {
+            volumes.open(file)
+        }
+
         var groups: (FilePath, FilePath[])[] = []
-        for file in files {
+        for file in files where !isImage(file) {
             if file.pathExtension?.lowercased() == "app" && Directory.exists(file) {
                 groups.append((file, []))
                 continue
@@ -870,6 +915,10 @@ public final class Files {
         if files.isEmpty { return }
         if folder == trash.folder {
             start(.Trash(files))
+        } else if isShared(folder) {
+            for file in files where Files.isApplication(file) {
+                volumes.install(file)
+            }
         } else {
             start(moves ? .Move(files, folder) : .Copy(files, folder))
         }
@@ -877,7 +926,7 @@ public final class Files {
 
     /// What is dropped somewhere is moved there, but copied to another disk or
     /// while Option is held, as on a Mac.
-    fn drop(_ files: FilePath[], on folder: FilePath, copies: Bool) {
+    package fn drop(_ files: FilePath[], on folder: FilePath, copies: Bool) {
         // On itself, or where it is.
         let coming = files.filter { $0 != folder && (copies || $0.parent != folder) }
         let isElsewhere = coming.first.map { (try? File.metadata($0, followLinks: false))?.device != (try? File.metadata(folder))?.device } ?? false

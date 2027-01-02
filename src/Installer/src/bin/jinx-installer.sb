@@ -1,0 +1,47 @@
+module Main
+
+import DBus
+import Installing
+import Sable.IO
+import Sable.Time
+import ServiceHost
+import Services
+
+let usage = """
+    usage: jinx-installer [<application>]
+
+    Installs an application for everybody, by io.jinx.Installer on the system's D-Bus.
+    """
+
+async fn main() -> Int {
+    let arguments = Environment.arguments()
+    if !arguments.isEmpty { return await ask(arguments) }
+    await ServiceHost(.System, stopsAfter: .seconds(30)).run { service in
+        let installer = ApplicationInstaller(allows: { try await service.allows("io.jinx.installer.install", $0) })
+        await installer.clean()
+        service.serve(InstallerServer(installer))
+    }
+}
+
+async fn ask(_ arguments: String[]) -> Int {
+    guard arguments.count == 1, !arguments[0].hasPrefix("-") else {
+        Console.writeErrorLine(usage)
+        return 2
+    }
+
+    do {
+        let connection = try await Connection.system()
+        defer {
+            connection.close()
+        }
+
+        print(try await InstallerClient(connection, patience: .minutes(30)).install(try BusFile.folder(FilePath(arguments[0]))))
+        return 0
+    } catch let error as ServiceError {
+        Console.writeErrorLine("jinx-installer: \(error.message)")
+    } catch {
+        Console.writeErrorLine("jinx-installer: \(error)")
+    }
+
+    return 1
+}

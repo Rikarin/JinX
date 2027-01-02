@@ -1,0 +1,95 @@
+module Main
+
+import DBus
+import DiskKeeping
+import Sable.Concurrency
+import Sable.IO
+import Sable.Process
+import ServiceHost
+import Services
+
+let usage = """
+    usage: jinx-disks [list | mount <volume> | eject <volume> | open <image> | connect <host> <share> [<user>] |
+                       check <volume> [repair] | erase <volume> vfat|exfat|ext4|btrfs <name>]
+
+    Sticks, disks, images and shared folders, below /Volumes: io.jinx.Disks on the system's D-Bus.
+    connect   reads the password from its input
+    erase     all that is on the volume is gone
+    """
+
+async fn main() -> Int {
+    let arguments = Environment.arguments()
+    if !arguments.isEmpty { return await ask(arguments) }
+    await ServiceHost(.System).run { service in
+        let logger = service.logger("disks")
+        let connection = service.connection
+        let keeper = DiskKeeper(said: { logger.log(.Info, $0, []) }, allows: { try await service.allows($0, $1) }, atScreen: { await Seat.user(on: connection) }, asking: {
+            guard let caller = Caller.current, let user = try await caller.credentials().user else { throw ServiceError(ServiceError.accessDenied, "nobody knows who asks") }
+            return user
+        })
+        // Before it looks for the first time, or what comes in between is missed.
+        let watcher = try FileWatcher.watch(Machine().watched, recursive: false)
+        let seats = try await Seat.changes(on: connection)
+        _ = Task.detached {
+            for await _ in watcher {
+                await keeper.look()
+            }
+        }
+
+        _ = Task.detached {
+            for await _ in seats {
+                await keeper.look()
+            }
+        }
+
+        service.serve(DisksServer(keeper))
+        await keeper.begin()
+    }
+}
+
+async fn ask(_ arguments: String[]) -> Int {
+    do {
+        let connection = try await Connection.system()
+        defer {
+            connection.close()
+        }
+
+        let disks = DisksClient(connection, patience: .hours(4))
+        let more = arguments.dropFirst(1).toArray()
+        match (arguments[0], more.count) {
+            case ("list", 0) => {
+                for one in (try await disks.list()).volumes {
+                    print("\(one.id)\t\(one.name)\t\(one.kind)\t\(one.format)\t\(one.size)\t\(one.canWrite ? "writable" : "read-only")\t\(one.place)")
+                }
+            }
+            case ("mount", 1) => print(try await disks.mount(more[0]))
+            case ("eject", 1) => try await disks.eject(more[0])
+            case ("open", 1) => {
+                let path = FilePath(more[0])
+                print(try await disks.openImage(try BusFile.of(try File.open(path)), path.stem ?? "Image"))
+            }
+            case ("connect", 2), ("connect", 3) => {
+                let password = more.count == 3 ? try Console.readLine() ?? "" : ""
+                print(try await disks.connect(more[0], more[1], more.count == 3 ? more[2] : "", password))
+            }
+            case ("check", 1), ("check", 2) where more.count == 1 || more[1] == "repair" => {
+                let report = try await disks.check(more[0], more.count == 2)
+                print(report.said)
+                return report.isGood ? 0 : 1
+            }
+            case ("erase", 3) => try await disks.erase(more[0], more[1], more[2])
+            case _ => {
+                Console.writeErrorLine(usage)
+                return 2
+            }
+        }
+
+        return 0
+    } catch let error as ServiceError {
+        Console.writeErrorLine("jinx-disks: \(error.message)")
+    } catch {
+        Console.writeErrorLine("jinx-disks: \(error)")
+    }
+
+    return 1
+}

@@ -1,0 +1,31 @@
+# Installs applications for everybody: io.jinx.Installer on the system's D-Bus, which starts
+# this for a call.
+
+[Unit]
+Description=JinX installing of applications
+Documentation=https://github.com/Rikarin/JinX
+RequiresMountsFor=/data/Applications
+
+[Service]
+Type=notify
+NotifyAccess=main
+ExecStart=/usr/bin/jinx-installer
+
+# root for writing to that one folder, and for reading what its caller can, who opened it.
+ReadWritePaths=/data/Applications
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH
+
+NoNewPrivileges=yes
+MemoryDenyWriteExecute=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes

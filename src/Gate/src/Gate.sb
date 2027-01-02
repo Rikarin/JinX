@@ -45,6 +45,8 @@ public struct GateRules: Sendable {
     static let network = "io.jinx.Network"
     static let bluetooth = "io.jinx.Bluetooth"
     static let nearby = "io.jinx.Nearby"
+    static let disks = "io.jinx.Disks"
+    static let installer = "io.jinx.Installer"
     static let proxies = "org.freedesktop.portal.ProxyResolver"
     static let print = "org.freedesktop.portal.Print"
 
@@ -89,7 +91,7 @@ public struct GateRules: Sendable {
             }
 
             if changesSystem { return [GateRules.bus, GateRules.about, GateRules.accounts, GateRules.approval, GateRules.network, GateRules.bluetooth, GateRules.nearby] }
-            return hasNearby ? [GateRules.bus, GateRules.about, GateRules.nearby] : [GateRules.bus, GateRules.about]
+            return [[GateRules.bus, GateRules.about], hasNearby ? [GateRules.nearby] : [], hasAllFiles ? [GateRules.disks, GateRules.installer] : []].flatMap { $0 }.toArray()
         }
     }
 
@@ -102,8 +104,8 @@ public struct GateRules: Sendable {
         // Who only asks has nothing to tell and nobody to answer.
         if message.kind != .Call { return .Refused("telling others \(message.interface).\(message.member)") }
         let what = Verdict.Refused("\(message.destination) \(message.interface).\(message.member)")
-        // Whoever gets one holds it open, and only who prints has a use for one.
-        if !message.files.isEmpty && !(message.destination == GateRules.portal && message.interface == GateRules.print && message.member == "Print" && message.files.count == 1) { return what }
+        // Whoever gets one holds it open, and only who prints or opens an image has a use for one.
+        if !message.files.isEmpty && !takesFile(message) { return what }
         if isSystem && message.destination != GateRules.bus { return toService(message) }
         match message.destination {
             case "org.freedesktop.DBus"           => return message.interface == GateRules.bus ? toBus(message) : what
@@ -125,6 +127,13 @@ public struct GateRules: Sendable {
             case "io.jinx.Glances" where hasAllFiles => return message.path == "/io/jinx/Glances" && message.interface == GateRules.glances && message.member == "Look" ? .Passes : what
             case _                                   => return what
         }
+    }
+
+    fn takesFile(_ message: Message) -> Bool => message.files.count == 1 && match message.destination {
+        case GateRules.portal => message.interface == GateRules.print && message.member == "Print"
+        case GateRules.disks  => isSystem && message.member == "OpenImage"
+        case GateRules.installer => isSystem && message.member == "Install"
+        case _                => false
     }
 
     /// What goes on in place of a message that passes. A notification is given the
@@ -199,6 +208,8 @@ public struct GateRules: Sendable {
             return message.interface == service && ["Services", "Announce"].contains(message.member) ? .Asks(.LocalNetwork) : what
         }
 
+        // Erasing one is not for who shows its files.
+        if service == GateRules.disks { return message.interface == service && ["List", "Mount", "Eject", "OpenImage", "Connect"].contains(message.member) ? .Passes : what }
         if message.interface == GateRules.properties { return toProperties(message, [service]) }
         // That a question is asked in a terminal is for a terminal to want.
         return message.interface == service && !(service == GateRules.approval && message.member == "Attend") ? .Passes : what
@@ -283,6 +294,7 @@ public struct GateRules: Sendable {
             case "io.jinx.Network"   => return changesSystem ? .Passes : .Dropped
             case "io.jinx.Bluetooth" => return changesSystem ? .Passes : .Dropped
             case "io.jinx.Nearby"    => return changesSystem ? .Passes : .Dropped
+            case "io.jinx.Disks"     => return hasAllFiles ? .Passes : .Dropped
             // What the user chose of one, which nobody else has to know.
             case "io.jinx.Dock", "org.freedesktop.Notifications" => return message.destination == name ? .Passes : .Dropped
             case "org.freedesktop.portal.Request"                => return message.destination == name ? .Passes : .Dropped

@@ -24,6 +24,11 @@ docker run --rm --init --security-opt seccomp=unconfined --security-opt systempa
         install -D -t /usr/lib/jinx Beacon/target/release/jinx-beacon-reader
         jinx-try Beacon "runuser -u tester -- env HOME=/home/tester tests/beacon.sh target/release/jinx-beacon /usr/lib/jinx/jinx-beacon-reader $confine /work/Settings/target/release/jinx-settings"
         jinx-try --report'
+# Disks, which are files behind loop devices, and only an administrator mounts.
+docker run --rm --init --network none --cap-add SYS_ADMIN --cap-add MKNOD --device-cgroup-rule 'b 7:* rmw' --device-cgroup-rule 'c 10:237 rmw' \
+    --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined jinx/compositor-test bash -euc '
+        jinx-try Disks "tests/disks.sh target/release/jinx-disks /work/Installer/target/release/jinx-installer /work/BundleTool/target/release/jinx-bundle /recipes"
+        jinx-try --report'
 # And the network, whose computers are namespaces that only an administrator makes. One of
 # the container's own is all that is touched.
 docker run --rm --init --network none --cap-add NET_ADMIN --cap-add SYS_ADMIN --security-opt seccomp=unconfined \

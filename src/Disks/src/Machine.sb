@@ -1,0 +1,114 @@
+module DiskKeeping
+
+import Sable.Collections
+public import Sable.IO
+import Sable.Text
+
+/// A part of a disk, or a whole one without parts, that has a file system we know.
+public struct Found: Sendable {
+    /// The kernel's name for it: "sdb1".
+    public let id: String
+    public let name: String
+    public let format: String
+
+    /// The disk, and which of those that were in there it is: "sdb/12". It is another once
+    /// it was taken out and put in.
+    public let drive: String
+    public let size: Int
+    public let isRemovable: Bool
+
+    /// Whether the disk itself says that nothing can be written.
+    public let isLocked: Bool
+
+    public var disk: String => String(drive.split("/")[0])
+}
+
+/// A file system that is somewhere.
+public struct Mounted: Sendable {
+    /// "8:17". The kernel makes one up for Btrfs.
+    let number: String
+    public let source: String
+    public let place: String
+    public let format: String
+    let canWrite: Bool
+}
+
+/// What the kernel and udev say of the disks, which are files to be read.
+public struct Machine: Sendable {
+    let devices: FilePath
+    let found: FilePath
+    let mounts: FilePath
+
+    /// Where udev keeps what it found, which changes with each that comes and goes.
+    public var watched: FilePath => found
+
+    public init(devices: FilePath = FilePath("/sys/class/block"), found: FilePath = FilePath("/run/udev/data"), mounts: FilePath = FilePath("/proc/self/mountinfo")) {
+        self.devices = devices
+        self.found = found
+        self.mounts = mounts
+    }
+
+    fn say(_ device: String, _ what: String) -> String => ((try? File.read(devices.appending(device).appending(what))) ?? "").trimmed()
+
+    public fn all() -> Found[] {
+        var made: Found[] = []
+        for device in ((try? Directory.list(devices)) ?? []).sorted() {
+            // Those that are in memory or made of files and other disks.
+            if ["loop", "ram", "zram", "dm-", "md"].contains(where: { device.hasPrefix($0) }) { continue }
+            if let one = look(at: device) { made.append(one) }
+        }
+
+        return made
+    }
+
+    fn look(at device: String) -> Found? {
+        let number = say(device, "dev")
+        guard !number.isEmpty, let text = try? File.read(found.appending("b\(number)")) else { return none }
+        var its: [String: String] = [:]
+        for line in text.split("\n") where line.hasPrefix("E:") {
+            let parts = line.dropFirst(2).split("=", maxSplits: 1).map { String($0) }.toArray()
+            if parts.count == 2 { its[parts[0]] = parts[1] }
+        }
+
+        guard let format = Format.of(its["ID_FS_TYPE"] ?? "") else { return none }
+        // What a computer starts from is no place for files, and ours are the system's.
+        if its["ID_PART_ENTRY_TYPE"]?.lowercased() == "c12a7328-f81f-11d2-ba4b-00a0c93ec93b" || (its["ID_PART_ENTRY_NAME"] ?? "").hasPrefix("jinx-") { return none }
+
+        let isPart = !say(device, "partition").isEmpty
+        let disk = isPart ? whole(device) : device
+        let sectors = (try? Int.parse(say(device, "size"))) ?? 0
+        let isRemovable = its["ID_BUS"] == "usb" || say(disk, "removable") == "1"
+        let size = sectors * 512
+        let label = Names.plain(its["ID_FS_LABEL_ENC"] ?? "")
+        let isLocked = say(device, "ro") == "1" || say(disk, "ro") == "1"
+        return Found { id: device, name: label.trimmed().isEmpty ? Machine.title(size) : label, format: format, drive: "\(disk)/\(say(disk, "diskseq"))", size: size, isRemovable: isRemovable, isLocked: isLocked }
+    }
+
+    /// The disk that one is a part of: its folder is in the disk's.
+    fn whole(_ device: String) -> String => (try? File.readLink(devices.appending(device)))?.parent?.fileName ?? device
+
+    /// What one is called that nobody gave a name: "16 GB Volume".
+    static fn title(_ size: Int) -> String {
+        let (giga, mega) = (1_000_000_000, 1_000_000)
+        return size >= giga ? "\((size + giga / 2) / giga) GB Volume" : "\((size + mega / 2) / mega) MB Volume"
+    }
+
+    public fn mounted() -> Mounted[] {
+        var made: Mounted[] = []
+        for line in ((try? File.read(mounts)) ?? "").split("\n") {
+            let parts = line.split(" ").map { String($0) }.toArray()
+            // How many there are before the dash differs.
+            guard let dash = parts.firstIndex(of: "-"), dash > 5, dash + 2 < parts.count else { continue }
+            let canWrite = !parts[5].split(",").contains("ro") && !(dash + 3 < parts.count && parts[dash + 3].split(",").contains("ro"))
+            made.append(Mounted { number: parts[2], source: Names.plain(parts[dash + 2]), place: Names.plain(parts[4]), format: parts[dash + 1], canWrite: canWrite })
+        }
+
+        return made
+    }
+
+    /// Whether the system has one somewhere, by its name or its number.
+    fn isSystems(_ device: String, _ mounted: Mounted[], volumes: String) -> Bool {
+        let number = say(device, "dev")
+        return mounted.contains { ($0.source == "/dev/\(device)" || $0.number == number) && !$0.place.hasPrefix("\(volumes)/") }
+    }
+}

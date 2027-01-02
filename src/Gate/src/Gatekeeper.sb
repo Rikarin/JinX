@@ -178,7 +178,7 @@ public struct Gatekeeper: Sendable {
 
         try await input.write("\n")
         let (rules, bus) = (GateRules(application, changesSystem: changesSystem, hasAllFiles: hasAllFiles, isUrgent: isUrgent, hasNetwork: hasNetwork), try Address.session())
-        let onSystem = GateRules(application, isSystem: true, changesSystem: changesSystem, hasNearby: hasNearby)
+        let onSystem = GateRules(application, isSystem: true, changesSystem: changesSystem, hasAllFiles: hasAllFiles, hasNearby: hasNearby)
         let serving = Task.detached { await Gatekeeper.serve(listener, rules, files, refusals, bus) }
         let servingSystem = Task.detached { await Gatekeeper.serve(systems, onSystem, files, refusals, Address.system(), asks: { await Gatekeeper.ask(application, $0, bus) }) }
         let servingMachine = machine.flatMap { rules in

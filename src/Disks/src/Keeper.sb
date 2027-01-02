@@ -1,0 +1,351 @@
+module DiskKeeping
+
+import DBus
+import Sable.Collections
+import Sable.Concurrency
+public import Sable.IO
+import Sable.Net
+import Sable.Text
+public import Services
+
+/// What changes the machine, for a test to do it otherwise.
+public struct Hands: Sendable {
+    /// What, as which file system, where, its options and flags, and whether it is written.
+    public var mount: @Sendable (String, String, String, (String, String)[], String[], Bool) throws -> () = { try Kernel.mount($0, as: $1, at: $2, options: $3, flags: $4, canWrite: $5) }
+    public var unmount: @Sendable (String, Bool) throws -> () = { try Kernel.unmount($0, isGone: $1) }
+
+    /// Writes what the disk still has in its own memory.
+    public var flush: @Sendable (String) -> () = { device in
+        if let file = try? File.open(device) {
+            try? file.sync()
+            file.close()
+        }
+    }
+
+    public var give: @Sendable (String, Int) throws -> () = { try Kernel.give($0, to: $1, $1) }
+    public var run: @Sendable async (String[]) throws -> (Int, String) = { try await Work.run($0) }
+    public var holders: @Sendable (String) -> String[] = { Holders.of($0) }
+
+    /// Where another computer is.
+    public var find: @Sendable async (String) throws -> String? = { try await Dns.resolve($0).first.map { "\($0)" } }
+
+    public init() { }
+}
+
+/// All that is below `/Volumes`.
+public actor DiskKeeper: Disks {
+    nonisolated public let changed: Signal<VolumeList> = Signal()
+    let machine: Machine
+    let images: Images
+    let hands: Hands
+    let volumes: String
+    let said: @Sendable (String) -> ()
+
+    /// Whether the caller may do that: which action, and what it is in words.
+    let allows: @Sendable async (String, String) throws -> Bool
+
+    /// Who is at the screen; none while it is locked.
+    let atScreen: @Sendable async () -> Int?
+
+    /// Who asks.
+    let asking: @Sendable async () throws -> Int
+
+    var told: Volume[] = []
+
+    /// Drives that were let go of, and are still in.
+    var ejected: Set<String> = Set()
+
+    /// What was tried already, once for each time that it is put in.
+    var tried: Set<String> = Set()
+
+    /// What is being worked on.
+    var busy: Set<String> = Set()
+
+    public init(machine: Machine = Machine(), images: Images = Images(), hands: Hands = Hands(), volumes: String = "/Volumes", said: @escaping @Sendable (String) -> (), allows: @escaping @Sendable async (String, String) throws -> Bool, atScreen: @escaping @Sendable async () -> Int?, asking: @escaping @Sendable async () throws -> Int) {
+        self.machine = machine
+        self.images = images
+        self.hands = hands
+        self.volumes = volumes
+        self.said = said
+        self.allows = allows
+        self.atScreen = atScreen
+        self.asking = asking
+    }
+
+    /// Puts away what an earlier run left.
+    public fn begin() async {
+        images.clean(except: machine.mounted().map { $0.source })
+        await look()
+    }
+
+    /// What is there by now. What was pulled out is let go of, and what was put in is shown to
+    /// who is at the screen.
+    public fn look() async {
+        let all = machine.all()
+        for one in machine.mounted() where one.source.hasPrefix("/dev/") && one.place.hasPrefix("\(volumes)/") && !all.contains(where: { "/dev/\($0.id)" == one.source }) {
+            said("\(one.source) was taken out while it was in use")
+            try? hands.unmount(one.place, true)
+            try? Directory.remove(one.place)
+        }
+
+        let drives = Set(all.map { $0.drive })
+        ejected = ejected.intersection(drives)
+        tried = Set(tried.filter { key in all.contains { "\($0.id) \($0.drive)" == key } })
+        tell()
+
+        let new = present().filter { $0.kind == "disk" && $0.isRemovable && $0.place.isEmpty && !busy.contains($0.id) && !tried.contains("\($0.id) \($0.drive)") }
+        if new.isEmpty { return }
+        guard let user = await atScreen() else { return }
+        for one in new {
+            // Another may have begun meanwhile.
+            guard tried.insert("\(one.id) \(one.drive)"), present().contains(one) else { continue }
+            do {
+                _ = try await put(one, for: user)
+            } catch {
+                said("\(one.id) was not mounted: \(DiskKeeper.why(error))")
+            }
+        }
+    }
+
+    fn present() -> Volume[] {
+        let mounted = machine.mounted()
+        let ours = mounted.filter { $0.place.hasPrefix("\(volumes)/") }
+        var made: Volume[] = []
+        for one in machine.all() {
+            if ejected.contains(one.drive) || machine.isSystems(one.id, mounted, volumes: volumes) { continue }
+            let its = ours.first { $0.source == "/dev/\(one.id)" }
+            made.append(Volume { id: one.id, name: one.name, kind: "disk", format: one.format, drive: one.drive, place: its?.place ?? "", size: one.size, isRemovable: one.isRemovable, canWrite: its?.canWrite ?? (Format.canWrite(one.format) && !one.isLocked) })
+        }
+
+        for one in ours where !one.source.hasPrefix("/dev/") {
+            let name = FilePath(one.place).fileName ?? one.place
+            if let id = images.id(of: one.source) {
+                made.append(Volume { id: id, name: name, kind: "image", format: one.format, drive: id, place: one.place, size: (try? File.metadata(one.source).size) ?? 0, isRemovable: true, canWrite: false })
+            } else if one.format == "cifs" {
+                made.append(Volume { id: one.source, name: name, kind: "share", format: "cifs", drive: one.source, place: one.place, size: 0, isRemovable: true, canWrite: one.canWrite })
+            }
+        }
+
+        return made
+    }
+
+    fn tell() {
+        let now = present()
+        if now == told { return }
+        told = now
+        changed.send(VolumeList { volumes: now })
+    }
+
+    fn one(_ id: String) throws -> Volume {
+        guard let its = present().first(where: { $0.id == id }) else { throw ServiceError(ServiceError.failed, "there is no such volume") }
+        return its
+    }
+
+    /// Whether the caller may use it. What can be taken out is for who is at the screen, and a
+    /// disk of the computer for an administrator.
+    fn check(_ volume: Volume, _ what: String) async throws {
+        guard try await allows(volume.isRemovable ? "io.jinx.disks.use" : "io.jinx.disks.system", "\(what) “\(volume.name)”.") else { throw ServiceError(ServiceError.accessDenied, "that is not allowed") }
+    }
+
+    /// Does something that nothing else is to come between, for all of a drive.
+    fn alone<T: Sendable>(_ ids: String[], _ what: @Sendable async () throws -> T) async throws -> T {
+        if ids.contains(where: { busy.contains($0) }) { throw ServiceError(ServiceError.failed, "it is busy") }
+        for id in ids {
+            busy.insert(id)
+        }
+
+        defer {
+            for id in ids {
+                busy.remove(id)
+            }
+        }
+
+        do {
+            return try await what()
+        } catch let error as ServiceError {
+            throw error
+        } catch {
+            throw ServiceError(ServiceError.failed, DiskKeeper.why(error))
+        }
+    }
+
+    static fn why(_ error: any Error) -> String {
+        if let its = error as? Refusal { return its.text }
+        if let its = error as? ServiceError { return its.message }
+        guard let its = error as? KernelError else { return "\(error)" }
+        return its.more.isEmpty ? "\(its.what) failed (\(its.number))" : "\(its.what) failed (\(its.number)): \(its.more)"
+    }
+
+    /// A folder for one, and what is put there. Without it the folder goes again.
+    fn place(_ name: String, _ put: @Sendable async (String) throws -> ()) async throws -> String {
+        let free = Names.free(Names.folder(name), among: { File.exists("\(volumes)/\($0)") || Directory.exists("\(volumes)/\($0)") })
+        let path = "\(volumes)/\(free)"
+        try Directory.create(path, permissions: FilePermissions(mode: 0o755))
+        do {
+            try await put(path)
+        } catch {
+            try? Directory.remove(path)
+            throw error
+        }
+
+        tell()
+        return path
+    }
+
+    /// The kernel waits for a disk or another computer, and others are answered meanwhile.
+    nonisolated async fn mount(_ source: String, _ format: String, _ place: String, _ options: (String, String)[], _ flags: String[], _ canWrite: Bool) throws {
+        let hands = hands
+        let wrong = await Task.detached { () -> (any Error)? in
+            do {
+                try hands.mount(source, format, place, options, flags, canWrite)
+                return none
+            } catch {
+                return error
+            }
+        }.value
+        if let wrong { throw wrong }
+    }
+
+    static fn options(_ format: String, user: Int) -> (String, String)[] {
+        if Format.hasOwners(format) || format == "erofs" { return [] }
+        // None of its files is a program, and others on this computer do not see them.
+        var its = [("uid", "\(user)"), ("gid", "\(user)"), ("fmask", "0177"), ("dmask", "0077")]
+        if format != "vfat" { its.append(("iocharset", "utf8")) }
+        return its
+    }
+
+    // With utf8 as FAT's charset it would tell "a" from "A", which nothing else does there.
+    static fn flags(_ format: String) -> String[] => format == "vfat" ? ["utf8"] : []
+
+    fn put(_ one: Volume, for user: Int) async throws -> String {
+        let me = self
+        return try await alone([one.id]) {
+            try await me.place(one.name) { path in
+                try await me.mount("/dev/\(one.id)", one.format, path, DiskKeeper.options(one.format, user: user), DiskKeeper.flags(one.format), one.canWrite)
+            }
+        }
+    }
+
+    public fn list() async throws -> VolumeList => VolumeList { volumes: present() }
+
+    public fn mount(_ id: String) async throws -> String {
+        let its = try one(id)
+        if !its.place.isEmpty { return its.place }
+        try await check(its, "Use the disk")
+        return try await put(try one(id), for: try await asking())
+    }
+
+    public fn eject(_ id: String) async throws {
+        let its = try one(id)
+        try await check(its, "Eject")
+        let all = present().filter { $0.drive == its.drive }
+        let me = self
+        try await alone(all.map { $0.id }) {
+            for one in all where !one.place.isEmpty {
+                try await me.letGo(one)
+            }
+        }
+
+        if its.kind == "disk" {
+            hands.flush("/dev/\(its.drive.split("/")[0])")
+            if its.isRemovable { ejected.insert(its.drive) }
+        }
+
+        tell()
+    }
+
+    fn letGo(_ one: Volume) throws {
+        do {
+            try hands.unmount(one.place, false)
+        } catch let error as KernelError {
+            if !error.isBusy { throw error }
+            let names = hands.holders(one.place)
+            throw Refusal(names.isEmpty ? "“\(one.name)” is in use" : "“\(one.name)” is in use by \(names.joined(separator: ", "))")
+        }
+
+        try? Directory.remove(one.place)
+        if one.kind == "image" { images.drop(one.id) }
+    }
+
+    public fn openImage(_ image: BusFile, _ name: String) async throws -> String {
+        guard try await allows("io.jinx.disks.use", "Open the image “\(Names.folder(name))”.") else { throw ServiceError(ServiceError.accessDenied, "that is not allowed") }
+        let me = self
+        return try await alone(["image"]) {
+            let file = try image.open()
+            defer {
+                file.close()
+            }
+
+            let id = try me.images.take(file)
+            if let open = await me.place(of: id) { return open }
+            do {
+                return try await me.place(name) { path in
+                    try await me.mount("\(me.images.path(of: id))", "erofs", path, [], [], false)
+                }
+            } catch {
+                me.images.drop(id)
+                throw error
+            }
+        }
+    }
+
+    fn place(of id: String) -> String? => present().first { $0.id == id }?.place
+
+    public fn connect(_ host: String, _ share: String, _ user: String, _ password: String) async throws -> String {
+        guard try await allows("io.jinx.disks.use", "Connect to “\(Names.folder(host))”.") else { throw ServiceError(ServiceError.accessDenied, "that is not allowed") }
+        guard Shares.isHost(host), Shares.isName(share) else { throw ServiceError(ServiceError.invalidArguments, "there is no such address") }
+        let source = "//\(host)/\(share)"
+        if let open = place(of: source) { return open }
+        let owner = try await asking()
+        let me = self
+        return try await alone([source]) {
+            guard let address = try await me.hands.find(host) else { throw Refusal("“\(host)” was not found") }
+            do {
+                return try await me.place(share) { path in
+                    try await me.mount(source, "cifs", path, Shares.options(address, user, password, owner: owner), Shares.flags(user), true)
+                }
+            } catch let error as KernelError {
+                throw Refusal(Shares.why(error, host, share))
+            }
+        }
+    }
+
+    public fn check(_ id: String, _ repairs: Bool) async throws -> VolumeReport {
+        let its = try one(id)
+        try await check(its, repairs ? "Repair" : "Check")
+        guard its.kind == "disk", let command = Work.check("/dev/\(id)", its.format, repairs: repairs) else { throw ServiceError(ServiceError.failed, "this cannot be done for its file system") }
+        let wasOpen = !its.place.isEmpty
+        let me = self
+        let (status, text) = try await alone([id]) {
+            if wasOpen { try await me.letGo(its) }
+            return try await me.hands.run(command)
+        }
+
+        if wasOpen { _ = try? await put(try one(id), for: try await asking()) }
+        // 1 is that all was repaired.
+        return VolumeReport { isGood: status == 0 || repairs && status == 1, said: text }
+    }
+
+    public fn erase(_ id: String, _ format: String, _ name: String) async throws {
+        let its = try one(id)
+        try await check(its, "Erase all that is on")
+        let user = try await asking()
+        guard its.kind == "disk", let command = Work.erase("/dev/\(id)", format, name, user: user) else { throw ServiceError(ServiceError.failed, "this cannot be done for that file system") }
+        if let wrong = Work.objection(to: name, format) { throw ServiceError(ServiceError.invalidArguments, wrong) }
+        // It is asked for by its name here, which may be another's by now.
+        guard try one(id).drive == its.drive else { throw ServiceError(ServiceError.failed, "there is no such volume") }
+        let me = self
+        try await alone([id]) {
+            if !its.place.isEmpty { try await me.letGo(its) }
+            let (status, text) = try await me.hands.run(command)
+            if status != 0 { throw Refusal("it was not erased: \(text)") }
+        }
+
+        // udev tells what it is from here on. Who knows it already is shown the new one.
+        tried.remove("\(id) \(its.drive)")
+        let empty = Volume { id: id, name: name, kind: "disk", format: format, drive: its.drive, place: "", size: its.size, isRemovable: its.isRemovable, canWrite: true }
+        let place = try await put(empty, for: user)
+        tried.insert("\(id) \(its.drive)")
+        if format == "btrfs" { try hands.give(place, user) }
+    }
+}

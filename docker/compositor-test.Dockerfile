@@ -172,6 +172,12 @@ COPY docker/scripts/install-cups /usr/local/bin/
 COPY base/recipes/cups /cups
 RUN install-cups /cups
 RUN jinx-try Printing 'sable fmt --check' 'sable test --locked --offline' 'sable build --release --locked --offline'
+# What makes and checks the file systems of sticks, and a computer that shares a folder. Its
+# test mounts them: scripts/test-compositor.sh.
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
+      dosfstools exfatprogs e2fsprogs btrfs-progs ntfs-3g erofs-utils samba && rm -rf /var/lib/apt/lists/*
+RUN jinx-try Disks 'sable fmt --check' 'sable test --locked --offline' 'sable build --release --locked --offline'
+RUN jinx-try Installer 'sable fmt --check' 'sable build --release --locked --offline'
 # With the checks of all recipes, which are written there. Last, since any change
 # to a recipe has it run again.
 COPY base/recipes /recipes

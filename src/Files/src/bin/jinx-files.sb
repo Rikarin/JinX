@@ -46,6 +46,8 @@ fn main() -> Int => App.run("io.jinx.Files", isAbout ? .FixedWindow(Int2(320, 64
     let options = Environment.arguments()
     let command = options.contains("--find") ? "file.find" : options.contains("--go-to") ? "go.to" : options.contains("--empty-trash") ? "file.empty" : none
     build(app, files, recent: .ofUser(home: home), begins: command, looks: Looks(isSmall: false, wake: { wake.wake() }), thumbnails: Looks(isSmall: true, most: 500, wake: { wake.wake() }))
+    files.volumes.follow()
+    if !isShown, let given, given.pathExtension?.lowercased() == "jdi" { files.look(into: given) }
 }
 
 var isShown: Bool => Environment.arguments().contains("--show")

@@ -1,0 +1,28 @@
+module DiskKeeping
+
+public import DBus
+public import Sable.Concurrency
+
+/// Who is at the screen, as logind knows it: a stick that is put in is for them.
+public enum Seat {
+    static let logind: String = "org.freedesktop.login1"
+
+    /// None while nobody is logged in there or the screen is locked. What is put into a
+    /// computer that nobody watches is not read.
+    public static async fn user(on connection: Connection) -> Int? {
+        do {
+            let active = try await get(connection, "/org/freedesktop/login1/seat/seat0", "Seat", "ActiveSession")
+            guard let path = active.held.last?.text, path != "/" else { return none }
+            guard try await get(connection, path, "Session", "Class").text == "user", !(try await get(connection, path, "Session", "LockedHint")).isTrue else { return none }
+            return try await get(connection, path, "Session", "User").held.first?.number
+        } catch {
+            return none
+        }
+    }
+
+    static async fn get(_ connection: Connection, _ path: String, _ interface: String, _ name: String) throws -> Variant =>
+        try (await connection.ask(Message.call(logind, path, "org.freedesktop.DBus.Properties", "Get").with("\(logind).\(interface)").with(name))).value(Variant.self)
+
+    /// Something there is otherwise.
+    public static async fn changes(on connection: Connection) throws -> Channel<Message> => try await connection.signals(from: logind, under: "/org/freedesktop/login1")
+}

@@ -1,0 +1,20 @@
+import Sable.Build
+
+// Installing applications for everybody (`io.jinx.Installer`, in src/Services).
+
+let manifest = Package {
+    name: "installer",
+    version: "0.1.0",
+    publish: false,
+    targets: [
+        .library(path: "src/Installer.sb"),
+        .executable("jinx-installer", path: "src/bin/jinx-installer.sb"),
+    ],
+    modules: [.core("Installing")],
+    dependencies: [
+        .path("bundle", "../Bundle"),
+        .path("dbus", "../DBus"),
+        .path("service-host", "../ServiceHost"),
+        .path("services", "../Services"),
+    ],
+}

@@ -1,0 +1,211 @@
+module DiskTests
+
+import DBus
+import DiskKeeping
+import Sable.Collections
+import Sable.Concurrency
+import Sable.IO
+import Sable.Testing
+import Sable.Text
+import Services
+
+/// What the kernel and udev say, in a folder, and what was done there.
+@immutable
+final class Trial {
+    /// There for as long as this is.
+    let kept: Mutex<TempDirectory>
+    let folder: FilePath
+    let done: Mutex<String[]> = Mutex([])
+    let places: Mutex<(String, String, String)[]> = Mutex([])
+    let user: Mutex<Int?> = Mutex(1000)
+    let isBusy: Mutex<Bool> = Mutex(false)
+    let isAllowed: Mutex<Bool> = Mutex(true)
+
+    init() throws {
+        kept = Mutex(try Temp.directory())
+        folder = kept.withLock { $0.path }
+        for name in ["sys", "udev", "volumes", "disks"] {
+            try Directory.create(folder.appending(name))
+        }
+
+        try mounts()
+    }
+
+    fn at(_ name: String) -> FilePath => folder.appending(name)
+
+    fn mounts() throws {
+        let lines = places.withLock { $0.map { "40 1 0:50 / \($0.1.replacing(" ", with: "\\040")) rw,nosuid - \($0.2) \($0.0) rw" } }
+        try File.write(at("mounts"), [["29 1 8:2 / / ro - ext4 /dev/root ro", "30 1 8:3 / /data rw - btrfs /dev/sda3 rw"], lines].flatMap { $0 }.joined(separator: "\n"))
+    }
+
+    /// A disk with one part.
+    fn put(_ disk: String, _ number: String, _ told: String[], sequence: Int = 1, isRemovable: Bool = true, part: Int = 1) throws {
+        let its = at("disks").appending(disk)
+        let name = "\(disk)\(part)"
+        try Directory.create(its.appending(name), recursive: true)
+        try File.write(its.appending("removable"), isRemovable ? "1\n" : "0\n")
+        try File.write(its.appending("diskseq"), "\(sequence)\n")
+        for (file, text) in [("dev", number), ("partition", "\(part)"), ("size", "31250000")] {
+            try File.write(its.appending(name).appending(file), "\(text)\n")
+        }
+
+        try File.createSymlink(at: at("sys").appending(name), to: its.appending(name))
+        if !Directory.exists(at("sys").appending(disk)) { try File.createSymlink(at: at("sys").appending(disk), to: its) }
+        try File.write(at("udev").appending("b\(number)"), told.map { "E:\($0)\n" }.joined(separator: ""))
+    }
+
+    fn pull(_ name: String) throws => try File.remove(at("sys").appending(name))
+
+    fn keeper() -> DiskKeeper {
+        let me = self
+        var hands = Hands()
+        hands.mount = { source, format, place, options, flags, canWrite in
+            me.done.withLock { $0.append("mount \(source) \(format) \(FilePath(place).fileName ?? "") \(options.filter { $0.0 == "uid" }.map { "\($0.0)=\($0.1)" }.joined(separator: ","))".trimmed()) }
+            me.places.withLock { $0.append((source, place, format)) }
+            try me.mounts()
+        }
+        hands.unmount = { place, isGone in
+            if me.isBusy.withLock({ $0 }) { throw KernelError { number: 16, what: "letting go", more: "" } }
+            me.done.withLock { $0.append("\(isGone ? "drop" : "unmount") \(FilePath(place).fileName ?? "")") }
+            me.places.withLock { $0.removeAll { $0.1 == place } }
+            try me.mounts()
+        }
+        hands.flush = { device in me.done.withLock { $0.append("flush \(device)") } }
+        hands.holders = { _ in ["Text Edit"] }
+        return DiskKeeper(machine: Machine(devices: at("sys"), found: at("udev"), mounts: at("mounts")), images: Images(at("images")), hands: hands, volumes: "\(at("volumes"))", said: { _ in }, allows: { action, _ in me.isAllowed.withLock { $0 } && action == "io.jinx.disks.use" }, atScreen: { me.user.withLock { $0 } }, asking: { 1000 })
+    }
+
+    fn took() -> String[] => done.withLock {
+        let all = $0
+        $0 = []
+        return all
+    }
+}
+
+/// What a service says of why it does not do something; none where it does.
+async fn refusal(_ what: async () throws -> ()) -> String? {
+    do {
+        try await what()
+        return none
+    } catch let error as ServiceError {
+        return error.message
+    } catch {
+        return "\(error)"
+    }
+}
+
+let stick: String[] = ["ID_BUS=usb", "ID_FS_TYPE=vfat", "ID_FS_LABEL_ENC=My\\x20Photos"]
+
+@test
+async fn `what is put in is there for who is at the screen`() throws {
+    let trial = try Trial()
+    let keeper = trial.keeper()
+    await keeper.begin()
+    expect((try await keeper.list()).volumes.isEmpty)
+    try trial.put("sdb", "8:17", stick)
+    await keeper.look()
+    expect(trial.took() == ["mount /dev/sdb1 vfat My Photos uid=1000"])
+    let its = (try await keeper.list()).volumes[0]
+    expect(its.name == "My Photos" && its.isRemovable && its.place.hasSuffix("/volumes/My Photos"))
+    // Once, however often it is looked.
+    await keeper.look()
+    expect(trial.took().isEmpty)
+}
+
+@test
+async fn `nothing is read while the screen is locked`() throws {
+    let trial = try Trial()
+    let keeper = trial.keeper()
+    trial.user.withLock { $0 = none }
+    try trial.put("sdb", "8:17", stick)
+    await keeper.look()
+    expect(trial.took().isEmpty)
+    trial.user.withLock { $0 = 1001 }
+    await keeper.look()
+    expect(trial.took() == ["mount /dev/sdb1 vfat My Photos uid=1001"])
+}
+
+@test
+async fn `what was let go of stays so until it is put in again`() throws {
+    let trial = try Trial()
+    let keeper = trial.keeper()
+    try trial.put("sdb", "8:17", stick)
+    try trial.put("sdb", "8:18", ["ID_BUS=usb", "ID_FS_TYPE=ext4", "ID_FS_LABEL_ENC=Work"], part: 2)
+    await keeper.look()
+    _ = trial.took()
+    // All of its drive goes.
+    try await keeper.eject("sdb1")
+    expect(trial.took() == ["unmount My Photos", "unmount Work", "flush /dev/sdb"])
+    await keeper.look()
+    expect(trial.took().isEmpty && (try await keeper.list()).volumes.isEmpty)
+    try File.write(trial.at("disks").appending("sdb").appending("diskseq"), "2\n")
+    await keeper.look()
+    expect(trial.took().count == 2)
+}
+
+@test
+async fn `one that is in use says by whom, and stays`() throws {
+    let trial = try Trial()
+    let keeper = trial.keeper()
+    try trial.put("sdb", "8:17", stick)
+    await keeper.look()
+    trial.isBusy.withLock { $0 = true }
+    let said = await refusal { try await keeper.eject("sdb1") }
+    expect(said == "“My Photos” is in use by Text Edit")
+    expect((try await keeper.list()).volumes.count == 1)
+}
+
+@test
+async fn `one that is pulled out is let go of`() throws {
+    let trial = try Trial()
+    let keeper = trial.keeper()
+    try trial.put("sdb", "8:17", stick)
+    await keeper.look()
+    _ = trial.took()
+    try trial.pull("sdb1")
+    await keeper.look()
+    expect(trial.took() == ["drop My Photos"])
+    expect((try Directory.list(trial.at("volumes"))).isEmpty)
+}
+
+@test
+async fn `the system's own disks are nobody's to use`() throws {
+    let trial = try Trial()
+    let keeper = trial.keeper()
+    try trial.put("sda", "8:3", ["ID_FS_TYPE=btrfs"], isRemovable: false, part: 3)
+    try trial.put("sdc", "8:33", ["ID_FS_TYPE=vfat", "ID_PART_ENTRY_TYPE=C12A7328-F81F-11D2-BA4B-00A0C93EC93B", "ID_BUS=usb"])
+    try trial.put("sdd", "8:49", ["ID_FS_TYPE=ext4", "ID_PART_ENTRY_NAME=jinx-root-b", "ID_BUS=usb"])
+    try trial.put("sde", "8:65", ["ID_FS_TYPE=crypto_LUKS", "ID_BUS=usb"])
+    try trial.put("sdf", "8:81", ["ID_FS_TYPE=ntfs"], isRemovable: false)
+    await keeper.look()
+    // Another system's disk is there, and is used when an administrator says so.
+    expect((try await keeper.list()).volumes.map { $0.id } == ["sdf1"] && trial.took().isEmpty)
+    expect(await refusal { _ = try await keeper.mount("sdf1") } != none)
+    expect(await refusal { try await keeper.erase("sda3", "vfat", "X") } != none)
+    expect(trial.took().isEmpty)
+}
+
+@test
+async fn `who may not does nothing`() throws {
+    let trial = try Trial()
+    let keeper = trial.keeper()
+    try trial.put("sdb", "8:17", stick)
+    await keeper.look()
+    _ = trial.took()
+    trial.isAllowed.withLock { $0 = false }
+    expect(await refusal { try await keeper.eject("sdb1") } != none)
+    expect(await refusal { try await keeper.erase("sdb1", "vfat", "X") } != none)
+    expect(await refusal { _ = try await keeper.check("sdb1", true) } != none)
+    expect(await refusal { _ = try await keeper.connect("nas", "Photos", "", "") } != none)
+    expect(trial.took().isEmpty)
+}
+
+@test
+fn `a name leads nowhere else`() {
+    for (given, made) in [("../../etc", ":..:etc"), ("..", "Untitled"), (".hidden", "hidden"), ("  ", "Untitled"), ("a\nb", "ab"), ("x\u{202E}y", "xy"), ("Ada’s Stick", "Ada’s Stick")] {
+        expect(Names.folder(given) == made)
+    }
+
+    expect(Shares.isHost("nas.local") && Shares.isHost("fe80::1") && !Shares.isHost("nas,uid=0") && !Shares.isHost("") && !Shares.isHost("-x") && !Shares.isHost("a/b"))
+    expect(Shares.isName("Ada’s Photos") && !Shares.isName("..") && !Shares.isName("a/b") && !Shares.isName("a\\b") && !Shares.isName(" "))
+}

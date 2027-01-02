@@ -290,7 +290,10 @@ PARTLABEL=jinx-data   /data/Applications btrfs   rw,noatime,compress=zstd:1,disc
 PARTLABEL=jinx-data   /data/var          btrfs   rw,noatime,compress=zstd:1,discard=async,subvol=/@var         0 0
 PARTLABEL=jinx-esp    /boot              vfat    ro,noatime,umask=0077,nofail                                 0 2
 tmpfs                   /tmp               tmpfs   rw,nosuid,nodev,mode=1777,size=50%                           0 0
+# Folders for what jinx-disks mounts, and nothing else.
+tmpfs                   /Volumes           tmpfs   rw,nosuid,nodev,noexec,mode=0755,size=1m                     0 0
 EOF
+    install -d "$DESTDIR/Volumes"
 
     # Names are asked of systemd-resolved, on this computer.
     ln -sfn ../run/systemd/resolve/stub-resolv.conf "$DESTDIR/etc/resolv.conf"
@@ -495,7 +498,7 @@ _units() {
             "$DESTDIR/etc/systemd/system/getty.target.wants/getty@tty2.service"
 
     # The network, and what keeps others out of this computer, which is there first.
-    for unit in systemd-networkd systemd-resolved iwd jinx-firewall jinx-network-prepare jinx-nearby-prepare avahi-daemon; do
+    for unit in systemd-networkd systemd-resolved iwd jinx-firewall jinx-network-prepare jinx-nearby-prepare avahi-daemon jinx-disks; do
         ln -sfn "/usr/lib/systemd/system/$unit.service" \
                 "$DESTDIR/etc/systemd/system/multi-user.target.wants/$unit.service"
     done
@@ -625,7 +628,7 @@ jinx_check() {
     # the answer is no.
     for required in etc/systemd/system/default.target \
                     etc/systemd/system/getty.target.wants/getty@tty2.service \
-                    etc/systemd/system/multi-user.target.wants/{seatd,systemd-networkd,systemd-resolved,iwd,jinx-firewall,jinx-network-prepare,jinx-nearby-prepare,avahi-daemon}.service \
+                    etc/systemd/system/multi-user.target.wants/{seatd,systemd-networkd,systemd-resolved,iwd,jinx-firewall,jinx-network-prepare,jinx-nearby-prepare,avahi-daemon,jinx-disks}.service \
                     etc/systemd/system/bluetooth.target.wants/{bluetooth,jinx-bluetooth}.service \
                     etc/systemd/system/sysinit.target.wants/jinx-splash.service \
                     etc/systemd/system/graphical.target.wants/jinx-login.service \

@@ -1,0 +1,103 @@
+module DiskKeeping
+
+import Sable.Text
+
+/// The file systems that are known here.
+public enum Format {
+    /// Those that a volume can be made in.
+    public static let made: String[] = ["vfat", "exfat", "ext4", "btrfs"]
+
+    /// What the kernel calls one that udev found; none for what is no file system, such as
+    /// swap or what is encrypted, or none of ours.
+    public static fn of(_ found: String) -> String? => match found {
+        case "vfat", "exfat", "ext4", "btrfs" => found
+        case "ext2", "ext3"                   => "ext4"
+        case "ntfs", "ntfs3"                  => "ntfs3"
+        case _                                => none
+    }
+
+    /// Whether its files have an owner. In the others all are the user's who mounts it.
+    static fn hasOwners(_ format: String) -> Bool => format == "ext4" || format == "btrfs"
+
+    /// NTFS is only read: another system's own programs are to write it.
+    static fn canWrite(_ format: String) -> Bool => format != "ntfs3" && format != "erofs"
+}
+
+/// Names that someone else thought of.
+public enum Names {
+    /// What a folder below `/Volumes` can be called for a volume of that name. A name on a
+    /// stick is anybody's: it leads nowhere else and hides nothing.
+    public static fn folder(_ name: String) -> String {
+        var made = ""
+        for character in name {
+            let code = character.codePoint
+            let isControl = code < 0x20 || code >= 0x7F && code < 0xA0
+            // Those that turn the direction of what follows make one name look like another.
+            let isHidden = code >= 0x200B && code <= 0x200F || code >= 0x2028 && code <= 0x202E || code >= 0x2066 && code <= 0x2069
+            if !isControl && !isHidden { made += character == '/' ? ":" : "\(character)" }
+        }
+
+        made = made.trimmed()
+        while made.hasPrefix(".") {
+            made = String(made.dropFirst(1))
+        }
+
+        // A name may have 255 bytes, and a number follows where it is taken.
+        while made.utf8.count > 200 {
+            made = String(made.dropLast(1))
+        }
+
+        made = made.trimmed()
+        return made.isEmpty ? "Untitled" : made
+    }
+
+    /// The same that none of those has yet: "Photos 2".
+    static fn free(_ name: String, among taken: (String) -> Bool) -> String {
+        var (made, number) = (name, 2)
+        while taken(made) {
+            made = "\(name) \(number)"
+            number += 1
+        }
+
+        return made
+    }
+
+    /// As udev and the kernel's lists write one: "My\x20Stick" and "My\040Stick".
+    static fn plain(_ text: String) -> String {
+        let given = text.utf8.toArray()
+        var made: U8[] = []
+        var at = 0
+        while at < given.count {
+            if given[at] == 0x5C, at + 3 < given.count {
+                let isHex = given[at + 1] == 0x78
+                let digits = isHex ? given[(at + 2)...(at + 3)].toArray() : given[(at + 1)...(at + 3)].toArray()
+                if let value = number(digits, base: isHex ? 16 : 8), value < 256 {
+                    made.append(value as U8)
+                    at += 4
+                    continue
+                }
+            }
+
+            made.append(given[at])
+            at += 1
+        }
+
+        return .fromUtf8Lossy(made)
+    }
+
+    static fn number(_ digits: U8[], base: Int) -> Int? {
+        var sum = 0
+        for digit in digits {
+            let value = match digit {
+                case 0x30...0x39 => (digit as Int) - 0x30
+                case 0x41...0x46 => (digit as Int) - 0x37
+                case 0x61...0x66 => (digit as Int) - 0x57
+                case _           => 99
+            }
+            if value >= base { return none }
+            sum = sum * base + value
+        }
+
+        return sum
+    }
+}

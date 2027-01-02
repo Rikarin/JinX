@@ -24,6 +24,31 @@ public final class BusFile: BusValue {
     /// The file's own, which is taken from it.
     public static fn of(_ file: FileHandle) throws(IoError) -> BusFile => BusFile(try file.takeDescriptor())
 
+    /// A folder, for somebody to read what is in it below `/proc/self/fd`. Sable opens none as a
+    /// file: https://github.com/Rikarin/Sable/issues/6854.
+    public static fn folder(_ path: FilePath) throws(IoError) -> BusFile {
+        let its = try File.metadata(path)
+        guard its.isDirectory else { throw .NotADirectory(path: "\(path)") }
+        let text = "\(path)".utf8.toArray()
+        let handle = unsafe {
+            let bytes = RawPtr<U8>.allocate(count: text.count + 1)
+            defer {
+                bytes.deallocate()
+            }
+
+            for (at, byte) in text.enumerated() {
+                bytes.advanced(by: at).store(byte)
+            }
+
+            bytes.advanced(by: text.count).store(0)
+            // O_CLOEXEC | O_NONBLOCK, for something else to be there by now.
+            openFolder(bytes, 0x80800)
+        }
+
+        if handle < 0 { throw .PermissionDenied(path: "\(path)") }
+        return try .of(unsafe { FileHandle.owning(handle: Int(handle), path: path) })
+    }
+
     /// To read and write it. All that are opened of one have one position, as it
     /// is one open file, in the process that gave it too.
     public fn open() throws(IoError) -> FileHandle => .owning(try descriptor.duplicate(), path: "a file handed over")
@@ -47,3 +72,6 @@ public final class BusFile: BusValue {
 extension BusFile: Equatable {
     public operator == (lhs: BusFile, rhs: BusFile) -> Bool => lhs === rhs
 }
+
+@extern("c", "open")
+unsafe fn openFolder(_ path: RawPtr<U8>, _ how: CInt) -> CInt

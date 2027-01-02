@@ -1,0 +1,22 @@
+import Sable.Build
+
+// Sticks, disks, images and shared folders (`io.jinx.Disks`, in src/Services): what there is
+// by what udev found, and mounting it below /Volumes.
+
+let manifest = Package {
+    name: "disks",
+    version: "0.1.0",
+    publish: false,
+    targets: [
+        .library(path: "src/Disks.sb"),
+        .executable("jinx-disks", path: "src/bin/jinx-disks.sb"),
+    ],
+    modules: [.core("DiskKeeping")],
+    dependencies: [
+        .path("bundle", "../Bundle"),
+        .path("dbus", "../DBus"),
+        .path("service-host", "../ServiceHost"),
+        .path("services", "../Services"),
+    ],
+    devDependencies: [.path("dbus-testing", "../DBusTesting")],
+}

@@ -1119,3 +1119,84 @@ fn aPictureIsItsOwnIcon() {
         expect(files.art(of: Folders.item(at: a.path)) == "art-picture")
     }
 }
+
+fn stick(at place: String, kind: String = "disk") -> Volume => Volume { id: "sdb1", name: "Photos", kind: kind, format: "vfat", drive: "sdb/1", place: place, size: 1, isRemovable: true, canWrite: true }
+
+fn eject(_ trial: AppTrial) {
+    (all("icon-button", in: all("volume-row", in: trial.app.root)[0])[0] as! ButtonBase).activate(by: .Pointer, count: 1, modifiers: .None)
+    trial.turn()
+}
+
+@test
+fn `a stick is at the side, and is let go of there`() {
+    trial(.Icons) { trial, files, folder, _ in
+        expect(all("volume-row", in: trial.app.root).isEmpty)
+        let gone: Channel<String> = Channel()
+        files.volumes.ejects = { gone.trySend($0.id) }
+        files.volumes.heard.trySend([stick(at: "\(folder)/d")])
+        trial.turn(until: { all("volume-row", in: trial.app.root).count == 1 })
+        trial.click("Photos")
+        trial.turn(until: { names(trial) == "e.txt" })
+        eject(trial)
+        trial.turn(until: { gone.tryReceive() == "sdb1" })
+        // What is shown of it goes with it.
+        files.volumes.heard.trySend([])
+        trial.turn(until: { files.folder == Environment.homeDirectory && all("volume-row", in: trial.app.root).isEmpty })
+    }
+}
+
+@test
+fn `one that is in use stays, and says why`() {
+    trial(.Icons) { trial, files, folder, _ in
+        files.volumes.ejects = { _ in
+            throw SystemError("“Photos” is in use by Terminal")
+        }
+
+        files.volumes.heard.trySend([stick(at: "\(folder)/d")])
+        trial.turn(until: { all("volume-row", in: trial.app.root).count == 1 })
+        eject(trial)
+        trial.turn(until: { trial.app.dialogs.isOpen })
+        expect(all("volume-row", in: trial.app.root).count == 1)
+    }
+}
+
+@test
+fn `an application's image is looked into`() {
+    trial(.Icons) { trial, files, folder, opened in
+        try! File.write(folder.appending("Hello.jdi"), "x")
+        files.volumes.opens = { _ in folder.appending("d") }
+        files.volumes.open(folder.appending("Hello.jdi"))
+        trial.turn(until: { names(trial) == "e.txt" })
+        expect(opened.lines.isEmpty)
+    }
+}
+
+@test
+fn `an address names a computer and one folder of it`() {
+    for text in ["smb://nas.local/Photos", "//nas.local/Photos/", "nas.local/Photos", "\\\\nas.local\\Photos", " SMB://nas.local/Photos "] {
+        let its = Address.read(text)
+        expect(its?.host == "nas.local" && its?.share == "Photos", text)
+    }
+
+    for text in ["", "smb://", "nas.local", "a/b/c", "ada@nas/Photos"] {
+        expect(Address.read(text) == none, text)
+    }
+}
+
+@test
+fn `an application goes to where everybody has it, and nothing else does`() {
+    trial(.Icons) { trial, files, folder, _ in
+        let asked: Channel<FilePath> = Channel()
+        files.volumes.installs = {
+            asked.trySend($0)
+            return $0
+        }
+
+        files.shared = folder.appending("d")
+        try! Directory.create(folder.appending("Chess.app"))
+        files.drop([folder.appending("b.txt"), folder.appending("Chess.app")], on: files.shared, copies: true)
+        trial.turn(until: { asked.tryReceive() == folder.appending("Chess.app") })
+        expect(asked.tryReceive() == none && Directory.exists(folder.appending("Chess.app")) && !File.exists(files.shared.appending("b.txt")))
+        expect(files.canTake([folder.appending("Chess.app")], in: files.shared) && !files.canTake([folder.appending("b.txt")], in: files.shared))
+    }
+}

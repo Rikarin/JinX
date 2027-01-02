@@ -1,0 +1,54 @@
+@component VolumeRow
+@tag volume-row
+@param files: Files
+@param volume: Volume
+<!-- A stick, a disk, an image or a shared folder, and what lets go of it. -->
+<style>
+    :host { @apply flex shrink-0 relative; }
+</style>
+<Button variant="subtle" class="@look" label="@volume.name" icon="@icon" on:click="@open" on:pointerdown="@menu" on:dragover="@hover" on:drop="@drop"/>
+@if (!volume.place.isEmpty && volume.isRemovable) {
+    <IconButton class="eject" variant="subtle" icon="mdi-eject" label="@(volume.kind == "share" ? "Disconnect" : "Eject")" isDisabled="@files.volumes.busy.value.contains(volume.id)" on:click="@eject" use:help="@(volume.kind == "share" ? "Disconnect" : "Eject")"/>
+}
+
+@code {
+    var place: FilePath => FilePath(volume.place)
+
+    var look: String {
+        get {
+            if volume.place.isEmpty { return "unused" }
+            return files.droppingAtSide.value == place ? "dropping" : files.pane.folder == place ? "here" : ""
+        }
+    }
+
+    var icon: String => match volume.kind {
+        case "image" => "mdi-disc"
+        case "share" => "mdi-folder-network-outline"
+        case _       => volume.isRemovable ? "mdi-usb-flash-drive-outline" : "mdi-harddisk"
+    }
+
+    fn open() {
+        if volume.place.isEmpty { files.volumes.use(volume) } else { files.open(place) }
+    }
+
+    fn eject() {
+        files.volumes.eject(volume)
+    }
+
+    fn menu(_ event: RoutedEvent<PointerEvent>) {
+        if event.args.button != .Secondary { return }
+        event.handled = true
+        files.openMenu(event.args, on: event.source, for: volume)
+    }
+
+    fn hover(_ event: RoutedEvent<DragOverEvent>) {
+        if volume.place.isEmpty { return }
+        files.hover(event, over: place, asPlace: true)
+    }
+
+    fn drop(_ event: RoutedEvent<DropEvent>) {
+        if volume.place.isEmpty { return }
+        event.handled = true
+        files.drop(event.args, on: place)
+    }
+}

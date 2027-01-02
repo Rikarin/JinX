@@ -1,0 +1,14 @@
+#compdef jinx-disks
+
+_arguments \
+    '1:command:((list\:"what is there" mount\:"use a volume" eject\:"let go of a volume and its drive" open\:"show what is in an image" connect\:"use a folder that another computer shares" check\:"look whether a volume is sound" erase\:"make an empty volume"))' \
+    '2:what:->what' \
+    '3:more:->more' \
+    '4:name:'
+case "$state:${words[2]}" in
+    what:mount|what:eject|what:check|what:erase) compadd -- ${${(f)"$(jinx-disks list 2>/dev/null)"}%%$'\t'*} ;;
+    what:open) _files -g '*.jdi' ;;
+    what:connect) _hosts ;;
+    more:erase) compadd vfat exfat ext4 btrfs ;;
+    more:check) compadd repair ;;
+esac

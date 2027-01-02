@@ -1,0 +1,12 @@
+module Services
+
+public import DBus
+
+/// What is in `/Applications`, for everybody on this computer.
+@service("io.jinx.Installer", name: "io.jinx.Installer", path: "/io/jinx/Installer", version: 1)
+public protocol Installer: Sendable {
+    /// Puts an application there, in place of an older one of the same, if somebody trusted
+    /// signed it and an administrator says yes. The caller opens its folder, for nothing to be
+    /// read that they cannot. Says where it is.
+    fn install(_ application: BusFile) async throws -> String
+}

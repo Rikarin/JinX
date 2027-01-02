@@ -1,0 +1,211 @@
+module FilesApp
+
+import JinX
+import Sable.Collections
+import Sable.Concurrency
+import Sable.IO
+import Sable.Text
+
+/// Sticks, disks, images and shared folders, as the system's service has them.
+public final class Volumes {
+    /// What came of something that the service did, and who waits for it.
+    union Result: Sendable {
+        Shown(Int, FilePath)
+        Gone(Int)
+        Failed(Int, String)
+    }
+
+    package let all: Signal<Volume[]> = Signal([])
+
+    /// Those that are being let go of or begun with.
+    let busy: Signal<Set<String>> = Signal(Set())
+    package let heard: Channel<Volume[]> = Channel()
+    let results: Channel<Result> = Channel()
+    let wake: @Sendable () -> ()
+
+    /// What is to be done here with each, by its number: where it is shown, or why it is not.
+    var waiting: [Int: (Files, Result) -> ()] = [:]
+    var count: Int = 0
+
+    /// What does it, for a test to do it otherwise.
+    package var mounts: @Sendable async (Volume) throws -> FilePath = { try await SystemDisks.mount($0) }
+    package var ejects: @Sendable async (Volume) throws -> () = { try await SystemDisks.eject($0) }
+    package var opens: @Sendable async (FilePath) throws -> FilePath = { try await SystemDisks.open($0) }
+    package var installs: @Sendable async (FilePath) throws -> FilePath = { try await SystemInstaller.install($0) }
+    package var connects: @Sendable async (Address, String, String) throws -> FilePath = { try await SystemDisks.connect($0.host, $0.share, user: $1, password: $2) }
+
+    init(_ wake: @escaping @Sendable () -> ()) {
+        self.wake = wake
+    }
+
+    /// Shows those that there are on this computer, from now on.
+    public fn follow() {
+        let heard = heard
+        let wake = wake
+        SystemDisks.follow { next in
+            heard.trySend(next)
+            wake()
+        }
+    }
+
+    fn turn(_ files: Files) {
+        var next: Volume[]? = none
+        while let its = heard.tryReceive() {
+            next = its
+        }
+
+        if let next, next != all.peek() {
+            let gone = all.peek().filter { one in
+                !one.place.isEmpty && !next.contains { $0.place == one.place }
+            }
+
+            all.value = next
+            for one in gone {
+                files.leave(FilePath(one.place))
+            }
+        }
+
+        while let result = results.tryReceive() {
+            let number = match result {
+                case .Shown(let number, _)  => number
+                case .Gone(let number)      => number
+                case .Failed(let number, _) => number
+            }
+
+            waiting.remove(number)?(files, result)
+        }
+    }
+
+    /// Does something on a thread of its own, since a disk takes its time, and the rest here.
+    fn run(_ what: @escaping @Sendable async () throws -> FilePath?, then: @escaping (Files, Result) -> ()) {
+        count += 1
+        let number = count
+        waiting[number] = then
+        let results = results
+        let wake = wake
+        _ = Task.detached {
+            do {
+                let place = try await what()
+                results.trySend(place.map { Result.Shown(number, $0) } ?? Result.Gone(number))
+            } catch let error as SystemError {
+                results.trySend(.Failed(number, error.message))
+            } catch {
+                results.trySend(.Failed(number, "\(error)"))
+            }
+
+            wake()
+        }
+    }
+
+    fn work(on volume: Volume, _ what: @escaping @Sendable async () throws -> FilePath?, else title: String) {
+        if busy.peek().contains(volume.id) { return }
+        busy.value = busy.peek().union(Set([volume.id]))
+        run(what, then: [weak self] { files, result in
+            if let self { self.busy.value = self.busy.peek().subtracting(Set([volume.id])) }
+            Volumes.end(files, result, title)
+        })
+    }
+
+    static fn end(_ files: Files, _ result: Result, _ title: String) {
+        match result {
+            case .Shown(_, let place) => files.open(place)
+            case .Failed(_, let why)  => files.tells(title, Volumes.sentence(why))
+            case .Gone(_)             => ()
+        }
+    }
+
+    /// What a service says of why it did not do something, as a sentence.
+    static fn sentence(_ text: String) -> String => text.isEmpty ? "" : "\(String(text.prefix(1)).uppercased())\(String(text.dropFirst(1)))\(text.hasSuffix(".") ? "" : ".")"
+
+    /// Opens one, which may not be in use yet.
+    fn use(_ volume: Volume) {
+        let mounts = mounts
+        work(on: volume, { try await mounts(volume) }, else: "“\(volume.name)” can’t be used.")
+    }
+
+    fn eject(_ volume: Volume) {
+        let ejects = ejects
+        work(on: volume, {
+            try await ejects(volume)
+            return none
+        }, else: "“\(volume.name)” can’t be ejected.")
+    }
+
+    package fn open(_ image: FilePath) {
+        let opens = opens
+        run({ try await opens(image) }) { files, result in Volumes.end(files, result, "“\(image.fileName ?? "")” can’t be opened.") }
+    }
+
+    /// Puts an application where everybody has it.
+    fn install(_ application: FilePath) {
+        let installs = installs
+        run({
+            _ = try await installs(application)
+            return none
+        }) { files, result in
+            // Who was asked for a password and gave none knows why.
+            if case .Failed(_, "that is not allowed") = result { return }
+            Volumes.end(files, result, "“\(application.stem ?? "")” can’t be installed.")
+        }
+    }
+}
+
+/// A folder that another computer shares: "smb://nas.local/Photos".
+@derive(Equatable)
+public struct Address: Sendable {
+    public let host: String
+    public let share: String
+
+    /// What a user types for one; none where that is none.
+    public static fn read(_ text: String) -> Address? {
+        var rest = text.trimmed().replacing("\\", with: "/")
+        if rest.lowercased().hasPrefix("smb://") { rest = String(rest.dropFirst(6)) }
+        while rest.hasPrefix("/") {
+            rest = String(rest.dropFirst(1))
+        }
+
+        let parts = rest.split("/").map { String($0).trimmed() }.filter { !$0.isEmpty }.toArray()
+        // What is before an at sign is a name, and has a field of its own.
+        return parts.count == 2 && !parts[0].contains("@") ? Address { host: parts[0], share: parts[1].replacing("%20", with: " ") } : none
+    }
+}
+
+/// The window that asks for one, and by which name.
+public final class ServerQuestion {
+    let volumes: Volumes
+    package let address: Signal<String> = Signal("smb://")
+    package let user: Signal<String> = Signal("")
+    package let password: Signal<String> = Signal("")
+    package let problem: Signal<String> = Signal("")
+    let isBusy: Signal<Bool> = Signal(false)
+    package var closes: () -> () = { }
+
+    package init(_ volumes: Volumes) {
+        self.volumes = volumes
+    }
+
+    package fn connect() {
+        if isBusy.peek() { return }
+        guard let its = Address.read(address.peek()) else {
+            problem.value = "Type a computer and a folder of it, as in smb://nas.local/Photos."
+            return
+        }
+
+        problem.value = ""
+        isBusy.value = true
+        let connects = volumes.connects
+        let (user, secret) = (user.peek().trimmed(), password.peek())
+        volumes.run({ try await connects(its, user, secret) }, then: [weak self] { files, result in
+            guard let self else { return }
+            self.isBusy.value = false
+            if case .Failed(_, let why) = result {
+                self.problem.value = Volumes.sentence(why)
+                return
+            }
+
+            self.password.value = ""
+            self.closes()
+            Volumes.end(files, result, "")
+        })
+    }
+}

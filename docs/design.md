@@ -647,6 +647,38 @@ says; what the user said is in the settings (`io.jinx.Permissions`) for the othe
 of this kind to come. Who runs without a gate, as from a terminal, is not asked about, as
 there is nobody then to say who they are.
 
+**Disks are mounted below `/Volumes`, by one service**
+([#53](https://github.com/Rikarin/JinX/issues/53)). `jinx-disks` (`src/Disks`) reads what
+there is of what udev found, and tells it in the contract `io.jinx.Disks`; udisks would be
+a library and a daemon for what are a few files and five calls of the kernel. A stick is
+there as it is put in, for who is at the screen, and not before they are logged in and the
+screen is unlocked: nobody has the kernel read a disk by putting it into a computer that
+is left alone. Another system's disk inside the computer is an administrator's to use, and
+the system's own are not offered at all.
+
+FAT, exFAT, ext4 and Btrfs are read and written, and NTFS is only read. What has no owners
+is all the user's who it was mounted for, and no others see it; nothing on a volume is a
+device or runs as somebody else. Ejecting lets go of all that is on the drive, and is
+refused with the name of the program that still has a file open. One that is pulled out is
+let go of, too late for what was not written yet.
+
+A name on a stick is anybody's, so it never leads out of `/Volumes`, and each option goes
+to the kernel by itself: a comma in a password is a letter of it. A folder that another
+computer shares is mounted by the kernel's SMB, 2.1 and later; SMB 1 is not compiled in.
+
+An application's image is copied to where only root writes, and is looked at and mounted
+there, since whoever gave it could change theirs in between. On Btrfs that copy takes no
+time and no room. It is opened by who asks, who hands over the open file, so that the
+service reads nothing for somebody who could not. Images of others, such as `.iso`, are
+not mounted: the kernel would read what nobody vouches for.
+
+**Installing is a service as well.** What is dropped on Applications goes to
+`jinx-installer` (`src/Installer`), which copies it to beside where it is to be, verifies
+the copy and asks for an administrator, by the name that was signed. Then it takes the
+place of an older one of the same in one step. Another application of that name is not
+replaced. An application of the system that sees all files may ask for either service, and
+no other may; erasing a disk is not among what it may ask for.
+
 **Printing is CUPS' without a driver, and the dialog is the system's**
 ([#45](https://github.com/Rikarin/JinX/issues/45)). Every printer that speaks IPP
 Everywhere or AirPrint is found by itself and needs nothing installed. One that needs its

@@ -1,0 +1,121 @@
+module Installing
+
+import Bundle
+import DBus
+import Sable.Concurrency
+public import Sable.IO
+import Sable.Text
+public import Services
+
+/// Puts applications into a folder where only root writes.
+///
+/// One is copied there first and looked at as it is by then: whoever gave it could change
+/// theirs while it is looked at.
+public actor ApplicationInstaller: Services.Installer {
+    /// More than any application has, for a folder without an end to end.
+    static let mostFiles: Int = 50_000
+    static let mostBytes: Int = 64 << 30
+
+    let folder: FilePath
+    let roots: @Sendable () throws -> TrustedRoots
+
+    /// Whether an administrator says yes to what is said in words.
+    let allows: @Sendable async (String) throws -> Bool
+    var count: Int = 0
+
+    public init(_ folder: FilePath = FilePath("/data/Applications"), roots: @escaping @Sendable () throws -> TrustedRoots = { try TrustedRoots.ofSystem() }, allows: @escaping @Sendable async (String) throws -> Bool) {
+        self.folder = folder
+        self.roots = roots
+        self.allows = allows
+    }
+
+    /// Takes away what an earlier run did not finish.
+    public fn clean() {
+        for name in (try? Directory.list(folder)) ?? [] where name.hasPrefix(".installing-") {
+            try? Directory.remove(folder.appending(name), recursive: true)
+        }
+    }
+
+    public fn install(_ application: BusFile) async throws -> String {
+        let given = try application.open()
+        defer {
+            given.close()
+        }
+
+        guard (try given.metadata()).isDirectory else { throw ServiceError(ServiceError.invalidArguments, "it is not an application") }
+        count += 1
+        let staging = folder.appending(".installing-\(count)")
+        // It may be larger than the disk, and takes its time.
+        defer {
+            try? Directory.remove(staging, recursive: true)
+        }
+
+        do {
+            try Directory.create(staging, permissions: FilePermissions(mode: 0o700))
+            let copy = staging.appending("New.app")
+            try ApplicationInstaller.copy(FilePath("/proc/self/fd/\(unsafe { try given.systemHandle() })"), to: copy)
+            let its = try Bundle.verify(copy, by: try roots())
+            try its.requireSystem(SystemVersion.current)
+            let name = its.info.name
+            guard !name.contains("/") && !name.hasPrefix("."), !name.utf8.contains(where: { $0 < 0x20 }) else { throw Refusal("an application cannot be called “\(name)”") }
+            let target = folder.appending("\(name).app")
+            let old = try? Bundle(at: target)
+            if Directory.exists(target) && old?.info.identifier != its.info.identifier { throw Refusal("another application is called “\(name)”") }
+            guard try await allows(old == none ? "Install “\(name)” for everybody, which \(its.signer.name) signed." : "Replace “\(name)” with version \(its.info.version), which \(its.signer.name) signed.") else { throw ServiceError(ServiceError.accessDenied, "that is not allowed") }
+
+            // The old one is there until the new one is.
+            let aside = staging.appending("Old.app")
+            if Directory.exists(target) { try File.rename(from: target, to: aside) }
+            do {
+                try File.rename(from: copy, to: target)
+            } catch {
+                if Directory.exists(aside) { try? File.rename(from: aside, to: target) }
+                throw error
+            }
+
+            return "/Applications/\(name).app"
+        } catch let error as ServiceError {
+            throw error
+        } catch let error as BundleError {
+            throw ServiceError(ServiceError.failed, error.reason)
+        } catch let error as Refusal {
+            throw ServiceError(ServiceError.failed, error.text)
+        } catch {
+            throw ServiceError(ServiceError.failed, "it could not be copied: \(error)")
+        }
+    }
+
+    /// Copies folders and files, and refuses all else: a link could lead to what only root
+    /// reads.
+    static fn copy(_ source: FilePath, to target: FilePath) throws {
+        var folders = [""]
+        var (files, bytes) = (0, 0)
+        try Directory.create(target, permissions: FilePermissions(mode: 0o755))
+        while let folder = folders.popLast() {
+            for name in try Directory.list(folder.isEmpty ? source : source.appending(folder)) {
+                let path = folder.isEmpty ? name : "\(folder)/\(name)"
+                let its = try File.metadata(source.appending(path), followLinks: false)
+                files += 1
+                bytes += its.size
+                if files > mostFiles || bytes > mostBytes { throw Refusal("it is too large") }
+                if its.isDirectory {
+                    try Directory.create(target.appending(path), permissions: FilePermissions(mode: 0o755))
+                    folders.append(path)
+                } else if its.isFile {
+                    try File.copy(from: source.appending(path), to: target.appending(path))
+                    try File.setPermissions(target.appending(path), FilePermissions(mode: (its.permissions.mode & 0o100) != 0 ? 0o755 : 0o644))
+                } else {
+                    throw Refusal("\(path) is no file")
+                }
+            }
+        }
+    }
+}
+
+struct Refusal: Error {
+    let text: String
+
+    init(_ text: String) {
+        self.text = text
+    }
+}

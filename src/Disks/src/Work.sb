@@ -1,0 +1,43 @@
+module DiskKeeping
+
+import Sable.Process
+import Sable.Text
+
+/// Looking through a volume and making one, by the programs of each file system.
+enum Work {
+    static fn check(_ device: String, _ format: String, repairs: Bool) -> String[]? => match format {
+        case "vfat"  => ["fsck.fat", repairs ? "-a" : "-n", device]
+        case "exfat" => ["fsck.exfat", repairs ? "-p" : "-n", device]
+        case "ext4"  => ["e2fsck", "-f", repairs ? "-p" : "-n", device]
+        // Its own repair is for who knows what is broken, and can make it worse.
+        case "btrfs" => repairs ? none : ["btrfs", "check", "--readonly", device]
+        case _       => none
+    }
+
+    static fn erase(_ device: String, _ format: String, _ name: String, user: Int) -> String[]? => match format {
+        case "vfat"  => ["mkfs.vfat", "-F", "32", "-n", name.uppercased(), device]
+        case "exfat" => ["mkfs.exfat", "-L", name, device]
+        case "ext4"  => ["mkfs.ext4", "-q", "-F", "-L", name, "-E", "root_owner=\(user):\(user)", device]
+        case "btrfs" => ["mkfs.btrfs", "-q", "-f", "-L", name, device]
+        case _       => none
+    }
+
+    /// Why a volume cannot be called that there; none where it can.
+    static fn objection(to name: String, _ format: String) -> String? {
+        if name.trimmed().isEmpty || name.hasPrefix("-") || name.utf8.contains(where: { $0 < 0x20 || $0 == 0x7F || $0 == 0x2F }) { return "a volume cannot be called that" }
+        let most = match format {
+            case "vfat" => 11
+            case "ext4" => 16
+            case "exfat" => 15
+            case _ => 255
+        }
+        if name.utf8.count > most { return "the name is too long: \(most) letters are the most there" }
+        if format == "vfat" && name.utf8.contains(where: { $0 > 0x7E || "\"*+,.:;<=>?[\\]|".utf8.contains($0) }) { return "that name has letters that this file system does not know" }
+        return none
+    }
+
+    static async fn run(_ command: String[]) throws -> (Int, String) {
+        let done = try await Command(command[0]).arguments(command.dropFirst(1).toArray()).environment("LC_ALL", "C.UTF-8").stdin(.Null).output()
+        return (done.status.code ?? 128, [done.output.trimmed(), done.errors.trimmed()].filter { !$0.isEmpty }.joined(separator: "\n"))
+    }
+}
