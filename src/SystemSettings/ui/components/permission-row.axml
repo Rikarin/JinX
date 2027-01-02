@@ -1,0 +1,22 @@
+@component PermissionRow
+@tag permission-setting
+@param sharing: Sharing
+@param application: String
+@param permission: AskedPermission
+<!-- An application, and whether it may do that. -->
+<style>
+    :host { @apply flex items-center gap-3 py-2 border-b border-line; min-height: 44px; }
+    :host:last-child { border-width: 0px; }
+    setting-name { @apply grow; min-width: 0px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+</style>
+<setting-name>@name</setting-name>
+<Switch use:name="@("Allow " + name)" isChecked="@isAllowed" change:isChecked="@allow"/>
+
+@code {
+    var name: String => sharing.permissions.value.name(of: application)
+    var isAllowed: Bool => sharing.permissions.value.answer(application, permission) ?? false
+
+    fn allow(_ isOn: Bool) {
+        sharing.allow(application, permission, isOn)
+    }
+}

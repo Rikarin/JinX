@@ -1,0 +1,21 @@
+import Sable.Build
+
+// The local network (`io.jinx.Nearby`, in src/Services), by Avahi, which speaks to it:
+// what this computer is called there, who else is there, and what is offered.
+
+let manifest = Package {
+    name: "nearby",
+    version: "0.1.0",
+    publish: false,
+    targets: [
+        .library(path: "src/Nearby.sb"),
+        .executable("jinx-nearby", path: "src/bin/jinx-nearby.sb"),
+    ],
+    modules: [.core("NearbyKeeping")],
+    dependencies: [
+        .path("dbus", "../DBus"),
+        .path("service-host", "../ServiceHost"),
+        .path("services", "../Services"),
+    ],
+    devDependencies: [.path("dbus-testing", "../DBusTesting")],
+}

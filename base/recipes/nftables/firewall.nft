@@ -18,6 +18,15 @@ table inet jinx_firewall {
         icmpv6 type { mld-listener-query, mld-listener-report, mld2-listener-report } ip6 saddr fe80::/10 accept
         ip6 saddr fe80::/10 udp sport 547 udp dport 546 accept
 
+        # Names and services of the local network. No router passes these addresses on.
+        ip daddr 224.0.0.251 udp dport 5353 accept
+        ip6 daddr ff02::fb udp dport 5353 accept
+        # And what one of it answers to this computer alone, as that it has a name already.
+        ip saddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 } udp sport 5353 udp dport 5353 accept
+        ip6 saddr fe80::/10 udp sport 5353 udp dport 5353 accept
+        # What is announced there (jinx-nearby's nearby.nft).
+        meta mark 0x6a6e accept
+
         # Whether it is there at all may be asked.
         icmp type echo-request limit rate 10/second accept
         icmpv6 type echo-request limit rate 10/second accept

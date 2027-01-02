@@ -8,11 +8,15 @@ public import Sable.Net
 import Sable.Process
 import Sable.Text
 import Sandbox
+public import Services
 
 /// An application, closed in, with the gate that it asks at.
 public struct Gatekeeper: Sendable {
     public var application: String = ""
     public var hasNetwork: Bool = false
+
+    /// Whether it may ask the user to find others on the local network, and be found.
+    public var hasNearby: Bool = false
 
     /// Folders of the user's that it sees all of, where it declared so.
     public var files: String[] = []
@@ -43,7 +47,7 @@ public struct Gatekeeper: Sendable {
 
     public init() { }
 
-    ///     jinx-gate --app <identifier> [--network] [--all-files] [--logs] [--settings] [--urgent] [--microphone] [--readings] [--processes] [--files <folder>]... [--see <folder>]... -- <program> <argument>...
+    ///     jinx-gate --app <identifier> [--network] [--nearby] [--all-files] [--logs] [--settings] [--urgent] [--microphone] [--readings] [--processes] [--files <folder>]... [--see <folder>]... -- <program> <argument>...
     public static fn parse(_ arguments: String[]) -> Gatekeeper? {
         var made = Gatekeeper()
         var at = 0
@@ -51,6 +55,7 @@ public struct Gatekeeper: Sendable {
             var isFlag = true
             match arguments[at] {
                 case "--network"    => made.hasNetwork = true
+                case "--nearby"     => made.hasNearby = true
                 case "--all-files"  => made.hasAllFiles = true
                 case "--logs"       => made.hasLogs = true
                 case "--readings"   => made.machine = made.machine ?? .Readings
@@ -172,9 +177,9 @@ public struct Gatekeeper: Sendable {
 
         try await input.write("\n")
         let (rules, bus) = (GateRules(application, changesSystem: changesSystem, hasAllFiles: hasAllFiles, isUrgent: isUrgent, hasNetwork: hasNetwork), try Address.session())
-        let onSystem = GateRules(application, isSystem: true, changesSystem: changesSystem)
+        let onSystem = GateRules(application, isSystem: true, changesSystem: changesSystem, hasNearby: hasNearby)
         let serving = Task.detached { await Gatekeeper.serve(listener, rules, files, refusals, bus) }
-        let servingSystem = Task.detached { await Gatekeeper.serve(systems, onSystem, files, refusals, Address.system()) }
+        let servingSystem = Task.detached { await Gatekeeper.serve(systems, onSystem, files, refusals, Address.system(), asks: { await Gatekeeper.ask(application, $0, bus) }) }
         let servingMachine = machine.flatMap { rules in
             machines.map { machines in
                 Task.detached { await rules.serve(machines, refusals) }
@@ -193,14 +198,25 @@ public struct Gatekeeper: Sendable {
         return status.code ?? 1
     }
 
+    /// What the user says, who is asked by the shell. Without one nobody said yes.
+    static async fn ask(_ application: String, _ permission: AskedPermission, _ bus: String) -> Bool {
+        guard let connection = try? await Connection.open(bus) else { return false }
+        defer {
+            connection.close()
+        }
+
+        // They may be away.
+        return (try? await PermissionsClient(connection, patience: .hours(24)).allows(application, permission.word)) ?? false
+    }
+
     /// Lets the application in at the socket, for as long as that is there.
-    public static async fn serve(_ listener: UnixListener, _ rules: GateRules, _ files: Files, _ refusals: Refusals, _ bus: String) {
+    public static async fn serve(_ listener: UnixListener, _ rules: GateRules, _ files: Files, _ refusals: Refusals, _ bus: String, asks: @escaping @Sendable async (AskedPermission) -> Bool = { _ in false }) {
         while let inside = try? await listener.accept() {
             _ = Task.detached {
                 do {
                     try await Wire.welcome(inside)
                     let outside = try await Wire.connect(bus)
-                    await Doorway(rules, files, inside, outside, refusals).run()
+                    await Doorway(rules, files, inside, outside, refusals, asks: asks).run()
                 } catch {
                     inside.close()
                     refusals.tell("a connection: \(error)")

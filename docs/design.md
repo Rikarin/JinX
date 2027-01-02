@@ -615,6 +615,31 @@ themselves, and WirePlumber changes them between music and calls. They play by S
 all of them have; the other codecs are a library each. The computer is no speaker for a
 phone. An application that is closed in is told of none of this.
 
+**The local network is Avahi's** ([#149](https://github.com/Rikarin/JinX/issues/149)).
+It alone speaks mDNS: CUPS needs it, and where two do, each answers for the same name, so
+resolved, which finds all other names, has that turned off. Every program finds `printer.local` by `nss-mdns`, one
+that is closed in included, as it finds any other name; whoever speaks mDNS past Avahi is
+refused by the firewall.
+
+`jinx-nearby` (`src/Nearby`), a service of the system, is the only one that applications
+ask, in the contract `io.jinx.Nearby`, so that Avahi can be replaced. It says who offers
+something of a kind, in a list that is asked for again once it has changed, and announces
+what an application offers for as long as that is on the bus. Before, it looks that it is
+the caller's own program that listens at that port, and only then are others on the local
+network let in there, until it ends.
+
+As on a Mac the computer's name is announced from the start, as `<name>.local`, and
+nothing else is unless an application offers it; both are changed in Settings, below
+Sharing, by an administrator. Where another computer has the name, this one goes by
+`<name>-2.local`, and the user is told once. Nothing that is turned off here hides the computer
+from its router, which networkd tells the host name as it asks for an address.
+
+An application declares `network.local`, and is asked about the first time that it looks
+or announces. The shell asks, by the name that the gate knows and not what the application
+says; what the user said is in the settings (`io.jinx.Permissions`) for the other questions
+of this kind to come. Who runs without a gate, as from a terminal, is not asked about, as
+there is nobody then to say who they are.
+
 **Displays, keyboards and pointers are the compositor's, and the shell says how they are
 to be** ([#44](https://github.com/Rikarin/JinX/issues/44)). What the user wants of
 keyboards, pointers, the night light and sleep is in the settings like the rest, and is

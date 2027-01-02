@@ -1,0 +1,5 @@
+[
+  {"name": "called", "promise": "Others on the local network find this computer by its name", "run": ["/usr/bin/bash", "-c", "[[ $(jinx-nearby name) == *.local* ]] && echo said"], "says": "said"},
+  {"name": "resolves", "promise": "Every program knows a name that ends in .local", "run": ["/usr/bin/bash", "-c", "getent hosts \"$(jinx-nearby name | cut -f 2)\" >/dev/null && echo known"], "says": "known"},
+  {"name": "sandbox", "promise": "It is root for the local network, and for nothing else", "unit": "jinx-nearby.service", "has": {"NoNewPrivileges": "yes", "ProtectSystem": "strict"}}
+]

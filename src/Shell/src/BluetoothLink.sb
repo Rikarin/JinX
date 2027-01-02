@@ -78,7 +78,10 @@ final class BluetoothLink {
     fn emptied() -> BluetoothDevice[] {
         let devices = now.withLock { $0.state.paired.filter { $0.battery >= 0 }.toArray() }
         return empty.withLock { empty in
-            empty.removeAll { id in devices.contains { $0.id == id && $0.battery > 20 } }
+            empty.removeAll { id in
+                devices.contains { $0.id == id && $0.battery > 20 }
+            }
+
             let found = devices.filter { one in one.battery <= 10 && !empty.contains(one.id) }.toArray()
             empty.append(contentsOf: found.map { $0.id })
             return found

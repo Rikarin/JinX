@@ -1,0 +1,101 @@
+module Main
+
+import DBus
+import Sable.Collections
+import Sable.Concurrency
+import Services
+
+/// Asked of the user: whether an application may do that.
+struct PermissionQuestion: Sendable {
+    let application: String
+    let permission: AskedPermission
+
+    var key: String => "\(application) \(permission.word)"
+}
+
+/// Answers for what applications may do, on threads of its own: by what the user said
+/// before, or else by asking.
+@immutable
+final class PermissionLink: Permissions {
+    let heard: Channel<PermissionQuestion> = Channel()
+    let wake: @Sendable () -> ()
+    let bus: Mutex<Connection?> = Mutex(none)
+
+    /// Who waits for which. One that is asked again meanwhile is the same question.
+    let waiting: Mutex<[String: Channel<Bool>[]]> = Mutex([:])
+
+    init(wake: @escaping @Sendable () -> ()) {
+        self.wake = wake
+    }
+
+    /// Stays on the bus, which may come after the shell, and go.
+    fn begin() {
+        let me = self
+        _ = Task.detached {
+            while true {
+                if let connection = try? await Connection.session() {
+                    connection.serve(PermissionsServer(me))
+                    me.bus.withLock { $0 = connection }
+                    if (try? await connection.take(name: PermissionsServer.bus)) != none { await connection.untilClosed() }
+                    connection.close()
+                }
+
+                me.bus.withLock { $0 = none }
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
+    }
+
+    async fn allows(_ application: String, _ permission: String) throws -> Bool {
+        guard let asked = AskedPermission.of(permission), !application.isEmpty else { throw ServiceError(ServiceError.invalidArguments, "nobody is asked about “\(permission)”") }
+        guard let connection = bus.withLock({ $0 }) else { throw ServiceError(ServiceError.failed, "there is no bus") }
+        // Read each time: it may have been taken back.
+        if let answer = (try await PermissionSettings.now(connection)).answer(application, asked) { return answer }
+        let question = PermissionQuestion { application: application, permission: asked }
+        let answer = Channel<Bool>()
+        let isFirst = waiting.withLock { waiting in
+            let isFirst = waiting[question.key] == none
+            waiting[question.key, default: []].append(answer)
+            return isFirst
+        }
+
+        if isFirst {
+            heard.trySend(question)
+            wake()
+        }
+
+        return await answer.receive() ?? false
+    }
+
+    /// What the user said, which is kept for the next time.
+    fn answer(_ question: PermissionQuestion, _ isAllowed: Bool, name: String?) {
+        let me = self
+        let connection = bus.withLock { $0 }
+        _ = Task.detached {
+            if let connection, var settings = try? await PermissionSettings.now(connection) {
+                let before = settings
+                settings.set(question.application, question.permission, isAllowed, name: name)
+                do {
+                    try await SettingsClient(connection).write(PermissionSettings.domain, settings.values(besides: before))
+                } catch {
+                    say("what \(question.application) may do is not kept: \(error)")
+                }
+            }
+
+            me.end(question, isAllowed)
+        }
+    }
+
+    /// Without a word of the user's it is a no, and asked again the next time.
+    fn end(_ question: PermissionQuestion, _ isAllowed: Bool) {
+        let all = waiting.withLock { waiting in
+            let all = waiting[question.key] ?? []
+            waiting[question.key] = none
+            return all
+        }
+
+        for one in all {
+            one.trySend(isAllowed)
+        }
+    }
+}

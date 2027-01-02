@@ -1,0 +1,46 @@
+module Main
+
+import DBus
+import Sable.Concurrency
+import Services
+
+/// Says once when another computer on the local network has this one's name, which goes by
+/// another for that.
+@immutable
+final class NameWatch {
+    let now: Mutex<NearbyState> = Mutex(.unknown)
+    let told: Mutex<String> = Mutex("")
+    let wake: @Sendable () -> ()
+
+    init(wake: @escaping @Sendable () -> ()) {
+        self.wake = wake
+    }
+
+    fn begin() {
+        let me = self
+        _ = Task.detached {
+            while true {
+                if let connection = try? await Connection.system() {
+                    try? await NearbyState.follow(connection) { state in
+                        me.now.withLock { $0 = state }
+                        me.wake()
+                    }
+
+                    connection.close()
+                }
+
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
+    }
+
+    /// What the user has not been told yet: once of each name that it gets.
+    fn taken() -> NearbyState? {
+        let state = now.withLock { $0 }
+        return told.withLock { told in
+            if state.host.isEmpty || state.host == told { return none }
+            told = state.host
+            return state.isTaken ? state : none
+        }
+    }
+}

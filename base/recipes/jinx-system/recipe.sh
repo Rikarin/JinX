@@ -122,6 +122,7 @@ jinx-crash-reports:x:32:32:JinX crash reports:/nonexistent:/usr/bin/false
 jinx-login-window:x:34:34:JinX login window:/var/lib/jinx-shell/34:/usr/bin/false
 systemd-network:x:35:35:systemd Network Management:/nonexistent:/usr/bin/false
 systemd-resolve:x:36:36:systemd Resolver:/nonexistent:/usr/bin/false
+avahi:x:37:37:Avahi:/nonexistent:/usr/bin/false
 $JINX_USER:x:$JINX_USER_UID:$JINX_USER_UID:JinX User:/home/$JINX_USER:/usr/bin/zsh
 nobody:x:65534:65534:Nobody:/:/usr/bin/false
 EOF
@@ -167,6 +168,7 @@ jinx-power:x:33:
 jinx-login-window:x:34:
 systemd-network:x:35:
 systemd-resolve:x:36:
+avahi:x:37:
 users:x:100:
 $JINX_USER:x:$JINX_USER_UID:
 nogroup:x:65534:
@@ -486,7 +488,7 @@ _units() {
             "$DESTDIR/etc/systemd/system/getty.target.wants/getty@tty2.service"
 
     # The network, and what keeps others out of this computer, which is there first.
-    for unit in systemd-networkd systemd-resolved iwd jinx-firewall jinx-network-prepare; do
+    for unit in systemd-networkd systemd-resolved iwd jinx-firewall jinx-network-prepare jinx-nearby-prepare avahi-daemon; do
         ln -sfn "/usr/lib/systemd/system/$unit.service" \
                 "$DESTDIR/etc/systemd/system/multi-user.target.wants/$unit.service"
     done
@@ -611,7 +613,7 @@ jinx_check() {
     # the answer is no.
     for required in etc/systemd/system/default.target \
                     etc/systemd/system/getty.target.wants/getty@tty2.service \
-                    etc/systemd/system/multi-user.target.wants/{seatd,systemd-networkd,systemd-resolved,iwd,jinx-firewall,jinx-network-prepare}.service \
+                    etc/systemd/system/multi-user.target.wants/{seatd,systemd-networkd,systemd-resolved,iwd,jinx-firewall,jinx-network-prepare,jinx-nearby-prepare,avahi-daemon}.service \
                     etc/systemd/system/bluetooth.target.wants/{bluetooth,jinx-bluetooth}.service \
                     etc/systemd/system/sysinit.target.wants/jinx-splash.service \
                     etc/systemd/system/graphical.target.wants/jinx-login.service \

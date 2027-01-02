@@ -18,6 +18,7 @@ JinX/App/add	public fn add(_ command: EditorCommand, _ chord: KeyChord = .unboun
 JinX/App/addPictures	public fn addPictures(_ pictures: (path: String, bytes: U8[])[])
 JinX/App/addSettings	public fn addSettings(_ title: String, icon: String, _ view: String, _ name: String, _ model: any Any)
 JinX/App/addSettings-2	public fn addSettings(_ title: String, icon: String, page: @escaping (Element) -> Void)
+JinX/App/announce	public fn announce(_ kind: String, at port: Int, name: String = "", details: [String: String] = [:]) -> NearbyOffer
 JinX/App/application	public private(set) var application: UiApplication?
 JinX/App/arguments	public internal(set) var arguments: String[]
 JinX/App/closesFirst	public var closesFirst: () -> Bool
@@ -34,6 +35,7 @@ JinX/App/id	public let id: String
 JinX/App/isDark	public var isDark: Bool { get }
 JinX/App/kind	public let kind: AppKind
 JinX/App/name	public let name: String
+JinX/App/nearby	public fn nearby(_ kind: String) -> NearbyServices
 JinX/App/open	public fn open(_ item: StatusItem)
 JinX/App/openAnother	public fn openAnother(_ path: FilePath? = none)
 JinX/App/openWindow	public fn openWindow(_ title: String, width: F32, _ view: String, _ name: String, _ model: any Any, hasGlass: Bool = false) -> (any Window)?
@@ -75,6 +77,7 @@ JinX/AppTrial/init	public init(_ kind: AppKind = .Window(Int2(400, 300)), files:
 JinX/AppTrial/isDragged	public fn isDragged(at place: Vector2) -> Bool
 JinX/AppTrial/item	public fn item(_ menu: String, _ title: String) -> SystemMenuItem
 JinX/AppTrial/menu	public fn menu(_ title: String) -> String[]
+JinX/AppTrial/nearby	public let nearby: NearbyTrial
 JinX/AppTrial/others	public var others: String[]
 JinX/AppTrial/platform	public let platform: HeadlessPlatform
 JinX/AppTrial/press	public fn press(_ key: KeyCode, _ modifiers: KeyModifiers)
@@ -105,6 +108,20 @@ JinX/FoundItem/key	public let key: String
 JinX/FoundItem/modified	public let modified: UtcDateTime
 JinX/FoundItem/text	public let text: String
 JinX/FoundItem/title	public let title: String
+JinX/NearbyOffer	public final class NearbyOffer
+JinX/NearbyOffer/isRefused	public let isRefused: Signal<Bool>
+JinX/NearbyOffer/name	public let name: Signal<String>
+JinX/NearbyOffer/problem	public let problem: Signal<String>
+JinX/NearbyServices	public final class NearbyServices
+JinX/NearbyServices/isRefused	public let isRefused: Signal<Bool>
+JinX/NearbyServices/kind	public let kind: String
+JinX/NearbyServices/services	public let services: Signal<NearbyService[]>
+JinX/NearbyTrial	public final class NearbyTrial: NearbySource
+JinX/NearbyTrial/looks	public var looks: Int { get }
+JinX/NearbyTrial/offers	public var offers: NearbyService[] { get }
+JinX/NearbyTrial/put	public fn put(_ name: String, _ kind: String, host: String = "other.local", port: Int = 1, addresses: String[] = ["192.168.1.2"], details: String[] = [])
+JinX/NearbyTrial/refuse	public fn refuse()
+JinX/NearbyTrial/remove	public fn remove(_ name: String)
 JinX/People	public protocol People: Sendable
 JinX/People/add	fn add(_ person: Person, password: String) async throws
 JinX/People/all	fn all() async throws -> Person[]
@@ -172,6 +189,10 @@ JinX/SystemError/message	public let message: String
 JinX/SystemLock	public enum SystemLock
 JinX/SystemLock/change	public static fn change(_ now: LockSettings, to next: LockSettings) async throws
 JinX/SystemLock/follow	public static fn follow(_ told: @escaping @Sendable (LockSettings) -> Void)
+JinX/SystemNearby	public enum SystemNearby
+JinX/SystemNearby/follow	public static fn follow(_ told: @escaping @Sendable (NearbyState) -> Void)
+JinX/SystemNearby/rename	public static fn rename(_ title: String) async throws
+JinX/SystemNearby/setAnnounced	public static fn setAnnounced(_ isOn: Bool) async throws
 JinX/SystemNetwork	public enum SystemNetwork
 JinX/SystemNetwork/change	public static fn change(_ wish: NetworkWish) async throws
 JinX/SystemNetwork/follow	public static fn follow(_ told: @escaping @Sendable (NetworkState) -> Void)
@@ -187,6 +208,9 @@ JinX/SystemPeople/open	public static fn open() async throws -> SystemPeople
 JinX/SystemPeople/remove	public fn remove(_ name: String, withFiles: Bool) async throws
 JinX/SystemPeople/setPassword	public fn setPassword(of name: String, from old: String, to new: String) async throws
 JinX/SystemPeople/unlock	public fn unlock() async throws -> Bool
+JinX/SystemPermissions	public enum SystemPermissions
+JinX/SystemPermissions/change	public static fn change(_ now: PermissionSettings, to next: PermissionSettings) async throws
+JinX/SystemPermissions/follow	public static fn follow(_ told: @escaping @Sendable (PermissionChange) -> Void)
 JinX/SystemRelease	public struct SystemRelease: Equatable
 JinX/SystemRelease/==	public operator == (lhs: SystemRelease, rhs: SystemRelease) -> Bool
 JinX/SystemRelease/build	public let build: String

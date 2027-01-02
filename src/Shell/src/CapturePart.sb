@@ -29,6 +29,7 @@ final class CapturePart {
     let arrangement: ShellLink
     let applications: Applications
     let asked: CaptureLink
+    let permissions: PermissionLink
     let waker: PlatformWaker
 
     /// What was made of pictures, beside the loop.
@@ -44,8 +45,16 @@ final class CapturePart {
     /// The picture that is in the corner.
     var shown: FilePath? = none
 
+    /// A question of another program: for a picture, or whether it may do something.
+    union Question {
+        Picture(U32, String, Bool)
+        Permission(PermissionQuestion, String)
+
+        var number: U32? => if case .Picture(let number, _, _) = self { number } else { none }
+    }
+
     /// What others wait for an answer to; the first of them is asked.
-    var questions: (number: U32, name: String, isInteractive: Bool)[] = []
+    var questions: Question[] = []
     var isAsking: Bool = false
 
     /// A file is to be seen; it, or a picture of the trash.
@@ -64,6 +73,8 @@ final class CapturePart {
         let waker = waker
         asked = CaptureLink(wake: { waker.wake() })
         asked.begin()
+        permissions = PermissionLink(wake: { waker.wake() })
+        permissions.begin()
     }
 
     // MARK: The window
@@ -251,7 +262,7 @@ final class CapturePart {
             case .Take(let number, let application, let program, let isInteractive) => {
                 // One that is not closed in may be called anything.
                 let name = application.isEmpty ? (program.isEmpty ? "A program" : "The program “\(program)”") : "“\(applications.names[application] ?? application)”"
-                questions.append((number, name, isInteractive))
+                questions.append(.Picture(number, name, isInteractive))
             }
             case .Withdraw(let number) => {
                 let isFirst = questions.first?.number == number
@@ -274,14 +285,26 @@ final class CapturePart {
         guard !isAsking, waiting == none, let next = questions.first else { return }
         guard let panel = panel() else {
             questions.remove(at: 0)
-            asked.answer(next.number, "")
+            match next {
+                case .Picture(let number, _, _)   => asked.answer(number, "")
+                case .Permission(let question, _) => permissions.end(question, false)
+            }
+
             return
         }
 
         panel.hideBar()
-        panel.ask(next.name)
         isAsking = true
-        say("whether \(next.name) may capture the screen is asked")
+        match next {
+            case .Picture(_, let name, _) => {
+                panel.ask(name)
+                say("whether \(name) may capture the screen is asked")
+            }
+            case .Permission(let question, let name) => {
+                panel.ask(question.permission.title, "\(name) \(question.permission.question)", icon: "lan")
+                say("whether \(name) may use \(question.permission.word) is asked")
+            }
+        }
     }
 
     fn answer(_ isAllowed: Bool) {
@@ -289,8 +312,17 @@ final class CapturePart {
         questions.remove(at: 0)
         isAsking = false
         open?.panel.hideQuestion()
-        say("\(first.name) \(isAllowed ? "may" : "may not") capture the screen")
-        if isAllowed { take(first.isInteractive ? .Region : .Screens, .Clipboard, for: first.number) } else { asked.answer(first.number, "") }
+        let word = isAllowed ? "may" : "may not"
+        match first {
+            case .Picture(let number, let name, let isInteractive) => {
+                say("\(name) \(word) capture the screen")
+                if isAllowed { take(isInteractive ? .Region : .Screens, .Clipboard, for: number) } else { asked.answer(number, "") }
+            }
+            case .Permission(let question, let name) => {
+                say("\(name) \(word) use \(question.permission.word)")
+                permissions.answer(question, isAllowed, name: applications.names[question.application])
+            }
+        }
     }
 
     // MARK: Turning
@@ -299,6 +331,10 @@ final class CapturePart {
     fn turn() -> Bool {
         while let wish = asked.heard.tryReceive() {
             hear(wish)
+        }
+
+        while let question = permissions.heard.tryReceive() {
+            questions.append(.Permission(question, "“\(applications.names[question.application] ?? question.application)”"))
         }
 
         while let one = kept.tryReceive() {

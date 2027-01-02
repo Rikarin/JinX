@@ -1,0 +1,97 @@
+module Services
+
+import DBus
+
+/// What another device on the local network offers, or this one: a printer, a shared
+/// folder, a screen.
+@record
+@derive(Equatable)
+public struct NearbyService: Sendable {
+    /// As its owner calls it: "Office Printer".
+    public var name: String
+
+    /// What it speaks, as "_ipp._tcp".
+    public var kind: String
+
+    /// The device that has it: "printer.local".
+    public var host: String
+    public var port: Int
+
+    /// Where that is, the first to be tried first. One of a single link says which that is:
+    /// "fe80::1%enp0s1".
+    public var addresses: String[]
+
+    /// What it says of itself, each as "key=value".
+    public var details: String[]
+
+    /// Whether it is offered by this computer.
+    public var isOwn: Bool
+
+    public fn detail(_ key: String) -> String? {
+        let start = "\(key.lowercased())="
+        return details.first { $0.lowercased().hasPrefix(start) }.map { String($0.dropFirst(start.count)) }
+    }
+}
+
+/// All of a kind that are there, and which of the lists this is.
+@record
+@derive(Equatable)
+public struct NearbyList: Sendable {
+    public var number: Int
+    public var services: NearbyService[]
+}
+
+/// How others on the local network see this computer.
+@record
+@derive(Equatable)
+public struct NearbyState: Sendable {
+    /// As the user calls it: "Ada’s Computer".
+    public var title: String
+
+    /// By what others find it: "adas-computer.local". Empty where it is not announced.
+    public var host: String
+    public var isAnnounced: Bool
+
+    /// Whether another computer has its name, and `host` is a different one for that.
+    public var isTaken: Bool
+
+    public static let unknown: NearbyState = NearbyState { title: "", host: "", isAnnounced: false, isTaken: false }
+}
+
+extension NearbyState {
+    /// Tells how it is, and again each time that is other, for as long as the connection
+    /// is there.
+    public static async fn follow(_ connection: Connection, _ told: @escaping @Sendable (NearbyState) -> ()) throws {
+        let nearby = NearbyClient(connection)
+        // Before it is asked, or a change in between is missed.
+        let changes = try await nearby.changed.values()
+        told(try await nearby.state())
+        for await next in changes {
+            told(next)
+        }
+    }
+}
+
+/// The local network: who is there, and what this computer says of itself. An application
+/// that is closed in asks the user before any of `services` and `announce` is heard.
+@service("io.jinx.Nearby", name: "io.jinx.Nearby", path: "/io/jinx/Nearby", version: 1)
+public protocol Nearby: Sendable {
+    fn state() async throws -> NearbyState
+
+    /// Calls this computer something else, for which an administrator says yes.
+    fn rename(_ title: String) async throws
+
+    /// Whether others find this computer and what it offers. So is this.
+    fn setAnnounced(_ isOn: Bool) async throws
+
+    /// All of a kind, once they are others than in the list of that number: at once for 0.
+    /// It is looked for them as long as the caller is on the bus.
+    fn services(_ kind: String, _ number: Int) async throws -> NearbyList
+
+    /// Offers what the caller's user listens for at a port, until the caller leaves the bus,
+    /// and lets the local network in there. Gives the name that it got: another may have
+    /// had it. Without a name it is this computer's.
+    fn announce(_ name: String, _ kind: String, _ port: Int, _ details: String[]) async throws -> String
+
+    var changed: Signal<NearbyState> { get }
+}

@@ -139,6 +139,13 @@ public struct Sandbox: Sendable {
             made.append(.Socket(systemBus, at: "/run/dbus/system_bus_socket"))
         }
 
+        // By which names that end in .local are known (nss-mdns). It says what one is that it
+        // is asked for, and not which there are.
+        if hasNetwork && exists(Sandbox.names) {
+            made.append(.Folder("/run/avahi-daemon"))
+            made.append(.Socket(Sandbox.names, at: Sandbox.names))
+        }
+
         if let shared { made.append(.Show(shared, at: sharedInside, canWrite: true)) }
         if hasAllFiles {
             // Where applications are opened, which is what files are double clicked
@@ -160,6 +167,7 @@ public struct Sandbox: Sendable {
     }
 
     static let opening: String = "/run/jinx/open"
+    static let names: String = "/run/avahi-daemon/socket"
 
     // For one that sees nothing but what it is shown.
     fn closed(_ exists: (String) -> Bool) -> Step[] {

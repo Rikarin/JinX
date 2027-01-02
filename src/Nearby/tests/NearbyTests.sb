@@ -1,0 +1,346 @@
+module NearbyTests
+
+import DBus
+import DBusTesting
+import NearbyKeeping
+import Sable.Collections
+import Sable.Concurrency
+import Sable.IO
+import Sable.Testing
+import Sable.Text
+import Sable.Time
+import Services
+
+/// An object of another's, on a bus of ours.
+@immutable
+final class Thing: ServedInterface {
+    let name: String
+    let description: String = ""
+    let properties: String[] = []
+    let does: @Sendable async (Message) throws -> Message
+
+    init(_ name: String, _ does: @escaping @Sendable async (Message) throws -> Message) {
+        self.name = name
+        self.does = does
+    }
+
+    async fn answer(_ call: Message) throws -> Message => try await does(call)
+    async fn property(_ name: String) throws -> Variant? => none
+}
+
+/// Avahi, with a printer that two links lead to.
+@immutable
+final class Avahi {
+    let connection: Connection
+
+    /// What it was asked, and names that are another computer's.
+    let asked: Mutex<String[]> = Mutex([])
+    let taken: Mutex<String[]>
+    let count: Mutex<Int> = Mutex(0)
+    let host: Mutex<String> = Mutex("adas-computer")
+
+    init(_ connection: Connection, taken: String[]) {
+        self.connection = connection
+        self.taken = Mutex(taken)
+    }
+
+    static fn at(_ path: String) -> ObjectPath => ObjectPath.from(path)!
+
+    static async fn start(_ bus: TestBus, taken: String[] = []) throws -> Avahi {
+        let made = Avahi(try await Connection.open(bus.address), taken: taken)
+        let server = Thing("org.freedesktop.Avahi.Server", { call in
+            match call.member {
+                case "GetState"                  => return call.answer().with(2 as I32)
+                case "GetHostName"               => return call.answer().with(made.host.withLock { $0 })
+                case "GetAlternativeServiceName" => return call.answer().with("\(try call.value(String.self)) #2")
+                case _                           => return call.answer().with(made.group())
+            }
+        })
+
+        made.connection.serve(server, at: at("/"))
+        made.connection.serve(Thing("org.freedesktop.Avahi.Server2", { call in
+            call.answer().with(call.member == "ServiceBrowserPrepare" ? made.browser() : made.resolver(try call.values()))
+        }), at: at("/"))
+
+        try await made.connection.take(name: "org.freedesktop.Avahi")
+        return made
+    }
+
+    fn next(_ what: String) -> String => count.withLock {
+        $0 += 1
+        return "/\(what)\($0)"
+    }
+
+    fn note(_ what: String) => asked.withLock { $0.append(what) }
+    fn has(_ what: String) -> Bool => asked.withLock { $0.contains(what) }
+
+    fn browser() -> ObjectPath {
+        let path = next("Browser")
+        let me = self
+        connection.serve(Thing("org.freedesktop.Avahi.ServiceBrowser", { call in
+            me.note("browser \(call.member)")
+            if call.member == "Start" {
+                me.item("ItemNew", path, 2, 0, "Office Printer")
+                me.item("ItemNew", path, 2, 1, "Office Printer")
+            }
+
+            return call.answer()
+        }), at: Avahi.at(path))
+
+        return Avahi.at(path)
+    }
+
+    fn item(_ what: String, _ path: String, _ link: I32, _ over: I32, _ name: String) =>
+        connection.post(Message.signal(path, "org.freedesktop.Avahi.ServiceBrowser", what).with(link).with(over).with(name).with("_ipp._tcp").with("local").with(0 as U32))
+
+    fn resolver(_ said: Variant[]) -> ObjectPath {
+        let path = next("Resolver")
+        let me = self
+        let (link, over, name) = (I32(said[0].number!), I32(said[1].number!), said[2].text!)
+        connection.serve(Thing("org.freedesktop.Avahi.ServiceResolver", { call in
+            me.note("resolver \(call.member)")
+            if call.member == "Start" { me.found(path, link, over, name, 631) }
+            return call.answer()
+        }), at: Avahi.at(path))
+
+        return Avahi.at(path)
+    }
+
+    fn found(_ path: String, _ link: I32, _ over: I32, _ name: String, _ port: U16) =>
+        connection.post(Message.signal(path, "org.freedesktop.Avahi.ServiceResolver", "Found").with(link).with(over).with(name).with("_ipp._tcp").with("local").with("printer.local")
+            .with(over).with(over == 0 ? "192.168.1.20" : "fe80::1").with(port).with(["rp=ipp/print".utf8Bytes(), "URF=none".utf8Bytes()]).with(0 as U32))
+
+    fn group() -> ObjectPath {
+        let path = next("Group")
+        let me = self
+        let name = Mutex("")
+        connection.serve(Thing("org.freedesktop.Avahi.EntryGroup", { call in
+            if call.member == "AddService" {
+                let said = try call.values()
+                name.withLock { $0 = said[3].text! }
+                me.note("offer \(said[3].text!) \(said[4].text!) \(said[7].number!)")
+            } else {
+                me.note("group \(call.member)")
+            }
+
+            if call.member == "Commit" {
+                let isTaken = me.taken.withLock { $0.contains(name.withLock { $0 }) }
+                me.connection.post(Message.signal(path, "org.freedesktop.Avahi.EntryGroup", "StateChanged").with((isTaken ? 3 : 2) as I32).with(""))
+            }
+
+            return call.answer()
+        }), at: Avahi.at(path))
+
+        return Avahi.at(path)
+    }
+}
+
+final class Trial {
+    let bus: TestBus
+    let temp: TempDirectory // sable:allow unused_internal: it is there for as long as this is
+    let files: NearbyFiles
+    let asked: Mutex<String[]> = Mutex([])
+    let doors: Mutex<String[]> = Mutex([])
+    let units: Mutex<String[]> = Mutex([])
+
+    init(_ bus: TestBus, _ temp: TempDirectory, _ files: NearbyFiles) {
+        self.bus = bus
+        self.temp = temp
+        self.files = files
+    }
+
+    static async fn start(allows: Bool = true) throws -> Trial {
+        let bus = try TestBus.start()
+        let temp = try Temp.directory()
+        var files = NearbyFiles()
+        files.folder = "\(temp.path)"
+        files.given = "\(temp.path)/given"
+        files.host = "\(temp.path)/host"
+        files.network = "\(temp.path)"
+        try File.write("\(temp.path)/name", "Ada’s Computer\n")
+        // Port 8631 is the user's that the bus says everyone is, 8632 another's.
+        try File.write("\(temp.path)/tcp", """
+              sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode
+               0: 0100007F:21B7 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 1 1
+               1: 00000000:21B8 00000000:0000 0A 00000000:00000000 00:00000000 00000000  4711        0 2 1
+            """)
+
+        let made = Trial(bus, temp, files)
+        let (asked, doors, units) = (made.asked, made.doors, made.units)
+        let others = try await Connection.open(bus.address)
+        others.serve(Thing("org.freedesktop.systemd1.Manager", { call in
+            units.withLock { $0.append("\(call.member) \((try? call.values().first?.text) ?? "")") }
+            return call.answer()
+        }), at: Avahi.at("/org/freedesktop/systemd1"))
+
+        try await others.take(name: "org.freedesktop.systemd1")
+        let connection = try await Connection.open(bus.address)
+        let keeper = NearbyKeeper(connection, files: files, said: { _ in }, allows: { what in
+            asked.withLock { $0.append(what) }
+            return allows
+        }, ports: { isOpen, way, port in
+            doors.withLock { $0.append("\(isOpen ? "open" : "close") \(way) \(port)") }
+        })
+
+        try await keeper.begin()
+        connection.serve(NearbyServer(keeper))
+        try await connection.take(name: "io.jinx.Nearby")
+        return made
+    }
+
+    deinit {
+        // What follows others ends with its connection.
+        let bus = bus
+        _ = Task.detached { await bus.stop() }
+    }
+
+    async fn caller() throws -> (connection: Connection, nearby: NearbyClient) {
+        let connection = try await Connection.open(bus.address)
+        return (connection, NearbyClient(connection))
+    }
+}
+
+async fn until(_ holds: @escaping @Sendable async () -> Bool) throws {
+    try await withTimeout(.seconds(10)) {
+        while !(await holds()) {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+    }
+}
+
+/// Asks until the list is as wanted, as an application does.
+async fn listed(_ nearby: NearbyClient, _ last: NearbyList, _ holds: @escaping @Sendable (NearbyService[]) -> Bool) throws -> NearbyList =>
+    try await withTimeout(.seconds(10)) {
+        var list = last
+        while !holds(list.services) || list.number == last.number {
+            list = try await nearby.services("_ipp._tcp", list.number)
+        }
+
+        return list
+    }
+
+let nothing = NearbyList { number: 0, services: [] }
+
+@test
+async fn whatIsThereIsToldAndFollowed() throws {
+    let trial = try await Trial.start()
+    let avahi = try await Avahi.start(trial.bus)
+    let (connection, nearby) = try await trial.caller()
+    let first = try await listed(nearby, nothing) { $0.first?.addresses.count == 2 }
+    let printer = first.services[0]
+    expect(first.services.count == 1)
+    expect(printer.name == "Office Printer" && printer.host == "printer.local" && printer.port == 631 && !printer.isOwn)
+    expect(printer.addresses == ["192.168.1.20", "fe80::1%2"])
+    expect(printer.detail("rp") == "ipp/print" && printer.detail("urf") == "none" && printer.detail("note") == none)
+
+    // One way to it goes, then the other.
+    avahi.item("ItemRemove", "/Browser1", 2, 1, "Office Printer")
+    let second = try await listed(nearby, first) { _ in true }
+    expect(second.services.count == 1 && second.services[0].addresses == ["192.168.1.20"])
+    avahi.item("ItemRemove", "/Browser1", 2, 0, "Office Printer")
+    expect(try await listed(nearby, second) { _ in true }.services.isEmpty)
+
+    // Nobody looks any more, and so does Avahi.
+    connection.close()
+    try await until { avahi.has("browser Free") }
+}
+
+@test
+async fn whatIsNoKindIsNotLookedFor() throws {
+    let trial = try await Trial.start()
+    _ = try await Avahi.start(trial.bus)
+    let (connection, nearby) = try await trial.caller()
+    for kind in ["_ipp", "ipp._tcp", "_ipp._tcp.local", "_a b._tcp", "_._udp", "_abcdefghijklmnop._tcp"] {
+        expect((try? await nearby.services(kind, 0)) == none, "\(kind)")
+    }
+
+    connection.close()
+}
+
+@test
+async fn whatIsOfferedIsThereAsLongAsItsProgram() throws {
+    let trial = try await Trial.start()
+    let avahi = try await Avahi.start(trial.bus, taken: ["Scores"])
+    let (connection, nearby) = try await trial.caller()
+
+    // Another has the name.
+    expect(try await nearby.announce("Scores", "_scores._tcp", 8631, ["version=1"]) == "Scores #2")
+    expect(avahi.has("offer Scores #2 _scores._tcp 8631"))
+    expect(trial.doors.withLock { $0 } == ["open tcp 8631"])
+    connection.close()
+    let doors = trial.doors
+    try await until { avahi.has("group Free") && doors.withLock { $0.last } == "close tcp 8631" }
+}
+
+@test
+async fn nobodyOffersWhatIsNotTheirs() throws {
+    let trial = try await Trial.start()
+    let avahi = try await Avahi.start(trial.bus)
+    let (connection, nearby) = try await trial.caller()
+
+    // Another's, nobody's, one of the system's, and one by UDP.
+    for (kind, port) in [("_a._tcp", 8632), ("_a._tcp", 8633), ("_a._tcp", 22), ("_a._udp", 8631), ("_a._tcp", -1), ("_a._tcp", 74167)] {
+        expect((try? await nearby.announce("A", kind, port, [])) == none, "\(kind) \(port)")
+    }
+
+    expect((try? await nearby.announce("A", "_a._tcp", 8631, ["no value"])) == none)
+    try await nearby.setAnnounced(false)
+    expect((try? await nearby.announce("A", "_a._tcp", 8631, [])) == none)
+    expect(trial.doors.withLock { $0 }.isEmpty && !avahi.has("group Commit"))
+    connection.close()
+}
+
+@test
+async fn anAvahiThatStartsAnewIsToldAgain() throws {
+    let trial = try await Trial.start()
+    let first = try await Avahi.start(trial.bus)
+    let (connection, nearby) = try await trial.caller()
+    _ = try await nearby.announce("Scores", "_scores._tcp", 8631, [])
+    let list = try await listed(nearby, nothing) { !$0.isEmpty }
+    first.connection.close()
+    let none_ = try await listed(nearby, list) { $0.isEmpty }
+    let second = try await Avahi.start(trial.bus)
+    _ = try await listed(nearby, none_) { !$0.isEmpty }
+    try await until { second.has("offer Scores _scores._tcp 8631") }
+    connection.close()
+}
+
+@test
+async fn theNameIsAnAdministrators() throws {
+    let trial = try await Trial.start()
+    let avahi = try await Avahi.start(trial.bus)
+    let (connection, nearby) = try await trial.caller()
+    try await until { (try? await nearby.state().host) == "adas-computer.local" }
+    try await nearby.rename(" Lab ")
+    expect(trial.asked.withLock { $0 } == ["Call this computer “Lab”."])
+    expect(trial.units.withLock { $0 } == ["RestartUnit jinx-nearby-prepare.service"])
+    try trial.files.prepare()
+    expect(try File.read(trial.files.host) == "lab")
+    // Another computer is called that.
+    avahi.host.withLock { $0 = "lab-2" }
+    avahi.connection.post(Message.signal("/", "org.freedesktop.Avahi.Server", "StateChanged").with(2 as I32).with(""))
+    try await until { (try? await nearby.state()) == NearbyState { title: "Lab", host: "lab-2.local", isAnnounced: true, isTaken: true } }
+    expect((try? await nearby.rename("a\nb")) == none)
+    try await nearby.setAnnounced(false)
+    try trial.files.prepare()
+    expect(try File.read("\(trial.files.given)/avahi.conf").contains("disable-publishing=yes"))
+    expect(try await nearby.state().host == "")
+    connection.close()
+}
+
+@test
+async fn withoutAnAdministratorNothingIsAnother() throws {
+    let trial = try await Trial.start(allows: false)
+    let (connection, nearby) = try await trial.caller()
+    expect((try? await nearby.rename("Lab")) == none)
+    expect((try? await nearby.setAnnounced(false)) == none)
+    expect(try await nearby.state().title == "Ada’s Computer" && trial.units.withLock { $0 }.isEmpty)
+    connection.close()
+}
+
+@test
+fn aNameIsMadeOfWhatItIsCalled() {
+    for (title, host) in [("Ada’s Computer", "adas-computer"), ("Žluťoučký kůň", "zlutoucky-kun"), ("  --  ", "jinx"), ("計算機", "jinx"), ("a.b_c - d", "a-b-c-d")] {
+        expect(NearbyFiles.host(of: title) == host, "\(title)")
+    }
+}

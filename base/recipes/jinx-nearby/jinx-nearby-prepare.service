@@ -1,0 +1,36 @@
+# What this computer is called, told to the kernel, and what Avahi goes by, before that
+# starts. It runs anew when an administrator changed it, and Avahi with it.
+
+[Unit]
+Description=JinX name of this computer
+Documentation=https://github.com/Rikarin/JinX
+DefaultDependencies=no
+Before=network-pre.target avahi-daemon.service shutdown.target
+Wants=network-pre.target
+After=systemd-modules-load.service
+Conflicts=shutdown.target
+RequiresMountsFor=/data/var/lib
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/jinx-nearby prepare
+ExecStart=/usr/bin/nft -f /usr/share/jinx/nearby.nft
+StateDirectory=jinx-nearby
+RuntimeDirectory=jinx-nearby
+RuntimeDirectoryPreserve=yes
+
+# For what lets others in. The name is a file of root's.
+CapabilityBoundingSet=CAP_NET_ADMIN
+NoNewPrivileges=yes
+MemoryDenyWriteExecute=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes

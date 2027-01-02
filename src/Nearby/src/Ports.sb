@@ -1,0 +1,14 @@
+module NearbyKeeping
+
+import DBus
+import Sable.Process.{ Command }
+
+/// Where something is offered, others of the local network get in: by the set of
+/// nearby.nft, which the firewall goes by.
+public enum Ports {
+    public static async fn set(_ isOpen: Bool, _ way: String, _ port: Int) throws {
+        let arguments = [isOpen ? "add" : "delete", "element", "inet", "jinx_nearby", "announced", "{ \(way) . \(port) }"]
+        let done = try await Command("/usr/bin/nft").arguments(arguments).stdin(.Null).output()
+        if !done.succeeded { throw ServiceError(ServiceError.failed, done.errors.trimmed().toString()) }
+    }
+}

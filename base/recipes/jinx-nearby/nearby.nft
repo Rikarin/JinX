@@ -1,0 +1,27 @@
+# The local network, whether or not there is a firewall. All of it at once.
+table inet jinx_nearby
+delete table inet jinx_nearby
+
+table inet jinx_nearby {
+    # Where what is announced is listened at, for as long as it is (jinx-nearby).
+    set announced {
+        type inet_proto . inet_service
+    }
+
+    # The firewall lets in what has this mark. Others than those of the local network do
+    # not get it.
+    chain arriving {
+        type filter hook prerouting priority mangle; policy accept;
+
+        ip saddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 } meta l4proto . th dport @announced meta mark set 0x6a6e
+        ip6 saddr { fe80::/10, fc00::/7 } meta l4proto . th dport @announced meta mark set 0x6a6e
+    }
+
+    # Who looks around by themselves has not asked the user. Avahi's are the only questions
+    # and answers; root could take this away as well.
+    chain leaving {
+        type filter hook output priority filter; policy accept;
+
+        udp dport 5353 meta skuid != { root, avahi } reject
+    }
+}

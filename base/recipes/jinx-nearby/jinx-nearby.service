@@ -1,0 +1,34 @@
+# The local network: io.jinx.Nearby on the system's D-Bus, which starts this.
+
+[Unit]
+Description=JinX local network
+Documentation=https://github.com/Rikarin/JinX
+Wants=avahi-daemon.service
+After=jinx-nearby-prepare.service
+
+[Service]
+Type=notify
+NotifyAccess=main
+ExecStart=/usr/bin/jinx-nearby
+
+# root for letting others in where something is offered, for what it keeps, and for
+# starting Avahi anew.
+CapabilityBoundingSet=CAP_NET_ADMIN
+StateDirectory=jinx-nearby
+
+NoNewPrivileges=yes
+MemoryDenyWriteExecute=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+
+Restart=on-failure
+RestartSec=1

@@ -1,0 +1,29 @@
+@component PrivacyPane
+@tag privacy-pane
+@param sharing: Sharing
+<!-- What applications asked to do, and whether they may. -->
+<style>
+    :host { @apply flex flex-col grow min-h-0 px-5 gap-2; }
+    privacy-title { @apply pb-2 px-1 font-semibold; }
+    privacy-hint { @apply pt-2 px-1 text-[12px] text-muted; }
+</style>
+<ScrollView class="grow min-h-0">
+    @for (var permission in AskedPermission.all) {
+        <privacy-title key="@permission.word">@permission.title</privacy-title>
+        @if (now.applications(permission).isEmpty) {
+            <privacy-hint>An application is listed here once it has asked to find devices on your local network.</privacy-hint>
+        } else {
+            <settings-card class="applications">
+                @for (var application in now.applications(permission)) {
+                    <PermissionRow key="@application" sharing="@sharing" application="@application" permission="@permission"/>
+                }
+            </settings-card>
+            <privacy-hint>These applications asked to find devices on your local network, and to be found by them.</privacy-hint>
+        }
+    }
+    <pane-problem>@sharing.permissionProblem.value</pane-problem>
+</ScrollView>
+
+@code {
+    var now: PermissionSettings => sharing.permissions.value
+}

@@ -1,0 +1,106 @@
+module NearbyKeeping
+
+import DBus
+import Sable.Collections
+import Sable.Concurrency
+import Sable.Text
+import Services
+
+/// What there is of a kind, for those who asked. Avahi tells of a service once for each way
+/// to it, and where it is for each of those.
+struct Listing {
+    struct Way {
+        let name: String
+        var host: String = ""
+        var address: String = ""
+        var port: Int = 0
+        var details: String[] = []
+        var isOwn: Bool = false
+
+        /// Which of all that were found it was.
+        var at: Int = 0
+
+        /// Avahi's object that says so, and goes on to.
+        var resolver: String = ""
+    }
+
+    let kind: String
+
+    /// Avahi's object that looks for them. None while there is no Avahi.
+    var browser: String = ""
+    var callers: String[] = []
+    var ways: [String: Way] = [:]
+    var count: Int = 0
+
+    /// Those who wait for it to be another.
+    var waiting: Channel<Bool>[] = []
+    var told: NearbyList = NearbyList { number: 1, services: [] }
+
+    /// A way is a name by a link and a protocol.
+    static fn key(_ said: Variant[]) -> String => "\(said[0].number ?? -1)/\(said[1].number ?? -1)/\(said[2].text ?? "")"
+
+    mutating fn found(_ said: Variant[]) {
+        let key = Listing.key(said)
+        guard var way = ways[key], said.count == 11 else { return }
+        way.host = said[5].text ?? ""
+        way.address = said[7].text ?? ""
+        // It is there by that link alone.
+        if way.address.hasPrefix("fe80:") { way.address += "%\(said[0].number ?? 0)" }
+        way.port = said[8].number ?? 0
+        way.details = said[9].held.map { one in
+            (try? String.fromUtf8(one.held.map { U8.truncating($0.number ?? 0) }.toArray())) ?? ""
+        }.filter { !$0.isEmpty }.toArray()
+
+        // Found on this computer (8), and put there by it (16).
+        way.isOwn = ((said[10].number ?? 0) & 8) != 0
+        count += 1
+        way.at = count
+        ways[key] = way
+    }
+
+    /// Puts them together anew. Whether they are others.
+    mutating fn refresh() -> Bool {
+        var made: [String: NearbyService] = [:]
+        // One whose name went to another device may still be known by some of its ways.
+        var newest: [String: Way] = [:]
+        for way in ways.values where !way.host.isEmpty && way.at > (newest[way.name]?.at ?? 0) {
+            newest[way.name] = way
+        }
+
+        // The same order each time, however they came.
+        for key in ways.keys.sorted() {
+            let way = ways[key]!
+            guard let last = newest[way.name], way.host == last.host, way.port == last.port else { continue }
+            made[way.name] = made[way.name] ?? NearbyService { name: way.name, kind: kind, host: way.host, port: way.port, addresses: [], details: way.details, isOwn: way.isOwn }
+            if !way.address.isEmpty && !made[way.name]!.addresses.contains(way.address) { made[way.name]!.addresses.append(way.address) }
+        }
+
+        let services = made.keys.sorted().map { name in
+            var one = made[name]!
+            one.addresses = one.addresses.sorted { Listing.rank($0) < Listing.rank($1) }.toArray()
+            return one
+        }.toArray()
+
+        if services == told.services { return false }
+        told = NearbyList { number: told.number + 1, services: services }
+        return true
+    }
+
+    static fn rank(_ address: String) -> Int => !address.contains(":") ? 0 : address.hasPrefix("fe80:") ? 2 : 1
+
+    mutating fn wake() {
+        for one in waiting {
+            one.trySend(true)
+        }
+
+        waiting = []
+    }
+
+    /// "_ipp._tcp": a name of fifteen letters at most, and how it is reached.
+    static fn isKind(_ text: String) -> Bool {
+        let parts = text.split(".")
+        guard parts.count == 2, parts[1] == "_tcp" || parts[1] == "_udp", parts[0].hasPrefix("_") else { return false }
+        let name = parts[0].dropFirst(1)
+        return !name.isEmpty && name.count <= 15 && name.allSatisfy { $0.isAscii && ($0.isLetter || $0.isDigit || $0 == '-') }
+    }
+}

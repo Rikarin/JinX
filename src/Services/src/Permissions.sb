@@ -1,0 +1,147 @@
+module Services
+
+import DBus
+
+/// What an application may do that the user is asked about the first time it wants to.
+@derive(Equatable, Hashable, Debug)
+public enum AskedPermission: Sendable {
+    /// Finding others on the local network, and being found there.
+    LocalNetwork
+
+    public static let all: AskedPermission[] = [.LocalNetwork]
+
+    /// As an application declares it (src/Bundle).
+    public var word: String => match self {
+        case .LocalNetwork => "network.local"
+    }
+
+    public var title: String => match self {
+        case .LocalNetwork => "Local Network"
+    }
+
+    /// What it would do, after its name.
+    public var question: String => match self {
+        case .LocalNetwork => "would like to find devices on your local network, and to be found by them. That can tell it where you are."
+    }
+
+    public static fn of(_ word: String) -> AskedPermission? => all.first { $0.word == word }
+}
+
+/// The user's word on what an application may do. The shell answers, and asks the user
+/// where they have not said yet; whoever asks is the gate of that application (src/Gate),
+/// which lets no application here.
+@service("io.jinx.Permissions", name: "io.jinx.Permissions", path: "/io/jinx/Permissions", version: 1)
+public protocol Permissions: Sendable {
+    /// Waits for the user.
+    fn allows(_ application: String, _ permission: String) async throws -> Bool
+}
+
+/// What became otherwise of them, whoever did it.
+public struct PermissionChange: Sendable {
+    let values: [String: Variant]
+
+    public init(_ values: [String: Variant]) {
+        self.values = values
+    }
+
+    public fn made(in settings: PermissionSettings) -> PermissionSettings => settings.with(values)
+}
+
+/// What the user said of applications and what they may do.
+@derive(Equatable)
+public struct PermissionSettings: Sendable {
+    public static let domain: String = "io.jinx.Permissions"
+
+    /// An application and what it may, or may not: "org.example.Scores network.local".
+    public var allowed: String[] = []
+    public var refused: String[] = []
+
+    /// What they are called where a person reads it.
+    public var names: [String: String] = [:]
+
+    public init() { }
+
+    public fn name(of application: String) -> String => names[application] ?? application
+
+    /// None where the user was not asked yet.
+    public fn answer(_ application: String, _ permission: AskedPermission) -> Bool? {
+        let line = "\(application) \(permission.word)"
+        return refused.contains(line) ? false : allowed.contains(line) ? true : none
+    }
+
+    public mutating fn set(_ application: String, _ permission: AskedPermission, _ isAllowed: Bool, name: String? = none) {
+        let line = "\(application) \(permission.word)"
+        allowed.removeAll { $0 == line }
+        refused.removeAll { $0 == line }
+        if isAllowed { allowed.append(line) } else { refused.append(line) }
+        if let name { names[application] = name }
+    }
+
+    /// Those that asked for it.
+    public fn applications(_ permission: AskedPermission) -> String[] =>
+        [allowed, refused].flatMap { $0 }.filter { $0.hasSuffix(" \(permission.word)") }.map { String($0.dropLast(permission.word.count + 1)) }.toArray().sorted { name(of: $0).lowercased() < name(of: $1).lowercased() }
+
+    /// Of the settings' values. What is not among them is as `self` has it.
+    public fn with(_ values: [String: Variant]) -> PermissionSettings {
+        var its = self
+        if let list = values["allowed"] {
+            its.allowed = list.held.compactMap { $0.text }
+        }
+
+        if let list = values["refused"] {
+            its.refused = list.held.compactMap { $0.text }
+        }
+
+        if let named = values["names"] {
+            its.names = [:]
+            for line in named.held.compactMap({ $0.text }) {
+                if let at = line.firstIndex(of: '\t') { its.names[String(line[..<at])] = String(line[at...].dropFirst(1)) }
+            }
+        }
+
+        return its
+    }
+
+    /// What of them is another than in others, as the settings have it.
+    public fn values(besides others: PermissionSettings) -> [String: Variant] {
+        fn list(_ texts: String[]) -> Variant => .List("s", texts.map { Variant.Text($0) }.toArray())
+        var values: [String: Variant] = [:]
+        if allowed != others.allowed { values["allowed"] = list(allowed) }
+        if refused != others.refused { values["refused"] = list(refused) }
+        if names != others.names {
+            values["names"] = list(names.map { "\($0.0)\t\($0.1)" }.toArray().sorted())
+        }
+
+        return values
+    }
+
+    /// Tells the values that there are, and then those that became otherwise, for as
+    /// long as the connection is there. They are for 'with'.
+    public static async fn follow(_ connection: Connection, _ told: @escaping @Sendable ([String: Variant]) -> ()) throws {
+        let store = SettingsClient(connection)
+        // Before it is read, or a change in between is missed.
+        let changes = try await store.changed.values()
+        told(try await read(store))
+        for await change in changes where change.domain == domain {
+            told(change.values)
+        }
+    }
+
+    static async fn read(_ store: SettingsClient) throws -> [String: Variant] {
+        var values: [String: Variant] = [:]
+        for state in try await store.list(domain) {
+            values[state.declaration.name] = state.value
+        }
+
+        return values
+    }
+
+    public static async fn now(_ connection: Connection) throws -> PermissionSettings => PermissionSettings().with(try await read(SettingsClient(connection)))
+
+    /// For the settings service, which declares them.
+    public static let declarations: SettingDeclaration[] = [
+        SettingDeclaration { name: "allowed", standard: .List("s", []), limits: [], choices: [], summary: "What the user allowed, by application" },
+        SettingDeclaration { name: "refused", standard: .List("s", []), limits: [], choices: [], summary: "What the user did not allow, by application" },
+        SettingDeclaration { name: "names", standard: .List("s", []), limits: [], choices: [], summary: "What those applications are called, after a tab" },
+    ]
+}

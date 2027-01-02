@@ -34,6 +34,7 @@ final class ControlPart {
 
     let network: WifiLink
     let bluetooth: BluetoothLink
+    let names: NameWatch
 
     /// What has a light, and the wish for a warmer one.
     var devices: DeviceBoard? = none
@@ -69,6 +70,8 @@ final class ControlPart {
         network.begin()
         bluetooth = BluetoothLink(wake: { waker.wake() })
         bluetooth.begin()
+        names = NameWatch(wake: { waker.wake() })
+        names.begin()
         link = PlayersLink(wake: { waker.wake() }, said: { say($0) })
         link.begin()
         let asked = asked
@@ -180,6 +183,11 @@ final class ControlPart {
         for one in bluetooth.emptied() {
             say("a battery is nearly empty: \(one.kind)")
             warns("Low Battery", "“\(one.name)” has \(one.battery)% left.")
+        }
+
+        if let one = names.taken() {
+            say("another computer has this one's name")
+            warns("Another Computer Has This Name", "Others on the local network find “\(one.title)” at \(one.host) for now. You can change its name in System Settings.")
         }
 
         if isClosing {

@@ -29,4 +29,5 @@ docker run --rm --init --security-opt seccomp=unconfined --security-opt systempa
 docker run --rm --init --network none --cap-add NET_ADMIN --cap-add SYS_ADMIN --security-opt seccomp=unconfined \
     --security-opt apparmor=unconfined jinx/compositor-test bash -euc '
         jinx-try Network "for _ in 1 2 3; do tests/network.sh target/release/jinx-network /recipes; done"
+        jinx-try Nearby "for _ in 1 2 3; do tests/nearby.sh target/release/jinx-nearby /recipes; done"
         jinx-try --report'

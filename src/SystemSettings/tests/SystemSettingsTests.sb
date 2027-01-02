@@ -86,12 +86,13 @@ final class Trial {
     let radio: Mutex<BluetoothWish[]> = Mutex([])
     let looks: Mutex<Bool> = Mutex(false)
     let inputs: Mutex<DeviceSettings[]> = Mutex([])
+    let shares: Mutex<SharingWish[]> = Mutex([])
 
     init(isGiven: Bool = true) {
         let house = Household([jinx, ada, grace], isGiven: isGiven)
         self.house = house
         let (dark, docks, notices, locks, sounds, wishes, asked, radio, inputs) = (dark, docks, notices, locks, sounds, wishes, asked, radio, inputs)
-        let looks = looks
+        let (looks, shares) = (looks, shares)
         var made: Settings? = none
         base = AppTrial(.InsetWindow(Int2(760, 540)), views: views()) { app in
             let waker = app.platform.waker
@@ -122,6 +123,9 @@ final class Trial {
                 asked.withLock { $0.append(wish) }
             }, setInputs: { _, next in
                 inputs.withLock { $0.append(next) }
+            }, setSharing: { wish in
+                if wish == .Announce(false) { throw SystemError("the disk is full") }
+                shares.withLock { $0.append(wish) }
             })
         }
 
@@ -177,7 +181,7 @@ final class Trial {
 @test
 fn aPaneIsFoundByWhatIsInIt() {
     let trial = Trial()
-    expect(trial.all("settings-row").count == 14)
+    expect(trial.all("settings-row").count == 15)
     trial.base.type("passw", into: trial.base.first("search-box"))
     expect(trial.settings.found.map { $0.0 } == [.Users] && trial.settings.found[0].1 == ["Change password"], "\(trial.settings.found)")
     trial.base.press(.Enter, .None)
@@ -210,7 +214,7 @@ fn generalLeadsToOthersAndBack() {
     trial.base.choose("View", "General")
     trial.base.turn()
     let links = trial.all("link-row")
-    expect(links.count == 2 && trial.all("settings-row").count == 14)
+    expect(links.count == 3 && trial.all("settings-row").count == 15)
     trial.base.click("Storage")
     expect(trial.settings.pane.peek() == .Storage)
     trial.base.choose("View", "Back")
@@ -220,7 +224,7 @@ fn generalLeadsToOthersAndBack() {
     // General is what is marked in the sidebar meanwhile.
     expect(trial.all("settings-row").filter { $0.children[0].hasClass("here") }.count == 1)
     trial.base.choose("View", "Back")
-    expect(trial.settings.pane.peek() == .General && trial.all("link-row").count == 2)
+    expect(trial.settings.pane.peek() == .General && trial.all("link-row").count == 3)
     trial.end()
 }
 
@@ -404,6 +408,51 @@ fn whatTheComputerGoesByInANetworkIsChangedHere() {
 }
 
 @test
+fn whatOthersFindOfThisComputerIsChangedHere() {
+    let trial = Trial()
+    let sharing = trial.settings.sharing
+    trial.base.choose("View", "Sharing")
+    sharing.hear(NearbyState { title: "Lab", host: "lab-2.local", isAnnounced: true, isTaken: true })
+    trial.base.turn()
+    expect(words(in: trial.all("sharing-pane").first!).contains("Another computer has this name, so others find this one at lab-2.local."))
+    expect(trial.button("Change")!.isDisabled)
+    sharing.name.value = " Lab 2"
+    trial.base.turn()
+    trial.base.click("Change")
+    trial.base.turn { !sharing.isBusy.peek() }
+    expect(trial.shares.withLock { $0 } == [.Rename("Lab 2")])
+    // What is typed stays where the other is heard of again.
+    sharing.hear(NearbyState { title: "Lab", host: "lab.local", isAnnounced: true, isTaken: false })
+    expect(sharing.name.peek() == " Lab 2" && sharing.address == "Others find this computer at lab.local.")
+
+    // What could not be done is as it was.
+    (trial.all("switch", in: trial.all("sharing-pane").first!).first! as! Switch).isChecked = false
+    trial.base.turn { !sharing.problem.peek().isEmpty }
+    expect(sharing.isAnnounced.peek() && !sharing.problem.peek().isEmpty)
+    trial.end()
+}
+
+@test
+fn whatAnApplicationMayDoIsTakenBackHere() {
+    let trial = Trial()
+    let sharing = trial.settings.sharing
+    trial.base.choose("View", "Privacy & Security")
+    expect(trial.all("permission-setting").isEmpty)
+    var known = PermissionSettings()
+    known.set("org.example.Scores", .LocalNetwork, true, name: "Scores")
+    known.set("org.example.Other", .LocalNetwork, false)
+    sharing.permissions.value = known
+    trial.base.turn()
+    let rows = trial.all("permission-setting")
+    expect(rows.map { words(in: $0) }.toArray() == ["org.example.Other", "Scores"])
+    (trial.all("switch", in: rows[1]).first! as! Switch).isChecked = false
+    trial.base.turn { trial.shares.withLock { !$0.isEmpty } }
+    guard case .Permit(let before, let next)? = trial.shares.withLock({ $0.first }) else { fatalError("nothing was asked for") }
+    expect(before == known && next.answer("org.example.Scores", .LocalNetwork) == false)
+    trial.end()
+}
+
+@test
 fn devicesAreLookedForWhileTheirPageIsOpen() {
     let trial = Trial()
     let bluetooth = trial.settings.bluetooth
@@ -477,7 +526,7 @@ fn whatIsUnlockedIsLockedWithTheWindow() {
     var made: Settings? = none
     let base = AppTrial(.InsetWindow(Int2(760, 540)), views: views()) { app in
         let waker = app.platform.waker
-        made = build(app, wake: { waker.wake() }, people: { Household([ada], isGiven: true, gone: gone) }, setDark: { _ in }, setDock: { _, _ in }, setNotices: { _, _ in }, setLock: { _, _ in }, setSound: { _ in }, setEffects: { _, _ in }, setNetwork: { _ in }, setBluetooth: { _ in }, looks: { _ in }, tellDevices: { _ in }, setInputs: { _, _ in })
+        made = build(app, wake: { waker.wake() }, people: { Household([ada], isGiven: true, gone: gone) }, setDark: { _ in }, setDock: { _, _ in }, setNotices: { _, _ in }, setLock: { _, _ in }, setSound: { _ in }, setEffects: { _, _ in }, setNetwork: { _ in }, setBluetooth: { _ in }, looks: { _ in }, tellDevices: { _ in }, setInputs: { _, _ in }, setSharing: { _ in })
     }
 
     let settings = made!

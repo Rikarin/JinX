@@ -194,6 +194,33 @@ fn bluetoothIsForTheSettings() {
 }
 
 @test
+fn whoIsNearIsAskedForFirst() {
+    fn isRefused(_ rules: GateRules, _ message: Message) -> Bool => if case .Refused(_) = rules.outgoing(message) { true } else { false }
+    fn nearby(_ member: String) -> Message => .call("io.jinx.Nearby", "/io/jinx/Nearby", "io.jinx.Nearby", member)
+    let changed = Message.signal("/io/jinx/Nearby", "io.jinx.Nearby", "Changed")
+    let (chess, declared, settings) = (GateRules("io.jinx.Chess", isSystem: true, hasNetwork: true), GateRules("io.jinx.Chess", isSystem: true, hasNearby: true), GateRules("io.jinx.SystemSettings", isSystem: true, changesSystem: true))
+    for member in ["Services", "Announce"] {
+        expect(declared.outgoing(nearby(member)) == .Asks(.LocalNetwork) && settings.outgoing(nearby(member)) == .Passes, member)
+    }
+
+    for member in ["Services", "Announce", "State", "Rename", "SetAnnounced"] {
+        expect(isRefused(chess, nearby(member)), member)
+    }
+
+    // What this computer is called, and who it is, is not for it.
+    for member in ["State", "Rename", "SetAnnounced"] {
+        expect(isRefused(declared, nearby(member)), member)
+    }
+
+    let property = Message.call("io.jinx.Nearby", "/io/jinx/Nearby", "org.freedesktop.DBus.Properties", "GetAll").with("io.jinx.Nearby")
+    expect(declared.outgoing(property) != .Passes && declared.incoming(changed, for: ":1.9") == .Dropped && settings.incoming(changed, for: ":1.9") == .Passes)
+    // Neither Avahi itself, nor who would say yes for the user.
+    expect(declared.outgoing(.call("org.freedesktop.Avahi", "/", "org.freedesktop.Avahi.Server", "GetHostName")) != .Passes)
+    expect(GateRules("io.jinx.Chess", hasNearby: true).outgoing(Message.call("io.jinx.Permissions", "/io/jinx/Permissions", "io.jinx.Permissions", "Allows").with("io.jinx.Chess").with("network.local")) != .Passes)
+    expect(GateRules("io.jinx.Chess", hasNearby: true).outgoing(Message.call("io.jinx.Settings", "/io/jinx/Settings", "io.jinx.Settings", "Write").with("io.jinx.Permissions").with([:] as [String: Variant])) != .Passes)
+}
+
+@test
 fn itsTileIsItsOwn() {
     fn dock(_ member: String) -> Message => .call("io.jinx.Dock", "/io/jinx/Dock", "io.jinx.Dock", member)
     let state = DockState { badge: "9", progress: -1, items: [] }

@@ -37,6 +37,7 @@ public final class Settings {
     public let users: Users
     public let networks: Networks
     public let bluetooth: Bluetooth
+    public let sharing: Sharing
 
     /// How the dock is, whoever changed it, and why it did not become otherwise.
     public let dock: Signal<DockSettings> = Signal(DockSettings())
@@ -95,13 +96,14 @@ public final class Settings {
     /// Has the desktop become dark or light, and says why it did not.
     let setDark: (Bool, @escaping (SystemError?) -> ()) -> ()
 
-    init(_ users: Users, _ networks: Networks, _ bluetooth: Bluetooth, setDark: @escaping (Bool, @escaping (SystemError?) -> ()) -> (), setDock: @escaping (DockSettings, DockSettings, @escaping (SystemError?) -> ()) -> (),
+    init(_ users: Users, _ networks: Networks, _ bluetooth: Bluetooth, _ sharing: Sharing, setDark: @escaping (Bool, @escaping (SystemError?) -> ()) -> (), setDock: @escaping (DockSettings, DockSettings, @escaping (SystemError?) -> ()) -> (),
         setNotices: @escaping (NoticeSettings, NoticeSettings, @escaping (SystemError?) -> ()) -> (), setLock: @escaping (LockSettings, LockSettings, @escaping (SystemError?) -> ()) -> (),
         setSound: @escaping (SoundWish, @escaping (SystemError?) -> ()) -> (), setEffects: @escaping (SoundSettings, SoundSettings, @escaping (SystemError?) -> ()) -> (),
         tellDevices: @escaping (DeviceWish, @escaping (SystemError?) -> ()) -> (), setInputs: @escaping (DeviceSettings, DeviceSettings, @escaping (SystemError?) -> ()) -> ()) {
         self.users = users
         self.networks = networks
         self.bluetooth = bluetooth
+        self.sharing = sharing
         self.setDock = setDock
         self.setNotices = setNotices
         self.setLock = setLock

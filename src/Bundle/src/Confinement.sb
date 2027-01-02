@@ -18,6 +18,7 @@ public enum Confinement {
         if !(isSystem && info.identifier == free) {
             made.append(contentsOf: [gate, "--app", info.identifier])
             if info.permissions.contains(Permission.NetworkClient.name) || info.permissions.contains(Permission.NetworkServer.name) { made.append("--network") }
+            if info.permissions.contains(Permission.NetworkLocal.name) { made.append("--nearby") }
             if info.permissions.contains(Permission.FilesHome.name) { made.append(contentsOf: ["--files", home]) }
             if info.permissions.contains(Permission.DevicesMicrophone.name) { made.append("--microphone") }
             if info.permissions.contains(Permission.SystemNotificationsCritical.name) { made.append("--urgent") }

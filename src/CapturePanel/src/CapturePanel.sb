@@ -56,6 +56,8 @@ public final class CapturePanel {
     let count: Element = Element("capture-count")
     let question: Element = Element("capture-shade")
     let card: Element = Element("capture-question")
+    let about: Element = Element("capture-about")
+    let asked: Element = Element("capture-title")
     let message: Element = Element("capture-message")
     let picture: Element = Element("capture-picture")
     let pictureMenu: CaptureMenu = CaptureMenu()
@@ -140,10 +142,9 @@ public final class CapturePanel {
     }
 
     fn fillQuestion() {
-        let (title, buttons) = (Element("capture-title"), Element("capture-answers"))
-        title.text = "Screen Capture"
-        card.append(icon("monitor"))
-        card.append(title)
+        let buttons = Element("capture-answers")
+        card.append(about)
+        card.append(asked)
         card.append(message)
         // What a hasty press or Return does gives nothing away.
         buttons.append(button("Don’t Allow", .Answer(false), isPrimary: true))
@@ -246,8 +247,17 @@ public final class CapturePanel {
 
     /// Asks whether an application may have a picture. The name is as it is to be written
     /// in a sentence.
-    public fn ask(_ name: String) {
-        message.text = "\(name) would like to take a picture of your screen. It would see all that is on it, of other applications too."
+    public fn ask(_ name: String) => ask("Screen Capture", "\(name) would like to take a picture of your screen. It would see all that is on it, of other applications too.", icon: "monitor")
+
+    /// Asks whether an application may do something, which the text says.
+    public fn ask(_ title: String, _ text: String, icon name: String) {
+        for old in about.children {
+            old.removeFromParent()
+        }
+
+        about.append(icon(name))
+        asked.text = title
+        message.text = text
         show(question)
         show(card)
         document.update()

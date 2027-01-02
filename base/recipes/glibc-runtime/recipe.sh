@@ -53,13 +53,14 @@ jinx_build() {
     # Minimal NSS configuration. Without this, getpwnam() fails and systemd
     # cannot resolve the users its units run as. The image's own accounts are in
     # files, and people are systemd's user records, on /data (jinx-accounts). A
-    # group's members may be in both.
+    # group's members may be in both. Names that end in .local are Avahi's (nss-mdns), and
+    # are asked of nobody else.
     cat > "$DESTDIR/etc/nsswitch.conf" <<'EOF'
 passwd:     files systemd
 group:      files [SUCCESS=merge] systemd
 shadow:     files systemd
 gshadow:    files systemd
-hosts:      files dns
+hosts:      files myhostname mdns_minimal [NOTFOUND=return] dns
 networks:   files
 protocols:  files
 services:   files

@@ -1,0 +1,10 @@
+#compdef jinx-nearby
+
+_arguments \
+    '1:command:((name\:"what others see this computer as" announce\:"whether others find this computer" list\:"who offers something" offer\:"have others find what listens at a port"))' \
+    '2:what:->what' \
+    '3:kind:(_ipp._tcp _http._tcp _ssh._tcp _smb._tcp)'
+case "$state:${words[2]}" in
+    what:announce) _values 'whether others find it' on off ;;
+    what:list) compadd _ipp._tcp _http._tcp _ssh._tcp _smb._tcp _googlecast._tcp ;;
+esac

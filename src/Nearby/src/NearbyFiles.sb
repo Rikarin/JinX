@@ -1,0 +1,98 @@
+module NearbyKeeping
+
+import Sable.IO
+import Sable.Text
+
+/// The files: what is kept on /data, and what is made of it at each start.
+public struct NearbyFiles: Sendable {
+    public var folder: String = "/var/lib/jinx-nearby"
+    public var given: String = "/run/jinx-nearby"
+
+    /// Where the kernel is told what this computer is called.
+    public var host: String = "/proc/sys/kernel/hostname"
+
+    /// Who listens where.
+    public var network: String = "/proc/net"
+
+    public init() { }
+
+    var name: String => "\(folder)/name"
+
+    /// Is there where others are not to find this computer.
+    var quiet: String => "\(folder)/quiet"
+
+    /// As the user calls this computer.
+    var title: String {
+        get {
+            let kept = ((try? File.read(name)) ?? "").trimmed().toString()
+            return kept.isEmpty ? "JinX" : kept
+        }
+    }
+
+    var isAnnounced: Bool => !File.exists(quiet)
+
+    /// What is ready before Avahi starts.
+    public fn prepare() throws {
+        try Directory.create(given, recursive: true)
+        try File.write("\(given)/avahi.conf", NearbyFiles.configuration(isAnnounced: isAnnounced))
+        try File.write(host, NearbyFiles.host(of: title))
+    }
+
+    /// Avahi takes the kernel's name for this computer. Of what it could say besides, which
+    /// processor this has or that it is a workstation is nobody's matter, and what others
+    /// announce is theirs alone.
+    static fn configuration(isAnnounced: Bool) -> String => """
+        [server]
+        use-ipv4=yes
+        use-ipv6=yes
+        allow-point-to-point=no
+        ratelimit-interval-usec=1000000
+        ratelimit-burst=1000
+
+        [wide-area]
+        enable-wide-area=no
+
+        [publish]
+        disable-publishing=\(isAnnounced ? "no" : "yes")
+        publish-hinfo=no
+        publish-workstation=no
+
+        [reflector]
+        enable-reflector=no
+        """ + "\n"
+
+    /// What can be a part of an address, of what the user calls it: "adas-computer" of
+    /// "Ada’s Computer".
+    public static fn host(of title: String) -> String {
+        var made = ""
+        for character in title.normalized(.NFD) {
+            if character.isAscii && (character.isLetter || character.isDigit) {
+                made += "\(character)"
+            } else if (character == ' ' || character == '-' || character == '_' || character == '.') && !made.isEmpty && !made.hasSuffix("-") {
+                made += "-"
+            }
+        }
+
+        made = made.lowercased().prefix(63).toString()
+        while made.hasSuffix("-") {
+            made = made.dropLast(1).toString()
+        }
+
+        return made.isEmpty ? "jinx" : made
+    }
+
+    /// Whether a program of that user listens there. It is asked for before others are let
+    /// in: nobody but root offers what is another's.
+    fn listens(_ user: Int, _ port: Int, udp isUdp: Bool) -> Bool {
+        for file in isUdp ? ["udp", "udp6"] : ["tcp", "tcp6"] {
+            for line in ((try? File.read("\(network)/\(file)")) ?? "").split("\n").dropFirst(1) {
+                let parts = line.split(" ").filter { !$0.isEmpty }.toArray()
+                // Its own address and port, both as hexadecimal; the state; whose it is.
+                if parts.count < 8 || parts[3] != (isUdp ? "07" : "0A") || user != 0 && parts[7] != "\(user)" { continue }
+                if let at = parts[1].split(":").last, (try? Int.parse(at, radix: 16)) == port { return true }
+            }
+        }
+
+        return false
+    }
+}

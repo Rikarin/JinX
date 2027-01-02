@@ -1,12 +1,15 @@
 module Gate
 
 public import DBus
-import Services
+public import Services
 
 /// What becomes of a message at the gate.
 @derive(Equatable, Debug)
 public union Verdict: Sendable {
     Passes
+
+    /// Passes once the user said yes to that.
+    Asks(AskedPermission)
 
     /// Goes no further, and is said in the log: what it was after.
     Refused(String)
@@ -40,6 +43,7 @@ public struct GateRules: Sendable {
     static let approval = "io.jinx.Approval"
     static let network = "io.jinx.Network"
     static let bluetooth = "io.jinx.Bluetooth"
+    static let nearby = "io.jinx.Nearby"
     static let proxies = "org.freedesktop.portal.ProxyResolver"
 
     /// Its identifier, which is the domain of its settings.
@@ -63,13 +67,17 @@ public struct GateRules: Sendable {
     /// Whether it is on the network, and so may ask by whom the web is reached.
     public let hasNetwork: Bool
 
-    public init(_ application: String, isSystem: Bool = false, changesSystem: Bool = false, hasAllFiles: Bool = false, isUrgent: Bool = false, hasNetwork: Bool = false) {
+    /// Whether it may ask the user to find others on the local network, and be found.
+    public let hasNearby: Bool
+
+    public init(_ application: String, isSystem: Bool = false, changesSystem: Bool = false, hasAllFiles: Bool = false, isUrgent: Bool = false, hasNetwork: Bool = false, hasNearby: Bool = false) {
         self.application = application
         self.isSystem = isSystem
         self.changesSystem = changesSystem
         self.hasAllFiles = hasAllFiles
         self.isUrgent = isUrgent
         self.hasNetwork = hasNetwork
+        self.hasNearby = hasNearby
     }
 
     var services: String[] {
@@ -78,7 +86,8 @@ public struct GateRules: Sendable {
                 return [[GateRules.bus, GateRules.settings, GateRules.portal, GateRules.search, GateRules.dock, GateRules.sound, GateRules.notices], hasAllFiles ? [GateRules.glances] : [], changesSystem ? [GateRules.devices] : []].flatMap { $0 }.toArray()
             }
 
-            return changesSystem ? [GateRules.bus, GateRules.about, GateRules.accounts, GateRules.approval, GateRules.network, GateRules.bluetooth] : [GateRules.bus, GateRules.about]
+            if changesSystem { return [GateRules.bus, GateRules.about, GateRules.accounts, GateRules.approval, GateRules.network, GateRules.bluetooth, GateRules.nearby] }
+            return hasNearby ? [GateRules.bus, GateRules.about, GateRules.nearby] : [GateRules.bus, GateRules.about]
         }
     }
 
@@ -175,6 +184,11 @@ public struct GateRules: Sendable {
         let service = message.destination
         let what = Verdict.Refused("\(service) \(message.interface).\(message.member)")
         guard services.contains(service), message.path == "/\(service.replacing(".", with: "/"))" else { return what }
+        if service == GateRules.nearby && !changesSystem {
+            // What this computer is called is not told.
+            return message.interface == service && ["Services", "Announce"].contains(message.member) ? .Asks(.LocalNetwork) : what
+        }
+
         if message.interface == GateRules.properties { return toProperties(message, [service]) }
         // That a question is asked in a terminal is for a terminal to want.
         return message.interface == service && !(service == GateRules.approval && message.member == "Attend") ? .Passes : what
@@ -250,10 +264,11 @@ public struct GateRules: Sendable {
             }
             case "org.freedesktop.portal.Settings" => return .Passes
             // Which says what else plays.
-            case "io.jinx.Sound"   => return changesSystem ? .Passes : .Dropped
-            case "io.jinx.Devices" => return changesSystem ? .Passes : .Dropped
-            case "io.jinx.Network" => return changesSystem ? .Passes : .Dropped
+            case "io.jinx.Sound"     => return changesSystem ? .Passes : .Dropped
+            case "io.jinx.Devices"   => return changesSystem ? .Passes : .Dropped
+            case "io.jinx.Network"   => return changesSystem ? .Passes : .Dropped
             case "io.jinx.Bluetooth" => return changesSystem ? .Passes : .Dropped
+            case "io.jinx.Nearby"    => return changesSystem ? .Passes : .Dropped
             // What the user chose of one, which nobody else has to know.
             case "io.jinx.Dock", "org.freedesktop.Notifications" => return message.destination == name ? .Passes : .Dropped
             case "org.freedesktop.portal.Request"                => return message.destination == name ? .Passes : .Dropped

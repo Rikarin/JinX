@@ -98,6 +98,12 @@ public final class App {
     /// Whom it asks for the documents opened in it before; nobody, in a trial.
     package var recent: @Sendable async (RecentFiles) -> String[] = { _ in [] }
 
+    /// Where it hears of the local network; in a trial, of what the test says.
+    package var nearbySource: any NearbySource = NearbyLink()
+
+    // What of it looks each frame whether something was heard, for as long as it is so.
+    var turns: (() -> Bool)[] = []
+
     /// How long nothing is changed before a document saves itself.
     package var savePause: Duration = .seconds(2)
 
@@ -572,6 +578,7 @@ public final class App {
     fn turn(_ application: UiApplication) {
         follow(application)
         preferences.turn()
+        turns = turns.filter { $0() }.toArray()
         for view in showing where !scrolled.contains(where: { $0 === view }) {
             view.removeClass("scrolling")
         }

@@ -1,0 +1,411 @@
+module NearbyKeeping
+
+import DBus
+import Sable.Collections
+import Sable.Concurrency
+import Sable.IO
+import Sable.Text
+public import Services
+
+/// The local network, by Avahi.
+public actor NearbyKeeper: Nearby {
+    nonisolated public let changed: Signal<NearbyState> = Signal()
+    static let avahi: String = "org.freedesktop.Avahi"
+    static let units: String = "org.freedesktop.systemd1"
+
+    /// More of one caller are not for a program of somebody's.
+    static let most: Int = 16
+
+    /// What a caller offers.
+    struct Offer {
+        let caller: String
+        let wish: String
+        let kind: String
+        let port: Int
+        let details: String[]
+
+        /// What it is called: another may have had the name.
+        var name: String
+
+        /// Avahi's object that says so. None while there is no Avahi.
+        var group: String = ""
+
+        /// Whoever waits for it to be there.
+        var answer: Promise<String, Never>? = none
+    }
+
+    let connection: Connection
+    let files: NearbyFiles
+    let said: @Sendable (String) -> ()
+
+    /// Whether an administrator said yes to this, whom it asks: what it is, in words.
+    let allows: @Sendable async (String) throws -> Bool
+
+    /// Lets others in at a port, or not any more: "tcp" or "udp".
+    let ports: @Sendable async (Bool, String, Int) throws -> ()
+    var told: NearbyState = .unknown
+    var looks: Int = 0
+    var listings: [String: Listing] = [:]
+    var offers: Offer[] = []
+
+    public init(_ connection: Connection, files: NearbyFiles = NearbyFiles(), said: @escaping @Sendable (String) -> (), allows: @escaping @Sendable async (String) throws -> Bool, ports: @escaping @Sendable async (Bool, String, Int) throws -> () = Ports.set) {
+        self.connection = connection
+        self.files = files
+        self.said = said
+        self.allows = allows
+        self.ports = ports
+    }
+
+    /// Follows Avahi, for as long as this runs. It may come later, and start anew.
+    public fn begin() async throws {
+        let bus = "org.freedesktop.DBus"
+        let events = try await connection.signals(from: NearbyKeeper.avahi, under: "/")
+        let owners = try await connection.signals(from: bus, "/org/freedesktop/DBus", bus, "NameOwnerChanged")
+        let me = self
+        // One after the other: what was found first may be gone by the next.
+        _ = Task.detached {
+            for await event in events {
+                await me.hear(event)
+            }
+        }
+
+        _ = Task.detached {
+            for await change in owners {
+                guard let said = try? change.values(), said.count == 3, let name = said[0].text, let owner = said[2].text else { continue }
+                if name == NearbyKeeper.avahi {
+                    await me.restart(isThere: !owner.isEmpty)
+                } else if owner.isEmpty {
+                    await me.left(name)
+                }
+            }
+        }
+
+        await look()
+    }
+
+    fn server(_ member: String) -> Message => .call(NearbyKeeper.avahi, "/", "org.freedesktop.Avahi.Server", member)
+    fn server2(_ member: String) -> Message => .call(NearbyKeeper.avahi, "/", "org.freedesktop.Avahi.Server2", member)
+    fn object(_ path: String, _ what: String, _ member: String) -> Message => .call(NearbyKeeper.avahi, path, "org.freedesktop.Avahi.\(what)", member)
+
+    /// What this computer is called by now.
+    fn look() async {
+        looks += 1
+        let number = looks
+        var next = NearbyState { title: files.title, host: "", isAnnounced: files.isAnnounced, isTaken: false }
+        // While it tries a name (1) or has found it taken (3) there is none yet.
+        if next.isAnnounced, let state = try? await connection.ask(server("GetState")).value(I32.self), state == 2, let host = try? await connection.ask(server("GetHostName")).value(String.self) {
+            next.host = "\(host).local"
+            next.isTaken = host.lowercased() != NearbyFiles.host(of: next.title)
+        }
+
+        // One that was begun later knows better.
+        if number != looks || next == told { return }
+        if next.isTaken && !told.isTaken { said("another computer has this one's name: it is \(next.host) now") }
+        told = next
+        changed.send(next)
+    }
+
+    /// Avahi knows nothing of this any more where it went or is another.
+    fn restart(isThere: Bool) async {
+        for kind in listings.keys.toArray() {
+            listings[kind]!.browser = ""
+            listings[kind]!.ways = [:]
+        }
+
+        for at in offers.indices {
+            offers[at].group = ""
+        }
+
+        if isThere {
+            for kind in listings.keys.toArray() {
+                await browse(kind)
+            }
+
+            for offer in offers {
+                await put(offer.wish, offer)
+            }
+        } else {
+            for kind in listings.keys.toArray() {
+                refresh(kind)
+            }
+        }
+
+        await look()
+    }
+
+    fn left(_ caller: String) async {
+        for kind in listings.keys.toArray() {
+            guard listings[kind]!.callers.contains(caller) else { continue }
+            listings[kind]!.callers.removeAll { $0 == caller }
+            // Nobody hears what is said to those who went.
+            listings[kind]!.wake()
+            if !listings[kind]!.callers.isEmpty { continue }
+            let gone = listings[kind]!
+            listings[kind] = none
+            for way in gone.ways.values where !way.resolver.isEmpty {
+                _ = try? await connection.ask(object(way.resolver, "ServiceResolver", "Free"))
+            }
+
+            if !gone.browser.isEmpty { _ = try? await connection.ask(object(gone.browser, "ServiceBrowser", "Free")) }
+        }
+
+        let gone = offers.filter { $0.caller == caller }.toArray()
+        offers.removeAll { $0.caller == caller }
+        for offer in gone {
+            offer.answer?.succeed("")
+            if !offer.group.isEmpty { _ = try? await connection.ask(object(offer.group, "EntryGroup", "Free")) }
+            await close(offer)
+        }
+    }
+
+    /// Others get in there no more, where nobody offers it still.
+    fn close(_ offer: Offer) async {
+        let way = NearbyKeeper.way(of: offer.kind)
+        if offers.contains(where: { $0.port == offer.port && NearbyKeeper.way(of: $0.kind) == way }) { return }
+        do {
+            try await ports(false, way, offer.port)
+        } catch {
+            said("port \(offer.port) is not closed: \(error)")
+        }
+    }
+
+    static fn way(of kind: String) -> String => kind.hasSuffix("._udp") ? "udp" : "tcp"
+
+    // MARK: What Avahi says
+
+    fn hear(_ event: Message) async {
+        if event.path == "/" {
+            if event.member == "StateChanged" { await look() }
+            return
+        }
+
+        let said = (try? event.values()) ?? []
+        match (event.interface, event.member) {
+            case ("org.freedesktop.Avahi.ServiceBrowser", "ItemNew") => {
+                guard said.count == 6, let kind = kind(of: event.path) else { return }
+                await resolve(kind, said)
+            }
+            case ("org.freedesktop.Avahi.ServiceBrowser", "ItemRemove") => {
+                guard said.count == 6, let kind = kind(of: event.path) else { return }
+                let gone = listings[kind]!.ways[Listing.key(said)]
+                listings[kind]!.ways[Listing.key(said)] = none
+                refresh(kind)
+                if let gone, !gone.resolver.isEmpty { _ = try? await connection.ask(object(gone.resolver, "ServiceResolver", "Free")) }
+            }
+            case ("org.freedesktop.Avahi.ServiceResolver", "Found") => {
+                guard let kind = listings.first(where: { (_, one) in
+                    one.ways.values.contains { $0.resolver == event.path }
+                })?.0 else { return }
+
+                listings[kind]!.found(said)
+                refresh(kind)
+            }
+            case ("org.freedesktop.Avahi.EntryGroup", "StateChanged") => {
+                guard let at = offers.firstIndex(where: { $0.group == event.path }), let state = said.first?.number else { return }
+                match state {
+                    case 2 => await settled(at)
+                    // Another has the name.
+                    case 3 => await put(await other(than: offers[at].name), offers[at])
+                    case 4 => {
+                        self.said("\(offers[at].kind) is not offered: \(said.last?.text ?? "")")
+                        offers[at].answer?.succeed("")
+                        offers[at].answer = none
+                    }
+                    case _ => ()
+                }
+            }
+            case _ => ()
+        }
+    }
+
+    fn kind(of browser: String) -> String? => listings.first { (_, one) in one.browser == browser }?.0
+
+    fn refresh(_ kind: String) {
+        if listings[kind]?.refresh() ?? false { listings[kind]!.wake() }
+    }
+
+    // MARK: Looking
+
+    fn browse(_ kind: String) async {
+        do {
+            let path = try await connection.ask(server2("ServiceBrowserPrepare").with(-1 as I32).with(-1 as I32).with(kind).with("").with(0 as U32)).value(ObjectPath.self).text
+            if listings[kind] == none {
+                _ = try await connection.ask(object(path, "ServiceBrowser", "Free"))
+                return
+            }
+
+            listings[kind]!.browser = path
+            _ = try await connection.ask(object(path, "ServiceBrowser", "Start"))
+        } catch {
+            said("\(kind) is not looked for: \(error)")
+        }
+    }
+
+    fn resolve(_ kind: String, _ item: Variant[]) async {
+        let key = Listing.key(item)
+        if listings[kind]!.ways[key] != none { return }
+        listings[kind]!.ways[key] = Listing.Way(name: item[2].text ?? "")
+        do {
+            let (link, over) = (I32(item[0].number ?? -1), I32(item[1].number ?? -1))
+            let call = server2("ServiceResolverPrepare").with(link).with(over).with(item[2].text ?? "").with(item[3].text ?? "").with(item[4].text ?? "").with(over).with(0 as U32)
+            let path = try await connection.ask(call).value(ObjectPath.self).text
+            // It may have gone meanwhile.
+            if listings[kind]?.ways[key] == none {
+                _ = try await connection.ask(object(path, "ServiceResolver", "Free"))
+                return
+            }
+
+            listings[kind]!.ways[key]!.resolver = path
+            _ = try await connection.ask(object(path, "ServiceResolver", "Start"))
+        } catch {
+            said("where a \(kind) is, is not known: \(error)")
+        }
+    }
+
+    public fn services(_ kind: String, _ number: Int) async throws -> NearbyList {
+        guard let caller = Caller.current?.name else { throw refused("nobody asks") }
+        if !Listing.isKind(kind) { throw refused("“\(kind)” is no kind of service, as “_ipp._tcp” is") }
+        if listings[kind] == none {
+            listings[kind] = Listing(kind: kind, callers: [caller])
+            await browse(kind)
+        } else if !listings[kind]!.callers.contains(caller) {
+            listings[kind]!.callers.append(caller)
+        }
+
+        try await check(isThere: caller)
+        while let listing = listings[kind], listing.callers.contains(caller) {
+            if listing.told.number != number { return listing.told }
+            let other = Channel<Bool>()
+            listings[kind]!.waiting.append(other)
+            _ = await other.receive()
+        }
+
+        throw refused("nobody asks any more")
+    }
+
+    /// It may have gone before it was written down.
+    fn check(isThere caller: String) async throws {
+        let isThere = (try? await connection.ask(Message.call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetNameOwner").with(caller))) != none
+        if !isThere { await left(caller) }
+    }
+
+    // MARK: Offering
+
+    public fn announce(_ wish: String, _ kind: String, _ port: Int, _ details: String[]) async throws -> String {
+        guard let who = Caller.current else { throw refused("nobody asks") }
+        if !Listing.isKind(kind) { throw refused("“\(kind)” is no kind of service, as “_ipp._tcp” is") }
+        let name = wish.isEmpty ? files.title : wish
+        if name.utf8.count > 63 { throw refused("a service is called something in 63 bytes at most") }
+        if details.contains(where: { $0.utf8.count > 255 || !$0.contains("=") }) { throw refused("what a service says of itself is “key=value”, in 255 bytes at most") }
+        if !files.isAnnounced { throw ServiceError(ServiceError.failed, "others do not find this computer: it is turned off in the settings") }
+        if offers.filter({ $0.caller == who.name }).count >= NearbyKeeper.most { throw refused("more than \(NearbyKeeper.most) are not offered") }
+        // Who may not listen there themselves is not to have others let in there either.
+        guard let user = try await who.credentials().user, port > 1023 || user == 0, files.listens(user, port, udp: NearbyKeeper.way(of: kind) == "udp") else {
+            throw refused("nothing of yours listens at port \(port)")
+        }
+
+        let answer = Promise<String, Never>()
+        let offer = Offer(caller: who.name, wish: name, kind: kind, port: port, details: details, name: name, answer: answer)
+        offers.append(offer)
+        try await check(isThere: who.name)
+        await put(name, offer)
+        let given = await answer.value()
+        if given.isEmpty { throw ServiceError(ServiceError.failed, "“\(name)” is not offered: nobody here speaks to the local network") }
+        return given
+    }
+
+    fn place(of offer: Offer) -> Int? => offers.firstIndex { $0.caller == offer.caller && $0.kind == offer.kind && $0.port == offer.port && $0.wish == offer.wish }
+
+    /// Has Avahi say it, by that name or one like it.
+    fn put(_ wanted: String, _ offer: Offer) async {
+        do {
+            var (name, group) = (wanted, offer.group)
+            if group.isEmpty {
+                group = try await connection.ask(server("EntryGroupNew")).value(ObjectPath.self).text
+            } else {
+                _ = try await connection.ask(object(group, "EntryGroup", "Reset"))
+            }
+
+            guard let at = place(of: offer) else {
+                _ = try await connection.ask(object(group, "EntryGroup", "Free"))
+                return
+            }
+
+            offers[at].group = group
+            let details = offer.details.map { $0.utf8Bytes() }.toArray()
+            var isPut = false
+            while !isPut {
+                do {
+                    let call = object(group, "EntryGroup", "AddService").with(-1 as I32).with(-1 as I32).with(0 as U32).with(name).with(offer.kind).with("").with("").with(U16(offer.port))
+                    _ = try await connection.ask(call.with(details))
+                    isPut = true
+                } catch let error as ServiceError {
+                    // Another program here has the name.
+                    guard error.name == "org.freedesktop.Avahi.CollisionError" else { throw error }
+                    name = await other(than: name)
+                }
+            }
+
+            if let at = place(of: offer) { offers[at].name = name }
+            _ = try await connection.ask(object(group, "EntryGroup", "Commit"))
+        } catch {
+            said("\(offer.kind) is not offered: \(error)")
+            guard let at = place(of: offer), let answer = offers[at].answer else { return }
+            offers.remove(at: at)
+            answer.succeed("")
+        }
+    }
+
+    /// "Scores #2" of "Scores", as Avahi calls them.
+    fn other(than name: String) async -> String => (try? await connection.ask(server("GetAlternativeServiceName").with(name)).value(String.self)) ?? "\(name) #2"
+
+    /// Others see it, and may come.
+    fn settled(_ at: Int) async {
+        let offer = offers[at]
+        do {
+            try await ports(true, NearbyKeeper.way(of: offer.kind), offer.port)
+        } catch {
+            said("nobody is let in at port \(offer.port): \(error)")
+        }
+
+        guard let at = place(of: offer) else {
+            await close(offer)
+            return
+        }
+
+        offers[at].answer?.succeed(offers[at].name)
+        offers[at].answer = none
+    }
+
+    // MARK: The name
+
+    public fn state() async throws -> NearbyState => told
+
+    public fn rename(_ title: String) async throws {
+        let name = title.trimmed().toString()
+        if name == files.title { return }
+        if name.isEmpty || name.utf8.count > 63 || name.contains(where: { $0.isControl }) { throw refused("a computer is called something, in 63 bytes at most") }
+        try await check("Call this computer “\(name)”.")
+        try File.write(files.name, "\(name)\n")
+        try await again()
+    }
+
+    public fn setAnnounced(_ isOn: Bool) async throws {
+        if isOn == files.isAnnounced { return }
+        try await check(isOn ? "Let others on the local network find this computer." : "Hide this computer from others on the local network.")
+        if isOn { try File.remove(files.quiet) } else { try File.write(files.quiet, "") }
+        try await again()
+    }
+
+    fn check(_ message: String) async throws {
+        if !(try await allows(message)) { throw ServiceError(ServiceError.accessDenied, "an administrator has to say yes to that") }
+    }
+
+    /// Has the files be written that Avahi starts with, and Avahi start with them.
+    fn again() async throws {
+        _ = try await connection.ask(Message.call(NearbyKeeper.units, "/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager", "RestartUnit").with("jinx-nearby-prepare.service").with("replace"))
+        await look()
+    }
+
+    fn refused(_ why: String) -> ServiceError => ServiceError(ServiceError.invalidArguments, why)
+}

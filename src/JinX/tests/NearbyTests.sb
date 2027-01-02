@@ -1,0 +1,62 @@
+module NearbyTests
+
+import JinX
+import Sable.Testing
+
+/// A game that looks for others, and can be found itself.
+final class Lobby {
+    var others: NearbyServices?
+    var offer: NearbyOffer? = none
+
+    init(_ app: App) {
+        others = app.nearby("_scores._tcp")
+    }
+}
+
+@test
+fn whoIsNearIsFollowed() {
+    var lobby: Lobby? = none
+    let trial = AppTrial { app in lobby = Lobby(app) }
+    trial.nearby.put("Printer", "_ipp._tcp")
+    trial.nearby.put("Lab", "_scores._tcp", host: "lab.local", port: 8631, details: ["version=1"])
+    trial.turn()
+    let found = lobby!.others!.services.peek()
+    expect(found.map { $0.name }.toArray() == ["Lab"] && found[0].detail("version") == "1" && found[0].host == "lab.local")
+    trial.nearby.remove("Lab")
+    trial.turn()
+    expect(lobby!.others!.services.peek().isEmpty)
+
+    // It is looked for them as long as that is kept.
+    expect(trial.nearby.looks == 1)
+    lobby!.others = none
+    trial.turn(until: { trial.nearby.looks == 0 })
+    trial.end()
+}
+
+@test
+fn whatIsOfferedIsThereAsLongAsItIsKept() {
+    var lobby: Lobby? = none
+    let trial = AppTrial { app in lobby = Lobby(app) }
+    trial.nearby.put("Ada", "_scores._tcp")
+    lobby!.offer = trial.app.announce("_scores._tcp", at: 8631, name: "Ada", details: ["version": "1", "open": "yes"])
+    trial.turn()
+    expect(lobby!.offer!.name.peek() == "Ada #2" && trial.nearby.offers.map { $0.port }.toArray() == [8631])
+    expect(trial.nearby.offers[0].details == ["open=yes", "version=1"])
+    expect(lobby!.others!.services.peek().map { $0.isOwn }.toArray() == [false, true])
+    lobby!.offer = none
+    trial.turn(until: { trial.nearby.offers.isEmpty })
+    trial.end()
+}
+
+@test
+fn theUserMaySayNo() {
+    var app: App? = none
+    let trial = AppTrial { app = $0 }
+    trial.nearby.put("Lab", "_scores._tcp")
+    trial.nearby.refuse()
+    let (others, offer) = (app!.nearby("_scores._tcp"), app!.announce("_scores._tcp", at: 8631))
+    trial.turn()
+    expect(others.isRefused.peek() && others.services.peek().isEmpty && offer.isRefused.peek() && offer.name.peek().isEmpty)
+    expect(trial.nearby.offers.isEmpty && trial.nearby.looks == 0)
+    trial.end()
+}

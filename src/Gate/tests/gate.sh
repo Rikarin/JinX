@@ -30,7 +30,7 @@ wait_for '[ -S "$work/run/bus" ]'
 mkdir -p "$work/home/.cache/jinx/captures"
 echo 'of the screen' > "$work/home/.cache/jinx/captures/one.png"
 echo 'of another' > "$work/home/.cache/jinx/captures/two.png"
-python3 "$here/shell.py" "$work/home/.cache/jinx/captures/one.png" > "$work/said-capture" 2>&1 &
+python3 "$here/shell.py" "$work/home/.cache/jinx/captures/one.png" >> "$work/said-capture" 2>&1 &
 wait_for 'grep -q ready "$work/said-capture"'
 JINX_GATE=$gate JINX_PICK=$work/run/pick "$settings" > "$work/said-settings" 2>&1 &
 wait_for 'grep -q "the desktop is" "$work/said-settings"'
@@ -135,4 +135,24 @@ done
 [ "$(grep -v '^io.jinx' "$work/said---processes")" = "$(printf '%s\n' 'sees it itself no' 'stat yes' 'command yes' 'environment no' 'folder no' 'files yes' 'nonsense no' 'end of another yes' 'still there yes' 'end yes')" ] || fail 'with --processes it has others'
 wait "$victim" && fail 'what it ended runs' || true
 grep -qF "$app: refused: asking the machine for" "$work/said---processes" || fail 'the log does not have what it was refused'
+
+# Who looks around in the local network is asked about first, by the name that the gate
+# knows, and only who may ask for that at all. What speaks past the gate is not there.
+mkdir -p "$work/home/Library/Containers/io.jinx.Other"
+nearby() {
+    local who=$1 status=0
+    shift
+    cp "$here/nearby.py" "$work/home/Library/Containers/$who/"
+    JINX_CONFINE=$confine timeout 30 "$gate" --app "$who" "$@" -- "$(realpath "$(command -v python3)")" "$work/home/Library/Containers/$who/nearby.py" \
+        > "$work/said-nearby" 2>&1 < /dev/null || status=$?
+    [ "$status" = 3 ] || fail "looking around it ended with $status"
+    grep -v "^$who: \|^refused: " "$work/said-nearby"
+}
+: > "$work/said-capture"
+[ "$(nearby io.jinx.Trial --nearby)" = "$(printf '%s\n' 'how it is called refused' 'who is there answered' 'its own name refused' "avahi refused" 'says so itself refused')" ] || fail 'the one who may look around has others'
+grep -qx "asked whether io.jinx.Trial network.local may" "$work/said-capture" || fail 'nobody is asked'
+[ "$(nearby io.jinx.Other --nearby)" = "$(printf '%s\n' 'how it is called refused' 'who is there refused' 'its own name refused' "avahi refused" 'says so itself refused')" ] || fail 'a no is none'
+: > "$work/said-capture"
+[ "$(nearby io.jinx.Trial)" = "$(printf '%s\n' 'how it is called refused' 'who is there refused' 'its own name refused' "avahi refused" 'says so itself refused')" ] || fail 'who may not ask looks around'
+[ ! -s "$work/said-capture" ] || fail "the user is asked for nothing: $(cat "$work/said-capture")"
 echo 'gate.sh: passed'

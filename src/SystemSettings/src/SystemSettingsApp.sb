@@ -33,7 +33,7 @@ public fn start(_ app: App) {
     let wake = app.platform.waker
     var _look: BluetoothLook? = none
     let settings = build(app, wake: { wake.wake() }, people: { try await SystemPeople.open() }, setDark: { try await SystemAppearance.setDark($0) }, setDock: { try await SystemDock.change($0, to: $1) }, setNotices: { try await SystemNotices.change($0, to: $1) }, setLock: { try await SystemLock.change($0, to: $1) }, setSound: { try await SystemAudio.change($0) }, setEffects: { try await SystemAudio.change($0, to: $1) }, setNetwork: { try await SystemNetwork.change($0) }, setBluetooth: { try await SystemBluetooth.change($0) }, looks: { _look = $0 ? BluetoothLook() : none },
-        tellDevices: { try await SystemDevices.change($0) }, setInputs: { try await SystemDevices.change($0, to: $1) })
+        tellDevices: { try await SystemDevices.change($0) }, setInputs: { try await SystemDevices.change($0, to: $1) }, setSharing: { try await $0.tell() })
     let devices = settings.heardDevices
     SystemDevices.follow { next in
         devices.trySend(next)
@@ -49,6 +49,18 @@ public fn start(_ app: App) {
     let networks = settings.networks.heard
     SystemNetwork.follow { next in
         networks.trySend(next)
+        wake.wake()
+    }
+
+    let nearby = settings.sharing.heard
+    SystemNearby.follow { next in
+        nearby.trySend(next)
+        wake.wake()
+    }
+
+    let permissions = settings.sharing.heardPermissions
+    SystemPermissions.follow { change in
+        permissions.trySend(change)
         wake.wake()
     }
 
@@ -112,7 +124,7 @@ public fn build(
     setNotices: @escaping @Sendable async (NoticeSettings, NoticeSettings) throws -> (), setLock: @escaping @Sendable async (LockSettings, LockSettings) throws -> (),
     setSound: @escaping @Sendable async (SoundWish) throws -> (), setEffects: @escaping @Sendable async (SoundSettings, SoundSettings) throws -> (),
     setNetwork: @escaping @Sendable async (NetworkWish) throws -> (), setBluetooth: @escaping @Sendable async (BluetoothWish) throws -> (), looks: @escaping (Bool) -> (), tellDevices: @escaping @Sendable async (DeviceWish) throws -> (),
-    setInputs: @escaping @Sendable async (DeviceSettings, DeviceSettings) throws -> ()) -> Settings {
+    setInputs: @escaping @Sendable async (DeviceSettings, DeviceSettings) throws -> (), setSharing: @escaping @Sendable async (SharingWish) throws -> ()) -> Settings {
     let errands = Errands(wake)
     let users = Users(errands, open: people)
     // One may take as long as someone types, and a scan has not to wait for that.
@@ -125,7 +137,11 @@ public fn build(
         errands.run({ try await setBluetooth(wish) }, then: then)
     }, looks: looks)
 
-    let settings = Settings(users, networks, bluetooth, setDark: { isDark, then in
+    let sharing = Sharing { wish, then in
+        errands.run({ try await setSharing(wish) }, then: then)
+    }
+
+    let settings = Settings(users, networks, bluetooth, sharing, setDark: { isDark, then in
         errands.runInOrder({ try await setDark(isDark) }, then: then)
     }, setDock: { now, next, then in
         errands.runInOrder({ try await setDock(now, next) }, then: then)
@@ -173,6 +189,14 @@ public fn build(
 
         while let next = networks.heard.tryReceive() {
             networks.hear(next)
+        }
+
+        while let next = sharing.heard.tryReceive() {
+            sharing.hear(next)
+        }
+
+        while let change = sharing.heardPermissions.tryReceive() {
+            sharing.permissions.value = change.made(in: sharing.permissions.peek())
         }
 
         while let next = bluetooth.heard.tryReceive() {

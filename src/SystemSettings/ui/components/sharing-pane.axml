@@ -1,0 +1,32 @@
+@component SharingPane
+@tag sharing-pane
+@param sharing: Sharing
+<!-- What others on the local network find of this computer. -->
+<style>
+    :host { @apply flex flex-col grow min-h-0 px-5 gap-2; }
+    share-row { @apply flex items-center gap-3 py-2 border-b border-line; min-height: 44px; }
+    share-row:last-child { border-width: 0px; }
+    share-text { @apply flex flex-col grow min-w-0 gap-0.5; }
+    share-more { @apply text-[11px] text-muted; }
+    share-hint { @apply pt-2 px-1 text-[12px] text-muted; }
+</style>
+<ScrollView class="grow min-h-0">
+    <settings-card>
+        <share-row>
+            <share-text>
+                <share-name>Name of this computer</share-name>
+                <share-more>@sharing.address</share-more>
+            </share-text>
+            <TextBox class="w-56" use:name="Name of this computer" bind:value="@sharing.name"/>
+            <Button class="self-center" label="Change" isDisabled="@(!sharing.isRenamed)" on:click="@sharing.rename"/>
+        </share-row>
+        <share-row>
+            <share-text>
+                <share-name>Let others on the local network find this computer</share-name>
+                <share-more>They find its name, and what applications here offer them.</share-more>
+            </share-text>
+            <Switch use:name="Let others on the local network find this computer" isChecked="@sharing.isAnnounced.value" change:isChecked="@sharing.announce"/>
+        </share-row>
+    </settings-card>
+    <pane-problem>@sharing.problem.value</pane-problem>
+</ScrollView>

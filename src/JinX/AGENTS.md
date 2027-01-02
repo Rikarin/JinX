@@ -116,6 +116,16 @@ of it.
 listens or has a connection to a service would stay after its window has closed,
 and with it what was unlocked. Let go of that in `app.ended`.
 
+**What others on the local network offer** is `app.nearby("_ipp._tcp")`: keep it,
+bind its `services`, and they come and go with the devices. `app.announce("_scores._tcp",
+at: port)` has others find what the application offers at a port that it listens at
+already, for as long as the answer is kept. Declare `network.local` for both. The user is
+asked at the first of them, so make it where they see why: as they press Find Players,
+not as the application starts. They may say no: show `isRefused` in words, and where that
+is changed (Privacy & Security in System Settings). Connect to one of the `addresses`, the
+first first. Nothing here is a secret or proves who someone is: anyone on the network sees
+it, and may say the same.
+
 **Icons are Material Design Icons,** from Anbu's symbols
 (`SymbolLibrary.material`, as in `src/Picker/src/PickerApp.sb`), and one is drawn
 only where there is none. The recipe ships their license. Folders and files are
@@ -163,6 +173,9 @@ anbu check Hello/ui JinX/ui     # with ours, which says what `text-muted` and su
   [Hello's tests](../Hello/tests/HelloTests.sb) do: choose from the menus, press
   keys, read what is shown. `expect(app.viewProblems.isEmpty)` in every
   application: it says what is wrong in the markup.
+- What is nearby in a test is what it says: `trial.nearby.put("Lab", "_scores._tcp")`
+  and `remove`, `refuse` for a user who says no, and `offers` for what the application
+  announces ([NearbyTests.sb](tests/NearbyTests.sb)).
 - No test waits for the clock. A computer that thinks is given a depth or a
   count, never a number of seconds.
 - Look at it. Say in the report what was seen, in which theme and at which size,

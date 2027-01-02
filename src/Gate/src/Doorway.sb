@@ -4,6 +4,7 @@ import DBus
 import Sable.Concurrency
 import Sable.IO
 import Sable.Net
+import Services
 
 /// One connection of the application, and the one to the bus that it stands for.
 @immutable
@@ -17,16 +18,21 @@ final class Doorway {
     let inside: UnixStream
     let outside: UnixStream
     let writing: AsyncMutex = AsyncMutex()
+    let sending: AsyncMutex = AsyncMutex()
+
+    /// Asks the user, or whoever knows what they said before.
+    let asks: @Sendable async (AskedPermission) -> Bool
 
     /// The bus's name for it, as its first answer has it.
     let name: Mutex<String> = Mutex("")
 
-    init(_ rules: GateRules, _ files: Files, _ inside: UnixStream, _ outside: UnixStream, _ refusals: Refusals) {
+    init(_ rules: GateRules, _ files: Files, _ inside: UnixStream, _ outside: UnixStream, _ refusals: Refusals, asks: @escaping @Sendable async (AskedPermission) -> Bool = { _ in false }) {
         self.rules = rules
         self.files = files
         self.inside = inside
         self.outside = outside
         self.refusals = refusals
+        self.asks = asks
     }
 
     /// Until either side ends it.
@@ -58,15 +64,36 @@ final class Doorway {
                 continue
             }
 
-            if case .Refused(let what) = rules.outgoing(message) {
+            let verdict = rules.outgoing(message)
+            if case .Asks(let permission) = verdict {
+                // The application goes on while the user thinks.
+                let (me, call) = (self, message)
+                _ = Task.detached {
+                    if await me.asks(permission) {
+                        try? await me.send(call)
+                    } else {
+                        me.refusals.tell("\(call.destination) \(call.interface).\(call.member), which the user did not allow")
+                        try? await me.answer(call, "the user did not allow it")
+                    }
+                }
+
+                continue
+            }
+
+            if case .Refused(let what) = verdict {
                 refusals.tell(what)
                 if message.kind == .Call && !message.isOneWay { try await answer(message, "an application may not do that") }
                 continue
             }
 
             guard let sealed = rules.sealed(message) else { continue }
-            try await outside.write(sealed.encoded())
+            try await send(sealed)
         }
+    }
+
+    async fn send(_ message: Message) throws {
+        let outside = outside
+        try await sending.withLock { () async throws in try await outside.write(message.encoded()) }
     }
 
     async fn answer(_ call: Message, _ why: String) throws {

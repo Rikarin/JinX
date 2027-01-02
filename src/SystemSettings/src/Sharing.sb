@@ -1,0 +1,108 @@
+module SystemSettingsApp
+
+import JinX
+import Sable.Concurrency
+import Sable.Text
+
+/// What is changed of how others see this computer, or of what applications may do.
+@derive(Equatable)
+public union SharingWish: Sendable {
+    Rename(String)
+    Announce(Bool)
+    Permit(PermissionSettings, PermissionSettings)
+
+    /// Has the system do it.
+    async fn tell() throws {
+        match self {
+            case .Rename(let name)          => try await SystemNearby.rename(name)
+            case .Announce(let isOn)        => try await SystemNearby.setAnnounced(isOn)
+            case .Permit(let now, let next) => try await SystemPermissions.change(now, to: next)
+        }
+    }
+}
+
+/// What others on the local network find of this computer, and which applications may
+/// look for them.
+public final class Sharing {
+    public let state: Signal<NearbyState> = Signal(.unknown)
+    public let permissions: Signal<PermissionSettings> = Signal(PermissionSettings())
+    let heard: Channel<NearbyState> = Channel()
+    let heardPermissions: Channel<PermissionChange> = Channel()
+
+    /// What is typed as its name.
+    public let name: Signal<String> = Signal("")
+    public let isBusy: Signal<Bool> = Signal(false)
+
+    /// Whether others are to find it, before that is so.
+    public let isAnnounced: Signal<Bool> = Signal(false)
+
+    /// Why the last thing was not done; empty if it was.
+    public let problem: Signal<String> = Signal("")
+    public let permissionProblem: Signal<String> = Signal("")
+    let set: (SharingWish, @escaping (SystemError?) -> ()) -> ()
+
+    init(_ set: @escaping (SharingWish, @escaping (SystemError?) -> ()) -> ()) {
+        self.set = set
+    }
+
+    public fn hear(_ next: NearbyState) {
+        // What someone types stays.
+        if name.peek() == state.peek().title { name.value = next.title }
+        state.value = next
+        if !isBusy.peek() { isAnnounced.value = next.isAnnounced }
+    }
+
+    /// Whether there is another name to give.
+    public var isRenamed: Bool {
+        get {
+            let wanted = name.value.trimmed().toString()
+            return !wanted.isEmpty && wanted != state.value.title && !isBusy.value
+        }
+    }
+
+    public fn rename() {
+        if !isRenamed { return }
+        ask(.Rename(name.peek().trimmed().toString()))
+    }
+
+    public fn announce(_ isOn: Bool) {
+        if isOn == isAnnounced.peek() { return }
+        isAnnounced.value = isOn
+        ask(.Announce(isOn))
+    }
+
+    fn ask(_ wish: SharingWish) {
+        problem.value = ""
+        isBusy.value = true
+        set(wish, [weak self] { problem in
+            guard let self else { return }
+            self.isBusy.value = false
+            self.isAnnounced.value = self.state.peek().isAnnounced
+            self.problem.value = problem.map { Users.sentence($0) } ?? ""
+        })
+    }
+
+    /// What is said below the name.
+    public var address: String {
+        get {
+            let now = state.value
+            if !now.isAnnounced { return "Others do not find this computer." }
+            if now.host.isEmpty { return "Others will find this computer once it is connected." }
+            return now.isTaken ? "Another computer has this name, so others find this one at \(now.host)." : "Others find this computer at \(now.host)."
+        }
+    }
+
+    public fn allow(_ application: String, _ permission: AskedPermission, _ isOn: Bool) {
+        let now = permissions.peek()
+        if now.answer(application, permission) == isOn { return }
+        var next = now
+        next.set(application, permission, isOn)
+        permissions.value = next
+        permissionProblem.value = ""
+        set(.Permit(now, next), [weak self] { problem in
+            guard let self, let problem else { return }
+            self.permissions.value = now
+            self.permissionProblem.value = Users.sentence(problem)
+        })
+    }
+}

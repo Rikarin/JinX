@@ -34,6 +34,7 @@ actor Appearance: ServedInterface {
     async fn begin() throws {
         try await store.declare(DesktopSettings.domain, [[Appearance.declaration], DockSettings.declarations].flatMap { $0 }.toArray())
         try await store.declare(NoticeSettings.domain, NoticeSettings.declarations)
+        try await store.declare(PermissionSettings.domain, PermissionSettings.declarations)
         try await store.declare(ShellSettings.domain, ShellSettings.declarations)
         let changes = try await store.changed.values()
         _ = Task.detached {

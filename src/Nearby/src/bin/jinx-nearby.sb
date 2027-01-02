@@ -1,0 +1,101 @@
+module Main
+
+import DBus
+import NearbyKeeping
+import Sable.Concurrency
+import Sable.IO
+import Sable.Process
+import ServiceHost
+
+let usage = """
+    usage: jinx-nearby [name [<text>] | announce on|off | list <kind> | offer <name> <kind> <port> [<key>=<value>…]]
+
+    The local network: io.jinx.Nearby on the system's D-Bus.
+    name      what others see this computer as, or what it is to be from now on
+    announce  whether others find this computer, and what it offers
+    list      who offers that, such as _ipp._tcp, and follows them until it is stopped
+    offer     has others find what listens at a port, until it is stopped
+    """
+
+async fn main() -> Int {
+    let arguments = Environment.arguments()
+    if arguments == ["prepare"] {
+        do {
+            try NearbyFiles().prepare()
+            return 0
+        } catch {
+            Console.writeErrorLine("jinx-nearby: \(error)")
+            return 1
+        }
+    }
+
+    if !arguments.isEmpty { return await ask(arguments) }
+    await ServiceHost(.System).run { service in
+        let logger = service.logger("nearby")
+        let keeper = NearbyKeeper(service.connection, said: { logger.log(.Info, $0, []) }, allows: { try await service.allows("io.jinx.nearby.change", $0) })
+        try await keeper.begin()
+        service.serve(NearbyServer(keeper))
+    }
+}
+
+async fn ask(_ arguments: String[]) -> Int {
+    do {
+        let connection = try await Connection.system()
+        defer {
+            connection.close()
+        }
+
+        // There may be nothing new for long.
+        let nearby = NearbyClient(connection, patience: .hours(24))
+        let more = arguments.dropFirst(1).toArray()
+        match (arguments[0], more.count) {
+            case ("name", 0) => {
+                let state = try await nearby.state()
+                print("\(state.title)\t\(state.isAnnounced ? state.host : "not announced")\(state.isTaken ? "\ttaken" : "")")
+            }
+            case ("name", 1)                                               => try await nearby.rename(more[0])
+            case ("announce", 1) where more[0] == "on" || more[0] == "off" => try await nearby.setAnnounced(more[0] == "on")
+            case ("list", 1)                                               => try await list(nearby, more[0])
+            case ("offer", _) where more.count >= 3 => {
+                guard let port = try? Int.parse(more[2]) else {
+                    Console.writeErrorLine(usage)
+                    return 2
+                }
+
+                print("offered\t\(try await nearby.announce(more[0], more[1], port, more.dropFirst(3).toArray()))")
+                try Console.flush()
+                await connection.untilClosed()
+            }
+            case _ => {
+                Console.writeErrorLine(usage)
+                return 2
+            }
+        }
+
+        return 0
+    } catch let error as ServiceError {
+        Console.writeErrorLine("jinx-nearby: \(error.message)")
+    } catch {
+        Console.writeErrorLine("jinx-nearby: \(error)")
+    }
+
+    return 1
+}
+
+/// A line for each that comes or is another, and for each that goes.
+async fn list(_ nearby: NearbyClient, _ kind: String) throws {
+    var last = NearbyList { number: 0, services: [] }
+    while true {
+        let next = try await nearby.services(kind, last.number)
+        for one in last.services where !next.services.contains(where: { $0.name == one.name }) {
+            print("gone\t\(one.name)")
+        }
+
+        for one in next.services where !last.services.contains(one) {
+            print("there\t\(one.name)\t\(one.host)\t\(one.port)\t\(one.addresses.joined(separator: " "))\t\(one.details.joined(separator: " "))\(one.isOwn ? "\town" : "")")
+        }
+
+        try Console.flush()
+        last = next
+    }
+}

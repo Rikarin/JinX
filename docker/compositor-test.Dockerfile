@@ -134,6 +134,7 @@ RUN jinx-try Sound 'sable fmt --check' 'sable test --locked --offline' \
       'sable build --release --locked --offline && for _ in 1 2 3; do tests/sound.sh target/release/jinx-sound && tests/closed.sh; done'
 RUN jinx-try Network 'sable fmt --check' 'sable test --locked --offline' 'sable build --release --locked --offline'
 RUN jinx-try Bluetooth 'sable fmt --check' 'sable test --locked --offline' 'sable build --release --locked --offline'
+RUN jinx-try Nearby 'sable fmt --check' 'sable test --locked --offline' 'sable build --release --locked --offline'
 RUN jinx-try Shell './generate.sh /protocol && sable build --release --locked --offline' 'sable fmt --check package.sb src/*.sb' \
  && for test in shell menus names desktop dock application switch system status approval search overview login lock; do \
       jinx-try Shell "for _ in 1 2 3; do tests/$test.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Compositor/target/release/compositor-test-client /work/Settings/target/release/jinx-settings; done"; done \
@@ -143,6 +144,7 @@ RUN jinx-try Shell './generate.sh /protocol && sable build --release --locked --
       'for _ in 1 2 3; do tests/controls.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Settings/target/release/jinx-settings /work/Compositor/target/release/compositor-test-client; done' \
       'for _ in 1 2 3; do tests/capture.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Settings/target/release/jinx-settings /work/Compositor/target/release/compositor-test-client; done' \
       'for _ in 1 2 3; do tests/devices.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Settings/target/release/jinx-settings /work/Compositor/target/release/compositor-test-client; done' \
+      'for _ in 1 2 3; do tests/permissions.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Settings/target/release/jinx-settings /work/Compositor/target/release/compositor-test-client; done' \
       'for _ in 1 2 3; do tests/sound.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Settings/target/release/jinx-settings /work/Compositor/target/release/compositor-test-client /work/Sound/target/release/jinx-sound; done' \
       'for _ in 1 2 3; do tests/wifi.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Settings/target/release/jinx-settings /work/Compositor/target/release/compositor-test-client /work/Network/target/release/jinx-network; done' \
       'for _ in 1 2 3; do tests/bluetooth.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Settings/target/release/jinx-settings /work/Compositor/target/release/compositor-test-client /work/Bluetooth/target/release/jinx-bluetooth; done'
@@ -153,7 +155,9 @@ RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends libvulk
 # The network as it is, and what is at the other end of the cable. Its test needs more
 # of the kernel: scripts/test-compositor.sh.
 RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
-      systemd polkitd nftables iproute2 iputils-ping dnsmasq-base ncat wireguard-tools && rm -rf /var/lib/apt/lists/*
+      systemd polkitd nftables iproute2 iputils-ping dnsmasq-base ncat wireguard-tools \
+      `# and what finds others on it` \
+      avahi-daemon libnss-mdns libnss-myhostname procps && rm -rf /var/lib/apt/lists/*
 # With the checks of all recipes, which are written there. Last, since any change
 # to a recipe has it run again.
 COPY base/recipes /recipes

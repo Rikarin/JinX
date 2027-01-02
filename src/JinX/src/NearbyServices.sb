@@ -1,0 +1,273 @@
+module JinX
+
+public import Anbu.Reactive
+import Platform
+import Sable.Concurrency
+public import Services.{ NearbyService }
+
+/// Who offers something on the local network, as they come and go: printers, screens,
+/// the same application on another computer. `App.nearby` gives one, and it is looked for
+/// as long as that is kept.
+///
+/// The user is asked before the first look, and the list is empty until they said yes.
+/// The application declares `network.local` for it.
+public final class NearbyServices {
+    /// What it speaks, as "_ipp._tcp".
+    public let kind: String
+    public let services: Signal<NearbyService[]> = Signal([])
+
+    /// Whether the user did not allow it. What an application then says is where they can
+    /// change that: in the settings, below Privacy.
+    public let isRefused: Signal<Bool> = Signal(false)
+    let heard: Channel<NearbyNews> = Channel()
+    let end: Channel<Bool> = Channel()
+
+    init(_ kind: String) {
+        self.kind = kind
+    }
+
+    deinit {
+        end.close()
+    }
+
+    fn turn() {
+        while let news = heard.tryReceive() {
+            match news {
+                case .Services(let all) => {
+                    isRefused.value = false
+                    if all != services.peek() { services.value = all }
+                }
+                case .Refused => {
+                    isRefused.value = true
+                    services.value = []
+                }
+                case _ => services.value = []
+            }
+        }
+    }
+}
+
+/// What an application offers others on the local network. `App.announce` gives one, and
+/// others find it for as long as that is kept and the application runs.
+public final class NearbyOffer {
+    /// What others see it as; empty until they do. Another may have had the name that was
+    /// wished for. Should another take it later, `App.nearby` has the new one, as its own.
+    public let name: Signal<String> = Signal("")
+
+    /// Whether the user did not allow it, and why else nobody finds it; empty if they do.
+    public let isRefused: Signal<Bool> = Signal(false)
+    public let problem: Signal<String> = Signal("")
+    let heard: Channel<NearbyNews> = Channel()
+    let end: Channel<Bool> = Channel()
+
+    init() { }
+
+    deinit {
+        end.close()
+    }
+
+    fn turn() {
+        while let news = heard.tryReceive() {
+            match news {
+                case .Named(let name) => {
+                    self.name.value = name
+                    isRefused.value = false
+                    problem.value = ""
+                }
+                case .Refused => {
+                    name.value = ""
+                    isRefused.value = true
+                }
+                case .Failed(let why) => {
+                    name.value = ""
+                    problem.value = why
+                }
+                case .Services(_) => ()
+            }
+        }
+    }
+}
+
+/// What is heard of the local network, on another thread.
+package union NearbyNews: Sendable {
+    Services(NearbyService[])
+    Named(String)
+    Refused
+    Failed(String)
+}
+
+/// What an application wants others to find.
+package struct NearbyWish: Sendable {
+    package let name: String
+    package let kind: String
+    package let port: Int
+    package let details: String[]
+}
+
+/// Where an application hears of the local network: of the system, or in a trial of what
+/// a test says. Both go on until `end` is closed.
+package protocol NearbySource: Sendable {
+    fn look(for kind: String, until end: Channel<Bool>, _ told: @escaping @Sendable (NearbyNews) -> ())
+    fn offer(_ wish: NearbyWish, until end: Channel<Bool>, _ told: @escaping @Sendable (NearbyNews) -> ())
+}
+
+extension App {
+    /// Who offers that on the local network: "_ipp._tcp" are printers. It is followed for
+    /// as long as what this gives is kept.
+    ///
+    /// ```sable ignore
+    /// let others = app.nearby("_scores._tcp")
+    /// // In the markup: @each(one in page.others.services.value)
+    /// ```
+    public fn nearby(_ kind: String) -> NearbyServices {
+        let made = NearbyServices(kind)
+        let (heard, waker) = (made.heard, platform.waker)
+        turns.append([weak made] {
+            made?.turn()
+            return made !== none
+        })
+
+        nearbySource.look(for: kind, until: made.end) { news in
+            heard.trySend(news)
+            waker.wake()
+        }
+
+        return made
+    }
+
+    /// Lets others on the local network find what this application listens for at a port,
+    /// for as long as what this gives is kept. Without a name it has the computer's. The
+    /// port is open to the local network for that long, and to nobody else.
+    ///
+    /// ```sable ignore
+    /// let offer = app.announce("_scores._tcp", at: 8631, details: ["version": "1"])
+    /// ```
+    public fn announce(_ kind: String, at port: Int, name: String = "", details: [String: String] = [:]) -> NearbyOffer {
+        let made = NearbyOffer()
+        let (heard, waker) = (made.heard, platform.waker)
+        turns.append([weak made] {
+            made?.turn()
+            return made !== none
+        })
+
+        let wish = NearbyWish { name: name, kind: kind, port: port, details: details.map { "\($0.0)=\($0.1)" }.toArray().sorted() }
+        nearbySource.offer(wish, until: made.end) { news in
+            heard.trySend(news)
+            waker.wake()
+        }
+
+        return made
+    }
+}
+
+/// The local network of a trial, where a test says who is there.
+///
+/// ```sable ignore
+/// trial.nearby.put("Lab", "_scores._tcp", host: "lab.local", port: 8631)
+/// trial.turn()
+/// ```
+@immutable
+public final class NearbyTrial: NearbySource {
+    struct Looker: Sendable {
+        let kind: String
+        let told: @Sendable (NearbyNews) -> ()
+    }
+
+    struct State {
+        var services: NearbyService[] = []
+        var offers: [Int: NearbyService] = [:]
+        var lookers: [Int: Looker] = [:]
+        var count: Int = 0
+        var isRefused: Bool = false
+    }
+
+    let state: Mutex<State> = Mutex(State())
+
+    init() { }
+
+    /// Another device that offers something, or the one of that name as it is from now on.
+    public fn put(_ name: String, _ kind: String, host: String = "other.local", port: Int = 1, addresses: String[] = ["192.168.1.2"], details: String[] = []) {
+        let one = NearbyService { name: name, kind: kind, host: host, port: port, addresses: addresses, details: details, isOwn: false }
+        state.withLock { state in
+            state.services.removeAll { $0.name == name && $0.kind == kind }
+            state.services.append(one)
+        }
+
+        tell()
+    }
+
+    public fn remove(_ name: String) {
+        state.withLock { $0.services.removeAll { $0.name == name } }
+        tell()
+    }
+
+    /// The user does not allow what is asked for from now on.
+    public fn refuse() => state.withLock { $0.isRefused = true }
+
+    /// What the application offers by now.
+    public var offers: NearbyService[] => state.withLock { state in
+        state.offers.keys.sorted().map { state.offers[$0]! }.toArray()
+    }
+
+    /// How many are looked for.
+    public var looks: Int => state.withLock { $0.lookers.count }
+
+    fn tell() {
+        let (lookers, services) = state.withLock { state in
+            (state.lookers.values.toArray(), [state.services, state.offers.values.toArray()].flatMap { $0 }.toArray().sorted { $0.name < $1.name }.toArray())
+        }
+
+        for one in lookers {
+            one.told(.Services(services.filter { $0.kind == one.kind }.toArray()))
+        }
+    }
+
+    fn until(_ end: Channel<Bool>, _ then: @escaping @Sendable () -> ()) {
+        _ = Task.detached {
+            _ = await end.receive()
+            then()
+        }
+    }
+
+    package fn look(for kind: String, until end: Channel<Bool>, _ told: @escaping @Sendable (NearbyNews) -> ()) {
+        let given: Int? = state.withLock { state in
+            if state.isRefused { return none }
+            state.count += 1
+            state.lookers[state.count] = Looker(kind: kind, told: told)
+            return state.count
+        }
+
+        guard let number = given else {
+            told(.Refused)
+            return
+        }
+
+        tell()
+        let me = self
+        until(end) { me.state.withLock { $0.lookers[number] = none } }
+    }
+
+    package fn offer(_ wish: NearbyWish, until end: Channel<Bool>, _ told: @escaping @Sendable (NearbyNews) -> ()) {
+        let given: (number: Int, name: String)? = state.withLock { state in
+            if state.isRefused { return none }
+            var name = wish.name.isEmpty ? "This Computer" : wish.name
+            if state.services.contains(where: { $0.name == name && $0.kind == wish.kind }) { name += " #2" }
+            state.count += 1
+            state.offers[state.count] = NearbyService { name: name, kind: wish.kind, host: "this.local", port: wish.port, addresses: ["192.168.1.1"], details: wish.details, isOwn: true }
+            return (state.count, name)
+        }
+
+        guard let made = given else {
+            told(.Refused)
+            return
+        }
+
+        told(.Named(made.name))
+        tell()
+        let me = self
+        until(end) {
+            me.state.withLock { $0.offers[made.number] = none }
+            me.tell()
+        }
+    }
+}

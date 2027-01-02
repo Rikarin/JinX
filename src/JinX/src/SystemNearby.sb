@@ -1,0 +1,141 @@
+module JinX
+
+import Sable.Concurrency
+import Sable.IO
+import Sable.Time
+public import Services.{ NearbyState, PermissionChange, PermissionSettings, AskedPermission }
+import Services
+
+/// What this computer is called on the local network, for the settings of the system:
+/// others are not told. An application finds who is there by `App.nearby`.
+public enum SystemNearby {
+    /// Tells how it is, and again each time it is other, on a thread of its own; nothing
+    /// where there is no such service.
+    public static fn follow(_ told: @escaping @Sendable (NearbyState) -> ()) {
+        _ = Task.detached {
+            do {
+                try await NearbyState.follow(try await Connection.system(), told)
+            } catch {
+                Console.writeErrorLine("what this computer is called is not known: \(error)")
+            }
+        }
+    }
+
+    /// Calls it something else, which waits for an administrator's password.
+    public static async fn rename(_ title: String) throws => try await ask { try await $0.rename(title) }
+
+    /// Whether others find it.
+    public static async fn setAnnounced(_ isOn: Bool) throws => try await ask { try await $0.setAnnounced(isOn) }
+
+    static async fn ask(_ what: @Sendable async (NearbyClient) throws -> ()) throws {
+        let connection = try await Connection.system()
+        defer {
+            connection.close()
+        }
+
+        do {
+            // Someone types meanwhile.
+            try await what(NearbyClient(connection, patience: .minutes(2)))
+        } catch let error as ServiceError {
+            throw SystemError(error.message, isRefused: error.name == ServiceError.accessDenied)
+        }
+    }
+}
+
+/// What the user said applications may do, for the settings of the system.
+public enum SystemPermissions {
+    /// Tells it, and again each time it is changed by whoever, on a thread of its own.
+    public static fn follow(_ told: @escaping @Sendable (PermissionChange) -> ()) {
+        _ = Task.detached {
+            do {
+                try await PermissionSettings.follow(try await Connection.session()) { values in
+                    told(PermissionChange(values))
+                }
+            } catch {
+                Console.writeErrorLine("what applications may do is not known: \(error)")
+            }
+        }
+    }
+
+    /// Has it be otherwise. What is the same in both is not written.
+    public static async fn change(_ now: PermissionSettings, to next: PermissionSettings) throws {
+        let connection = try await Connection.session()
+        defer {
+            connection.close()
+        }
+
+        let values = next.values(besides: now)
+        if !values.isEmpty { try await SettingsClient(connection).write(PermissionSettings.domain, values) }
+    }
+}
+
+/// The local network of the system, for an application on the desktop.
+@immutable
+final class NearbyLink: NearbySource {
+    /// The user is asked the first time, and thinks; and there may be nothing new for long.
+    static let patience: Duration = .seconds(24 * 3600)
+
+    fn look(for kind: String, until end: Channel<Bool>, _ told: @escaping @Sendable (NearbyNews) -> ()) {
+        follow(until: end, told) { connection in
+            let nearby = NearbyClient(connection, patience: NearbyLink.patience)
+            var number = 0
+            while true {
+                let list = try await nearby.services(kind, number)
+                number = list.number
+                told(.Services(list.services))
+            }
+        }
+    }
+
+    fn offer(_ wish: NearbyWish, until end: Channel<Bool>, _ told: @escaping @Sendable (NearbyNews) -> ()) {
+        follow(until: end, told) { connection in
+            let name = "org.freedesktop.DBus"
+            let owners = try await connection.signals(from: name, "/org/freedesktop/DBus", name, "NameOwnerChanged")
+            told(.Named(try await NearbyClient(connection, patience: NearbyLink.patience).announce(wish.name, wish.kind, wish.port, wish.details)))
+            // One that was started anew has to be told again.
+            for await owner in owners {
+                if let said = try? owner.values(), said.count == 3, said[0].text == "io.jinx.Nearby" { return }
+            }
+        }
+    }
+
+    /// Does it on a connection of its own, and again where the service went, until the end.
+    fn follow(until end: Channel<Bool>, _ told: @escaping @Sendable (NearbyNews) -> (), _ does: @escaping @Sendable async (Connection) throws -> ()) {
+        let (bus, isOver): (Mutex<Connection?>, Mutex<Bool>) = (Mutex(none), Mutex(false))
+        _ = Task.detached {
+            _ = await end.receive()
+            isOver.withLock { $0 = true }
+            bus.withLock { $0?.close() }
+        }
+
+        _ = Task.detached {
+            while !isOver.withLock({ $0 }) {
+                do {
+                    let connection = try await Connection.system()
+                    defer {
+                        connection.close()
+                    }
+
+                    bus.withLock { $0 = connection }
+                    if isOver.withLock({ $0 }) { return }
+                    try await does(connection)
+                } catch let error as ServiceError {
+                    if isOver.withLock({ $0 }) { return }
+                    if error.name == ServiceError.accessDenied {
+                        told(.Refused)
+                        return
+                    }
+
+                    told(.Failed(error.message))
+                    // It was no kind, or nothing listens there: it is no better the next time.
+                    if error.name == ServiceError.invalidArguments { return }
+                } catch {
+                    if isOver.withLock({ $0 }) { return }
+                    told(.Failed("\(error)"))
+                }
+
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
+    }
+}
