@@ -25,7 +25,6 @@ PowerShell. JinX keeps its build system and its base, and does the rest again.
 | `toolchain/` | The cross compiler (a pinned LLVM release) and the glibc sysroot, for arm64 and x86_64 |
 | `base/recipes/` | One recipe for each package of the base system; [how to write one](base/recipes/README.md) |
 | `base/sources.json` | Every upstream archive, pinned by version and sha256 |
-| `src/ProtocolScanner/` | Writes the Sable that serves a Wayland protocol from the protocol's XML |
 | `src/Shell/` | The desktop shell: so far the wallpaper and the bar at the top, on every screen |
 | `src/Splash/` | The bar under the logo while the system starts |
 | `src/TopBar/` | That bar: the system's menu, the active application's, one under its name, Help with its search, and the clock |
@@ -71,6 +70,9 @@ PowerShell. JinX keeps its build system and its base, and does the rest again.
 | `src/Network/` | `jinx-network`, which has systemd-networkd, iwd, WireGuard and the firewall do what the user wants, and says how the computer is connected |
 | `src/Bluetooth/` | `jinx-bluetooth`, which has BlueZ connect the devices that the user wants, and asks what a pairing needs |
 | `src/Nearby/` | `jinx-nearby`, which has Avahi find what others on the local network offer, and announce this computer and what its applications offer |
+| `src/Printing/` | `jinx-printing`, which has CUPS print for the user, and finds the printers that need no driver |
+| `src/PrintPanel/` | The dialog for how something is printed, for every application |
+| `src/PrintPages/` | `jinx-print-pages`, which makes the pages of a text, as a PDF file |
 | `src/DeviceLink/` | The displays, lights, keyboards and pointers of the desktop, as the shell offers them on the session's bus, and what its battery says |
 | `src/PowerMode/` | `jinx-power-mode`, which has the computer save power |
 | `src/SystemInfo/` | `jinx-system-info`, the first of them: what system this is |

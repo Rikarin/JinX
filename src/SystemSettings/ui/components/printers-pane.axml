@@ -1,0 +1,52 @@
+@component PrintersPane
+@tag printers-pane
+@param printers: Printers
+<!-- The printers on the local network, and what is being printed. -->
+<style>
+    :host { @apply flex flex-col grow min-h-0 px-5 gap-2; }
+    printers-title { @apply pb-2 px-1 font-semibold; }
+    printers-title.second { @apply pt-5; }
+    printers-hint { @apply pt-2 px-1 text-[12px] text-muted; }
+    printer-row { @apply flex items-center gap-3 py-2 border-b border-line; min-height: 44px; }
+    printer-row:last-child { border-width: 0px; }
+    printer-row icon { @apply shrink-0 text-muted; width: 22px; height: 22px; }
+    printer-text { @apply flex flex-col grow min-w-0 gap-0.5; }
+    printer-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    printer-more { @apply text-[11px] text-muted; }
+    printer-more:empty { display: none; }
+</style>
+<ScrollView class="grow min-h-0">
+    <printers-title>Printers on the local network</printers-title>
+    @if (found.isEmpty) {
+        <printers-hint>@none_</printers-hint>
+    } else {
+        <settings-card>
+            @for (var printer in found) {
+                <printer-row key="@printer.name">
+                    <Icon name="@icon(printer)"/>
+                    <printer-text>
+                        <printer-name>@printer.name</printer-name>
+                        <printer-more>@printers.remark(printer)</printer-more>
+                    </printer-text>
+                </printer-row>
+            }
+        </settings-card>
+        <printers-hint>Printers that print without a driver are found by themselves. Choose one as you print.</printers-hint>
+    }
+    @if (!printers.jobs.value.isEmpty) {
+        <printers-title class="second">Being printed</printers-title>
+        <settings-card>
+            @for (var job in printers.jobs.value) {
+                <PrintRow key="@job.id" printers="@printers" job="@job"/>
+            }
+        </settings-card>
+    }
+    <pane-problem>@printers.problem.value</pane-problem>
+</ScrollView>
+
+@code {
+    var found: Printer[] => printers.all.value ?? []
+    var none_: String => printers.all.value == none ? "Looking for printers…" : "There is none that is on and in the same network as this computer."
+
+    fn icon(_ printer: Printer) -> String => printer.isUsable ? "mdi-printer" : "mdi-printer-alert"
+}

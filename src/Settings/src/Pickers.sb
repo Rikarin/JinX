@@ -5,7 +5,6 @@ import Folders
 import Sable.Concurrency
 import Sable.Diagnostics
 import Sable.IO
-import Sable.Net
 import Sable.Text
 import ServiceHost
 
@@ -111,25 +110,5 @@ final class Pickers: ServedInterface {
 
     /// Asks the window's program, and waits for as long as the user takes. None is
     /// that there was no window.
-    static async fn show(_ asked: PickRequest, on socket: String) -> PickAnswer? {
-        do {
-            let stream = try await UnixStream.connect(socket)
-            // It ends when this does, however that is.
-            defer {
-                stream.close()
-            }
-
-            try await stream.write("\(asked.text())\n".utf8.toArray())
-            var heard: U8[] = []
-            while !heard.contains(10) {
-                let more = try await stream.read(upTo: 65536)
-                if more.isEmpty { return none }
-                heard.append(contentsOf: more)
-            }
-
-            return PickAnswer.parse(.fromUtf8Lossy(heard))
-        } catch {
-            return none
-        }
-    }
+    static async fn show(_ asked: PickRequest, on socket: String) -> PickAnswer? => (await ask(asked.text(), on: socket)).flatMap { PickAnswer.parse($0) }
 }

@@ -197,6 +197,11 @@ for essential in usr/lib/libwlroots-0.19.so \
                  usr/lib/systemd/system/jinx-crash-reports.service \
                  usr/bin/jinx-picker \
                  usr/lib/systemd/system/jinx-picker.socket \
+                 usr/bin/cupsd \
+                 usr/bin/jinx-printing \
+                 usr/lib/jinx/jinx-print-panel \
+                 usr/lib/jinx/jinx-print-pages \
+                 usr/lib/systemd/system/jinx-print-panel.socket \
                  usr/lib/jinx/applications/Hello.app/Contents/Bin/hello \
                  usr/lib/jinx/applications/Calculator.app/Contents/Bin/calculator \
                  usr/lib/jinx/applications/Chess.app/Contents/Bin/chess \

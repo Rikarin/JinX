@@ -1,0 +1,137 @@
+module PrintPanelTests
+
+import JinX
+import PrintPanel
+import Sable.Concurrency
+import Sable.Testing
+import Services
+
+fn printer(_ name: String, usable: Bool = true) -> Printer => Printer {
+    name: name, place: "Hall", model: "Inkling 3", address: "ipps://\(name).local:631/ipp/print", hasColor: true, hasTwoSides: true, isUsable: usable,
+}
+
+let able: PrinterDetails = PrinterDetails { papers: [.letter, .a4], paper: PrintPaper.letter.name, hasColor: true, hasTwoSides: true }
+
+fn shown(_ question: PrintQuestion = PrintQuestion("Notes"), before: PrintSettings = PrintSettings(), _ body: (AppTrial, PrintChoice) -> ()) {
+    let choice = PrintChoice(question, before: before)
+    let trial = AppTrial(.Question(PrintPanel.size), views: views()) { app in build(app, choice) }
+    expect(trial.app.viewProblems.isEmpty, "\(trial.app.viewProblems)")
+    body(trial, choice)
+    trial.end()
+}
+
+fn tell(_ trial: AppTrial, _ choice: PrintChoice, _ news: PrintNews) {
+    choice.news.trySend(news)
+    trial.turn()
+}
+
+fn order(_ choice: PrintChoice) -> PrintOrder? {
+    guard case .Print(let order)? = choice.answer.wish else { return none }
+    return order
+}
+
+@test
+fn theOnlyPrinterIsTakenAndPrints() {
+    shown { trial, choice in
+        let asked = Mutex<String[]>([])
+        choice.asks = { one in
+            asked.withLock { $0.append(one.name) }
+        }
+
+        expect(choice.remark == "Looking for printers…" && !choice.canPrint)
+        tell(trial, choice, .Printers([printer("Office")]))
+        expect(asked.withLock { $0 } == ["Office"] && !choice.canPrint, "it was not asked yet what it can do")
+        // Of another, which is not chosen any more.
+        tell(trial, choice, .Details("ipps://Other", able))
+        expect(!choice.canPrint)
+        tell(trial, choice, .Details(printer("Office").address, able))
+        expect(choice.paper.value == .letter && choice.canPrint)
+        choice.copies.value = 2
+        trial.click("Print")
+        let made = order(choice)
+        expect(made?.copies == 2 && made?.pages == "" && made?.isColor == true && made?.isTwoSided == false && made?.paper == PrintPaper.letter.name)
+        expect(choice.used?.printer == "Office" && choice.answer.paper == .letter)
+        // As it gets to who asked.
+        expect(PrintAnswer.parse(choice.answer.text())?.paper == choice.answer.paper)
+    }
+}
+
+@test
+fn aPrinterIsChosenByTheUserWhereThereAreMore() {
+    shown { trial, choice in
+        tell(trial, choice, .Printers([printer("Attic"), printer("Old", usable: false), printer("Office")]))
+        expect(choice.printer.value == none && choice.remark == "Choose a printer.")
+        choice.choose("Old")
+        expect(choice.printer.value == none, "one that needs a driver")
+        choice.choose("Office")
+        tell(trial, choice, .Details(printer("Office").address, none))
+        expect(choice.remark == "It does not answer. It may be off." && !choice.canPrint)
+        // It goes, and is not replaced by another.
+        tell(trial, choice, .Printers([printer("Attic")]))
+        tell(trial, choice, .Printers([printer("Attic")]))
+        expect(choice.printer.value == none)
+    }
+
+    var last = PrintSettings()
+    last.printer = "Office"
+    last.paper = PrintPaper.a4.name
+    shown(before: last) { trial, choice in
+        tell(trial, choice, .Printers([printer("Attic")]))
+        expect(choice.printer.value == none, "nothing is printed where nobody looks for it")
+        tell(trial, choice, .Printers([printer("Attic"), printer("Office")]))
+        tell(trial, choice, .Details(printer("Office").address, able))
+        expect(choice.printer.value?.name == "Office" && choice.paper.value == .a4)
+    }
+}
+
+@test
+fn onlyPagesThatAreSomeArePrinted() {
+    shown { trial, choice in
+        tell(trial, choice, .Printers([printer("Office")]))
+        tell(trial, choice, .Details(printer("Office").address, able))
+        choice.isPart.value = true
+        expect(!choice.canPrint)
+        choice.pages.value = "two"
+        trial.turn()
+        trial.click("Print")
+        expect(choice.answer.wish == none)
+        choice.pages.value = "3, 1-2"
+        trial.turn()
+        trial.click("Print")
+        expect(order(choice)?.pages == "1-2,3")
+    }
+}
+
+@test
+fn aPdfFileNeedsNoPrinter() {
+    shown(PrintQuestion("a/b")) { trial, choice in
+        let places = Mutex<String[]>([])
+        choice.places = { name in
+            places.withLock { $0.append(name) }
+        }
+
+        tell(trial, choice, .Printers([]))
+        choice.isLandscape.value = true
+        trial.click("Save as PDF…")
+        expect(places.withLock { $0 } == ["a-b.pdf"])
+        tell(trial, choice, .Place(none))
+        expect(choice.answer.wish == none)
+        trial.click("Save as PDF…")
+        tell(trial, choice, .Place("/home/ada/b.pdf"))
+        expect(choice.answer == PrintAnswer(.Save("/home/ada/b.pdf"), on: .a4, isLandscape: true) && choice.used == none)
+        expect(PrintAnswer.parse(choice.answer.text()) == choice.answer)
+    }
+}
+
+@test
+fn itIsClosed() {
+    shown { trial, choice in
+        trial.press(.Escape, [])
+        expect(choice.answer.wish == none)
+        expect(PrintAnswer.parse(choice.answer.text())?.wish == none)
+    }
+
+    for wrong in ["", "[]x", "{\"paper\": \"x\", \"size\": [\"0\", \"1\", \"1\"], \"save\": \"/x\"}"] {
+        expect(PrintAnswer.parse(wrong)?.wish == none, wrong)
+    }
+}

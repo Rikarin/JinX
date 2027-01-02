@@ -1,0 +1,22 @@
+import Sable.Build
+
+// The window in which the user says how something is printed, or that it is saved as a PDF
+// file. The system shows it, outside the application: src/Settings asks it for the desktop
+// portal, and the application learns only the paper.
+
+let manifest = Package {
+    name: "print-panel",
+    version: "0.1.0",
+    publish: false,
+    targets: [
+        // Apart from the program, so that the tests can build it.
+        .library(path: "src/PrintPanel.sb"),
+        .executable("jinx-print-panel", path: "src/bin/jinx-print-panel.sb"),
+    ],
+    generatorInputs: ["ui/"],
+    dependencies: [
+        .path("jinx", "../JinX"),
+        .path("services", "../Services"),
+        .path("dbus", "../DBus"),
+    ],
+}

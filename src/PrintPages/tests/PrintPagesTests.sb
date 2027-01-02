@@ -1,0 +1,39 @@
+module PrintPagesTests
+
+import Pdf
+import PrintPages
+import Sable.Testing
+import Sable.Text
+import Services
+
+/// The pages as pictures, of a task as it gets there.
+fn pages(_ text: PrintText, landscape: Bool = false) throws -> String[] {
+    useSystemFonts()
+    let task = PrintTask("Notes “1”", text, width: landscape ? 29700 : 21000, height: landscape ? 21000 : 29700, margin: 2000)
+    let made = document(of: PrintTask.parse(task.json())!)
+    expect(String.fromUtf8Lossy(try made.generatePdf()).hasPrefix("%PDF-"))
+    return try made.generateSvg()
+}
+
+@test
+fn aTextIsAsManyPagesAsItNeeds() throws {
+    expect((try pages(PrintText("One\n\nthree"))).count == 1)
+    let long = PrintText((0..<200).map { "Line \($0)" }.toArray().joined(separator: "\n"))
+    expect((try pages(long)).count > 2)
+    expect((try pages(PrintText(""))).count == 1, "an empty one too")
+}
+
+@test
+fn thePageLiesAsThePaperDoes() throws {
+    expect((try pages(PrintText("a")))[0].contains("viewBox=\"0 0 595"))
+    expect((try pages(PrintText("a"), landscape: true))[0].contains("viewBox=\"0 0 841"))
+}
+
+@test
+fn aTaskComesAsItWasSent() {
+    let task = PrintTask("“a”\n", PrintText([[PrintSpan("x", isBold: true), PrintSpan("ü\t", isItalic: true, isUnderlined: true, isStruck: true)], []], size: 12.5, isMonospaced: true), width: 100, height: 200, margin: 10)
+    expect(PrintTask.parse(task.json()) == task)
+    for wrong in ["", "{}", task.json().replacing("\"100\"", with: "\"20\""), task.json().replacing("12.5", with: "0")] {
+        expect(PrintTask.parse(wrong) == none, wrong)
+    }
+}

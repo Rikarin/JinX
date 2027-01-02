@@ -1,0 +1,35 @@
+module PrintingTests
+
+import JinX
+import Sable.Testing
+
+@test
+fn whatIsPrintedIsSeenInATrial() {
+    let trial = AppTrial { _ in }
+    let run = trial.app.print("Notes", PrintText("One\ntwo"))
+    trial.turn()
+    expect(run.state.value == .Done)
+    expect(trial.printing.texts.map { $0.title }.toArray() == ["Notes"])
+    expect(trial.printing.texts[0].text.paragraphs.map { $0[0].text }.toArray() == ["One", "two"])
+
+    trial.printing.use(842, 595)
+    let pages = trial.app.print("Drawing", pages: { sheet in [U8(sheet.width > sheet.height ? 1 : 0)] })
+    trial.turn()
+    expect(pages.state.value == .Done && trial.printing.pages.map { $0.file }.toArray() == [[1]])
+    trial.end()
+}
+
+@test
+fn theUserMayCloseTheDialogAndIsToldWhatGoesWrong() {
+    let trial = AppTrial { _ in }
+    trial.printing.fail("The printer is on fire.")
+    let failed = trial.app.print("Notes", PrintText("One"))
+    trial.turn()
+    expect(failed.state.value == .Failed("The printer is on fire."))
+    expect(trial.app.document.openOverlays.count == 1)
+    trial.printing.cancel()
+    let closed = trial.app.print("Notes", PrintText("One"))
+    trial.turn()
+    expect(closed.state.value == .Canceled && trial.printing.texts.isEmpty)
+    trial.end()
+}

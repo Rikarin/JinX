@@ -1,0 +1,239 @@
+module Services
+
+import DBus
+import Sable.Concurrency
+import Sable.Math
+import Sable.Text
+
+/// A printer on the local network, by what it says of itself.
+@record
+@derive(Equatable)
+public struct Printer: Sendable {
+    /// As its owner calls it: "Office Printer".
+    public var name: String
+
+    /// Where it stands; empty where nobody said so.
+    public var place: String
+    public var model: String
+
+    /// "ipps://printer.local:631/ipp/print".
+    public var address: String
+    public var hasColor: Bool
+    public var hasTwoSides: Bool
+
+    /// Whether it prints without a driver of its own. Others cannot be used.
+    public var isUsable: Bool
+
+    /// What one is found by: the second for those that speak nothing safer.
+    static let kinds: String[] = ["_ipps._tcp", "_ipp._tcp"]
+
+    /// What of the formats each printer without a driver takes one of.
+    static let formats: String[] = ["image/urf", "image/pwg-raster", "application/pdf"]
+}
+
+extension Printer {
+    static fn of(_ service: NearbyService) -> Printer {
+        fn said(_ key: String) -> String => service.detail(key) ?? ""
+        let taken = said("pdl").lowercased().split(separator: ',').map { String($0.trimmed()) }.toArray()
+        let path = said("rp").isEmpty ? "ipp/print" : said("rp")
+        let scheme = service.kind == kinds[0] ? "ipps" : "ipp"
+        return Printer {
+            name: service.name,
+            place: said("note"),
+            model: said("ty"),
+            address: "\(scheme)://\(service.host):\(service.port)/\(path)",
+            hasColor: said("Color").uppercased() == "T",
+            hasTwoSides: said("Duplex").uppercased() == "T",
+            isUsable: taken.contains { formats.contains($0) },
+        }
+    }
+
+    /// Of what was found of each kind: every printer once, by what is safer of it.
+    public static fn all(_ found: NearbyService[][]) -> Printer[] {
+        var made: Printer[] = []
+        for service in found.flatMap({ $0 }) where !made.contains(where: { $0.name == service.name }) {
+            made.append(of(service))
+        }
+
+        return made.sorted { $0.name.lowercased() < $1.name.lowercased() }
+    }
+
+    /// Tells which there are, and again each time they are others, for as long as the
+    /// connection to the system's bus is there. They are looked for as long as well.
+    public static async fn follow(_ connection: Connection, _ told: @escaping @Sendable (Printer[]) -> ()) throws {
+        struct News: Sendable {
+            let at: Int
+
+            /// None where the connection is gone.
+            let services: NearbyService[]?
+        }
+
+        let news = Channel<News>()
+        for at in kinds.indices {
+            _ = Task.detached {
+                // There may be nothing new for long.
+                let nearby = NearbyClient(connection, patience: .hours(24))
+                var number = 0
+                while let list = try? await nearby.services(kinds[at], number) {
+                    number = list.number
+                    news.trySend(News(at: at, services: list.services))
+                }
+
+                news.trySend(News(at: at, services: none))
+            }
+        }
+
+        var found: NearbyService[][] = [[], []]
+        var before: Printer[]? = none
+        while let next = await news.receive(), let services = next.services {
+            found[next.at] = services
+            let printers = all(found)
+            if printers != before { told(printers) }
+            before = printers
+        }
+    }
+}
+
+/// A paper that a printer has, in hundredths of a millimeter, upright.
+@record
+@derive(Equatable)
+public struct PrintPaper: Sendable {
+    /// "iso_a4_210x297mm".
+    public var name: String
+    public var width: Int
+    public var height: Int
+
+    /// The widest edge that stays white.
+    public var margin: Int
+
+    public static let a4: PrintPaper = PrintPaper { name: "iso_a4_210x297mm", width: 21000, height: 29700, margin: 423 }
+    public static let letter: PrintPaper = PrintPaper { name: "na_letter_8.5x11in", width: 21590, height: 27940, margin: 423 }
+}
+
+extension PrintPaper {
+    /// "A4", "US Letter": for the user.
+    public var title: String {
+        get {
+            let known = ["na_letter": "US Letter", "na_legal": "US Legal", "na_ledger": "Tabloid", "na_executive": "Executive", "na_invoice": "Statement", "na_index-4x6": "4 × 6 in", "na_5x7": "5 × 7 in", "na_index-3x5": "3 × 5 in", "na_number-10": "Envelope #10", "iso_dl": "Envelope DL", "jpn_hagaki": "Postcard"]
+            let parts = name.split(separator: '_').map { String($0) }.toArray()
+            guard parts.count >= 2 else { return name }
+            if let title = known["\(parts[0])_\(parts[1])"] { return title }
+            let word = parts[1].uppercased()
+            return parts[0] == "iso" ? word : (parts[0] == "jis" ? "JIS \(word)" : "\((width + 50) / 100) × \((height + 50) / 100) mm")
+        }
+    }
+}
+
+/// What a printer can do, as it says itself when it is asked.
+@record
+@derive(Equatable)
+public struct PrinterDetails: Sendable {
+    public var papers: PrintPaper[]
+
+    /// The name of the one that is in it.
+    public var paper: String
+    public var hasColor: Bool
+    public var hasTwoSides: Bool
+}
+
+/// How something is to be printed.
+@record
+@derive(Equatable)
+public struct PrintOrder: Sendable {
+    public var printer: String
+    public var address: String
+    public var title: String
+    public var copies: Int
+
+    /// "1-3,7"; all of them where it is empty.
+    public var pages: String
+
+    /// On both sides of the paper, which is turned at its long edge, or the short one.
+    public var isTwoSided: Bool
+    public var isShortEdge: Bool
+    public var isColor: Bool
+
+    /// Whether the pages are made as large or small as the paper: they were not made for it.
+    public var isFitted: Bool
+
+    /// The paper's name.
+    public var paper: String
+}
+
+extension PrintOrder {
+    /// Pages as someone types them, as they are ordered: none where that is nothing of the
+    /// kind. "3, 1 - 2" is "1-2,3".
+    public static fn pages(_ typed: String) -> String? {
+        var ranges: (Int, Int)[] = []
+        for part in typed.split(separator: ',') {
+            let ends = part.split("-").map { try? Int.parse($0.trimmed().toString()) }.toArray()
+            guard ends.count == 1 || ends.count == 2, let first = ends[0], let last = ends[ends.count - 1], first > 0, last >= first else { return none }
+            ranges.append((first, last))
+        }
+
+        // In their order, and no page twice, as IPP has it.
+        var made: (Int, Int)[] = []
+        for (first, last) in ranges.sorted(by: { $0.0 < $1.0 }) {
+            if let before = made.last, first <= before.1 {
+                made[made.count - 1] = (before.0, max(before.1, last))
+            } else {
+                made.append((first, last))
+            }
+        }
+
+        return made.isEmpty ? none : made.map { $0.0 == $0.1 ? "\($0.0)" : "\($0.0)-\($0.1)" }.toArray().joined(separator: ",")
+    }
+}
+
+/// Something that is being printed.
+@record
+@derive(Equatable)
+public struct PrintJob: Sendable {
+    public var id: Int
+    public var title: String
+    public var printer: String
+
+    /// One of those below.
+    public var state: String
+
+    public static let waiting: String = "waiting"
+    public static let printing: String = "printing"
+
+    /// The printer does not go on: it may have no paper, or be away.
+    public static let stopped: String = "stopped"
+}
+
+/// What the user prints. It is asked by who shows the print dialog, and by who shows what
+/// became of it: an application asks the desktop portal, and is shown none of it.
+@service("io.jinx.Printing", name: "io.jinx.Printing", path: "/io/jinx/Printing", version: 1)
+public protocol Printing: Sendable {
+    /// Asks the printer at an address what it can do.
+    fn details(_ address: String) async throws -> PrinterDetails
+
+    /// Prints a PDF file, and gives the number of the job.
+    fn print(_ file: BusFile, _ order: PrintOrder) async throws -> Int
+
+    /// Keeps a PDF file at a path of the user's, in place of what was there.
+    fn save(_ file: BusFile, _ path: String) async throws
+
+    /// What is not printed yet.
+    fn jobs() async throws -> PrintJob[]
+    fn cancel(_ id: Int) async throws
+
+    /// Something is another than it was: all that is not printed now.
+    var changed: Signal<PrintJob[]> { get }
+}
+
+extension PrintJob {
+    /// Tells which there are, and again each time they are others, for as long as the
+    /// connection is there.
+    public static async fn follow(_ connection: Connection, _ told: @escaping @Sendable (PrintJob[]) -> ()) throws {
+        let printing = PrintingClient(connection)
+        // Before it is asked, or a change in between is missed.
+        let changes = try await printing.changed.values()
+        told(try await printing.jobs())
+        for await jobs in changes {
+            told(jobs)
+        }
+    }
+}

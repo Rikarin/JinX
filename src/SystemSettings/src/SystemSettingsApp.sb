@@ -16,15 +16,7 @@ public fn views() -> AppViews {
     icons.include(SymbolLibrary.material, prefix: "mdi-")
     var types = ControlTypes.registry(icons: icons)
     types.register(ElementType("DisplayMap") { DisplayMap() })
-    // What a screen reader says of a control whose caption is beside it: Anbu
-    // has no such directive yet (https://github.com/SableLang/Anbu/issues/6431).
-    types.register(directive: MarkupDirective("name", String.self) { target, name in
-        let label = Element("label")
-        label.text = name
-        target.labeledBy = label
-        return MarkupAction(update: { next in label.text = next }, destroy: { target.labeledBy = none })
-    })
-
+    types.registerNames()
     return AppViews(Views.markupFiles(), code: Views.markupCode(), components: Views.markupComponents(), types: types)
 }
 
@@ -56,6 +48,25 @@ public fn start(_ app: App) {
     SystemNearby.follow { next in
         nearby.trySend(next)
         wake.wake()
+    }
+
+    let printing = settings.printers.news
+    settings.printers.looks = {
+        SystemPrinters.follow { next in
+            printing.trySend(next)
+            wake.wake()
+        }
+    }
+
+    settings.printers.cancels = { job in
+        _ = Task.detached {
+            do {
+                try await SystemPrinters.cancel(job)
+            } catch {
+                printing.trySend(.Problem("\(error)"))
+                wake.wake()
+            }
+        }
     }
 
     let permissions = settings.sharing.heardPermissions
@@ -197,6 +208,10 @@ public fn build(
 
         while let change = sharing.heardPermissions.tryReceive() {
             sharing.permissions.value = change.made(in: sharing.permissions.peek())
+        }
+
+        while let next = settings.printers.news.tryReceive() {
+            settings.printers.hear(next)
         }
 
         while let next = bluetooth.heard.tryReceive() {

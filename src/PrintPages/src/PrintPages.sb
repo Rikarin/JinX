@@ -1,0 +1,54 @@
+module PrintPages
+
+import Pdf
+import Pdf.Text
+import Services
+
+/// Has a text printed in the fonts of the system. One that is not there is no reason to
+/// print nothing: another takes its place.
+public fn useSystemFonts() {
+    Pdf.Settings.useSystemFonts = true
+    Pdf.Settings.throwOnMissingFontFamilies = false
+    Pdf.Settings.throwOnMissingTextGlyphs = false
+}
+
+/// The pages of a text, with the number of each page below it where there are more.
+public fn document(of task: PrintTask) -> Document {
+    fn points(_ hundredths: Int) -> F32 => F32(hundredths) * 72 / 2540
+    let (size, text) = (F32(task.text.size), task.text)
+    let metadata = DocumentMetadata()
+    metadata.title = task.title
+    metadata.creator = "JinX"
+    return Document.create { container in
+        container.page { page in
+            page.size(points(task.width), points(task.height))
+            page.margin(points(task.margin))
+            page.defaultTextStyle { (text.isMonospaced ? $0.fontFamily("JetBrains Mono", "DejaVu Sans Mono", "Lato") : $0.fontFamily("Inter", "DejaVu Sans", "Lato")).fontSize(size).lineHeight(1.35) }
+            page.content().column { column in
+                for paragraph in text.paragraphs {
+                    column.item().text { made in
+                        // One without letters is as high as one with them.
+                        if paragraph.allSatisfy({ $0.text.isEmpty }) { made.span(" ") }
+                        for span in paragraph where !span.text.isEmpty {
+                            made.span(span.text.replacing("\t", with: "    ")).restyle(problem: none) { style in
+                                var its = style
+                                if span.isBold { its = its.bold() }
+                                if span.isItalic { its = its.italic() }
+                                if span.isUnderlined { its = its.underline() }
+                                if span.isStruck { its = its.strikethrough() }
+                                return its
+                            }
+                        }
+                    }
+                }
+            }
+
+            page.footer().paddingTop(6).alignCenter().showIf { ($0.totalPages ?? 1) > 1 }.text { made in
+                made.defaultTextStyle { $0.fontSize(8) }
+                made.currentPageNumber()
+                made.span(" / ")
+                made.totalPages()
+            }
+        }
+    }.withMetadata(metadata)
+}

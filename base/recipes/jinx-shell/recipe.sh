@@ -17,7 +17,7 @@ jinx_build() {
 
     # Of the icons, which the program has in it.
     local symbols
-    symbols="$(echo "$SABLE_HOME"/cache/git/checkouts/Anbu-*/*/src/Symbols)"
+    symbols="$(echo "$SABLE_HOME"/cache/git/checkouts/Anbu-*/"$(jinx-fetch --version anbu)"/src/Symbols)"
     install -D -m 644 -t "$DESTDIR/usr/share/licenses/material-design-icons" \
         "$symbols"/{MaterialDesignIcons,Apache-2.0}.LICENSE
 

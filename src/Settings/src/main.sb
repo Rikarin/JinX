@@ -20,7 +20,8 @@ import SettingsStore
 // takes an administrator. What a user chose goes over it.
 //
 // The portal's name on the bus answers for files as well (`Pickers`), and for
-// pictures of the screen (`Pictures`) and the proxy (`Proxies`), so this program does.
+// pictures of the screen (`Pictures`), what is printed (`Prints`) and the proxy
+// (`Proxies`), so this program does.
 
 async fn main() -> Int {
     let arguments = Environment.arguments()
@@ -38,10 +39,12 @@ async fn main() -> Int {
         let requests = Requests(on: service.connection)
         let pickers = Pickers(requests, of: service, socket: variables["JINX_PICK"] ?? PickRequest.socket)
         let pictures = Pictures(requests, of: service, gate: variables["JINX_GATE"] ?? Pictures.usual)
+        let prints = Prints(requests, of: service, socket: variables["JINX_PRINT"] ?? PrintQuestion.socket)
         service.serve(SettingsServer(store))
         service.serve(appearance, at: Appearance.path, as: Appearance.bus)
         service.serve(pickers, at: Appearance.path, as: Appearance.bus)
         service.serve(pictures, at: Appearance.path, as: Appearance.bus)
+        service.serve(prints, at: Appearance.path, as: Appearance.bus)
         service.serve(Proxies(), at: Appearance.path, as: Appearance.bus)
         try await requests.watch()
         watch(everyone, store)

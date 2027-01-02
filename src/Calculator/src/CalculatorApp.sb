@@ -11,14 +11,7 @@ enum Views { }
 public fn views() -> AppViews {
     var types = ControlTypes.registry()
     types.register(ElementType("EntryArea") { EntryArea() })
-    // What a screen reader says of a control whose label is a sign.
-    types.register(directive: MarkupDirective("name", String.self) { target, name in
-        let label = Element("label")
-        label.text = name
-        target.labeledBy = label
-        return MarkupAction(update: { next in label.text = next }, destroy: { target.labeledBy = none })
-    })
-
+    types.registerNames()
     return AppViews(Views.markupFiles(), code: Views.markupCode(), components: Views.markupComponents(), types: types)
 }
 

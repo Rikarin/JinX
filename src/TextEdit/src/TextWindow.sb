@@ -82,6 +82,16 @@ public final class TextWindow {
         }
     }
 
+    /// As it is printed. A point of paper is a third larger than one of the screen.
+    var printed: PrintText {
+        get {
+            var rich = RichText()
+            rich.text = file.buffer.peek().text
+            rich.styles = styles
+            return rich.printed(size: F64(size.peek()) * 0.75)
+        }
+    }
+
     // What a user does.
 
     var canStyle: Bool => file.kind.value == .Rich && (editor?.hasSelection ?? false)

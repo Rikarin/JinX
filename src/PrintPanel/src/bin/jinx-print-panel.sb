@@ -1,0 +1,93 @@
+module Main
+
+import DBus
+import JinX
+import PrintPanel
+import Sable.Concurrency
+import Sable.Process
+import Sable.Time
+import Services
+
+/// Asks the user how something is printed, and gives the answer, each a line, on the socket
+/// that is its standard input (`jinx-print-panel.socket`). Who asked closes it to take the
+/// question back.
+async fn main() -> Int {
+    guard let line = try? Console.readLine(), let question = PrintQuestion.parse(line) else {
+        Console.writeErrorLine("jinx-print-panel: that is no question")
+        return 2
+    }
+
+    let session = try? await Connection.session()
+    var before = PrintSettings()
+    if let session { before = (try? await PrintSettings.read(session)) ?? before }
+    let choice = PrintChoice(question, before: before)
+    let status = App.run("io.jinx.Print", .Question(PrintPanel.size), views: views()) { app in
+        build(app, choice)
+        let window = Teller(news: choice.news, waker: app.platform.waker)
+        look(window)
+        choice.asks = { printer in
+            _ = Task.detached {
+                var said: PrinterDetails? = none
+                if let session { said = try? await PrintingClient(session, patience: .seconds(20)).details(printer.address) }
+                window.tell(.Details(printer.address, said))
+            }
+        }
+
+        choice.places = [weak app] { name in
+            guard let app, let pickers = app.platform.pickers, let its = app.application?.window else {
+                window.tell(.Place(none))
+                return
+            }
+
+            let owner = its.id
+            _ = Task.detached {
+                let options = FileDialogOptions(suggestedFileName: name, filters: [FileFilter(name: "PDF", extensions: ["pdf"])])
+                let path = await pickers.saveFile(options, owner: owner)
+                window.tell(.Place(path.map { "\($0)" }))
+            }
+        }
+
+        _ = Thread.spawn {
+            // Nothing more is said to it: this is the end.
+            _ = try? Console.readLine()
+            Process.exit(0)
+        }
+    }
+
+    do {
+        try Console.standardInput.write("\(choice.answer.text())\n".utf8.toArray())
+    } catch {
+        // Nobody waits any more.
+    }
+
+    if let session, let used = choice.used { try? await used.write(session) }
+    // At once: the thread above still waits, and would keep the program going.
+    Process.exit(status)
+}
+
+/// Who has the window hear of something, on whatever thread it is.
+struct Teller: Sendable {
+    let news: Channel<PrintNews>
+    let waker: PlatformWaker
+
+    fn tell(_ next: PrintNews) {
+        news.trySend(next)
+        waker.wake()
+    }
+}
+
+/// Tells of the printers on the network for as long as the program runs.
+fn look(_ window: Teller) {
+    _ = Task.detached {
+        while true {
+            if let system = try? await Connection.system() {
+                try? await Printer.follow(system) { window.tell(.Printers($0)) }
+                system.close()
+            } else {
+                window.tell(.Printers([]))
+            }
+
+            try? await Task.sleep(for: .seconds(2))
+        }
+    }
+}

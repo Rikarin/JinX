@@ -1,0 +1,24 @@
+module Main
+
+import PrintPages
+import Sable.IO
+import Sable.Text
+import Services
+
+/// Takes a text and its paper on its standard input (`PrintTask`), and gives a PDF file.
+fn main() -> Int {
+    guard let given = try? Console.standardInput.readToEnd(), let said = try? String.fromUtf8(given), let task = PrintTask.parse(said) else {
+        Console.writeErrorLine("jinx-print-pages: that is no text to print")
+        return 2
+    }
+
+    useSystemFonts()
+    do {
+        try Console.standardOutput.write(try document(of: task).generatePdf())
+        try Console.flush()
+        return 0
+    } catch {
+        Console.writeErrorLine("jinx-print-pages: \(error)")
+        return 1
+    }
+}

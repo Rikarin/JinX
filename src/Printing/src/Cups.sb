@@ -1,0 +1,348 @@
+module PrintingService
+
+import DBus
+import Sable.Collections
+import Sable.Interop
+import Sable.IO
+import Sable.Text
+import Services
+
+/// CUPS, by its library. Each call waits for it or for a printer, so they are made beside
+/// all else (`Task.blocking`).
+public enum Cups {
+    struct Option {
+        var name: RawPtr<CChar> = .null // sable:allow unused_internal: CUPS's layout
+        var value: RawPtr<CChar> = .null // sable:allow unused_internal: CUPS's layout
+    }
+
+    struct Destination {
+        var name: RawPtr<CChar> = .null // sable:allow unused_internal: CUPS's layout
+        var instance: RawPtr<CChar> = .null // sable:allow unused_internal: CUPS's layout
+        var isDefault: CInt = 0 // sable:allow unused_internal: CUPS's layout
+        var count: CInt = 0 // sable:allow unused_internal: CUPS's layout
+        var options: RawPtr<Option> = .null // sable:allow unused_internal: CUPS's layout
+    }
+
+    struct Job {
+        var id: CInt = 0
+        var destination: RawPtr<CChar> = .null
+        var title: RawPtr<CChar> = .null
+        var user: RawPtr<CChar> = .null // sable:allow unused_internal: CUPS's layout
+        var format: RawPtr<CChar> = .null // sable:allow unused_internal: CUPS's layout
+        var state: CInt = 0
+        var size: CInt = 0 // sable:allow unused_internal: CUPS's layout
+        var priority: CInt = 0 // sable:allow unused_internal: CUPS's layout
+        var completed: I64 = 0 // sable:allow unused_internal: CUPS's layout
+        var created: I64 = 0 // sable:allow unused_internal: CUPS's layout
+        var processed: I64 = 0 // sable:allow unused_internal: CUPS's layout
+    }
+
+    /// To the printer itself, for what it can do; otherwise it is to CUPS.
+    static let device: CUnsignedInt = 0x80
+    static let timeout: CInt = 10000
+
+    /// What stands for the local CUPS.
+    static let local: RawPtr<Opaque> = .null
+    static let goesOn: CInt = 100
+
+    /// A queue is called in letters and digits, and so that two printers are not one:
+    /// "Office_Printer_1f3a".
+    public static fn queue(of name: String) -> String {
+        let plain = name.map { $0.isAscii && ($0.isLetter || $0.isDigit) ? "\($0)" : "_" }.toArray().joined()
+        var mark: U32 = 2166136261
+        for byte in name.utf8 {
+            mark = (mark ^ U32(byte)) &* 16777619
+        }
+
+        return "\(plain.prefix(80))_\(hex(mark))"
+    }
+
+    static fn hex(_ number: U32) -> String {
+        let digits = "0123456789abcdef".map { $0 }.toArray()
+        return (0..<8).map { "\(digits[Int(number >> U32(28 - 4 * $0)) & 15])" }.toArray().joined()
+    }
+
+    static fn text(_ given: RawPtr<CChar>) -> String => given.isNull ? "" : unsafe { CStr.viewing(given) }.string
+
+    /// Why the last thing was not done, as CUPS says it.
+    static fn why() -> String => text(unsafe { cupsLastErrorString() })
+
+    static fn failed(_ what: String) -> ServiceError => ServiceError(ServiceError.failed, "\(what): \(why())")
+
+    /// With the printer at an address, for as long as `body` takes.
+    static fn with<T>(_ name: String, _ address: String, _ body: (RawPtr<Destination>) throws -> T) throws -> T {
+        let found = queue(of: name).withCString { name in
+            address.withCString { address in
+                unsafe {
+                    cupsGetDestWithURI(name, address)
+                }
+            }
+        }
+
+        if found.isNull { throw ServiceError(ServiceError.invalidArguments, "“\(address)” is no printer's address") }
+        defer {
+            unsafe {
+                cupsFreeDests(1, found)
+            }
+        }
+
+        return try body(found)
+    }
+
+    // MARK: What a printer can do
+
+    static fn details(_ address: String) throws -> PrinterDetails => try with("printer", address) { printer in
+        var place = CChar[](repeating: 0, count: 1024)
+        let http = unsafe {
+            place.withMutablePointer { cupsConnectDest(printer, device, timeout, .null, $0, 1024, .null, .null) }
+        }
+
+        if http.isNull { throw failed("the printer does not answer") }
+        defer {
+            unsafe {
+                httpClose(http)
+            }
+        }
+
+        let info = unsafe { cupsCopyDestInfo(http, printer) }
+        if info.isNull { throw failed("the printer does not say what it can do") }
+        defer {
+            unsafe {
+                cupsFreeDestInfo(info)
+            }
+        }
+
+        fn has(_ option: String, _ value: String) -> Bool => option.withCString { option in
+            value.withCString { value in
+                (unsafe { cupsCheckDestSupported(http, printer, info, option, value) }) != 0
+            }
+        }
+
+        var papers: PrintPaper[] = []
+        for at in 0..<(unsafe { cupsGetDestMediaCount(http, printer, info, 0) } as Int) {
+            guard let paper = paper({
+                unsafe {
+                    cupsGetDestMediaByIndex(http, printer, info, CInt(at), 0, $0)
+                }
+            }) else { continue }
+
+            // One that is there without an edge as well is there twice.
+            if let before = papers.firstIndex(where: { $0.name == paper.name }) {
+                if paper.margin > papers[before].margin { papers[before] = paper }
+            } else {
+                papers.append(paper)
+            }
+        }
+
+        let usual = paper {
+            unsafe {
+                cupsGetDestMediaDefault(http, printer, info, 0, $0)
+            }
+        }
+
+        return PrinterDetails {
+            papers: papers,
+            paper: usual?.name ?? papers.first?.name ?? "",
+            hasColor: has("print-color-mode", "color"),
+            hasTwoSides: has("sides", "two-sided-long-edge"),
+        }
+    }
+
+    /// cups_size_t: a name of 128 bytes, and six numbers.
+    static fn paper(_ ask: (RawPtr<Opaque>) -> CInt) -> PrintPaper? {
+        var bytes = U8[](repeating: 0, count: 152)
+        if (unsafe {
+            bytes.withMutablePointer { ask($0.cast(to: Opaque.self)) }
+        }) == 0 {
+            return none
+        }
+
+        fn number(_ at: Int) -> Int {
+            let from = 128 + 4 * at
+            return Int(bytes[from]) | Int(bytes[from + 1]) << 8 | Int(bytes[from + 2]) << 16 | Int(bytes[from + 3]) << 24
+        }
+
+        // Of one that is there by a tray or kind as well, what it is called by itself:
+        // class, name and size.
+        let name = String.fromUtf8Lossy(bytes[..<128].prefix { $0 != 0 }.toArray()).split(separator: '_').prefix(3).map { String($0) }.toArray().joined(separator: "_")
+        let edges = (2..<6).map { number($0) }.toArray()
+        // What is called for a range of sizes is no paper.
+        if name.isEmpty || name.hasPrefix("custom_") || number(0) <= 0 || number(1) <= 0 { return none }
+        return PrintPaper { name: name, width: number(0), height: number(1), margin: edges.max() ?? 0 }
+    }
+
+    // MARK: Printing
+
+    static fn options(_ order: PrintOrder) -> (String, String)[] {
+        var made = [
+            ("copies", "\(order.copies)"),
+            ("sides", order.isTwoSided ? (order.isShortEdge ? "two-sided-short-edge" : "two-sided-long-edge") : "one-sided"),
+            ("print-color-mode", order.isColor ? "color" : "monochrome"),
+            ("print-scaling", order.isFitted ? "fit" : "none"),
+        ]
+        if !order.paper.isEmpty { made.append(("media", order.paper)) }
+        if !order.pages.isEmpty { made.append(("page-ranges", order.pages)) }
+        return made
+    }
+
+    /// Has CUPS print it, in parts, so that all of it is never held here.
+    static fn print(_ file: FileHandle, _ order: PrintOrder) throws -> Int => try with(order.printer, order.address) { printer in
+        let info = unsafe { cupsCopyDestInfo(local, printer) }
+        if info.isNull { throw failed("“\(order.printer)” cannot be reached") }
+        defer {
+            unsafe {
+                cupsFreeDestInfo(info)
+            }
+        }
+
+        var list: RawPtr<Option>[] = [.null]
+        var count: CInt = 0
+        for (name, value) in options(order) {
+            count = name.withCString { name in
+                value.withCString { value in
+                    unsafe {
+                        list.withMutablePointer { cupsAddOption(name, value, count, $0) }
+                    }
+                }
+            }
+        }
+
+        defer {
+            unsafe {
+                cupsFreeOptions(count, list[0])
+            }
+        }
+
+        var job: CInt[] = [0]
+        let made = order.title.withCString { title in
+            unsafe {
+                job.withMutablePointer { cupsCreateDestJob(local, printer, info, $0, title, count, list[0]) }
+            }
+        }
+
+        if made > 0xFF || job[0] == 0 { throw failed("“\(order.title)” is not printed") }
+        do {
+            let begun = order.title.withCString { title in
+                "application/pdf".withCString { format in
+                    unsafe {
+                        cupsStartDestDocument(local, printer, info, job[0], title, format, 0, .null, 1)
+                    }
+                }
+            }
+
+            if begun != goesOn { throw failed("“\(order.title)” is not printed") }
+            while true {
+                let part = try file.read(upTo: 65536)
+                if part.isEmpty { break }
+                if (unsafe {
+                    part.withPointer { cupsWriteRequestData(local, $0.cast(to: CChar.self), CSize(part.count)) }
+                }) != goesOn {
+                    throw failed("“\(order.title)” is not printed")
+                }
+            }
+
+            if (unsafe { cupsFinishDestDocument(local, printer, info) }) > 0xFF { throw failed("“\(order.title)” is not printed") }
+        } catch {
+            _ = unsafe { cupsCancelDestJob(local, printer, job[0]) }
+            throw error
+        }
+
+        return job[0] as Int
+    }
+
+    /// The user's own that are not printed yet, with the queue that each is in.
+    static fn jobs() throws -> PrintJob[] {
+        var list: RawPtr<Job>[] = [.null]
+        let count = unsafe {
+            list.withMutablePointer { cupsGetJobs2(local, $0, .null, 1, 0) }
+        }
+
+        if count < 0 { throw failed("what is being printed is not known") }
+        if count == 0 { return [] }
+        defer {
+            unsafe {
+                cupsFreeJobs(count, list[0])
+            }
+        }
+
+        return (0..<(count as Int)).map { at in
+            let one = unsafe { (list[0] + at).load() }
+            // IPP's: 3 is pending, 4 held, 5 processing, 6 stopped.
+            let state = one.state == 5 ? PrintJob.printing : (one.state == 6 || one.state == 4 ? PrintJob.stopped : PrintJob.waiting)
+            return PrintJob { id: one.id as Int, title: text(one.title), printer: text(one.destination), state: state }
+        }.toArray()
+    }
+
+    static fn cancel(_ id: Int, in queue: String) throws {
+        let isDone = queue.withCString { queue in
+            unsafe {
+                cupsCancelJob2(local, queue, CInt(id), 0)
+            }
+        }
+
+        if isDone > 0xFF { throw failed("it is not canceled") }
+    }
+}
+
+@extern("c")
+unsafe fn cupsLastErrorString() -> RawPtr<CChar>
+
+@extern("c")
+unsafe fn cupsGetDestWithURI(_ name: CStr, _ address: CStr) -> RawPtr<Cups.Destination>
+
+@extern("c")
+unsafe fn cupsFreeDests(_ count: CInt, _ all: RawPtr<Cups.Destination>)
+
+@extern("c")
+unsafe fn cupsConnectDest(_ printer: RawPtr<Cups.Destination>, _ flags: CUnsignedInt, _ milliseconds: CInt, _ stop: RawPtr<CInt>, _ resource: RawPtr<CChar>, _ size: CSize, _ callback: RawPtr<Opaque>, _ data: RawPtr<Opaque>) -> RawPtr<Opaque>
+
+@extern("c")
+unsafe fn httpClose(_ http: RawPtr<Opaque>)
+
+@extern("c")
+unsafe fn cupsCopyDestInfo(_ http: RawPtr<Opaque>, _ printer: RawPtr<Cups.Destination>) -> RawPtr<Opaque>
+
+@extern("c")
+unsafe fn cupsFreeDestInfo(_ info: RawPtr<Opaque>)
+
+@extern("c")
+unsafe fn cupsCheckDestSupported(_ http: RawPtr<Opaque>, _ printer: RawPtr<Cups.Destination>, _ info: RawPtr<Opaque>, _ option: CStr, _ value: CStr) -> CInt
+
+@extern("c")
+unsafe fn cupsGetDestMediaCount(_ http: RawPtr<Opaque>, _ printer: RawPtr<Cups.Destination>, _ info: RawPtr<Opaque>, _ flags: CUnsignedInt) -> CInt
+
+@extern("c")
+unsafe fn cupsGetDestMediaByIndex(_ http: RawPtr<Opaque>, _ printer: RawPtr<Cups.Destination>, _ info: RawPtr<Opaque>, _ at: CInt, _ flags: CUnsignedInt, _ size: RawPtr<Opaque>) -> CInt
+
+@extern("c")
+unsafe fn cupsGetDestMediaDefault(_ http: RawPtr<Opaque>, _ printer: RawPtr<Cups.Destination>, _ info: RawPtr<Opaque>, _ flags: CUnsignedInt, _ size: RawPtr<Opaque>) -> CInt
+
+@extern("c")
+unsafe fn cupsAddOption(_ name: CStr, _ value: CStr, _ count: CInt, _ options: RawPtr<RawPtr<Cups.Option>>) -> CInt
+
+@extern("c")
+unsafe fn cupsFreeOptions(_ count: CInt, _ options: RawPtr<Cups.Option>)
+
+@extern("c")
+unsafe fn cupsCreateDestJob(_ http: RawPtr<Opaque>, _ printer: RawPtr<Cups.Destination>, _ info: RawPtr<Opaque>, _ job: RawPtr<CInt>, _ title: CStr, _ count: CInt, _ options: RawPtr<Cups.Option>) -> CInt
+
+@extern("c")
+unsafe fn cupsStartDestDocument(_ http: RawPtr<Opaque>, _ printer: RawPtr<Cups.Destination>, _ info: RawPtr<Opaque>, _ job: CInt, _ name: CStr, _ format: CStr, _ count: CInt, _ options: RawPtr<Cups.Option>, _ isLast: CInt) -> CInt
+
+@extern("c")
+unsafe fn cupsWriteRequestData(_ http: RawPtr<Opaque>, _ bytes: RawPtr<CChar>, _ count: CSize) -> CInt
+
+@extern("c")
+unsafe fn cupsFinishDestDocument(_ http: RawPtr<Opaque>, _ printer: RawPtr<Cups.Destination>, _ info: RawPtr<Opaque>) -> CInt
+
+@extern("c")
+unsafe fn cupsCancelDestJob(_ http: RawPtr<Opaque>, _ printer: RawPtr<Cups.Destination>, _ job: CInt) -> CInt
+
+@extern("c")
+unsafe fn cupsGetJobs2(_ http: RawPtr<Opaque>, _ jobs: RawPtr<RawPtr<Cups.Job>>, _ name: RawPtr<CChar>, _ isMine: CInt, _ which: CInt) -> CInt
+
+@extern("c")
+unsafe fn cupsFreeJobs(_ count: CInt, _ jobs: RawPtr<Cups.Job>)
+
+@extern("c")
+unsafe fn cupsCancelJob2(_ http: RawPtr<Opaque>, _ name: CStr, _ job: CInt, _ isPurged: CInt) -> CInt

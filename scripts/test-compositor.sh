@@ -30,4 +30,5 @@ docker run --rm --init --network none --cap-add NET_ADMIN --cap-add SYS_ADMIN --
     --security-opt apparmor=unconfined jinx/compositor-test bash -euc '
         jinx-try Network "for _ in 1 2 3; do tests/network.sh target/release/jinx-network /recipes; done"
         jinx-try Nearby "for _ in 1 2 3; do tests/nearby.sh target/release/jinx-nearby /recipes; done"
+        jinx-try Printing "for _ in 1 2 3; do tests/printing.sh target/release/jinx-printing /work/Nearby/target/release/jinx-nearby /usr/local/bin/ippeveprinter /recipes; done"
         jinx-try --report'

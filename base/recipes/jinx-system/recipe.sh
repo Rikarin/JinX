@@ -115,6 +115,7 @@ root:x:0:0:root:/root:/usr/bin/bash
 daemon:x:1:1:daemon:/usr/sbin:/usr/bin/false
 bin:x:2:2:bin:/bin:/usr/bin/false
 sys:x:3:3:sys:/dev:/usr/bin/false
+lp:x:7:7:CUPS:/nonexistent:/usr/bin/false
 messagebus:x:18:18:D-Bus Message Bus:/nonexistent:/usr/bin/false
 jinx-system-info:x:30:30:JinX system information:/nonexistent:/usr/bin/false
 systemd-coredump:x:31:31:systemd Core Dumper:/nonexistent:/usr/bin/false
@@ -454,9 +455,9 @@ _units() {
         ln -sfn "/usr/lib/systemd/user/$unit.service" \
                 "$DESTDIR/etc/systemd/user/default.target.wants/$unit.service"
     done
-    # How an application is opened, how it asks for a file, and how the user is
-    # told that one crashed.
-    for unit in jinx-open jinx-picker jinx-crashed; do
+    # How an application is opened, how it asks for a file and how to print, and how
+    # the user is told that one crashed.
+    for unit in jinx-open jinx-picker jinx-print-panel jinx-crashed; do
         ln -sfn "/usr/lib/systemd/system/$unit.socket" \
                 "$DESTDIR/etc/systemd/system/graphical.target.wants/$unit.socket"
     done
@@ -492,6 +493,11 @@ _units() {
         ln -sfn "/usr/lib/systemd/system/$unit.service" \
                 "$DESTDIR/etc/systemd/system/multi-user.target.wants/$unit.service"
     done
+
+    # What prints, which starts as something is printed.
+    install -d "$DESTDIR/etc/systemd/system/sockets.target.wants"
+    ln -sfn /usr/lib/systemd/system/cups.socket \
+            "$DESTDIR/etc/systemd/system/sockets.target.wants/cups.socket"
 
     # Bluetooth, where udev finds a radio for it: a keyboard that is paired types at the
     # login window already.
@@ -619,7 +625,8 @@ jinx_check() {
                     etc/systemd/system/graphical.target.wants/jinx-login.service \
                     etc/systemd/user/default.target.wants/jinx-{settings,beacon}.service \
                     etc/systemd/system/graphical.target.wants/jinx-open.socket \
-                    etc/systemd/system/graphical.target.wants/jinx-picker.socket \
+                    etc/systemd/system/graphical.target.wants/jinx-{picker,print-panel}.socket \
+                    etc/systemd/system/sockets.target.wants/cups.socket \
                     etc/systemd/system/graphical.target.wants/jinx-crash{ed.socket,-reports.service} \
                     etc/systemd/system/graphical.target.wants/jinx-power@{reboot,poweroff,suspend}.socket; do
         [ -L "$DESTDIR/$required" ] || missing="$missing $required"

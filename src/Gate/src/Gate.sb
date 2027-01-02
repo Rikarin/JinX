@@ -30,6 +30,7 @@ public struct GateRules: Sendable {
     static let dock = "io.jinx.Dock"
     static let sound = "io.jinx.Sound"
     static let devices = "io.jinx.Devices"
+    static let printing = "io.jinx.Printing"
     static let notices = "org.freedesktop.Notifications"
 
     /// Answered at the gate.
@@ -45,6 +46,7 @@ public struct GateRules: Sendable {
     static let bluetooth = "io.jinx.Bluetooth"
     static let nearby = "io.jinx.Nearby"
     static let proxies = "org.freedesktop.portal.ProxyResolver"
+    static let print = "org.freedesktop.portal.Print"
 
     /// Its identifier, which is the domain of its settings.
     public let application: String
@@ -96,6 +98,8 @@ public struct GateRules: Sendable {
         // Who only asks has nothing to tell and nobody to answer.
         if message.kind != .Call { return .Refused("telling others \(message.interface).\(message.member)") }
         let what = Verdict.Refused("\(message.destination) \(message.interface).\(message.member)")
+        // Whoever gets one holds it open, and only who prints has a use for one.
+        if !message.files.isEmpty && !(message.destination == GateRules.portal && message.interface == GateRules.print && message.member == "Print" && message.files.count == 1) { return what }
         if isSystem && message.destination != GateRules.bus { return toService(message) }
         match message.destination {
             case "org.freedesktop.DBus"           => return message.interface == GateRules.bus ? toBus(message) : what
@@ -108,6 +112,8 @@ public struct GateRules: Sendable {
             // and who is heard.
             case "io.jinx.Sound"                       => return message.path == "/io/jinx/Sound" && message.interface == GateRules.sound && (message.member == "Play" || changesSystem) ? .Passes : what
             case "io.jinx.Devices" where changesSystem => return message.path == "/io/jinx/Devices" && message.interface == GateRules.devices ? .Passes : what
+            // The settings see what is printed and cancel it. They print by the dialog, as others do.
+            case "io.jinx.Printing" where changesSystem => return message.path == "/io/jinx/Printing" && message.interface == GateRules.printing && ["Jobs", "Cancel"].contains(message.member) ? .Passes : what
             case "org.freedesktop.Notifications" => {
                 let isKnown = ["Notify", "CloseNotification", "GetCapabilities", "GetServerInformation"].contains(message.member)
                 return message.path == "/org/freedesktop/Notifications" && message.interface == GateRules.notices && isKnown && sealed(message) != none ? .Passes : what
@@ -227,10 +233,13 @@ public struct GateRules: Sendable {
         match message.interface {
             case "org.freedesktop.portal.Settings", "org.freedesktop.portal.FileChooser" => return .Passes
             case GateRules.proxies where hasNetwork                                      => return message.member == "Lookup" ? .Passes : refused
+            // The user is asked each time, and the application hears neither of the printer
+            // nor of where a PDF file is saved.
+            case GateRules.print => return message.member == "PreparePrint" || message.member == "Print" ? .Passes : refused
             // The user is asked each time, by the name that `sealed` gives.
             case GateRules.screenshot => return message.member == "Screenshot" && sealed(message) != none ? .Passes : refused
             case "org.freedesktop.DBus.Properties" => {
-                let open = ["org.freedesktop.portal.Settings", "org.freedesktop.portal.FileChooser", GateRules.screenshot]
+                let open = ["org.freedesktop.portal.Settings", "org.freedesktop.portal.FileChooser", GateRules.screenshot, GateRules.print]
                 return toProperties(message, hasNetwork ? [open, [GateRules.proxies]].flatMap { $0 }.toArray() : open)
             }
             case _ => return refused
@@ -266,6 +275,7 @@ public struct GateRules: Sendable {
             // Which says what else plays.
             case "io.jinx.Sound"     => return changesSystem ? .Passes : .Dropped
             case "io.jinx.Devices"   => return changesSystem ? .Passes : .Dropped
+            case "io.jinx.Printing"  => return changesSystem ? .Passes : .Dropped
             case "io.jinx.Network"   => return changesSystem ? .Passes : .Dropped
             case "io.jinx.Bluetooth" => return changesSystem ? .Passes : .Dropped
             case "io.jinx.Nearby"    => return changesSystem ? .Passes : .Dropped

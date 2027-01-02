@@ -1,0 +1,95 @@
+module Services
+
+import Sable.Math
+import Sable.Serialize.Json
+import Sable.Text
+
+/// A part of a paragraph that looks alike.
+@derive(Equatable)
+public struct PrintSpan: Sendable {
+    public var text: String
+    public var isBold: Bool
+    public var isItalic: Bool
+    public var isUnderlined: Bool
+    public var isStruck: Bool
+
+    public init(_ text: String, isBold: Bool = false, isItalic: Bool = false, isUnderlined: Bool = false, isStruck: Bool = false) {
+        self.text = text
+        self.isBold = isBold
+        self.isItalic = isItalic
+        self.isUnderlined = isUnderlined
+        self.isStruck = isStruck
+    }
+}
+
+/// A text as it is printed: paragraphs, one below the other, over as many pages as they
+/// need.
+@derive(Equatable)
+public struct PrintText: Sendable {
+    /// Each of them a line of the text, however long.
+    public var paragraphs: PrintSpan[][]
+
+    /// The letters' height in points, and whether all are as wide as each other.
+    public var size: F64
+    public var isMonospaced: Bool
+
+    public init(_ paragraphs: PrintSpan[][], size: F64 = 11, isMonospaced: Bool = false) {
+        self.paragraphs = paragraphs
+        self.size = size
+        self.isMonospaced = isMonospaced
+    }
+
+    /// A plain one.
+    public init(_ text: String, size: F64 = 11, isMonospaced: Bool = false) {
+        self.init(text.split("\n").map { [PrintSpan(String($0))] }.toArray(), size: size, isMonospaced: isMonospaced)
+    }
+}
+
+/// What `jinx-print-pages` makes a PDF file of: the text, and the paper in hundredths of a
+/// millimeter, as it lies.
+@derive(Equatable)
+public struct PrintTask: Sendable {
+    public static let program: String = "/usr/lib/jinx/jinx-print-pages"
+    public var title: String
+    public var text: PrintText
+    public var width: Int
+    public var height: Int
+
+    /// What stays white at each edge.
+    public var margin: Int
+
+    public init(_ title: String, _ text: PrintText, width: Int, height: Int, margin: Int) {
+        self.title = title
+        self.text = text
+        self.width = width
+        self.height = height
+        self.margin = margin
+    }
+
+    public fn json() -> String => JsonValue.Object(members: [
+        Member("title", .Text(value: title)),
+        Member("page", .Array(items: [width, height, margin].map { JsonValue.Text(value: "\($0)") })),
+        Member("size", .Text(value: "\(text.size)")),
+        Member("monospaced", .Bool(value: text.isMonospaced)),
+        Member("paragraphs", .Array(items: text.paragraphs.map { spans in
+            JsonValue.Array(items: spans.map { span in
+                JsonValue.Array(items: [.Text(value: PrintTask.marks(span)), .Text(value: span.text)])
+            })
+        })),
+    ]).text()
+
+    static fn marks(_ span: PrintSpan) -> String => "\(span.isBold ? "b" : "")\(span.isItalic ? "i" : "")\(span.isUnderlined ? "u" : "")\(span.isStruck ? "s" : "")"
+
+    public static fn parse(_ json: String) -> PrintTask? {
+        guard let json = try? JsonValue.parse(json), let title = json["title"]?.string, let sides = json["page"]?.items, let paragraphs = json["paragraphs"]?.items else { return none }
+        let page = sides.compactMap { try? Int.parse($0.string ?? "") }.toArray()
+        guard page.count == 3, page[2] >= 0, page[0] > 2 * page[2], page[1] > 2 * page[2], let size = try? F64.parse(json["size"]?.string ?? ""), size >= 1, size <= 200 else { return none }
+        let spans = paragraphs.map { paragraph in
+            (paragraph.items ?? []).compactMap { span -> PrintSpan? in
+                guard let parts = span.items, parts.count == 2, let marks = parts[0].string, let text = parts[1].string else { return none }
+                return PrintSpan(text, isBold: marks.contains("b"), isItalic: marks.contains("i"), isUnderlined: marks.contains("u"), isStruck: marks.contains("s"))
+            }.toArray()
+        }.toArray()
+        return PrintTask(title, PrintText(spans, size: size, isMonospaced: json["monospaced"]?.bool ?? false), width: page[0], height: page[1], margin: page[2])
+    }
+}

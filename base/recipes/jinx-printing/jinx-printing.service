@@ -1,0 +1,26 @@
+# What the user prints, for the print dialog and the settings. What prints is CUPS: this
+# asks it at its socket, as the user, whom it goes by.
+
+[Unit]
+Description=JinX printing
+Documentation=https://github.com/Rikarin/JinX
+Requires=dbus.socket
+After=dbus.socket
+ConditionUser=!jinx-login-window
+
+[Service]
+Type=notify
+NotifyAccess=main
+ExecStart=/usr/bin/jinx-printing
+Slice=session.slice
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+# A PDF file is saved where the user says.
+ReadWritePaths=/data
+PrivateTmp=yes
+# What a printer can do it is asked itself.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictSUIDSGID=yes
+Restart=on-failure
+RestartSec=1

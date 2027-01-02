@@ -181,7 +181,7 @@ final class Trial {
 @test
 fn aPaneIsFoundByWhatIsInIt() {
     let trial = Trial()
-    expect(trial.all("settings-row").count == 15)
+    expect(trial.all("settings-row").count == 16)
     trial.base.type("passw", into: trial.base.first("search-box"))
     expect(trial.settings.found.map { $0.0 } == [.Users] && trial.settings.found[0].1 == ["Change password"], "\(trial.settings.found)")
     trial.base.press(.Enter, .None)
@@ -214,7 +214,7 @@ fn generalLeadsToOthersAndBack() {
     trial.base.choose("View", "General")
     trial.base.turn()
     let links = trial.all("link-row")
-    expect(links.count == 3 && trial.all("settings-row").count == 15)
+    expect(links.count == 3 && trial.all("settings-row").count == 16)
     trial.base.click("Storage")
     expect(trial.settings.pane.peek() == .Storage)
     trial.base.choose("View", "Back")
@@ -600,4 +600,33 @@ fn onesOwnPasswordTakesTheOldOne() {
 fn anAccountsNameIsOneThatTheSystemTakes() {
     expect(Users.name(from: "Ada Lovelace") == "adalovelace" && Users.name(from: "3 Žofie K.") == "ofiek")
     expect(Users.isName("ada-1") && !Users.isName("Ada") && !Users.isName("1ada") && !Users.isName("") && !Users.isName("ada:x"))
+}
+
+@test
+fn whatIsPrintedIsShownAndCanceled() {
+    let trial = Trial()
+    let printers = trial.settings.printers
+    trial.base.choose("View", "Printers")
+    let page = { words(in: trial.all("printers-pane").first!) }
+    expect(page().contains("Looking for printers…"))
+    fn printer(_ name: String, usable: Bool) -> Printer => Printer { name: name, place: "Hall", model: "Inkling 3", address: "ipp://x", hasColor: true, hasTwoSides: true, isUsable: usable }
+    printers.hear(.Printers([printer("Office", usable: true), printer("Old", usable: false)]))
+    printers.hear(.Last("Office"))
+    trial.base.turn()
+    expect(page().contains("Inkling 3 · Hall · Used last") && page().contains("It needs a driver of its maker, which JinX does not have."))
+    let canceled = Mutex<Int[]>([])
+    printers.cancels = { job in
+        canceled.withLock { $0.append(job.id) }
+    }
+
+    printers.hear(.Jobs([PrintJob { id: 7, title: "Notes", printer: "Office", state: PrintJob.stopped }]))
+    trial.base.turn()
+    expect(page().contains("Office does not go on. It may have no paper, or be off."))
+    trial.base.click("Cancel")
+    expect(canceled.withLock { $0 } == [7])
+    printers.hear(.Jobs([]))
+    trial.base.turn()
+    expect(!page().contains("Notes"))
+    expect(trial.base.app.viewProblems.isEmpty)
+    trial.end()
 }

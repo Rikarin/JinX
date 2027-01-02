@@ -1,0 +1,20 @@
+# One question how something is printed (jinx-print-panel.socket).
+
+[Unit]
+Description=A question how something is printed
+Documentation=https://github.com/Rikarin/JinX
+CollectMode=inactive-or-failed
+
+[Service]
+# As who asks.
+ExecStart=/usr/lib/jinx/jinx-as-caller /usr/lib/jinx/jinx-print-panel
+StandardInput=socket
+SyslogIdentifier=jinx-print-panel
+StandardOutput=journal
+StandardError=journal
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictSUIDSGID=yes

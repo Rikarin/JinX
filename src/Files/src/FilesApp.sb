@@ -22,14 +22,7 @@ public fn views() -> AppViews {
     let icons = IconSet.standard()
     icons.include(SymbolLibrary.material, prefix: "mdi-")
     var types = AdvancedTypes.registry(icons: icons)
-    // What a control that shows no name is called to who does not see it.
-    types.register(directive: MarkupDirective("name", String.self) { target, name in
-        let label = Element("label")
-        label.text = name
-        target.labeledBy = label
-        return MarkupAction(update: { next in label.text = next }, destroy: { target.labeledBy = none })
-    })
-
+    types.registerNames()
     return AppViews(Views.markupFiles(), code: Views.markupCode(), components: Views.markupComponents(), types: types)
 }
 

@@ -1,0 +1,194 @@
+module Main
+
+import DBus
+import Sable.Concurrency
+import Sable.Diagnostics
+import Sable.Net
+import Sable.Text
+import ServiceHost
+import Services
+
+/// What applications print, `org.freedesktop.portal.Print`. They ask twice: first the user
+/// is shown the dialog, a window of its own program (src/PrintPanel), and the application
+/// is told what paper to lay out for; then it hands over the pages, as an open file. To
+/// which printer they go, or under what name they are saved, it never knows.
+@immutable
+final class Prints: ServedInterface {
+    struct Prepared: Sendable {
+        let owner: String
+        let token: Int
+        let answer: PrintAnswer
+    }
+
+    struct State {
+        var count: Int = 0
+        var prepared: Prepared[] = []
+    }
+
+    let requests: Requests
+    let connection: Connection
+    let logger: Logger
+    let socket: String
+    let state: Mutex<State> = Mutex(State())
+
+    /// What was said yes to and never handed over, of all there is.
+    static let most: Int = 32
+
+    init(_ requests: Requests, of service: Service, socket: String) {
+        self.requests = requests
+        connection = service.connection
+        logger = service.logger("prints")
+        self.socket = socket
+    }
+
+    var name: String => "org.freedesktop.portal.Print"
+    var properties: String[] => ["version"]
+    var description: String => """
+          <interface name="org.freedesktop.portal.Print">
+            <method name="PreparePrint"><arg name="parent_window" type="s" direction="in"/><arg name="title" type="s" direction="in"/><arg name="settings" type="a{sv}" direction="in"/><arg name="page_setup" type="a{sv}" direction="in"/><arg name="options" type="a{sv}" direction="in"/><arg name="handle" type="o" direction="out"/></method>
+            <method name="Print"><arg name="parent_window" type="s" direction="in"/><arg name="title" type="s" direction="in"/><arg name="fd" type="h" direction="in"/><arg name="options" type="a{sv}" direction="in"/><arg name="handle" type="o" direction="out"/></method>
+            <property name="version" type="u" access="read"/>
+          </interface>
+
+        """
+
+    async fn property(_ name: String) throws -> Variant? => name == "version" ? .Number(1) : none
+
+    async fn answer(_ call: Message) throws -> Message {
+        let given = (try? call.values()) ?? []
+        match (call.member, call.signature) {
+            case ("PreparePrint", "ssa{sv}a{sv}a{sv}") => return try await prepare(call, given[1].text ?? "")
+            case ("Print", "ssha{sv}") => {
+                guard case .File(let file) = given[2] else { throw ServiceError("org.freedesktop.portal.Error.InvalidArgument", "no file came") }
+                return try await print(call, given[1].text ?? "", file, by: given[3]["token"]?.number)
+            }
+            case ("PreparePrint", _), ("Print", _) => throw ServiceError("org.freedesktop.portal.Error.InvalidArgument", "these are not what it takes")
+            case _                                 => throw ServiceError(ServiceError.unknownMethod, "there is no \(call.member) here")
+        }
+    }
+
+    fn answered(_ call: Message) => requests.answered(call)
+
+    async fn prepare(_ call: Message, _ title: String) throws -> Message {
+        let (me, owner) = (self, call.sender)
+        return try await requests.take(call) {
+            guard let answer = await me.show(PrintQuestion(title)) else { return (2, [:]) }
+            if answer.wish == none { return (1, [:]) }
+            return (0, ["settings": Prints.settings(answer), "page-setup": Prints.setup(answer), "token": .Number(U32(me.keep(answer, of: owner)))])
+        }
+    }
+
+    async fn print(_ call: Message, _ title: String, _ file: BusFile, by token: Int?) throws -> Message {
+        let me = self
+        let known = token.flatMap { take($0, of: call.sender) }
+        return try await requests.take(call) {
+            var answer = known
+            if answer == none {
+                answer = await me.show(PrintQuestion(title, isLaidOut: true))
+                // It was not made for the paper that was chosen now.
+                if case .Print(let order)? = answer?.wish {
+                    var its = order
+                    its.isFitted = true
+                    answer?.wish = .Print(its)
+                }
+            }
+
+            guard let wish = answer?.wish else { return (answer == none ? 2 : 1, [:]) }
+            do {
+                let printing = PrintingClient(me.connection, patience: .minutes(2))
+                match wish {
+                    case .Save(let path) => try await printing.save(file, path)
+                    case .Print(let order) => {
+                        var its = order
+                        its.title = title.isEmpty ? "Untitled" : title
+                        _ = try await printing.print(file, its)
+                    }
+                    case _ => throw ServiceError(ServiceError.failed, "it is not known what to do with it")
+                }
+
+                return (0, [:])
+            } catch {
+                me.logger.log(.Error, "nothing is printed: \(error)", [])
+                return (2, [:])
+            }
+        }
+    }
+
+    fn keep(_ answer: PrintAnswer, of owner: String) -> Int => state.withLock { state in
+        state.count += 1
+        state.prepared.append(Prepared { owner: owner, token: state.count, answer: answer })
+        if state.prepared.count > Prints.most { state.prepared.remove(at: 0) }
+        return state.count
+    }
+
+    /// Once: what is printed twice the user is asked twice.
+    fn take(_ token: Int, of owner: String) -> PrintAnswer? => state.withLock { state in
+        guard let at = state.prepared.firstIndex(where: { $0.owner == owner && $0.token == token }) else { return none }
+        return state.prepared.remove(at: at).answer
+    }
+
+    /// Asks the dialog's program, and waits for as long as the user takes. None is that
+    /// there was no window.
+    async fn show(_ question: PrintQuestion) -> PrintAnswer? {
+        guard let heard = await ask(question.text(), on: socket), let answer = PrintAnswer.parse(heard) else {
+            logger.log(.Error, "no window to print by", [field("socket", socket)])
+            return none
+        }
+
+        return answer
+    }
+
+    /// As GTK has them, whose words the portal uses.
+    static fn settings(_ answer: PrintAnswer) -> Variant {
+        guard case .Print(let order)? = answer.wish else { return table([:]) }
+        return table([
+            "n-copies": .Text("\(order.copies)"),
+            "use-color": .Text("\(order.isColor)"),
+            "duplex": .Text(order.isTwoSided ? (order.isShortEdge ? "vertical" : "horizontal") : "simplex"),
+        ])
+    }
+
+    /// In millimeters, and of the paper as it is upright.
+    static fn setup(_ answer: PrintAnswer) -> Variant {
+        fn length(_ hundredths: Int) -> Variant => .Real(F64(hundredths) / 100)
+        let (paper, margin) = (answer.paper, length(answer.paper.margin))
+        return table([
+            "Name": .Text(paper.name),
+            "DisplayName": .Text(paper.title),
+            "Width": length(paper.width),
+            "Height": length(paper.height),
+            "MarginTop": margin,
+            "MarginBottom": margin,
+            "MarginLeft": margin,
+            "MarginRight": margin,
+            "Orientation": .Text(answer.isLandscape ? "landscape" : "portrait"),
+        ])
+    }
+
+    static fn table(_ values: [String: Variant]) -> Variant => .List("{sv}", values.map { Variant.Entry([.Text($0.0), .Within([$0.1])]) }.toArray())
+}
+
+/// What a program with a window answers to a line, which systemd starts as its socket is
+/// asked. It waits for as long as the user takes, and takes the question back where it is
+/// not waited for any more.
+async fn ask(_ line: String, on socket: String) -> String? {
+    do {
+        let stream = try await UnixStream.connect(socket)
+        // It ends when this does, however that is.
+        defer {
+            stream.close()
+        }
+
+        try await stream.write("\(line)\n".utf8.toArray())
+        var heard: U8[] = []
+        while !heard.contains(10) {
+            let more = try await stream.read(upTo: 65536)
+            if more.isEmpty { return none }
+            heard.append(contentsOf: more)
+        }
+
+        return .fromUtf8Lossy(heard)
+    } catch {
+        return none
+    }
+}

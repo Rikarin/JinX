@@ -1,0 +1,151 @@
+module Services
+
+import DBus
+import Sable.Serialize.Json
+import Sable.Text
+
+/// What the print dialog is asked: a line of JSON, from who answers the portal
+/// (`jinx-settings`).
+@derive(Equatable)
+public struct PrintQuestion: Sendable {
+    public static let socket: String = "/run/jinx/print"
+
+    /// What is printed, as its application calls it.
+    public var title: String
+
+    /// Whether the pages are there already, and so are as they are: not laid out for the
+    /// paper that is chosen.
+    public var isLaidOut: Bool
+
+    public init(_ title: String, isLaidOut: Bool = false) {
+        self.title = title
+        self.isLaidOut = isLaidOut
+    }
+
+    /// One line.
+    public fn text() -> String => JsonValue.Object(members: [Member("title", .Text(value: title)), Member("laid-out", .Bool(value: isLaidOut))]).text()
+
+    public static fn parse(_ text: String) -> PrintQuestion? {
+        guard let json = try? JsonValue.parse(text), let title = json["title"]?.string else { return none }
+        return PrintQuestion(title, isLaidOut: json["laid-out"]?.bool ?? false)
+    }
+}
+
+/// What the user wants done with the pages.
+@derive(Equatable)
+public union PrintWish: Sendable {
+    Print(PrintOrder)
+
+    /// Keep them as a PDF file, which is at this path.
+    Save(String)
+}
+
+/// What the user said in the print dialog: another line of JSON.
+@derive(Equatable)
+public struct PrintAnswer: Sendable {
+    /// None where they closed it.
+    public var wish: PrintWish? = none
+
+    /// What the pages are made for.
+    public var paper: PrintPaper = .a4
+    public var isLandscape: Bool = false
+
+    public init() { }
+
+    public init(_ wish: PrintWish, on paper: PrintPaper, isLandscape: Bool = false) {
+        self.wish = wish
+        self.paper = paper
+        self.isLandscape = isLandscape
+    }
+
+    public fn text() -> String {
+        fn text(_ value: String) -> JsonValue => .Text(value: value)
+        var members = [
+            Member("paper", text(paper.name)),
+            Member("size", .Array(items: [paper.width, paper.height, paper.margin].map { JsonValue.Text(value: "\($0)") })),
+            Member("landscape", .Bool(value: isLandscape)),
+        ]
+        match wish {
+            case none             => ()
+            case .Save(let path)? => members.append(Member("save", text(path)))
+            case .Print(let order)? => {
+                members.append(Member("print", .Object(members: [
+                    Member("printer", text(order.printer)),
+                    Member("address", text(order.address)),
+                    Member("copies", text("\(order.copies)")),
+                    Member("pages", text(order.pages)),
+                    Member("two-sided", .Bool(value: order.isTwoSided)),
+                    Member("short-edge", .Bool(value: order.isShortEdge)),
+                    Member("color", .Bool(value: order.isColor)),
+                ])))
+            }
+        }
+
+        return JsonValue.Object(members: members).text()
+    }
+
+    public static fn parse(_ text: String) -> PrintAnswer? {
+        guard let json = try? JsonValue.parse(text) else { return none }
+        var answer = PrintAnswer()
+        guard let paper = json["paper"]?.string, let size = json["size"]?.items, size.count == 3 else { return answer }
+        let sides = size.compactMap { try? Int.parse($0.string ?? "") }.toArray()
+        if sides.count != 3 || sides[0] <= 0 || sides[1] <= 0 || sides[2] < 0 { return none }
+        answer.paper = PrintPaper { name: paper, width: sides[0], height: sides[1], margin: sides[2] }
+        answer.isLandscape = json["landscape"]?.bool ?? false
+        if let path = json["save"]?.string { answer.wish = .Save(path) }
+        if let order = json["print"] {
+            fn said(_ key: String) -> String => order[key]?.string ?? ""
+            answer.wish = .Print(PrintOrder {
+                printer: said("printer"),
+                address: said("address"),
+                title: "",
+                copies: (try? Int.parse(said("copies"))) ?? 1,
+                pages: said("pages"),
+                isTwoSided: order["two-sided"]?.bool ?? false,
+                isShortEdge: order["short-edge"]?.bool ?? false,
+                isColor: order["color"]?.bool ?? true,
+                isFitted: false,
+                paper: paper,
+            })
+        }
+
+        return answer
+    }
+}
+
+/// What the print dialog starts with: what was used last.
+@derive(Equatable)
+public struct PrintSettings: Sendable {
+    /// Its name; empty before anything was printed.
+    public var printer: String = ""
+
+    /// The paper's name; empty for what the printer has in it.
+    public var paper: String = ""
+
+    public init() { }
+
+    public static async fn read(_ connection: Connection) throws -> PrintSettings {
+        var its = PrintSettings()
+        for state in try await SettingsClient(connection).list(ShellSettings.domain) {
+            match state.declaration.name {
+                case printerName => its.printer = state.value.text ?? ""
+                case paperName   => its.paper = state.value.text ?? ""
+                case _           => ()
+            }
+        }
+
+        return its
+    }
+
+    public async fn write(_ connection: Connection) throws {
+        try await SettingsClient(connection).write(ShellSettings.domain, [PrintSettings.printerName: .Text(printer), PrintSettings.paperName: .Text(paper)])
+    }
+
+    public static let printerName: String = "printing.printer"
+    static let paperName = "printing.paper"
+
+    static let declarations: SettingDeclaration[] = [
+        SettingDeclaration { name: printerName, standard: .Text(""), limits: [], choices: [], summary: "The printer that the print dialog starts with: the one that was used last" },
+        SettingDeclaration { name: paperName, standard: .Text(""), limits: [], choices: [], summary: "The paper that the print dialog starts with, by its name in IPP" },
+    ]
+}

@@ -1,0 +1,203 @@
+module PrintPanel
+
+import JinX
+import Sable.Concurrency
+import Sable.Text
+import Services.{ PrintAnswer, PrintOrder, PrintPaper, PrintQuestion, PrintSettings, PrintWish, Printer, PrinterDetails }
+
+/// What the window is told while it is there.
+public union PrintNews: Sendable {
+    Printers(Printer[])
+
+    /// What the printer at an address says that it can do; none where it does not answer.
+    Details(String, PrinterDetails?)
+
+    /// Where a PDF file is to be; none where the user would rather not.
+    Place(String?)
+}
+
+/// What is chosen in the window.
+public final class PrintChoice {
+    public let question: PrintQuestion
+    public let news: Channel<PrintNews> = Channel()
+
+    /// What was used last.
+    let before: PrintSettings
+    public let printers: Signal<Printer[]?> = Signal(none)
+    public let printer: Signal<Printer?> = Signal(none)
+    public let details: Signal<PrinterDetails?> = Signal(none)
+
+    /// Whether the printer was asked and did not answer.
+    public let isSilent: Signal<Bool> = Signal(false)
+    public let copies: Signal<F64> = Signal(1)
+    public let isPart: Signal<Bool> = Signal(false)
+    public let pages: Signal<String> = Signal("")
+    public let paper: Signal<PrintPaper> = Signal(.a4)
+    public let isLandscape: Signal<Bool> = Signal(false)
+    public let sides: Signal<String> = Signal(PrintChoice.oneSide)
+    public let isColor: Signal<Bool> = Signal(true)
+    public private(set) var answer: PrintAnswer = PrintAnswer()
+    var isPlacing = false
+
+    // Whether the user chose a printer: then none is taken for them.
+    var isTheirs = false
+    var close: () -> () = { }
+
+    /// Asks a printer what it can do, which is told as news.
+    public var asks: (Printer) -> () = { _ in }
+
+    /// Asks the user where a PDF file of a name is to be, which is told as news.
+    public var places: (String) -> () = { _ in }
+
+    public static let oneSide: String = "One side"
+    public static let longEdge: String = "Both sides"
+    public static let shortEdge: String = "Both sides, short edge"
+
+    public init(_ question: PrintQuestion, before: PrintSettings = PrintSettings()) {
+        self.question = question
+        self.before = before
+        paper.value = [PrintPaper.a4, .letter].first { $0.name == before.paper } ?? .a4
+    }
+
+    fn turn() {
+        while let next = news.tryReceive() {
+            hear(next)
+        }
+    }
+
+    public fn hear(_ news: PrintNews) {
+        match news {
+            case .Printers(let found) => {
+                printers.value = found
+                if let chosen = printer.peek() {
+                    // It may have another address by now.
+                    guard let now = found.first(where: { $0.name == chosen.name && $0.isUsable }) else {
+                        take(none)
+                        return
+                    }
+
+                    if now.address != chosen.address { take(now) }
+                } else {
+                    // The one that was used last, and any other only where there is no choice.
+                    let usable = found.filter { $0.isUsable }.toArray()
+                    take(usable.first { $0.name == before.printer } ?? (usable.count == 1 && before.printer.isEmpty && !isTheirs ? usable[0] : none))
+                }
+            }
+            case .Details(let address, let said) => {
+                guard let chosen = printer.peek(), chosen.address == address else { return }
+                isSilent.value = said == none
+                details.value = said
+                guard let said else { return }
+                let wanted = [before.paper, said.paper, paper.peek().name]
+                paper.value = wanted.compactMap { name in
+                    said.papers.first { $0.name == name }
+                }.first ?? said.papers.first ?? paper.peek()
+
+                if !said.hasTwoSides { sides.value = PrintChoice.oneSide }
+                if !said.hasColor { isColor.value = false }
+            }
+            case .Place(let path) => {
+                isPlacing = false
+                guard let path else { return }
+                finish(.Save(path))
+            }
+        }
+    }
+
+    public fn choose(_ name: String) {
+        if name == printer.peek()?.name { return }
+        isTheirs = true
+        take((printers.peek() ?? []).first { $0.name == name && $0.isUsable })
+    }
+
+    fn take(_ next: Printer?) {
+        printer.value = next
+        details.value = none
+        isSilent.value = false
+        isColor.value = true
+        if let next { asks(next) }
+    }
+
+    /// Those that there are to choose from.
+    public var papers: PrintPaper[] {
+        get {
+            let all = details.value?.papers ?? []
+            return all.isEmpty ? [.a4, .letter] : all
+        }
+    }
+
+    public fn choosePaper(_ name: String) {
+        if let next = papers.first(where: { $0.name == name }) { paper.value = next }
+    }
+
+    /// The pages as they are ordered, and none where what is typed is no such thing.
+    var ordered: String? => isPart.value ? PrintOrder.pages(pages.value) : ""
+
+    public var canPrint: Bool => printer.value != none && details.value != none && ordered != none
+
+    /// What is said below the printer.
+    public var remark: String {
+        get {
+            guard let found = printers.value else { return "Looking for printers…" }
+            if let chosen = printer.value {
+                if isSilent.value { return "It does not answer. It may be off." }
+                if details.value == none { return "Asking what it can do…" }
+                return [chosen.model, chosen.place].filter { !$0.isEmpty }.toArray().joined(separator: ", ")
+            }
+
+            if found.isEmpty { return "There is no printer on the network. You can save a PDF file." }
+            if !found.contains(where: { $0.isUsable }) { return "The printers here need a driver of their maker, which JinX does not have." }
+            return before.printer.isEmpty ? "Choose a printer." : "“\(before.printer)” is not there. Choose another printer."
+        }
+    }
+
+    public fn print() {
+        guard canPrint, let to = printer.peek(), let pages = ordered else { return }
+        finish(.Print(PrintOrder {
+            printer: to.name,
+            address: to.address,
+            title: question.title,
+            copies: Int(copies.peek()),
+            pages: pages,
+            isTwoSided: sides.peek() != PrintChoice.oneSide,
+            isShortEdge: sides.peek() == PrintChoice.shortEdge,
+            isColor: isColor.peek(),
+            isFitted: false,
+            paper: paper.peek().name,
+        }))
+    }
+
+    /// Under which name a PDF file is saved, unless the user says another.
+    public var fileName: String {
+        get {
+            let name = question.title.replacing("/", with: "-").trimmed().toString()
+            return "\(name.isEmpty || name.hasPrefix(".") ? "Untitled" : name).pdf"
+        }
+    }
+
+    public fn save() {
+        if isPlacing { return }
+        isPlacing = true
+        places(fileName)
+    }
+
+    public fn cancel() {
+        close()
+    }
+
+    fn finish(_ wish: PrintWish) {
+        answer = PrintAnswer(wish, on: paper.peek(), isLandscape: isLandscape.peek())
+        close()
+    }
+
+    /// What the next one starts with; none where nothing was printed.
+    public var used: PrintSettings? {
+        get {
+            guard case .Print(let order)? = answer.wish else { return none }
+            var its = PrintSettings()
+            its.printer = order.printer
+            its.paper = order.paper
+            return its
+        }
+    }
+}

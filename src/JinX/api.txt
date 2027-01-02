@@ -41,6 +41,8 @@ JinX/App/openAnother	public fn openAnother(_ path: FilePath? = none)
 JinX/App/openWindow	public fn openWindow(_ title: String, width: F32, _ view: String, _ name: String, _ model: any Any, hasGlass: Bool = false) -> (any Window)?
 JinX/App/platform	public let platform: any Platform
 JinX/App/preferences	public let preferences: Preferences
+JinX/App/print	public fn print(_ title: String, _ text: PrintText) -> PrintRun
+JinX/App/print-2	public fn print(_ title: String, pages: @escaping @Sendable (PrintSheet) throws(any Error) -> U8[]) -> PrintRun
 JinX/App/reopened	public var reopened: ((String[]) -> Void)?
 JinX/App/root	public var root: Element { get }
 JinX/App/run	public static fn run(_ id: String, _ kind: AppKind, runsOnce: Bool = false, views: AppViews? = none, build: @escaping (App) -> Void) -> Int
@@ -82,6 +84,7 @@ JinX/AppTrial/others	public var others: String[]
 JinX/AppTrial/platform	public let platform: HeadlessPlatform
 JinX/AppTrial/press	public fn press(_ key: KeyCode, _ modifiers: KeyModifiers)
 JinX/AppTrial/press-2	public fn press(statusItem description: String)
+JinX/AppTrial/printing	public let printing: PrintTrial
 JinX/AppTrial/running	public let running: UiApplication
 JinX/AppTrial/submenu	public fn submenu(_ menu: String, _ title: String) -> String[]
 JinX/AppTrial/turn	public fn turn()
@@ -91,6 +94,7 @@ JinX/AppViews	public struct AppViews
 JinX/AppViews/init	public init(_ files: MarkupCompiledFiles, code: MarkupCompiledCode[], components: MarkupCompiledComponent[], types: ElementTypes? = none, icons: IconSet = .standard())
 JinX/BluetoothLook	public final class BluetoothLook
 JinX/BluetoothLook/init	public init()
+JinX/ElementTypes/registerNames	public mutating fn registerNames()
 JinX/FileDocument	public open class FileDocument: EditableDocument
 JinX/FileDocument/hasUnsavedChanges	public override var hasUnsavedChanges: Bool { get }
 JinX/FileDocument/init	public init()
@@ -145,6 +149,40 @@ JinX/Preferences/setting-2	public fn setting(_ name: String, _ standard: Int, in
 JinX/Preferences/setting-3	public fn setting(_ name: String, _ standard: F64, in range: ClosedRange<F64>? = none, _ summary: String) -> Setting<F64>
 JinX/Preferences/setting-4	public fn setting(_ name: String, _ standard: String, _ summary: String) -> Setting<String>
 JinX/Preferences/setting-5	public fn setting<T: Equatable>(_ name: String, _ standard: T, of all: T[], named: @escaping (T) -> String, _ summary: String) -> Setting<T>
+JinX/PrintRun	public final class PrintRun
+JinX/PrintRun/state	public let state: Signal<PrintState>
+JinX/PrintRun/title	public let title: String
+JinX/PrintSheet	public struct PrintSheet: Sendable, Equatable
+JinX/PrintSheet/==	public operator == (lhs: PrintSheet, rhs: PrintSheet) -> Bool
+JinX/PrintSheet/height	public let height: F64
+JinX/PrintSheet/margin	public let margin: F64
+JinX/PrintSheet/width	public let width: F64
+JinX/PrintState	public union PrintState: Sendable, Equatable, Debug
+JinX/PrintState/==	public operator == (lhs: PrintState, rhs: PrintState) -> Bool
+JinX/PrintState/Asking	case Asking
+JinX/PrintState/Canceled	case Canceled
+JinX/PrintState/Done	case Done
+JinX/PrintState/Failed	case Failed(String)
+JinX/PrintState/Printing	case Printing
+JinX/PrintState/debugDescription	public fn debugDescription() -> String
+JinX/PrintTrial	public final class PrintTrial: PrintSource
+JinX/PrintTrial/Pages	public struct Pages: Sendable
+JinX/PrintTrial/Pages/file	public let file: U8[]
+JinX/PrintTrial/Pages/title	public let title: String
+JinX/PrintTrial/Text	public struct Text: Sendable, Equatable
+JinX/PrintTrial/Text/==	public operator == (lhs: Text, rhs: Text) -> Bool
+JinX/PrintTrial/Text/text	public let text: PrintText
+JinX/PrintTrial/Text/title	public let title: String
+JinX/PrintTrial/cancel	public fn cancel()
+JinX/PrintTrial/fail	public fn fail(_ why: String)
+JinX/PrintTrial/pages	public var pages: Pages[] { get }
+JinX/PrintTrial/texts	public var texts: Text[] { get }
+JinX/PrintTrial/use	public fn use(_ width: F64, _ height: F64, margin: F64 = 12)
+JinX/PrinterNews	public union PrinterNews: Sendable
+JinX/PrinterNews/Jobs	case Jobs(PrintJob[])
+JinX/PrinterNews/Last	case Last(String)
+JinX/PrinterNews/Printers	case Printers(Printer[])
+JinX/PrinterNews/Problem	case Problem(String)
 JinX/SearchItems	public struct SearchItems: Sendable, Equatable
 JinX/SearchItems/==	public operator == (lhs: SearchItems, rhs: SearchItems) -> Bool
 JinX/SearchItems/application	public let application: String
@@ -211,6 +249,9 @@ JinX/SystemPeople/unlock	public fn unlock() async throws -> Bool
 JinX/SystemPermissions	public enum SystemPermissions
 JinX/SystemPermissions/change	public static fn change(_ now: PermissionSettings, to next: PermissionSettings) async throws
 JinX/SystemPermissions/follow	public static fn follow(_ told: @escaping @Sendable (PermissionChange) -> Void)
+JinX/SystemPrinters	public enum SystemPrinters
+JinX/SystemPrinters/cancel	public static fn cancel(_ job: PrintJob) async throws
+JinX/SystemPrinters/follow	public static fn follow(_ told: @escaping @Sendable (PrinterNews) -> Void)
 JinX/SystemRelease	public struct SystemRelease: Equatable
 JinX/SystemRelease/==	public operator == (lhs: SystemRelease, rhs: SystemRelease) -> Bool
 JinX/SystemRelease/build	public let build: String

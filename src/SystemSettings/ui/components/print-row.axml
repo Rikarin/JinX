@@ -1,0 +1,25 @@
+@component PrintRow
+@tag print-job
+@param printers: Printers
+@param job: PrintJob
+<!-- Something that is being printed. -->
+<style>
+    :host { @apply flex items-center gap-3 py-2 border-b border-line; min-height: 44px; }
+    :host:last-child { border-width: 0px; }
+    :host > icon { @apply shrink-0 text-muted; width: 22px; height: 22px; }
+    job-text { @apply flex flex-col grow min-w-0 gap-0.5; }
+    job-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    job-more { @apply text-[11px] text-muted; }
+</style>
+<Icon name="mdi-file-document-outline"/>
+<job-text>
+    <job-name>@job.title</job-name>
+    <job-more>@printers.remark(job)</job-more>
+</job-text>
+<Button class="self-center" label="Cancel" use:name="@("Cancel " + job.title)" on:click="@cancel"/>
+
+@code {
+    fn cancel() {
+        printers.cancel(job)
+    }
+}

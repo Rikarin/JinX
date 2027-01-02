@@ -126,6 +126,16 @@ is changed (Privacy & Security in System Settings). Connect to one of the `addre
 first first. Nothing here is a secret or proves who someone is: anyone on the network sees
 it, and may say the same.
 
+**What is printed** goes to `app.print(title, text)`, a `PrintText` of spans as a file with
+text has, or to `app.print(title, pages: { sheet in … })` for pages that the application
+makes itself, as a PDF file of the size of `sheet`. Put it at File, Print…, with
+Command-P. The system asks which printer, how many and where to; the application is only told
+whether that was done. TextEdit has it (`src/TextEdit/src/PrintedText.sb`).
+
+**A control whose caption is beside it** has its name for a screen reader by
+`use:name="Printer"`, once `types.registerNames()` was called where the application
+registers its elements.
+
 **Icons are Material Design Icons,** from Anbu's symbols
 (`SymbolLibrary.material`, as in `src/Picker/src/PickerApp.sb`), and one is drawn
 only where there is none. The recipe ships their license. Folders and files are
@@ -176,6 +186,8 @@ anbu check Hello/ui JinX/ui     # with ours, which says what `text-muted` and su
 - What is nearby in a test is what it says: `trial.nearby.put("Lab", "_scores._tcp")`
   and `remove`, `refuse` for a user who says no, and `offers` for what the application
   announces ([NearbyTests.sb](tests/NearbyTests.sb)).
+- What is printed in a test is answered by `trial.printing`, which has what was asked and
+  the text or the bytes of it ([PrintingTests.sb](tests/PrintingTests.sb)).
 - No test waits for the clock. A computer that thinks is given a depth or a
   count, never a number of seconds.
 - Look at it. Say in the report what was seen, in which theme and at which size,

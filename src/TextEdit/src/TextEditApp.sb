@@ -43,6 +43,8 @@ fn addCommands(_ app: App, _ window: TextWindow) {
     }
 
     let file = window.file
+    app.separate(in: "File")
+    add("file.print", "Print…", KeyChord(.P, .Control), to: "File") { app.print(file.name, window.printed) }
     app.separate(in: "Edit")
     add("find.show", "Find…", KeyChord(.F, .Control), to: "Edit") { window.editor?.showFind() }
     add("find.replace", "Find and Replace…", KeyChord(.F, KeyModifiers.Control | .Alt), to: "Edit") { window.editor?.showFind(replacing: true) }

@@ -1,0 +1,19 @@
+import Sable.Build
+
+// The pages of a text that an application prints, as a PDF file: a program of its own,
+// which the application starts in its own closed place. So the library for PDF is there
+// once, and not in each of them.
+
+let manifest = Package {
+    name: "print-pages",
+    version: "0.1.0",
+    publish: false,
+    targets: [
+        .library(path: "src/PrintPages.sb"),
+        .executable("jinx-print-pages", path: "src/bin/jinx-print-pages.sb"),
+    ],
+    dependencies: [
+        .path("services", "../Services"),
+        .git("pdf", "https://github.com/SableLang/PDF", rev: "6854ae8fed654243e55795502eae25f56aec0fef"),
+    ],
+}

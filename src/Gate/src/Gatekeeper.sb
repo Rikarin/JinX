@@ -214,9 +214,10 @@ public struct Gatekeeper: Sendable {
         while let inside = try? await listener.accept() {
             _ = Task.detached {
                 do {
-                    try await Wire.welcome(inside)
-                    let outside = try await Wire.connect(bus)
-                    await Doorway(rules, files, inside, outside, refusals, asks: asks).run()
+                    // A file goes out with what is printed, and with nothing else.
+                    let passes = try await Wire.welcome(inside, passingFiles: !rules.isSystem)
+                    let outside = try await Wire.connect(bus, passingFiles: passes)
+                    await Doorway(rules, files, inside, outside, refusals, passesFiles: passes, asks: asks).run()
                 } catch {
                     inside.close()
                     refusals.tell("a connection: \(error)")

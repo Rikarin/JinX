@@ -1,0 +1,70 @@
+module PrintingTests
+
+import DBus
+import PrintingService
+import Sable.IO
+import Sable.Process
+import Sable.Testing
+import Services
+
+fn service(_ name: String, _ kind: String, _ details: String[]) -> NearbyService =>
+    NearbyService { name: name, kind: kind, host: "office.local", port: 631, addresses: ["192.168.1.9"], details: details, isOwn: false }
+
+@test
+fn aPrinterIsThereOnceAndSafely() {
+    let its = ["rp=ipp/print", "ty=Acme 200", "note=Second floor", "pdl=application/octet-stream, image/urf,application/pdf", "Color=T", "Duplex=F"]
+    let printers = Printer.all([[service("Office", "_ipps._tcp", its)], [service("Office", "_ipp._tcp", its), service("Attic", "_ipp._tcp", ["pdl=application/postscript"])]])
+    expect(printers.map { $0.name }.toArray() == ["Attic", "Office"])
+    expect(printers[1] == Printer { name: "Office", place: "Second floor", model: "Acme 200", address: "ipps://office.local:631/ipp/print", hasColor: true, hasTwoSides: false, isUsable: true })
+    expect(!printers[0].isUsable && printers[0].address == "ipp://office.local:631/ipp/print")
+}
+
+@test
+fn pagesAreAsSomeoneTypesThem() {
+    for (typed, pages) in [("1", "1"), (" 3, 1 - 2 ", "1-2,3"), ("1-4,2-7,7", "1-7"), ("5-5", "5")] {
+        expect(PrintOrder.pages(typed) == pages, typed)
+    }
+
+    for typed in ["", "0", "3-1", "a", "1-2-3", "-2", "1,", "1;2"] {
+        expect(PrintOrder.pages(typed) == none || typed == "1,", typed)
+    }
+}
+
+@test
+fn aQueueIsCalledInLettersAndNoOtherIsCalledSo() {
+    let queue = Cups.queue(of: "Ada’s “Printer” / 2")
+    expect(queue.hasPrefix("Ada_s__Printer____2_") && queue.allSatisfy { $0.isLetter || $0.isDigit || $0 == '_' })
+    expect(Cups.queue(of: "a b") != Cups.queue(of: "a_b"))
+    expect(Cups.queue(of: (0..<300).map { _ in "x" }.toArray().joined()).count < 127)
+}
+
+@test
+fn aPaperIsCalledAsPeopleDo() {
+    fn title(_ name: String, _ width: Int = 0, _ height: Int = 0) -> String => PrintPaper { name: name, width: width, height: height, margin: 0 }.title
+    expect(title("iso_a4_210x297mm") == "A4" && title("na_letter_8.5x11in") == "US Letter" && title("jis_b5_182x257mm") == "JIS B5")
+    expect(title("om_small-photo_100x150mm", 10000, 15000) == "100 × 150 mm")
+}
+
+@test
+async fn aFileIsSavedWholeOrNotAtAll() throws {
+    let folder = "\(Environment.temporaryDirectory)/jinx-printing-\(U64.random(in: 0...U64.max))"
+    try Directory.create(folder, recursive: true)
+    let (made, place) = ("\(folder)/made", "\(folder)/Notes.pdf")
+    try File.write(made, "pages")
+    try File.write(place, "what was there, and longer")
+    let keeper = PrintingKeeper(said: { _ in })
+    let file = try File.open(made, options: .reading)
+    // Who wrote it may have left it at its end.
+    try file.seek(0, from: .End)
+    try await keeper.save(.of(file), place)
+    expect((try File.read(place)) == "pages")
+
+    // A folder is no file, and what was there stays.
+    do {
+        try await keeper.save(.of(try File.open("/dev/null", options: .reading)), place)
+        expect(false, "that is a device")
+    } catch { }
+
+    expect((try File.read(place)) == "pages" && !File.exists("\(place).part"))
+    try Directory.remove(folder, recursive: true)
+}

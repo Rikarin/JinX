@@ -1,0 +1,21 @@
+import Sable.Build
+
+// `io.jinx.Printing` on the session's bus: what the user prints. CUPS does it, and this
+// has it do so by its own library.
+
+let manifest = Package {
+    name: "printing",
+    version: "0.1.0",
+    publish: false,
+    targets: [
+        .library(path: "src/Printing.sb"),
+        .executable("jinx-printing", path: "src/bin/jinx-printing.sb"),
+    ],
+    modules: [.core("PrintingService")],
+    dependencies: [
+        .path("dbus", "../DBus"),
+        .path("service-host", "../ServiceHost"),
+        .path("services", "../Services"),
+    ],
+    linkedLibraries: [.library("cups")],
+}

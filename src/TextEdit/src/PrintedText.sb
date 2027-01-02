@@ -1,0 +1,41 @@
+module TextEditApp
+
+import JinX
+
+extension RichText {
+    /// As it is printed: its lines, each in the parts that look alike.
+    package fn printed(size: F64) -> PrintText {
+        // What each letter is, as a style's place among all of them.
+        var marks = U8[](repeating: 0, count: text.count)
+        for (place, style) in Style.all.enumerated() {
+            for span in styles[style] ?? [] {
+                for at in span.start..<span.end.min(other: marks.count) {
+                    marks[at] |= 1 << U8(place)
+                }
+            }
+        }
+
+        var lines: PrintSpan[][] = [[]]
+        var (part, mark) = ("", 0 as U8)
+        fn end() {
+            fn has(_ place: Int) -> Bool => (mark & (1 << U8(place))) != 0
+            if !part.isEmpty { lines[lines.count - 1].append(PrintSpan(part, isBold: has(0), isItalic: has(1), isUnderlined: has(2), isStruck: has(3))) }
+            part = ""
+        }
+
+        for (at, letter) in text.enumerated() {
+            if letter == '\n' {
+                end()
+                lines.append([])
+                continue
+            }
+
+            if marks[at] != mark { end() }
+            mark = marks[at]
+            part += "\(letter)"
+        }
+
+        end()
+        return PrintText(lines, size: size)
+    }
+}

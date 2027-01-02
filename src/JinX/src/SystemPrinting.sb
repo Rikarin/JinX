@@ -1,0 +1,122 @@
+module JinX
+
+import DBus
+import Sable.Concurrency
+import Sable.IO
+import Sable.Math
+import Sable.Process
+import Sable.Text
+import Services
+
+/// Prints by the desktop portal, which shows the dialog.
+@immutable
+final class PrintLink: PrintSource {
+    static let portal = "org.freedesktop.portal.Desktop"
+    static let interface = "org.freedesktop.portal.Print"
+    static let place = "/org/freedesktop/portal/desktop"
+
+    /// What a text has at the edges, at least: 20 mm.
+    static let margin: Int = 2000
+
+    fn print(_ title: String, _ content: PrintContent, _ told: @escaping @Sendable (PrintState) -> ()) {
+        _ = Task.detached {
+            do {
+                told(try await PrintLink.run(title, content, told))
+            } catch let error as ServiceError {
+                told(.Failed(error.name == ServiceError.nobody ? "Nothing here prints." : error.message))
+            } catch {
+                told(.Failed("\(error)"))
+            }
+        }
+    }
+
+    static async fn run(_ title: String, _ content: PrintContent, _ told: @escaping @Sendable (PrintState) -> ()) throws -> PrintState {
+        let connection = try await Connection.session()
+        defer {
+            connection.close()
+        }
+
+        let none_: [String: Variant] = [:]
+        let first = Message.call(portal, place, interface, "PreparePrint").with("").with(title).with(none_).with(none_)
+        let (said, answer) = try await ask(connection, first, [:])
+        if said == 1 { return .Canceled }
+        guard said == 0, let setup = answer["page-setup"], let token = answer["token"]?.number else { return .Failed("The print dialog did not open.") }
+        told(.Printing)
+        let bytes = try await make(title, content, for: setup)
+        let second = Message.call(portal, place, interface, "Print").with("").with(title).with(try file(of: bytes))
+        let (became, _) = try await ask(connection, second, ["token": .Number(U32(token))])
+        return match became {
+            case 0 => .Done
+            case 1 => .Canceled
+            case _ => .Failed("The printer did not take it, or the file could not be saved.")
+        }
+    }
+
+    /// Asks the portal, and waits for what the user says. The object of a question is known
+    /// before it is asked, so that an answer is not missed.
+    static async fn ask(_ connection: Connection, _ call: Message, _ given: [String: Variant]) throws -> (Int, Variant) {
+        let word = "jinx_print_\(U32.random(in: 0...U32.max))"
+        let who = connection.name.replacing(":", with: "").replacing(".", with: "_")
+        let answers = try await connection.signals(from: portal, "\(place)/request/\(who)/\(word)", "org.freedesktop.portal.Request", "Response")
+        defer {
+            answers.close()
+        }
+
+        var options = given
+        options["handle_token"] = .Text(word)
+        _ = try await connection.ask(call.with(options))
+        guard let answer = await answers.receive() else { throw BusError.Closed }
+        let said = try answer.values()
+        guard said.count == 2, let became = said[0].number else { throw BusError.Malformed("this is no answer to a question") }
+        return (became, said[1])
+    }
+
+    static async fn make(_ title: String, _ content: PrintContent, for setup: Variant) throws -> U8[] {
+        fn length(_ name: String) -> Int {
+            guard case .Real(let millimeters)? = setup[name] else { return 0 }
+            return Int((millimeters * 100).rounded())
+        }
+
+        let isLandscape = setup["Orientation"]?.text == "landscape"
+        let (wide, high, edge) = (length("Width"), length("Height"), length("MarginLeft"))
+        if wide <= 0 || high <= 0 { throw ServiceError(ServiceError.failed, "The paper has no size.") }
+        let (width, height) = isLandscape ? (high, wide) : (wide, high)
+        match content {
+            case .Pages(let make) => {
+                fn points(_ hundredths: Int) -> F64 => F64(hundredths) * 72 / 2540
+                let sheet = PrintSheet(points(width), points(height), margin: points(edge))
+                return try await Task.blocking { try make(sheet) }
+            }
+            case .Text(let text) => {
+                // Of a small paper, such as a card, not more than a tenth.
+                let margin = edge.max(other: PrintLink.margin.min(other: width.min(other: height) / 10))
+                let task = PrintTask(title, text, width: width, height: height, margin: margin)
+                let made = try await Command(PrintTask.program).output(input: task.json())
+                if !made.succeeded { throw ServiceError(ServiceError.failed, "The pages could not be made.") }
+                return made.outputBytes
+            }
+        }
+    }
+
+    /// An open file with that in it, which is nowhere else.
+    static fn file(of bytes: U8[]) throws -> BusFile {
+        let place = "\(Environment.temporaryDirectory)/jinx-print-\(U64.random(in: 0...U64.max))"
+        var new = OpenOptions.writing
+        new.createNew = true
+        new.permissions = 0o600
+        let made = try File.open(place, options: new)
+        defer {
+            _ = try? File.remove(place)
+        }
+
+        do {
+            try made.write(bytes)
+        } catch {
+            made.close()
+            throw error
+        }
+
+        made.close()
+        return try .of(try File.open(place, options: .reading))
+    }
+}

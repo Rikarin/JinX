@@ -30,8 +30,12 @@ public struct Message {
     /// Whether the caller wants no answer.
     public var isOneWay: Bool = false
     var body: U8[] = []
-    var isBigEndian: Bool = false
-    var files: BusFile[] = []
+
+    /// Whether the high byte of a number is the first in it: no machine of ours writes so.
+    public private(set) var isBigEndian: Bool = false
+
+    /// Those that go with it, each once.
+    public private(set) var files: BusFile[] = []
 
     /// How many open files go with it.
     public var fileCount: Int => files.count

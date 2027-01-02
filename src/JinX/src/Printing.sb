@@ -1,0 +1,185 @@
+module JinX
+
+public import Anbu.Reactive
+import Sable.Concurrency
+public import Services.{ PrintSpan, PrintText }
+
+/// The paper that the user chose to print on, in points, 72 to an inch, as it lies.
+@derive(Equatable)
+public struct PrintSheet: Sendable {
+    public let width: F64
+    public let height: F64
+
+    /// What the printer leaves white at each edge. A page looks better with more.
+    public let margin: F64
+
+    package init(_ width: F64, _ height: F64, margin: F64) {
+        self.width = width
+        self.height = height
+        self.margin = margin
+    }
+}
+
+/// What became of something that an application prints. Where it is saved as a PDF file
+/// instead, that is the same to the application.
+@derive(Equatable, Debug)
+public union PrintState: Sendable {
+    /// The user has the dialog before them.
+    Asking
+    Printing
+
+    /// The printer has it, or is given it as soon as it is there.
+    Done
+    Canceled
+
+    /// Why not.
+    Failed(String)
+}
+
+/// Something that is printed: `App.print` gives it.
+public final class PrintRun {
+    public let title: String
+    public let state: Signal<PrintState> = Signal(.Asking)
+    let heard: Channel<PrintState> = Channel()
+
+    init(_ title: String) {
+        self.title = title
+    }
+}
+
+/// What an application has to print.
+package union PrintContent: Sendable {
+    Text(PrintText)
+
+    /// A PDF file of its own, made for the paper.
+    Pages(@Sendable (PrintSheet) throws -> U8[])
+}
+
+/// By what an application prints: by the system, or in a trial by what a test says. It
+/// tells until it is done, canceled or failed.
+package protocol PrintSource: Sendable {
+    fn print(_ title: String, _ content: PrintContent, _ told: @escaping @Sendable (PrintState) -> ())
+}
+
+extension App {
+    /// Prints a text. The user is shown the print dialog, where they choose a printer and
+    /// the paper or have it saved as a PDF file, and the text is laid out for that. The
+    /// application goes on in the meantime. What goes wrong it tells the user.
+    ///
+    /// ```sable ignore
+    /// app.print("Notes", PrintText(notes.text))
+    /// ```
+    @discardable
+    public fn print(_ title: String, _ text: PrintText) -> PrintRun => print(title, .Text(text))
+
+    /// Prints pages that the application makes itself, as a PDF file for the paper that the
+    /// user chose. They are made on another thread.
+    @discardable
+    public fn print(_ title: String, pages: @escaping @Sendable (PrintSheet) throws -> U8[]) -> PrintRun => print(title, .Pages(pages))
+
+    fn print(_ title: String, _ content: PrintContent) -> PrintRun {
+        let made = PrintRun(title)
+        let (heard, waker) = (made.heard, platform.waker)
+        turns.append([weak self] {
+            while let next = heard.tryReceive() {
+                made.state.value = next
+                match next {
+                    case .Asking, .Printing => ()
+                    case .Done, .Canceled   => return false
+                    case .Failed(let why) => {
+                        self?.dialogs.choose("“\(title)” could not be printed.", message: why, choices: ["OK"], then: { _ in })
+                        return false
+                    }
+                }
+            }
+
+            return true
+        })
+
+        printSource.print(title, content) { state in
+            heard.trySend(state)
+            waker.wake()
+        }
+
+        return made
+    }
+}
+
+/// What is printed in a trial: nothing, but a test sees it.
+///
+/// ```sable ignore
+/// trial.press(.P, .Meta)
+/// expect(trial.printing.texts.map { $0.title } == ["Notes"])
+/// ```
+@immutable
+public final class PrintTrial: PrintSource {
+    @derive(Equatable)
+    public struct Text: Sendable {
+        public let title: String
+        public let text: PrintText
+    }
+
+    /// A PDF file that the application made.
+    public struct Pages: Sendable {
+        public let title: String
+        public let file: U8[]
+    }
+
+    struct State {
+        var sheet: PrintSheet? = PrintSheet(595.3, 841.9, margin: 12)
+        var failure: String? = none
+        var texts: Text[] = []
+        var pages: Pages[] = []
+    }
+
+    let held: Mutex<State> = Mutex(State())
+
+    init() { }
+
+    /// What was printed.
+    public var texts: Text[] => held.withLock { $0.texts }
+    public var pages: Pages[] => held.withLock { $0.pages }
+
+    /// The user closes the dialog from now on.
+    public fn cancel() {
+        held.withLock { $0.sheet = none }
+    }
+
+    /// The user has this paper, in points, which is A4 otherwise.
+    public fn use(_ width: F64, _ height: F64, margin: F64 = 12) {
+        held.withLock { $0.sheet = PrintSheet(width, height, margin: margin) }
+    }
+
+    /// Nothing is printed from now on, for this reason.
+    public fn fail(_ why: String) {
+        held.withLock { $0.failure = why }
+    }
+
+    package fn print(_ title: String, _ content: PrintContent, _ told: @escaping @Sendable (PrintState) -> ()) {
+        let (sheet, failure) = held.withLock { ($0.sheet, $0.failure) }
+        guard let paper = sheet else {
+            told(.Canceled)
+            return
+        }
+
+        if let failure {
+            told(.Failed(failure))
+            return
+        }
+
+        match content {
+            case .Text(let text) => held.withLock { $0.texts.append(Text(title: title, text: text)) }
+            case .Pages(let make) => {
+                do {
+                    let file = try make(paper)
+                    held.withLock { $0.pages.append(Pages(title: title, file: file)) }
+                } catch {
+                    told(.Failed("\(error)"))
+                    return
+                }
+            }
+        }
+
+        told(.Done)
+    }
+}

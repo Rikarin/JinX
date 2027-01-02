@@ -1,0 +1,4 @@
+[
+  {"name": "answers", "promise": "The user's session prints by CUPS, which starts as it is asked", "run": ["/usr/bin/systemd-run", "--quiet", "--pipe", "--wait", "--uid=1000", "--setenv=XDG_RUNTIME_DIR=/run/user/1000", "--setenv=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus", "/usr/bin/bash", "-c", "said=$(jinx-printing jobs) && echo \"jobs:$said\""], "says": "jobs:"},
+  {"name": "socket", "promise": "Everyone prints at the same socket", "file": "/run/cups/cups.sock", "is": "socket", "mode": "0666", "owner": "root:root"}
+]

@@ -104,3 +104,26 @@ fn whatWouldBeLostIsNotSavedUnasked() {
     expect(!file.savesItself && file.warning.contains("pictures"), file.warning)
     trial.end()
 }
+
+@test
+fn aTextIsPrintedAsItLooks() {
+    var rich = RichText()
+    rich.text = "one two\n\nthree"
+    rich.styles = [.Bold: [Span(4, 7)], .Italic: [Span(6, 11)]]
+    let lines = rich.printed(size: 10.5).paragraphs
+    expect(lines == [
+        [PrintSpan("one "), PrintSpan("tw", isBold: true), PrintSpan("o", isBold: true, isItalic: true)],
+        [],
+        [PrintSpan("th", isItalic: true), PrintSpan("ree")],
+    ])
+    // A letter that is none for some: what is cut is letters, as the styles are.
+    rich.text = "😀e\u{301}x"
+    rich.styles = [.Struck: [Span(1, 2)]]
+    expect(rich.printed(size: 10).paragraphs.count == 1)
+    expect(RichText().printed(size: 10).paragraphs == [[]])
+
+    let trial = AppTrial(views: views()) { app in _ = build(app) }
+    trial.press(.P, .Meta)
+    expect(trial.printing.texts.map { $0.text.size }.toArray() == [10.5])
+    trial.end()
+}

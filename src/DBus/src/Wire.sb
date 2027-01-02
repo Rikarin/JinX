@@ -98,12 +98,12 @@ public struct Wire {
 
     /// To a bus, at the first of an address's sockets that takes it, up to where
     /// messages begin.
-    public static async fn connect(_ address: String) throws -> UnixStream {
+    public static async fn connect(_ address: String, passingFiles: Bool = false) throws -> UnixStream {
         var why = "'\(address)' names no socket"
         for path in Address.paths(address) {
             do {
                 let stream = try await UnixStream.connect(path, timeout: Connection.patience)
-                try await greet(stream)
+                try await greet(stream, passingFiles: passingFiles)
                 return stream
             } catch {
                 why = "\(path): \(error)"

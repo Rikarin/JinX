@@ -182,6 +182,25 @@ fn whoIsOnTheNetworkAsksForItsProxy() {
 }
 
 @test
+fn whatIsPrintedIsForTheSettings() {
+    fn printing(_ member: String, at path: String = "/io/jinx/Printing") -> Message => .call("io.jinx.Printing", path, "io.jinx.Printing", member)
+    let (plain, settings) = (GateRules("io.jinx.Chess", hasAllFiles: true), GateRules("io.jinx.SystemSettings", changesSystem: true))
+    for member in ["Jobs", "Cancel"] {
+        expect(plain.outgoing(printing(member)) != .Passes, member)
+        expect(settings.outgoing(printing(member)) == .Passes, member)
+        expect(settings.outgoing(printing(member, at: "/")) != .Passes, member)
+    }
+
+    // They print by the dialog, as others do, and no file is written for them by this.
+    for member in ["Print", "Save", "Details"] {
+        expect(settings.outgoing(printing(member)) != .Passes, member)
+    }
+
+    let changed = Message.signal("/io/jinx/Printing", "io.jinx.Printing", "Changed")
+    expect(plain.incoming(changed, for: ":1.5") == .Dropped && settings.incoming(changed, for: ":1.5") == .Passes)
+}
+
+@test
 fn bluetoothIsForTheSettings() {
     // What is near says where the user is, and a device that is paired can type.
     let connect = Message.call("io.jinx.Bluetooth", "/io/jinx/Bluetooth", "io.jinx.Bluetooth", "Connect").with("AA:BB:CC:DD:EE:FF")
@@ -402,19 +421,41 @@ async fn theGateIsBetween() throws {
     try await trial.end()
 }
 
+/// The portal, which reads what it is to print.
+@immutable
+final class Printer: ServedInterface {
+    var name: String => "org.freedesktop.portal.Print"
+    var properties: String[] => []
+    var description: String => ""
+    async fn property(_ name: String) throws -> Variant? => none
+
+    async fn answer(_ call: Message) throws -> Message {
+        guard case .File(let file) = try call.values()[2] else { return call.answer().with("no file") }
+        return call.answer().with(String.fromUtf8Lossy(try file.open().readToEnd()))
+    }
+}
+
 @test
-async fn noFileGoesThroughIt() throws {
+async fn aFileGoesThroughItToBePrintedAlone() throws {
     let trial = try await trial()
     let place = "\(trial.folder)/secret"
     try File.write(place, "x")
     let file = try BusFile.of(try File.open(place, options: .reading))
     let call = settings("List").with("io.jinx.Chess").with(file)
     let polite = try await Connection.open(trial.address)
-    expect(!polite.passesFiles)
     do {
         _ = try await polite.ask(call)
         expect(false, "it was sent")
-    } catch let error as BusError { }
+    } catch let error as ServiceError {
+        expect(error.name == ServiceError.accessDenied)
+    }
+
+    let service = try await Connection.open(trial.bus.address)
+    service.serve(Printer(), at: ObjectPath.from(Desktop)!)
+    try await service.take(name: "org.freedesktop.portal.Desktop")
+    let print = portal("org.freedesktop.portal.Print", "Print").with("").with("Notes").with(file).with([:] as [String: Variant])
+    expect(try (try await polite.ask(print)).value(String.self) == "x")
+    service.close()
 
     // One that has not agreed and sends it all the same is hung up on.
     let stream = try await UnixStream.connect("\(trial.folder)/gate")
@@ -444,7 +485,7 @@ async fn whoeverSpeaksToABusGetsIn() throws {
     // where it is asked for.
     for (says, answers) in [
         ("AUTH EXTERNAL 31303030\r\nBEGIN\r\n", ["OK"]),
-        ("AUTH EXTERNAL\r\nDATA\r\nNEGOTIATE_UNIX_FD\r\nBEGIN\r\n", ["DATA", "OK", "ERROR"]),
+        ("AUTH EXTERNAL\r\nDATA\r\nNEGOTIATE_UNIX_FD\r\nBEGIN\r\n", ["DATA", "OK", "AGREE_UNIX_FD"]),
         ("AUTH ANONYMOUS\r\nAUTH EXTERNAL 31\r\nBEGIN\r\n", ["REJECTED", "OK"]),
     ] {
         let stream = try await UnixStream.connect("\(trial.folder)/gate")
@@ -557,6 +598,24 @@ fn anApplicationAddsToSearchOnlyByItsOwnName() {
     expect(files.outgoing(call("ForgetUses", "")) != .Passes)
     expect(files.outgoing(call("Put", "io.jinx.Notes")) != .Passes)
     expect(files.outgoing(.call("io.jinx.Search", "/", "io.jinx.Search", "Find")) != .Passes)
+}
+
+@test
+fn aFileGoesOutOnlyToBePrinted() throws {
+    let print = "org.freedesktop.portal.Print"
+    let none_: [String: Variant] = [:]
+    let file = try BusFile.of(try File.open("/dev/null", options: .reading))
+    expect(isLet(portal(print, "PreparePrint").with("").with("Notes").with(none_).with(none_).with(none_)))
+    expect(isLet(portal(print, "Print").with("").with("Notes").with(file).with(none_)))
+    expect(!isLet(portal(print, "Print").with("").with(file).with(file).with(none_)), "two files")
+    expect(!isLet(portal(print, "PreparePrint").with(file)))
+    expect(!isLet(portal("org.freedesktop.portal.FileChooser", "OpenFile").with("").with(file)))
+    expect(!isLet(bus("Hello").with(file)))
+    // Nor is it told of printers and of what others print.
+    for member in ["Details", "Print", "Save", "Jobs", "Cancel"] {
+        let call = Message.call("io.jinx.Printing", "/io/jinx/Printing", "io.jinx.Printing", member)
+        expect(!isLet(call), member)
+    }
 }
 
 @test

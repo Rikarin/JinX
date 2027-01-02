@@ -1,0 +1,39 @@
+module PrintPanel
+
+import Anbu.Controls.Advanced
+import Anbu.Symbols
+import JinX
+import Services
+
+/// The documents in `ui`, compiled with the program.
+@markupCode
+enum Views { }
+
+/// Its views, whose icons are Material Design Icons by "mdi-" and their name.
+public fn views() -> AppViews {
+    let icons = IconSet.standard()
+    icons.include(SymbolLibrary.material, prefix: "mdi-")
+    var types = AdvancedTypes.registry(icons: icons)
+    types.registerNames()
+    return AppViews(Views.markupFiles(), code: Views.markupCode(), components: Views.markupComponents(), types: types)
+}
+
+/// How large the window is.
+public let size: Int2 = Int2(440, 408)
+
+/// The window. `choice` hears when it is answered.
+public fn build(_ app: App, _ choice: PrintChoice) {
+    choice.close = [weak app] { app?.application?.stop() }
+    app.show("ui/print.axml", "choice", choice)
+    app.frame = { _ in choice.turn() }
+    EventRouter.addHandler(Anbu.Input.KeyEvent.self, on: app.root) { _, event in
+        guard !event.handled, event.args.phase == .Down, app.document.openOverlays.isEmpty else { return }
+        if event.args.key == .Escape {
+            event.handled = true
+            choice.cancel()
+        } else if event.args.key == .Enter && choice.canPrint {
+            event.handled = true
+            choice.print()
+        }
+    }
+}

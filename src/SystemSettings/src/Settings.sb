@@ -38,6 +38,7 @@ public final class Settings {
     public let networks: Networks
     public let bluetooth: Bluetooth
     public let sharing: Sharing
+    public let printers: Printers = Printers()
 
     /// How the dock is, whoever changed it, and why it did not become otherwise.
     public let dock: Signal<DockSettings> = Signal(DockSettings())
@@ -127,6 +128,7 @@ public final class Settings {
         // Somebody else may have changed them since.
         if pane == .Users { users.read() }
         bluetooth.look(pane == .Bluetooth)
+        if pane == .Printers { printers.look() }
         if pane == .Wifi && networks.state.peek().isWifiOn { networks.ask(.Scan) }
     }
 

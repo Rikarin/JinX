@@ -1,0 +1,19 @@
+module JinX
+
+import Anbu
+import Anbu.Markup
+import Anbu.Markup.Core
+
+extension ElementTypes {
+    /// Lets markup say what a control is called to who does not see it, where its caption
+    /// is beside it or is a sign: `use:name="Printer"`. Anbu has no such directive yet
+    /// (https://github.com/SableLang/Anbu/issues/6431).
+    public mutating fn registerNames() {
+        register(directive: MarkupDirective("name", String.self) { target, name in
+            let label = Element("label")
+            label.text = name
+            target.labeledBy = label
+            return MarkupAction(update: { next in label.text = next }, destroy: { target.labeledBy = none })
+        })
+    }
+}

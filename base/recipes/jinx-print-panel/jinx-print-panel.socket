@@ -1,0 +1,15 @@
+# How a user is asked how something is printed: jinx-settings, which answers the desktop
+# portal, asks here, and each question has a window and a program of its own.
+
+[Unit]
+Description=Asks how something is printed
+Documentation=https://github.com/Rikarin/JinX
+
+[Socket]
+ListenStream=/run/jinx/print
+Accept=yes
+# Everyone's: what it starts is who asks (jinx-as-caller).
+SocketMode=0666
+
+[Install]
+WantedBy=graphical.target

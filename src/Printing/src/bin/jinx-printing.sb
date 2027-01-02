@@ -1,0 +1,81 @@
+module Main
+
+import DBus
+import PrintingService
+import Sable.Concurrency
+import Sable.IO
+import Sable.Process
+import ServiceHost
+import Services
+
+// What the user prints.
+//
+//   jinx-printing                                   answers on the session's bus
+//   jinx-printing printers                          those of the local network, until it is stopped
+//   jinx-printing details <address>
+//   jinx-printing print <name> <address> <file> [<pages>]
+//   jinx-printing jobs
+//   jinx-printing cancel <job>
+
+async fn main() -> Int {
+    let arguments = Environment.arguments()
+    if !arguments.isEmpty { return await ask(arguments) }
+    await ServiceHost(.Session).run { service in
+        let logger = service.logger("printing")
+        service.serve(PrintingServer(PrintingKeeper(said: { logger.log(.Info, $0, []) })))
+    }
+}
+
+async fn ask(_ arguments: String[]) -> Int {
+    do {
+        if arguments == ["printers"] {
+            try await Printer.follow(try await Connection.system()) { printers in
+                print("--")
+                for one in printers {
+                    print("\(one.name)\t\(one.model)\t\(one.address)\t\(one.isUsable ? "usable" : "needs a driver")")
+                }
+
+                try? Console.flush()
+            }
+
+            return 0
+        }
+
+        let connection = try await Connection.session()
+        defer {
+            connection.close()
+        }
+
+        let printing = PrintingClient(connection, patience: .minutes(2))
+        match (arguments[0], arguments.count) {
+            case ("details", 2) => {
+                let its = try await printing.details(arguments[1])
+                print("paper\t\(its.paper)\ncolor\t\(its.hasColor)\ntwo sides\t\(its.hasTwoSides)")
+                for paper in its.papers {
+                    print("\(paper.name)\t\(paper.title)\t\(paper.width)x\(paper.height)\t\(paper.margin)")
+                }
+            }
+            case ("print", 4), ("print", 5) => {
+                let order = PrintOrder { printer: arguments[1], address: arguments[2], title: FilePath(arguments[3]).fileName ?? "", copies: 1, pages: arguments.count == 5 ? arguments[4] : "", isTwoSided: false, isShortEdge: false, isColor: true, isFitted: true, paper: "" }
+                print("\(try await printing.print(try BusFile.of(try File.open(arguments[3], options: .reading)), order))")
+            }
+            case ("jobs", 1) => {
+                for job in try await printing.jobs() {
+                    print("\(job.id)\t\(job.state)\t\(job.printer)\t\(job.title)")
+                }
+            }
+            case ("cancel", 2) => {
+                if let job = try? Int.parse(arguments[1]) { try await printing.cancel(job) }
+            }
+            case _ => {
+                Console.writeErrorLine("usage: jinx-printing [printers | details <address> | print <name> <address> <file> [<pages>] | jobs | cancel <job>]")
+                return 2
+            }
+        }
+
+        return 0
+    } catch {
+        Console.writeErrorLine("jinx-printing: \(error)")
+        return 1
+    }
+}

@@ -1,5 +1,6 @@
 """A connection to the session's bus for the tests, with nothing but Python: call,
-signal, hear and answer."""
+signal, hear and answer. A file goes as the number that it has in `files`, and comes as
+the open one."""
 import os, socket, struct
 
 class Out:
@@ -8,7 +9,7 @@ class Out:
     def put(self, kind, v):
         if kind in 'so': self.pad(4); v = v.encode(); self.b += struct.pack('<I', len(v)) + v + b'\0'
         elif kind == 'g': self.b += bytes([len(v)]) + v.encode() + b'\0'
-        elif kind in 'ub': self.pad(4); self.b += struct.pack('<I', v)
+        elif kind in 'ubhi': self.pad(4); self.b += struct.pack('<i' if kind == 'i' else '<I', v)
         elif kind == 'x': self.pad(8); self.b += struct.pack('<q', v)
         elif kind == 'y': self.b += bytes([v])
         elif kind == 'v': self.put('g', v[0]); self.put(v[0], v[1])
@@ -45,7 +46,9 @@ class In:
     def get(self, kind):
         if kind in 'so': self.pad(4); s = self.take(self.get('u')).decode(); self.i += 1; return s
         if kind == 'g': s = self.take(self.take(1)[0]).decode(); self.i += 1; return s
-        if kind in 'ub': self.pad(4); return struct.unpack('<I', self.take(4))[0]
+        if kind in 'ubi': self.pad(4); return struct.unpack('<i' if kind == 'i' else '<I', self.take(4))[0]
+        if kind in 'xd': self.pad(8); return struct.unpack('<' + {'x': 'q', 'd': 'd'}[kind], self.take(8))[0]
+        if kind == 'h': self.pad(4); self.take(4); return came.pop(0)
         if kind == 'y': return self.take(1)[0]
         if kind == 'v': return self.get(self.get('g'))
         if kind[0] in '({': self.pad(8); return [self.get(k) for k in split(kind[1:-1])]
@@ -59,25 +62,29 @@ class In:
 bus = socket.socket(socket.AF_UNIX); bus.settimeout(20)
 bus.connect(os.environ['DBUS_SESSION_BUS_ADDRESS'].split('path=')[1].split(',')[0])
 bus.sendall(b'\0AUTH EXTERNAL ' + str(os.getuid()).encode().hex().encode() + b'\r\n')
-assert bus.recv(100).startswith(b'OK'); bus.sendall(b'BEGIN\r\n')
-serial = 0
-def send(kind, fields, signature, args, flags=0):
+assert bus.recv(100).startswith(b'OK'); bus.sendall(b'NEGOTIATE_UNIX_FD\r\n')
+assert bus.recv(100).startswith(b'AGREE'); bus.sendall(b'BEGIN\r\n')
+serial, came = 0, []
+def send(kind, fields, signature, args, flags=0, files=()):
     global serial
     serial += 1
     body, head = Out(), Out()
     for k, v in zip(split(signature), args): body.put(k, v)
     if signature: fields = fields + [(8, ('g', signature))]
+    if files: fields = fields + [(9, ('u', len(files)))]
     for k, v in zip('yyyyuu', (ord('l'), kind, flags, 1, len(body.b), serial)): head.put(k, v)
     head.put('a(yv)', fields); head.pad(8)
-    bus.sendall(head.b + body.b)
-def call(to, path, interface, member, signature='', *args):
-    send(1, [(1, ('o', path)), (2, ('s', interface)), (3, ('s', member)), (6, ('s', to))], signature, args)
+    if files: socket.send_fds(bus, [head.b + body.b], files)
+    else: bus.sendall(head.b + body.b)
+def call(to, path, interface, member, signature='', *args, files=()):
+    send(1, [(1, ('o', path)), (2, ('s', interface)), (3, ('s', member)), (6, ('s', to))], signature, args, files=files)
 def signal(path, interface, member, signature='', *args):
     send(4, [(1, ('o', path)), (2, ('s', interface)), (3, ('s', member))], signature, args, 1)
 def exactly(n):
     b = b''
     while len(b) < n:
-        more = bus.recv(n - len(b))
+        more, files, _, _ = socket.recv_fds(bus, n - len(b), 8)
+        came.extend(files)
         assert more, 'the bus went away'
         b += more
     return b

@@ -15,6 +15,9 @@ final class Doorway {
     let rules: GateRules
     let files: Files
     let refusals: Refusals
+
+    /// Whether the application and the bus both know that files may go with a message.
+    let passesFiles: Bool
     let inside: UnixStream
     let outside: UnixStream
     let writing: AsyncMutex = AsyncMutex()
@@ -26,12 +29,13 @@ final class Doorway {
     /// The bus's name for it, as its first answer has it.
     let name: Mutex<String> = Mutex("")
 
-    init(_ rules: GateRules, _ files: Files, _ inside: UnixStream, _ outside: UnixStream, _ refusals: Refusals, asks: @escaping @Sendable async (AskedPermission) -> Bool = { _ in false }) {
+    init(_ rules: GateRules, _ files: Files, _ inside: UnixStream, _ outside: UnixStream, _ refusals: Refusals, passesFiles: Bool = false, asks: @escaping @Sendable async (AskedPermission) -> Bool = { _ in false }) {
         self.rules = rules
         self.files = files
         self.inside = inside
         self.outside = outside
         self.refusals = refusals
+        self.passesFiles = passesFiles
         self.asks = asks
     }
 
@@ -53,11 +57,10 @@ final class Doorway {
     /// What the application says. It is written anew of what was understood here,
     /// so that the bus reads nothing else than was judged.
     async fn takeOut() throws {
-        var wire = Wire(inside, most: Doorway.most)
-        while let bytes = try await wire.next() {
+        var wire = Wire(inside, most: Doorway.most, passingFiles: passesFiles)
+        while var message = try await wire.nextMessage() {
             // The other order of bytes, which nothing on this machine has.
-            if bytes[0] != 0x6C { throw BusError.Malformed("not of this machine") }
-            guard var message = try Message.decoded(bytes) else { continue }
+            if message.isBigEndian { throw BusError.Malformed("not of this machine") }
             message.sender = ""
             if !rules.isSystem && message.kind == .Call && message.destination == GateRules.documents {
                 try await answer(message, about: files)
@@ -93,7 +96,7 @@ final class Doorway {
 
     async fn send(_ message: Message) throws {
         let outside = outside
-        try await sending.withLock { () async throws in try await outside.write(message.encoded()) }
+        try await sending.withLock { () async throws in try await Wire.write(message, to: outside) }
     }
 
     async fn answer(_ call: Message, _ why: String) throws {

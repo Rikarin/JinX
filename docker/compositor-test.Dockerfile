@@ -59,10 +59,10 @@ COPY src /work
 COPY docker/scripts/jinx-try /usr/local/bin/
 RUN jinx-try Compositor 'tests/run.sh /protocol'
 
-# Platform, Anbu and Clients where Sable keeps what it fetched from git, as
+# Platform, Anbu, Clients and PDF, which goes by an Anbu of its own, where Sable keeps what it fetched from git, as
 # jinx_sable_packages in base/scripts/build-base.sh puts them.
-RUN for name in Platform Anbu Clients; do \
-      url=https://github.com/SableLang/$name pin=${name,}; \
+RUN for pin in platform=Platform anbu=Anbu clients=Clients pdf=PDF anbu-pdf=Anbu; do \
+      name=${pin#*=} pin=${pin%=*}; url=https://github.com/SableLang/$name; \
       dir=~/.sable/cache/git/checkouts/$name-$(printf '%s' $url | sha256sum | cut -c1-16)/$(jinx-fetch --version $pin); \
       archive=$(jinx-fetch $pin); \
       mkdir -p "$dir"; tar xf "$archive" -C "$dir" --strip-components=1; rm "$archive"; \
@@ -116,7 +116,7 @@ RUN jinx-try AsCaller 'sable fmt --check' 'sable build --locked --offline && tes
 RUN jinx-try Login 'sable fmt --check' 'sable test --locked --offline' 'sable build --locked --offline'
 RUN jinx-try LoginPanel 'sable fmt --check' 'sable test --locked --offline'
 RUN jinx-try SettingsStore 'sable fmt --check' 'sable test --locked --offline'
-RUN jinx-try Settings 'sable fmt --check' 'sable build --release --locked --offline && tests/settings.sh target/release/jinx-settings && tests/pick.sh target/release/jinx-settings'
+RUN jinx-try Settings 'sable fmt --check' 'sable build --release --locked --offline && tests/settings.sh target/release/jinx-settings && tests/pick.sh target/release/jinx-settings && tests/print.sh target/release/jinx-settings'
 RUN jinx-try DockLink 'sable fmt --check' 'sable test --locked --offline'
 RUN jinx-try ShellLink 'sable fmt --check' 'sable test --locked --offline'
 RUN jinx-try Notices 'sable fmt --check' 'sable test --locked --offline'
@@ -124,6 +124,9 @@ RUN jinx-try NoticeCenter 'sable fmt --check' 'sable test --locked --offline'
 RUN jinx-try Players 'sable fmt --check' 'sable test --locked --offline'
 RUN jinx-try ControlCenter 'sable fmt --check' 'sable test --locked --offline'
 RUN jinx-try CapturePanel 'sable fmt --check' 'sable test --locked --offline'
+RUN jinx-try PrintPanel 'sable fmt --check' 'sable test --locked --offline' 'sable build --release --locked --offline'
+RUN jinx-try PrintPages 'sable fmt --check' 'sable test --locked --offline' \
+      'sable build --release --locked --offline && install -D -t /usr/lib/jinx target/release/jinx-print-pages'
 # The sound system itself, with devices that are made up.
 RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends gettext libasound2-dev libsndfile1-dev libglib2.0-dev liblua5.4-dev && rm -rf /var/lib/apt/lists/*
 COPY docker/scripts/install-sound /usr/local/bin/
@@ -147,7 +150,8 @@ RUN jinx-try Shell './generate.sh /protocol && sable build --release --locked --
       'for _ in 1 2 3; do tests/permissions.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Settings/target/release/jinx-settings /work/Compositor/target/release/compositor-test-client; done' \
       'for _ in 1 2 3; do tests/sound.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Settings/target/release/jinx-settings /work/Compositor/target/release/compositor-test-client /work/Sound/target/release/jinx-sound; done' \
       'for _ in 1 2 3; do tests/wifi.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Settings/target/release/jinx-settings /work/Compositor/target/release/compositor-test-client /work/Network/target/release/jinx-network; done' \
-      'for _ in 1 2 3; do tests/bluetooth.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Settings/target/release/jinx-settings /work/Compositor/target/release/compositor-test-client /work/Bluetooth/target/release/jinx-bluetooth; done'
+      'for _ in 1 2 3; do tests/bluetooth.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Settings/target/release/jinx-settings /work/Compositor/target/release/compositor-test-client /work/Bluetooth/target/release/jinx-bluetooth; done' \
+      '(cd ../TextEdit && sable build --release --locked --offline) && for _ in 1 2 3; do tests/print.sh /work/Compositor/target/release/jinx-compositor target/release/jinx-shell /work/Wallpaper/pictures /work/Settings/target/release/jinx-settings /work/TextEdit/target/release/jinx-text-edit /work/PrintPanel/target/release/jinx-print-panel; done'
 # After all that has a window: with a driver for Vulkan those would draw by it.
 RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends libvulkan1 mesa-vulkan-drivers && rm -rf /var/lib/apt/lists/* \
  && jinx-try VulkanProbe 'sable fmt --check' \
@@ -158,6 +162,13 @@ RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
       systemd polkitd nftables iproute2 iputils-ping dnsmasq-base ncat wireguard-tools \
       `# and what finds others on it` \
       avahi-daemon libnss-mdns libnss-myhostname procps && rm -rf /var/lib/apt/lists/*
+# What prints, with a printer that is made up. Its test needs as much.
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
+      llvm make libavahi-client-dev libssl-dev libsystemd-dev zlib1g-dev cups-daemon cups-client cups-filters && rm -rf /var/lib/apt/lists/*
+COPY docker/scripts/install-cups /usr/local/bin/
+COPY base/recipes/cups /cups
+RUN install-cups /cups
+RUN jinx-try Printing 'sable fmt --check' 'sable test --locked --offline' 'sable build --release --locked --offline'
 # With the checks of all recipes, which are written there. Last, since any change
 # to a recipe has it run again.
 COPY base/recipes /recipes

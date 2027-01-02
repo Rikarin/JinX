@@ -1,0 +1,140 @@
+module PrintingService
+
+import DBus
+import Sable.Concurrency
+import Sable.IO
+import Sable.Math
+import Sable.Text
+public import Services
+
+/// What the user prints, and what became of it. CUPS says nothing by itself, so it is asked
+/// for as long as there is something.
+public actor PrintingKeeper: Printing {
+    nonisolated public let changed: Signal<PrintJob[]> = Signal()
+    let said: @Sendable (String) -> ()
+    var told: PrintJob[] = []
+
+    /// The names of the printers, by their queues.
+    var names: [String: String] = [:]
+    var isFollowing: Bool = false
+
+    public init(said: @escaping @Sendable (String) -> ()) {
+        self.said = said
+    }
+
+    public fn details(_ address: String) async throws -> PrinterDetails => try await Task.blocking { try Cups.details(address) }
+
+    public fn print(_ file: BusFile, _ order: PrintOrder) async throws -> Int {
+        var its = order
+        its.copies = min(max(order.copies, 1), 999)
+        if !order.pages.isEmpty && PrintOrder.pages(order.pages) != order.pages { throw ServiceError(ServiceError.invalidArguments, "“\(order.pages)” are no pages") }
+        names[Cups.queue(of: order.printer)] = order.printer
+        let wanted = its
+        let job = try await Task.blocking {
+            let from = try PrintingKeeper.opened(file)
+            defer {
+                from.close()
+            }
+
+            return try Cups.print(from, wanted)
+        }
+
+        said("job \(job) is printed by “\(order.printer)”")
+        await look()
+        follow()
+        return job
+    }
+
+    public fn save(_ file: BusFile, _ path: String) async throws {
+        try await Task.blocking {
+            let from = try PrintingKeeper.opened(file)
+            defer {
+                from.close()
+            }
+
+            // Beside it until it is whole: what was there is not lost for half a file.
+            let made = "\(path).part"
+            var new = OpenOptions.writing
+            new.createNew = true
+            do {
+                let to = try File.open(made, options: new)
+                defer {
+                    to.close()
+                }
+
+                while true {
+                    let part = try from.read(upTo: 65536)
+                    if part.isEmpty { break }
+                    try to.write(part)
+                }
+            } catch {
+                _ = try? File.remove(made)
+                throw error
+            }
+
+            try File.rename(from: made, to: path)
+        }
+    }
+
+    /// From its start, and only a file: a pipe may never end.
+    static fn opened(_ file: BusFile) throws -> FileHandle {
+        let from = try file.open()
+        do {
+            if !(try from.metadata()).isFile { throw ServiceError(ServiceError.invalidArguments, "what is printed is a file") }
+            try from.seek(0, from: .Start)
+            return from
+        } catch {
+            from.close()
+            throw error
+        }
+    }
+
+    public fn jobs() async throws -> PrintJob[] {
+        await look()
+        follow()
+        return told
+    }
+
+    public fn cancel(_ id: Int) async throws {
+        guard let job = (try await Task.blocking { try Cups.jobs() }).first(where: { $0.id == id }) else { return }
+        try await Task.blocking { try Cups.cancel(id, in: job.printer) }
+        await look()
+    }
+
+    fn look() async {
+        var found: PrintJob[]
+        do {
+            found = try await Task.blocking { try Cups.jobs() }
+        } catch {
+            said("\(error)")
+            return
+        }
+
+        let next = found.map { job in
+            var its = job
+            its.printer = names[job.printer] ?? job.printer
+            return its
+        }.toArray()
+
+        if next == told { return }
+        told = next
+        changed.send(next)
+    }
+
+    fn follow() {
+        if isFollowing || told.isEmpty { return }
+        isFollowing = true
+        let me = self
+        _ = Task.detached {
+            while await me.goesOn() {
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
+    }
+
+    fn goesOn() async -> Bool {
+        await look()
+        isFollowing = !told.isEmpty
+        return isFollowing
+    }
+}

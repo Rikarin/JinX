@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# CUPS for a test, by its recipe: Debian's is older, and knows a user by what they say.
+# With it come a made-up printer and the programs that change how it is set up, which the
+# image does not have and nobody may succeed with. The filters are Debian's.
+# usage: install-cups <folder of the recipe cups>
+set -euo pipefail
+RECIPE_DIR=$1
+TARGET_TRIPLE=$(uname -m)-linux-gnu JOBS=$(nproc)
+SRCDIR=/tmp/cups/source BUILDDIR=/tmp/cups/build DESTDIR=/tmp/cups/installed
+export CC=clang CXX=clang++
+mkdir -p "$SRCDIR" "$BUILDDIR" "$DESTDIR"
+archive=$(jinx-fetch cups)
+tar xf "$archive" -C "$SRCDIR" --strip-components=1
+# What a release has made already is not made again.
+jinx_freeze_autotools() {
+    find "$1" \( -name aclocal.m4 -o -name configure -o -name config.h.in -o -name '*.m4' \) -exec touch {} +
+}
+# shellcheck source=base/recipes/cups/recipe.sh
+. "$RECIPE_DIR/recipe.sh"
+(jinx_build && jinx_check)
+# Where Debian's is, which others here go by.
+mkdir -p "$DESTDIR/usr/lib/$TARGET_TRIPLE"
+mv "$DESTDIR"/usr/lib/libcups*.so* "$DESTDIR/usr/lib/$TARGET_TRIPLE/"
+cp -a "$DESTDIR/." /
+install -t /usr/local/bin "$BUILDDIR"/tools/ippeveprinter "$BUILDDIR"/systemv/{lpadmin,cupsctl}
+install "$BUILDDIR/systemv/cupsaccept" /usr/local/bin/cupsdisable
+# Before Debian's.
+ln -s /usr/bin/cupsd /usr/local/bin/cupsd
+ldconfig
+rm -rf /tmp/cups "$archive"

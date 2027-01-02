@@ -1,0 +1,71 @@
+module JinX
+
+import Sable.Concurrency
+import Sable.Time
+public import Services.{ PrintJob, Printer }
+import Services
+
+/// What the settings of the system are told of printing.
+public union PrinterNews: Sendable {
+    Printers(Printer[])
+    Jobs(PrintJob[])
+
+    /// The printer that was used last, by its name.
+    Last(String)
+
+    /// Why something was not done.
+    Problem(String)
+}
+
+/// The printers on the network and what is printed, for the settings of the system. An
+/// application prints by `App.print`.
+public enum SystemPrinters {
+    /// Tells of them, and again each time something is other, each on a thread of its own.
+    public static fn follow(_ told: @escaping @Sendable (PrinterNews) -> ()) {
+        again {
+            let system = try await Connection.system()
+            defer {
+                system.close()
+            }
+
+            try await Printer.follow(system) { told(.Printers($0)) }
+        }
+
+        again {
+            let session = try await Connection.session()
+            defer {
+                session.close()
+            }
+
+            try await PrintJob.follow(session) { jobs in
+                told(.Jobs(jobs))
+                // It was written before something was printed.
+                _ = Task.detached {
+                    if let its = try? await PrintSettings.read(session) { told(.Last(its.printer)) }
+                }
+            }
+        }
+    }
+
+    public static async fn cancel(_ job: PrintJob) throws {
+        let session = try await Connection.session()
+        defer {
+            session.close()
+        }
+
+        do {
+            try await PrintingClient(session).cancel(job.id)
+        } catch let error as ServiceError {
+            throw SystemError(error.message, isRefused: error.name == ServiceError.accessDenied)
+        }
+    }
+
+    static fn again(_ does: @escaping @Sendable async () throws -> ()) {
+        _ = Task.detached {
+            while true {
+                try? await does()
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
+    }
+}

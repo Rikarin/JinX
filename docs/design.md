@@ -640,6 +640,33 @@ says; what the user said is in the settings (`io.jinx.Permissions`) for the othe
 of this kind to come. Who runs without a gate, as from a terminal, is not asked about, as
 there is nobody then to say who they are.
 
+**Printing is CUPS' without a driver, and the dialog is the system's**
+([#45](https://github.com/Rikarin/JinX/issues/45)). Every printer that speaks IPP
+Everywhere or AirPrint is found by itself and needs nothing installed. One that needs its
+maker's driver is shown as such and cannot be chosen: a driver is a program of somebody's
+that runs as the system, and CUPS gives them up too. There are no queues to set up, so
+nobody may change CUPS, administrators included. It starts as something is printed. It
+goes by who the kernel says is asking and not by what they say, and tells nobody what
+others print. Of the filters there are the two that a PDF file needs.
+
+`jinx-printing` (`src/Printing`) is the user's, and the only one that asks CUPS, in the
+contract `io.jinx.Printing`.
+
+Neither Platform nor Anbu has the print dialog, which the issue left open. A dialog of the
+application's would need the printers and the right to print, and could print without one.
+So an application asks the desktop portal (`org.freedesktop.portal.Print`), as it does for
+a file to open, and `jinx-print-panel` (`src/PrintPanel`) asks the user. What the
+application learns is the size of the paper. It then hands over a PDF file, once for
+each answer, and the system prints it or saves it where the user said: that file is the
+user's, and the application is not told of it. This open file is the only one that the
+gate lets through.
+
+The SDK has `app.print`, for a text or for pages that the application makes itself. A text
+is laid out by `jinx-print-pages` (`src/PrintPages`), a program of its own that the
+application starts, as closed in as itself. It is not in the SDK, since the PDF library
+names another Anbu than ours, and no program can have two
+([Sable#6851](https://github.com/Rikarin/Sable/issues/6851)).
+
 **Displays, keyboards and pointers are the compositor's, and the shell says how they are
 to be** ([#44](https://github.com/Rikarin/JinX/issues/44)). What the user wants of
 keyboards, pointers, the night light and sleep is in the settings like the rest, and is
@@ -825,7 +852,7 @@ programs of ours, which have the user's rights and no others:
 - `jinx-gate` (`src/Gate`) is what it finds where the session's D-Bus is. Every
   message is read, judged and written anew. It may ask for its own settings, for how
   the desktop looks and for a file; systemd, which would start anything, is not
-  there. No open file goes through it, either way: what the user chose is shown to the
+  there. No open file goes through it, either way, but one that is to be printed: what the user chose is shown to the
   application as below, and not handed to it. Each application has a gate of its own, since on one bus for all of them
   nothing would tell one from another: all are the same user.
 
@@ -908,7 +935,8 @@ program that still runs is not ended without a question, and the kernel says whi
 one is in front.
 
 **What the system asks is in the middle of the screen,** wherever that window was
-left before. It is the window of `io.jinx.Open`, which the compositor knows by name.
+left before. These are the windows of `io.jinx.Open` and `io.jinx.Print`, which the
+compositor knows by name.
 
 **The compositor blurs what is behind glass,** where a surface asks for it by
 `ext-background-effect-v1`, which any application may. It is done on the CPU, on

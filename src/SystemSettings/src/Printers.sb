@@ -1,0 +1,60 @@
+module SystemSettingsApp
+
+import JinX
+import Sable.Concurrency
+
+/// The printers on the local network, and what is being printed.
+public final class Printers {
+    /// None until it is known.
+    public let all: Signal<Printer[]?> = Signal(none)
+    public let jobs: Signal<PrintJob[]> = Signal([])
+
+    /// The one that was used last, by its name.
+    public let last: Signal<String> = Signal("")
+    public let problem: Signal<String> = Signal("")
+    public let news: Channel<PrinterNews> = Channel()
+
+    /// Has them looked for, once the page is opened.
+    var looks: () -> () = { }
+    public var cancels: (PrintJob) -> () = { _ in }
+    var isLooking = false
+
+    init() { }
+
+    fn look() {
+        if isLooking { return }
+        isLooking = true
+        looks()
+    }
+
+    public fn hear(_ next: PrinterNews) {
+        match next {
+            case .Printers(let printers) => all.value = printers
+            case .Jobs(let now) => {
+                jobs.value = now
+                problem.value = ""
+            }
+            case .Last(let name)   => last.value = name
+            case .Problem(let why) => problem.value = why
+            case _                 => ()
+        }
+    }
+
+    public fn cancel(_ job: PrintJob) {
+        cancels(job)
+    }
+
+    /// What is said below the name of one.
+    public fn remark(_ printer: Printer) -> String {
+        if !printer.isUsable { return "It needs a driver of its maker, which JinX does not have." }
+        let said = [printer.model, printer.place].filter { !$0.isEmpty }.toArray()
+        return (printer.name == last.value ? [said, ["Used last"]].flatMap { $0 }.toArray() : said).joined(separator: " · ")
+    }
+
+    /// What is said below the name of something that is printed.
+    public fn remark(_ job: PrintJob) -> String => match job.state {
+        case PrintJob.printing => "Printing on \(job.printer)"
+        case PrintJob.stopped  => "\(job.printer) does not go on. It may have no paper, or be off."
+        case _                 => "Waiting for \(job.printer)"
+    }
+}
