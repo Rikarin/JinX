@@ -1,0 +1,6 @@
+[
+  {"name": "runs", "promise": "The desktop has sound", "unit": "jinx-sound@1000.service"},
+  {"name": "pulse", "promise": "Programs for PulseAudio have sound", "unit": "jinx-sound-pulse@1000.service"},
+  {"name": "group", "promise": "Only the sound's units are in the audio group, and no program of a user can record by itself", "run": ["/usr/bin/bash", "-c", "while IFS=: read -r name _ _ members; do [ \"$name\" != audio ] || echo \"members: $members.\"; done < /etc/group"], "says": "members: ."},
+  {"name": "default", "promise": "What a program plays with ALSA goes through PipeWire", "file": "/etc/alsa/conf.d/99-pipewire-default.conf", "is": "file"}
+]

@@ -178,6 +178,9 @@ args=(
     # button sent to the display is the tablet's: both have buttons.
     -device virtio-tablet-pci,display=screen
     -device virtio-multitouch-pci
+    # A sound card, which plays to nobody and records silence.
+    -audiodev none,id=sound
+    -device virtio-sound-pci,audiodev=sound
     # -vga none stops x86_64's q35 adding a second, emulated adapter that the
     # guest would have to choose between. What happens to the picture is
     # decided below.

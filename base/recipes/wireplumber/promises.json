@@ -1,0 +1,4 @@
+[
+  {"name": "runs", "promise": "Sound goes where the user wants it", "unit": "jinx-sound-rules@1000.service"},
+  {"name": "devices", "promise": "The machine's card is found", "run": ["/usr/bin/env", "XDG_RUNTIME_DIR=/run/user/1000", "PIPEWIRE_DEBUG=0", "/usr/bin/bash", "-c", "for _ in $(seq 100); do said=$(wpctl inspect @DEFAULT_AUDIO_SINK@ 2>&1); case $said in *alsa_output*) echo found; exit;; esac; sleep 0.1; done; echo \"$said\""], "says": "found"}
+]

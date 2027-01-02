@@ -119,8 +119,9 @@ start() {
 
     # One that starts with zoom-to-fit is small on a Mac, whatever its screen is:
     # there it is turned on once the window is open (fit).
-    local accel=kvm display=gtk,zoom-to-fit=on
-    [ "$(uname -s)" != Darwin ] || { accel=hvf; display=cocoa; }
+    # It is heard, and has no microphone: this machine would ask for its own.
+    local accel=kvm display=gtk,zoom-to-fit=on sound=pipewire
+    [ "$(uname -s)" != Darwin ] || { accel=hvf; display=cocoa; sound=coreaudio; }
 
     mkdir -p "$live/files"
     rm -f "$console" "$monitor" "$qmp"
@@ -138,6 +139,7 @@ start() {
         -netdev "user,id=net0,restrict=on$forward" -device virtio-net-pci,netdev=net0 \
         -vga none -device virtio-gpu-pci,xres=${size%x*},yres=${size#*x} \
         -device virtio-keyboard-pci -device virtio-tablet-pci \
+        -audiodev "$sound,id=sound" -device virtio-sound-pci,audiodev=sound,streams=1 \
         -display "$display" \
         -chardev "socket,id=console,path=$console,server=on,wait=off,logfile=$log" -serial chardev:console \
         -chardev "socket,id=monitor,path=$monitor,server=on,wait=off" -mon chardev=monitor \

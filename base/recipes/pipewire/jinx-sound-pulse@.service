@@ -1,0 +1,30 @@
+# The same for programs that speak PulseAudio's protocol. It has no card itself.
+
+[Unit]
+Description=Sound of user %i, for PulseAudio's programs
+Documentation=https://github.com/Rikarin/JinX
+After=jinx-sound@%i.service
+BindsTo=jinx-sound@%i.service
+StartLimitIntervalSec=0
+
+[Service]
+Slice=system.slice
+ExecStart=/usr/bin/pipewire-pulse
+
+User=%i
+Environment=XDG_RUNTIME_DIR=/run/user/%i
+Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/%i/bus
+
+NoNewPrivileges=yes
+MemoryDenyWriteExecute=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/run/user/%i
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+
+Restart=always
+RestartSec=1

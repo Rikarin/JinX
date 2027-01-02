@@ -1,0 +1,41 @@
+# Which device sound goes to, for one user's desktop. It looks for the cards, so it is in
+# their group too.
+
+[Unit]
+Description=Sound of user %i, and where it goes
+Documentation=https://github.com/Rikarin/JinX
+After=jinx-sound@%i.service
+BindsTo=jinx-sound@%i.service
+StartLimitIntervalSec=0
+
+[Service]
+Slice=system.slice
+ExecStart=/usr/bin/wireplumber
+
+User=%i
+SupplementaryGroups=audio
+Environment=XDG_RUNTIME_DIR=/run/user/%i
+Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/%i/bus
+# The volume of each device, and which was chosen.
+Environment=XDG_STATE_HOME=/var/lib/jinx-sound/%i
+StateDirectory=jinx-sound/%i
+StateDirectoryMode=0700
+
+NoNewPrivileges=yes
+MemoryDenyWriteExecute=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/run/user/%i
+PrivateTmp=yes
+DevicePolicy=closed
+DeviceAllow=char-alsa rw
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+
+Restart=always
+RestartSec=1

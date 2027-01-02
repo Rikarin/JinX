@@ -133,7 +133,9 @@ jinx_check() {
     for option in "${required[@]}"; do
         grep -qx "$option=y" "$config" || missing="$missing $option"
     done
-    grep -qx 'CONFIG_WIREGUARD=m' "$config" || missing="$missing CONFIG_WIREGUARD"
+    for option in CONFIG_WIREGUARD CONFIG_SND_VIRTIO CONFIG_SND_HDA_INTEL CONFIG_SND_USB_AUDIO; do
+        grep -qx "$option=m" "$config" || missing="$missing $option"
+    done
     grep -q '^CONFIG_LSM=".*landlock.*yama' "$config" || missing="$missing CONFIG_LSM's landlock and yama"
     [ -z "$missing" ] || { echo "linux: kernel config lost:$missing" >&2; return 1; }
 }
