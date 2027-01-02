@@ -5,6 +5,7 @@ import Sable.Concurrency
 import Sable.IO
 import Sable.Text
 import Sandbox
+import Services
 
 /// The files of the user's that the application sees: those that they chose in
 /// the dialog or opened with it, for as long as it runs.
@@ -23,18 +24,26 @@ public actor Files {
     let application: String
     let recent: RecentDocuments?
 
+    /// Where the user has applications of their own.
+    let home: String
+
+    /// And what it goes on seeing at each start.
+    let keeping: KeptFiles?
+
     /// By the path that it knows, where each is, and which file that was.
     var shown: [String: String] = [:]
     var numbers: [String: Int] = [:]
     var watching: [String: Task<()>] = [:]
 
-    public init(_ data: String, _ refusals: Refusals, seesAll: Bool = false, application: String = "", recent: RecentDocuments? = none, ask: @escaping @Sendable async (Shown) -> String?) {
+    public init(_ data: String, _ refusals: Refusals, seesAll: Bool = false, application: String = "", recent: RecentDocuments? = none, keeping: KeptFiles? = none, home: String = "", ask: @escaping @Sendable async (Shown) -> String?) {
         self.data = data
         self.ask = ask
         self.refusals = refusals
         self.seesAll = seesAll
         self.application = application
         self.recent = recent
+        self.keeping = keeping
+        self.home = home
     }
 
     /// One that the dialog answered with, "file:///a%20b".
@@ -69,10 +78,11 @@ public actor Files {
     public fn listed() -> String[] => recent?.all(of: application) ?? []
 
     /// Shows one that the user opened before, on the application's word: only what
-    /// is in the list, and only while the path has no link on the way. It could
+    /// is in the list or kept, and only while the path has no link on the way. It could
     /// have put one where it was allowed to write, to a file it never got.
     public async fn reopen(_ path: String) -> Bool {
-        guard listed().contains(path) else {
+        let isListed = listed().contains(path)
+        guard isListed || kept().contains(path) else {
             refusals.tell("\(path), which was not opened with it")
             return false
         }
@@ -82,7 +92,63 @@ public actor Files {
             return false
         }
 
-        return await open(path)
+        return isListed ? await open(path) : await show(path)
+    }
+
+    /// Goes on showing one at each start, which it has to see by now: the user chose it.
+    /// It is kept by where it is, and not by a link that leads there.
+    public fn keep(_ path: String) -> String {
+        if seesAll { return canonical(path) ?? "" }
+        guard let whole = shown[path], canonical(path) == whole else {
+            refusals.tell("keeping \(path), which it does not see")
+            return ""
+        }
+
+        do {
+            if let keeping, try keeping.add(whole, of: application) { return whole }
+        } catch {
+            refusals.tell("keeping \(path): \(error)")
+        }
+
+        return ""
+    }
+
+    public fn kept() -> String[] => keeping?.all(of: application) ?? []
+
+    public fn release(_ path: String) {
+        try? keeping?.remove(path, of: application)
+    }
+
+    /// Those that were kept, before it begins. One that is not there is not made, and
+    /// of one that leads elsewhere by now nobody knows who did that.
+    public async fn showKept() {
+        for path in kept() {
+            guard let whole = canonical(path) else { continue }
+            if whole == path {
+                _ = await show(path)
+            } else {
+                refusals.tell("\(path), which leads elsewhere now")
+            }
+        }
+    }
+
+    /// Those of all applications, for the settings of the system.
+    fn granted() -> KeptFile[] {
+        guard let keeping else { return [] }
+        let owners = keeping.applications()
+        if owners.isEmpty { return [] }
+        var names: [String: String] = [:]
+        for bundle in Bundle.all(in: Bundle.folders(home: home)) {
+            names[bundle.info.identifier] = bundle.info.name
+        }
+
+        return owners.flatMap { owner in
+            keeping.all(of: owner).map { KeptFile { application: owner, name: names[owner] ?? owner, path: $0 } }
+        }.toArray()
+    }
+
+    fn revoke(_ application: String, _ path: String) throws {
+        try keeping?.remove(path, of: application)
     }
 
     /// Shows one that the user pastes, which whoever it was copied in could see: the

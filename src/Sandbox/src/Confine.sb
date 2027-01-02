@@ -164,6 +164,9 @@ extension Sandbox {
     /// time is.
     fn environment(_ variables: [String: String]) -> String[] {
         var made = ["HOME=\(data)", "XDG_RUNTIME_DIR=\(runtime)", "WAYLAND_DISPLAY=wayland-0", "PATH=/usr/bin", "TMPDIR=/tmp"]
+        // Programs of GTK, Firefox among them, have a dialog for files of their own, which
+        // would show what is in here, unless they are told to ask the desktop.
+        made.append(contentsOf: ["GTK_USE_PORTAL=1", "GDK_DEBUG=portals"])
         if machine != none { made.append("JINX_MACHINE=\(machineInside)") }
         if sound != none { made.append("PIPEWIRE_REMOTE=\(soundInside)/pipewire-0") }
         if shared != none { made.append("JINX_SHARED=\(sharedInside)") }

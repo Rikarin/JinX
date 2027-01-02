@@ -1,0 +1,51 @@
+module JinX
+
+public import Services.{ KeptFile }
+import Services
+
+/// Files and folders of the user's that the application goes on seeing at each start,
+/// without asking for them again. Without this it sees what the user chose only until
+/// it is quit; its recent documents, of the File menu, are there either way.
+///
+/// ```sable
+/// if let path = await KeptFiles.keep(chosen) { folder.value = path }
+/// ```
+public enum KeptFiles {
+    /// Keeps one that the user chose in the dialog or opened with the application, a
+    /// folder with all that is in it. The path by which it is there from the next start
+    /// on, which is the one to write down; none where it cannot be kept.
+    public static async fn keep(_ path: String) -> String? {
+        let kept = (try? await asking { try await $0.keep(path) }) ?? ""
+        return kept.isEmpty ? none : kept
+    }
+
+    /// Those that are kept, though one may have been moved or deleted since.
+    public static async fn all() -> String[] => (try? await asking { try await $0.kept() }) ?? []
+
+    /// Whether one is there now, which was on a disk that was not when the application began.
+    public static async fn isThere(_ path: String) -> Bool => (try? await asking { try await $0.open(path) }) ?? false
+
+    /// Gives one back that is needed no longer.
+    public static async fn release(_ path: String) {
+        try? await asking { try await $0.release(path) }
+    }
+}
+
+/// What applications keep, for the settings of the system. No other may ask.
+public enum SystemKeptFiles {
+    public static async fn all() throws -> KeptFile[] => try await asking { try await $0.granted() }
+
+    /// Takes one back. The application sees it until it is quit.
+    public static async fn revoke(_ file: KeptFile) throws {
+        try await asking { try await $0.revoke(file.application, file.path) }
+    }
+}
+
+async fn asking<T: Sendable>(_ does: @Sendable async (DocumentsClient) throws -> T) throws -> T {
+    let connection = try await Connection.session()
+    defer {
+        connection.close()
+    }
+
+    return try await does(DocumentsClient(connection, patience: .seconds(5)))
+}

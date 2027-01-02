@@ -1,0 +1,54 @@
+module Gate
+
+import DBus
+
+/// Who has which service's name, as an application was told. Programs of GTK ask once
+/// and then speak to the connection by its number, which says nothing of what it is:
+/// the gate judges them by the name, and passes them on to that.
+package struct Owners {
+    /// What it asked about, by the number of the question.
+    var questions: [U32: String] = [:]
+
+    /// The names that a connection has, ":1.5".
+    var names: [String: String[]] = [:]
+
+    package init() { }
+
+    /// Of a question that passes.
+    package mutating fn asked(_ message: Message) {
+        if message.destination == GateRules.bus && message.member == "GetNameOwner", let name = (try? message.values())?.first?.text {
+            questions[message.serial] = name
+        }
+    }
+
+    /// Of what the bus itself says, which no other can send by its name.
+    package mutating fn heard(_ message: Message) {
+        if message.sender != GateRules.bus { return }
+        if message.kind == .Answer || message.kind == .Refusal {
+            guard let name = questions.remove(message.answers) else { return }
+            if message.kind == .Answer, let owner = (try? message.values())?.first?.text { own(name, owner) }
+        } else if message.member == "NameOwnerChanged", let said = try? message.values(), said.count == 3, let name = said[0].text {
+            own(name, said[2].text ?? "")
+        }
+    }
+
+    mutating fn own(_ name: String, _ owner: String) {
+        for (one, its) in names where its.contains(name) {
+            names[one] = its.filter { $0 != name }.toArray()
+        }
+
+        if owner.hasPrefix(":") { names[owner, default: []].append(name) }
+    }
+
+    /// Whom a message is for: of the names of a connection the one that may be told
+    /// this. One that it was not told of stays a number, which nothing may be told.
+    package fn name(of message: Message, by rules: GateRules) -> String {
+        guard message.destination.hasPrefix(":"), let its = names[message.destination] else { return message.destination }
+        return its.first { name in
+            var one = message
+            one.destination = name
+            if case .Refused(_) = rules.outgoing(one) { return false }
+            return true
+        } ?? its.first ?? message.destination
+    }
+}

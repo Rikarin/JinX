@@ -381,6 +381,48 @@ async fn trial() throws -> Trial {
     return Trial { bus: bus, folder: folder, address: "unix:path=\(folder)/gate", listener: listener, files: files, told: told, shown: shown }
 }
 
+@test
+fn aConnectionIsJudgedByTheNamesThatItHas() {
+    let rules = GateRules("io.jinx.Chess")
+    let desktop = "org.freedesktop.portal.Desktop"
+    var owners = Owners()
+    fn call(_ name: String, _ path: String, _ interface: String, _ member: String) -> Message => .call(name, path, interface, member)
+    fn said(_ sender: String, _ name: String, _ owner: String) -> Message {
+        var made = Message.signal("/org/freedesktop/DBus", "org.freedesktop.DBus", "NameOwnerChanged")
+        made.sender = sender
+        return made.with(name).with("").with(owner)
+    }
+
+    let dark = call(":1.5", "/org/freedesktop/portal/desktop", "org.freedesktop.portal.Settings", "ReadAll")
+    expect(owners.name(of: dark, by: rules) == ":1.5")
+    var question = call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetNameOwner").with(desktop)
+    question.serial = 7
+    owners.asked(question)
+    var answer = question.answer().with(":1.5")
+    // Only the bus knows.
+    answer.sender = ":1.9"
+    owners.heard(answer)
+    owners.heard(said(":1.9", desktop, ":1.5"))
+    expect(owners.name(of: dark, by: rules) == ":1.5")
+    answer.sender = "org.freedesktop.DBus"
+    owners.heard(answer)
+    expect(owners.name(of: dark, by: rules) == desktop)
+    // Two names of one connection, and what neither may be told.
+    owners.heard(said("org.freedesktop.DBus", "io.jinx.Settings", ":1.5"))
+    expect(owners.name(of: dark, by: rules) == desktop)
+    expect(owners.name(of: call(":1.5", "/io/jinx/Settings", "io.jinx.Settings", "List").with("io.jinx.Chess"), by: rules) == "io.jinx.Settings")
+    var other = call(":1.5", "/io/jinx/Settings", "io.jinx.Settings", "List").with("io.jinx.Files")
+    other.destination = owners.name(of: other, by: rules)
+    if case .Refused(_) = rules.outgoing(other) { } else {
+        expect(false, "another's settings")
+    }
+
+    // It is somebody else now.
+    owners.heard(said("org.freedesktop.DBus", desktop, ":1.8"))
+    owners.heard(said("org.freedesktop.DBus", "io.jinx.Settings", ""))
+    expect(owners.name(of: dark, by: rules) == ":1.5")
+}
+
 /// A service that is not for applications.
 @immutable
 final class Other: ServedInterface {
@@ -413,8 +455,24 @@ async fn theGateIsBetween() throws {
         }
     }
 
+    // By the number of a connection it reaches no more than by its name, and not one that
+    // it was not told of.
+    for name in [service.name, free.name] {
+        do {
+            _ = try await closed.ask(.call(name, "/a", "org.example.Other", "Do"))
+            expect(false, "it was answered")
+        } catch let error as ServiceError {
+            expect(error.name == ServiceError.accessDenied)
+        }
+    }
+
+    // A name it has for itself alone.
+    expect(try (try await closed.ask(Message.call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "RequestName").with("org.example.Mine").with(0 as U32))).value(U32.self) == 1)
+    // Which is thus free for whoever gets it on the bus.
+    try await service.take(name: "org.example.Mine")
+
     // Once, however often, and with whose it is.
-    expect(trial.told.withLock { $0 } == ["io.jinx.Chess: refused: org.example.Other org.example.Other.Do"])
+    expect(trial.told.withLock { $0 }.first == "io.jinx.Chess: refused: org.example.Other org.example.Other.Do" && trial.told.withLock { $0.count } == 3)
     closed.close()
     free.close()
     service.close()

@@ -125,6 +125,7 @@ final class Trial {
                 inputs.withLock { $0.append(next) }
             }, setSharing: { wish in
                 if wish == .Announce(false) { throw SystemError("the disk is full") }
+                if case .Revoke(let file) = wish, file.path.hasPrefix("/mnt") { throw SystemError("the disk is full") }
                 shares.withLock { $0.append(wish) }
             })
         }
@@ -449,6 +450,33 @@ fn whatAnApplicationMayDoIsTakenBackHere() {
     trial.base.turn { trial.shares.withLock { !$0.isEmpty } }
     guard case .Permit(let before, let next)? = trial.shares.withLock({ $0.first }) else { fatalError("nothing was asked for") }
     expect(before == known && next.answer("org.example.Scores", .LocalNetwork) == false)
+    trial.end()
+}
+
+@test
+fn whatAnApplicationKeepsIsTakenBackHere() {
+    let trial = Trial()
+    let sharing = trial.settings.sharing
+    trial.base.choose("View", "Privacy & Security")
+    expect(trial.all("kept-file").isEmpty)
+    let its = [
+        KeptFile { application: "io.jinx.TextEdit", name: "Text Edit", path: "/home/ada/Notes" },
+        KeptFile { application: "org.example.Gone", name: "org.example.Gone", path: "/mnt/disk/a.txt" },
+    ]
+    sharing.heardKept.trySend(its)
+    trial.base.turn { !sharing.kept.peek().isEmpty }
+    trial.base.turn()
+    let rows = trial.all("kept-file")
+    expect(rows.count == 2 && words(in: rows[1]).contains("org.example.Gone, in /mnt/disk"), "\(rows.map { words(in: $0) })")
+    expect(Sharing.remark(its[0], home: "/home/ada/Library/Containers/io.jinx.SystemSettings") == "Text Edit, in ~")
+    expect(Sharing.remark(its[0], home: "/home/ad/Library/Containers/io.jinx.SystemSettings") == "Text Edit, in /home/ada")
+    sharing.revoke(its[0])
+    trial.base.turn { trial.shares.withLock { !$0.isEmpty } }
+    expect(trial.shares.withLock { $0 } == [.Revoke(its[0])] && sharing.kept.peek() == [its[1]])
+    // What could not be taken back is still there.
+    sharing.revoke(its[1])
+    trial.base.turn { !sharing.keptProblem.peek().isEmpty }
+    expect(sharing.kept.peek() == [its[1]])
     trial.end()
 }
 

@@ -2,6 +2,17 @@ module Services
 
 import DBus
 
+/// A file or a folder that an application sees at each start.
+@record
+@derive(Equatable)
+public struct KeptFile: Sendable {
+    public var application: String
+
+    /// What that is called; its identifier where it is gone.
+    public var name: String
+    public var path: String
+}
+
 /// The documents that the user opened in an application, for its own File menu.
 /// The gate of each application answers itself, and only about that one. A file
 /// of an earlier start is not there for it until it asks for it here.
@@ -15,4 +26,21 @@ public protocol Documents: Sendable {
 
     /// Forgets them.
     fn clear() async throws
+
+    /// Has one that the user chose be there at each start from now on, a folder with
+    /// all that is in it. Says by which path it will be; empty where it cannot be.
+    fn keep(_ path: String) async throws -> String
+
+    /// Those that are kept, the first first. One that is missing was moved, or is on a
+    /// disk that was not there at the start; `open` has it shown once it is there again.
+    fn kept() async throws -> String[]
+
+    /// Needs one no longer.
+    fn release(_ path: String) async throws
+
+    /// Those of every application. This and `revoke` are for the settings of the system.
+    fn granted() async throws -> KeptFile[]
+
+    /// Takes one back. Its application sees it until that is quit.
+    fn revoke(_ application: String, _ path: String) async throws
 }

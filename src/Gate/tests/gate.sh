@@ -63,7 +63,8 @@ JINX_CONFINE=$confine timeout 30 "$gate" --app "$app" -- "$(realpath "$(command 
     > "$work/said-app" 2>&1 < /dev/null || status=$?
 [ "$status" = 3 ] || fail "it ended with $status"
 has() { grep -qxF -- "$1" "$work/said-app" || fail "it did not say: $1"; }
-has 'negotiated OK ERROR'
+# For what is printed; that no file goes with anything else is in GateTests.
+has 'negotiated OK AGREE_UNIX_FD'
 has 'hello answered'
 has 'its-settings answered'
 has 'the-desktops answered'
@@ -103,13 +104,41 @@ rm "$docs/given.txt"
 ln -s secret.txt "$docs/given.txt"
 echo "another's" > "$docs/other.txt"
 echo "io.jinx.Other $docs/other.txt" >> "$work/home/.local/state/jinx/recent-documents"
-cp "$here/recent.py" "$data/"
+cp "$here/recent.py" "$here/documents.py" "$data/"
 status=0
 JINX_CONFINE=$confine timeout 30 "$gate" --app "$app" -- "$(realpath "$(command -v python3)")" "$data/recent.py" "in=$docs" > "$work/said-recent" 2>&1 < /dev/null || status=$?
 [ "$status" = 3 ] || fail "with its recent documents it ended with $status"
 [ "$(grep -v '^io.jinx' "$work/said-recent")" = "$(printf '%s\n' 'before no' 'the chosen again yes' 'a link no' 'never opened no' "another's no" 'cleared')" ] || fail 'its recent documents are others'
 grep -qF "$app: refused: $docs/given.txt, which leads elsewhere now" "$work/said-recent" || fail 'the link is not in the log'
 [ "$(cat "$work/home/.local/state/jinx/recent-documents")" = "io.jinx.Other $docs/other.txt" ] || fail 'they are not forgotten'
+
+# What the user chose and it keeps is there at the next start without a question, a
+# folder with what is in it, and nothing that was never chosen. A link in the place of
+# one is not followed. Who changes the system's settings takes it back, and no other.
+mkdir "$docs/folder"
+echo 'in the folder' > "$docs/folder/in it.txt"
+echo 'the kept' > "$docs/kept.txt"
+echo 'the swapped' > "$docs/swapped.txt"
+kept() {
+    local who=$1 rights=$2 status=0 its
+    shift 2
+    its=$work/home/Library/Containers/$who
+    mkdir -p "$its"
+    cp "$here/kept.py" "$here/documents.py" "$its/"
+    JINX_CONFINE=$confine timeout 30 "$gate" --app "$who" ${rights:+"$rights"} -- "$(realpath "$(command -v python3)")" "$its/kept.py" "in=$docs" "$@" > "$work/said-kept" 2>&1 < /dev/null || status=$?
+    [ "$status" = 3 ] || fail "keeping its files it ended with $status"
+    grep -v "^$who: \|^refused: " "$work/said-kept"
+}
+same() { [ "$1" = "$2" ] || fail "$3: $1"; }
+same "$(kept "$app" '' keep "$docs/folder" "$docs/kept.txt" "$docs/swapped.txt")" \
+    "$(printf '%s\n' 'before none' 'a folder True again True a file True and another True' 'in the folder False never chosen False all False' 'a way around False')" 'it keeps others'
+rm "$docs/swapped.txt"
+ln -s secret.txt "$docs/swapped.txt"
+same "$(kept "$app" '' again "$app")" "$(printf '%s\n' 'in the folder the kept nothing nothing' 'asked for False nothing' "others' refused refused" 'kept some')" 'the next start sees others'
+same "$(kept io.jinx.Other '' again "$app")" "$(printf '%s\n' 'nothing nothing nothing nothing' 'asked for False nothing' "others' refused refused" 'kept none')" 'another sees what it keeps'
+same "$(kept io.jinx.Other --settings settings "$app")" 'granted some' 'the settings do not see what is kept'
+same "$(kept "$app" '' after)" "$(printf '%s\n' 'nothing the kept' 'kept none')" 'what was taken back is there'
+[ ! -e "$work/home/.local/state/jinx/kept-files/$app" ] || fail 'a list of nothing is left'
 
 # Another start finds what the first one left for it. What may read the log and
 # change the system's settings can do that, and no more of the rest.

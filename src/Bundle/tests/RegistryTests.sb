@@ -119,3 +119,24 @@ fn whatWasOpenedLastIsKnownByApplication() {
         expect(recent.all(of: "io.jinx.One").isEmpty && recent.all(of: "io.jinx.Two") == [files[0]])
     }
 }
+
+@test
+fn whatIsKeptIsOfOneApplication() {
+    trial { folder in
+        let kept = KeptFiles(in: folder.appending("a/kept"))
+        expect(kept.applications().isEmpty)
+        expect(try! kept.add("/b c", of: "io.jinx.One") && try! kept.add("/b c", of: "io.jinx.One") && try! kept.add("/d", of: "io.jinx.Two"))
+        // Its name is that of a file, and a path is a line.
+        expect(!(try! kept.add("/b", of: "../One")) && !(try! kept.add("/b\nc", of: "io.jinx.One")))
+        expect(kept.all(of: "io.jinx.One") == ["/b c"] && kept.applications() == ["io.jinx.One", "io.jinx.Two"])
+        for number in 1..<KeptFiles.limit {
+            expect(try! kept.add("/\(number)", of: "io.jinx.One"))
+        }
+
+        expect(!(try! kept.add("/more", of: "io.jinx.One")))
+        try! kept.remove("/b c", of: "io.jinx.One")
+        try! kept.remove("/d", of: "io.jinx.Two")
+        try! kept.remove("/d", of: "io.jinx.Two")
+        expect(kept.all(of: "io.jinx.One").count == KeptFiles.limit - 1 && kept.applications() == ["io.jinx.One"])
+    }
+}

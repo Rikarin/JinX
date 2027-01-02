@@ -29,6 +29,10 @@ final class Doorway {
     /// The bus's name for it, as its first answer has it.
     let name: Mutex<String> = Mutex("")
 
+    /// Whom it asked for, by the number of the question, and which names each
+    /// connection that it was told of has.
+    let owners: Mutex<Owners> = Mutex(Owners())
+
     init(_ rules: GateRules, _ files: Files, _ inside: UnixStream, _ outside: UnixStream, _ refusals: Refusals, passesFiles: Bool = false, asks: @escaping @Sendable async (AskedPermission) -> Bool = { _ in false }) {
         self.rules = rules
         self.files = files
@@ -67,6 +71,14 @@ final class Doorway {
                 continue
             }
 
+            // Many programs that are not ours end where they get no name. Nobody reaches
+            // an application by one, so it has it here, and the bus hears nothing of it.
+            if !rules.isSystem && GateRules.isOfName(message) {
+                try await say(message.answer().with(1 as U32), to: message, as: GateRules.bus)
+                continue
+            }
+
+            message.destination = owners.withLock { owners in owners.name(of: message, by: rules) }
             let verdict = rules.outgoing(message)
             if case .Asks(let permission) = verdict {
                 // The application goes on while the user thinks.
@@ -90,6 +102,7 @@ final class Doorway {
             }
 
             guard let sealed = rules.sealed(message) else { continue }
+            owners.withLock { $0.asked(sealed) }
             try await send(sealed)
         }
     }
@@ -116,6 +129,33 @@ final class Doorway {
             case "Open" => {
                 let path = (try? call.values())?.first?.text ?? ""
                 try await say(call.answer().with(await files.reopen(path)), to: call, as: GateRules.documents)
+            }
+            case "Keep" => try await say(call.answer().with(await files.keep((try? call.values())?.first?.text ?? "")), to: call, as: GateRules.documents)
+            case "Kept" => try await say(call.answer().with(await files.kept()), to: call, as: GateRules.documents)
+            case "Release" => {
+                await files.release((try? call.values())?.first?.text ?? "")
+                try await say(call.answer(), to: call, as: GateRules.documents)
+            }
+            case "Granted" where rules.changesSystem => try await say(call.answer().with(await files.granted()), to: call, as: GateRules.documents)
+            case "Revoke" where rules.changesSystem => {
+                let given = ((try? call.values()) ?? []).compactMap { $0.text }.toArray()
+                guard given.count == 2 else {
+                    try await answer(call, "an application and a path")
+                    return
+                }
+
+                do {
+                    try await files.revoke(given[0], given[1])
+                } catch {
+                    try await answer(call, "\(error)")
+                    return
+                }
+
+                try await say(call.answer(), to: call, as: GateRules.documents)
+            }
+            case "Granted", "Revoke" => {
+                refusals.tell("\(call.member) of the files that others keep")
+                try await answer(call, "an application may not do that")
             }
             case "Clear" => {
                 await files.forget()
@@ -150,6 +190,7 @@ final class Doorway {
             }
 
             if rules.incoming(message, for: mine) != .Passes { continue }
+            owners.withLock { $0.heard(message) }
             if message.interface == "org.freedesktop.portal.Request" && message.member == "Response" {
                 // They are there before it hears of them.
                 try await give((await showing(message)).encoded())

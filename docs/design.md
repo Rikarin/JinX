@@ -401,9 +401,16 @@ the user's folders where the application that asks may not, and none of it runs
 in `jinx-settings`. The answer goes to who asked and no one else, only they can
 take the question back, and it is taken back as they leave the bus. What is known
 of folders without a window is `src/Folders`, for a file manager to use as well.
-It shows folders beside each other, or one as a list.
-[The rest](https://github.com/Rikarin/JinX/issues/46), giving a confined
-application the one file, waits for confined applications.
+It shows folders beside each other, or one as a list. A closed-in application sees
+the files that were chosen there and no others: its gate reads the answer, and shows
+it those before it hears of them.
+
+**A program that is not ours has the same dialog.** It asks the same portal, and GTK's
+and Firefox are told to do so by `GTK_USE_PORTAL` and `GDK_DEBUG=portals`, which
+`src/Sandbox` sets, and the shell's profile for what is started in a terminal. One that is
+closed in is given a name on the bus by its gate, as GTK's end without; it has that
+for itself, and the bus does not hear of it. Programs of GTK also speak to a service by
+its connection's number: the gate knows whose that is, and judges them by the name.
 
 **The logo is a black cat, one eye open and the other an X:** the unlucky one,
 winking. It is one path in one color (`src/TopBar/src/Logo.svg`), that of the
@@ -828,6 +835,15 @@ a Mac can, it cannot be said.
 dialog. "Open Recent" of the SDK's File menu asks the gate (`io.jinx.Documents`), which
 answers about this application alone and shows it one of them again. It is refused
 where the path leads elsewhere by now, since the application could have put a link there.
+
+**What the user chose can be kept, and is taken back in System Settings.** An
+application sees a chosen file until it is quit, unless it asks to keep it
+(`KeptFiles.keep` of the SDK): then it is there at each start, a folder with all that
+is in it. The gate writes that down, in `~/.local/state/jinx/kept-files` with a list
+for each application, and keeps only what the application sees by the user's choice.
+It is not shown again where its path leads elsewhere by now. Privacy & Security lists
+them all, which only the gate of System Settings answers, and what is taken back there
+is gone for its application once that is quit.
 
 **Nothing starts that is not signed by somebody trusted.** `open` verifies an
 application each time, asks the user once about what did not come with the system,

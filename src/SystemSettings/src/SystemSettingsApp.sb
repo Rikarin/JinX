@@ -69,6 +69,14 @@ public fn start(_ app: App) {
         }
     }
 
+    let kept = settings.sharing.heardKept
+    settings.sharing.looksForKept = {
+        _ = Task.detached {
+            if let its = try? await SystemKeptFiles.all() { kept.trySend(its) }
+            wake.wake()
+        }
+    }
+
     let permissions = settings.sharing.heardPermissions
     SystemPermissions.follow { change in
         permissions.trySend(change)
@@ -204,6 +212,10 @@ public fn build(
 
         while let next = sharing.heard.tryReceive() {
             sharing.hear(next)
+        }
+
+        while let next = sharing.heardKept.tryReceive() {
+            sharing.kept.value = next
         }
 
         while let change = sharing.heardPermissions.tryReceive() {

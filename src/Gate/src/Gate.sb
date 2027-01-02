@@ -93,6 +93,10 @@ public struct GateRules: Sendable {
         }
     }
 
+    /// Whether it wants a name on the bus, or no longer does.
+    static fn isOfName(_ message: Message) -> Bool =>
+        message.kind == .Call && message.destination == bus && message.interface == bus && (message.member == "RequestName" || message.member == "ReleaseName")
+
     /// Of what the application sends.
     public fn outgoing(_ message: Message) -> Verdict {
         // Who only asks has nothing to tell and nobody to answer.

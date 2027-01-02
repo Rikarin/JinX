@@ -37,7 +37,8 @@ public final class Connection {
 
         /// Whether an answer is from who was asked. Of a name that many may take
         /// the bus alone knows who has it, and it lets only them answer.
-        fn isAnswered(by sender: String) -> Bool => of != Bus.name && !of.hasPrefix(":") || of == sender
+        /// The bus itself answers for a number that nobody has, and no other can use its name.
+        fn isAnswered(by sender: String) -> Bool => of != Bus.name && !of.hasPrefix(":") || of == sender || sender == Bus.name
     }
 
     struct State {
@@ -490,7 +491,7 @@ public final class Connection {
                 try await interface.set(given[1], try call.values()[2])
                 return call.answer()
             }
-            case _              => throw ServiceError(ServiceError.unknownMethod, "there is no \(call.member) here")
+            case _ => throw ServiceError(ServiceError.unknownMethod, "there is no \(call.member) here")
         }
     }
 

@@ -112,6 +112,11 @@ JinX/FoundItem/key	public let key: String
 JinX/FoundItem/modified	public let modified: UtcDateTime
 JinX/FoundItem/text	public let text: String
 JinX/FoundItem/title	public let title: String
+JinX/KeptFiles	public enum KeptFiles
+JinX/KeptFiles/all	public static fn all() async -> String[]
+JinX/KeptFiles/isThere	public static fn isThere(_ path: String) async -> Bool
+JinX/KeptFiles/keep	public static fn keep(_ path: String) async -> String?
+JinX/KeptFiles/release	public static fn release(_ path: String) async
 JinX/NearbyOffer	public final class NearbyOffer
 JinX/NearbyOffer/isRefused	public let isRefused: Signal<Bool>
 JinX/NearbyOffer/name	public let name: Signal<String>
@@ -224,6 +229,9 @@ JinX/SystemError/==	public operator == (lhs: SystemError, rhs: SystemError) -> B
 JinX/SystemError/init	public init(_ message: String, isRefused: Bool = false)
 JinX/SystemError/isRefused	public let isRefused: Bool
 JinX/SystemError/message	public let message: String
+JinX/SystemKeptFiles	public enum SystemKeptFiles
+JinX/SystemKeptFiles/all	public static fn all() async throws -> KeptFile[]
+JinX/SystemKeptFiles/revoke	public static fn revoke(_ file: KeptFile) async throws
 JinX/SystemLock	public enum SystemLock
 JinX/SystemLock/change	public static fn change(_ now: LockSettings, to next: LockSettings) async throws
 JinX/SystemLock/follow	public static fn follow(_ told: @escaping @Sendable (LockSettings) -> Void)

@@ -2,6 +2,7 @@ module SystemSettingsApp
 
 import JinX
 import Sable.Concurrency
+import Sable.IO
 import Sable.Text
 
 /// What is changed of how others see this computer, or of what applications may do.
@@ -11,11 +12,15 @@ public union SharingWish: Sendable {
     Announce(Bool)
     Permit(PermissionSettings, PermissionSettings)
 
+    /// Takes a file or a folder back from the application that kept it.
+    Revoke(KeptFile)
+
     /// Has the system do it.
     async fn tell() throws {
         match self {
             case .Rename(let name)          => try await SystemNearby.rename(name)
             case .Announce(let isOn)        => try await SystemNearby.setAnnounced(isOn)
+            case .Revoke(let file)          => try await SystemKeptFiles.revoke(file)
             case .Permit(let now, let next) => try await SystemPermissions.change(now, to: next)
         }
     }
@@ -26,6 +31,14 @@ public union SharingWish: Sendable {
 public final class Sharing {
     public let state: Signal<NearbyState> = Signal(.unknown)
     public let permissions: Signal<PermissionSettings> = Signal(PermissionSettings())
+
+    /// What applications go on seeing of the user's files.
+    public let kept: Signal<KeptFile[]> = Signal([])
+    public let keptProblem: Signal<String> = Signal("")
+    public let heardKept: Channel<KeptFile[]> = Channel()
+
+    /// Has those asked for, each time their page is opened.
+    var looksForKept: () -> () = { }
     let heard: Channel<NearbyState> = Channel()
     let heardPermissions: Channel<PermissionChange> = Channel()
 
@@ -90,6 +103,26 @@ public final class Sharing {
             if now.host.isEmpty { return "Others will find this computer once it is connected." }
             return now.isTaken ? "Another computer has this name, so others find this one at \(now.host)." : "Others find this computer at \(now.host)."
         }
+    }
+
+    public fn revoke(_ file: KeptFile) {
+        let now = kept.peek()
+        kept.value = now.filter { $0 != file }.toArray()
+        keptProblem.value = ""
+        set(.Revoke(file), [weak self] { problem in
+            guard let self, let problem else { return }
+            self.kept.value = now
+            self.keptProblem.value = Users.sentence(problem)
+        })
+    }
+
+    /// What is said below the name of one: whose it is, and where. The user's home is
+    /// that around the folder of this application.
+    public static fn remark(_ file: KeptFile, home: String = Environment.homeDirectory.map { "\($0)" } ?? "") -> String {
+        let all = home.split("/Library/Containers/").first.map { String($0) } ?? home
+        let parent = FilePath(file.path).parent.map { "\($0)" } ?? "/"
+        let isInHome = !all.isEmpty && (parent == all || parent.hasPrefix("\(all)/"))
+        return "\(file.name), in \(isInHome ? "~\(String(parent.dropFirst(all.count)))" : parent)"
     }
 
     public fn allow(_ application: String, _ permission: AskedPermission, _ isOn: Bool) {

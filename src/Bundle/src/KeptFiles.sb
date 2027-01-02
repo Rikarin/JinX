@@ -1,0 +1,66 @@
+module Bundle
+
+import Sable.IO
+
+/// The files and folders that applications go on seeing at each start, since the user
+/// chose them once and the application asked to keep them. The gate of each writes
+/// them down; the settings of the system show them, and take them back.
+///
+/// ```sable
+/// let kept = KeptFiles(in: FilePath("/nowhere"))
+/// assert(kept.all(of: "io.jinx.TextEdit").isEmpty)
+/// ```
+public struct KeptFiles: Sendable {
+    /// How many one application may have. Each is shown to it before it begins.
+    public static let limit: Int = 200
+
+    let folder: FilePath
+
+    /// Those in a folder, in which each application has a file with a path to a line.
+    public init(in folder: FilePath) {
+        self.folder = folder
+    }
+
+    /// Those of a user, by their home.
+    public static fn ofUser(home: String) -> KeptFiles => KeptFiles(in: FilePath("\(home)/.local/state/jinx/kept-files"))
+
+    /// Those of an application, the first first, whether they are still there or not.
+    public fn all(of application: String) -> String[] {
+        guard BundleInfo.isIdentifier(application), let text = try? File.read(folder.appending(application)) else { return [] }
+        return text.split(separator: '\n').map { String($0) }.filter { !$0.isEmpty }.toArray()
+    }
+
+    /// Who has any.
+    public fn applications() -> String[] {
+        guard let entries = try? Directory.list(folder) else { return [] }
+        return entries.filter { !all(of: $0).isEmpty }.toArray().sorted()
+    }
+
+    /// Writes one down, which has to be the path of the file itself. Whether it is
+    /// there now: not where the application has as many as it may.
+    public fn add(_ path: String, of application: String) throws(IoError) -> Bool {
+        if path.contains("\n") || !BundleInfo.isIdentifier(application) { return false }
+        var its = all(of: application)
+        if its.contains(path) { return true }
+        if its.count >= KeptFiles.limit { return false }
+        its.append(path)
+        try write(its, of: application)
+        return true
+    }
+
+    public fn remove(_ path: String, of application: String) throws(IoError) {
+        let its = all(of: application)
+        let rest = its.filter { $0 != path }.toArray()
+        if rest.count != its.count { try write(rest, of: application) }
+    }
+
+    fn write(_ its: String[], of application: String) throws(IoError) {
+        try Directory.create(folder, recursive: true)
+        let file = folder.appending(application)
+        if its.isEmpty {
+            try File.remove(file)
+        } else {
+            try File.replaceContents(file, its.map { "\($0)\n" }.joined())
+        }
+    }
+}

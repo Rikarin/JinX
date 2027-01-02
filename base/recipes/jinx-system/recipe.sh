@@ -411,6 +411,12 @@ if [ -z "${WAYLAND_DISPLAY:-}" ] && [ -n "${XDG_RUNTIME_DIR:-}" ]; then
     done
     unset _jinx_socket
 fi
+
+# Programs of GTK, Firefox among them, choose files in the system's dialog and not in
+# one of their own. src/Sandbox tells those the same that are closed in.
+if [ -n "${WAYLAND_DISPLAY:-}" ]; then
+    export GTK_USE_PORTAL=1 GDK_DEBUG=portals
+fi
 EOF
     chmod 644 "$DESTDIR/etc/profile.d/jinx-session.sh"
 }

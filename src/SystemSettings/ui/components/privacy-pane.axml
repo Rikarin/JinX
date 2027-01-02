@@ -5,6 +5,7 @@
 <style>
     :host { @apply flex flex-col grow min-h-0 px-5 gap-2; }
     privacy-title { @apply pb-2 px-1 font-semibold; }
+    privacy-title.next { @apply pt-5; }
     privacy-hint { @apply pt-2 px-1 text-[12px] text-muted; }
 </style>
 <ScrollView class="grow min-h-0">
@@ -22,6 +23,18 @@
         }
     }
     <pane-problem>@sharing.permissionProblem.value</pane-problem>
+    <privacy-title class="next">Files and Folders</privacy-title>
+    @if (sharing.kept.value.isEmpty) {
+        <privacy-hint>An application sees the files and folders you choose in it until you quit it. One that keeps any is listed here.</privacy-hint>
+    } else {
+        <settings-card class="kept">
+            @for (var file in sharing.kept.value) {
+                <KeptRow key="@(file.application + " " + file.path)" sharing="@sharing" file="@file"/>
+            }
+        </settings-card>
+        <privacy-hint>You chose these, and the applications still see them each time you open them. One that you take back is gone for its application once that is quit.</privacy-hint>
+    }
+    <pane-problem>@sharing.keptProblem.value</pane-problem>
 </ScrollView>
 
 @code {

@@ -157,7 +157,7 @@ public struct Gatekeeper: Sendable {
             lines.close()
         }
 
-        let files = Files(data, refusals, seesAll: hasAllFiles, application: application, recent: hasAllFiles ? none : .ofUser(home: home), ask: { one in
+        let files = Files(data, refusals, seesAll: hasAllFiles, application: application, recent: hasAllFiles ? none : .ofUser(home: home), keeping: .ofUser(home: home), home: home, ask: { one in
             let said = try? await asking.withLock { () async throws in
                 try await input.write("\(one.text())\n")
                 return await lines.receive()
@@ -170,6 +170,7 @@ public struct Gatekeeper: Sendable {
             _ = await files.show(one)
         }
 
+        await files.showKept()
         // What it is opened with is there when it begins.
         for one in command.dropFirst(1) where one.hasPrefix("/") && (File.exists(one) || Directory.exists(one)) {
             _ = await files.open(one)

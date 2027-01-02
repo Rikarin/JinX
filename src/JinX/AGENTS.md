@@ -73,6 +73,11 @@ made again:
   `app.hold(document)`. New, Open, Open Recent, Save, Save As and the question before
   something is lost are then there. One whose `savesItself` is true is saved
   once nothing was changed for a moment, but not over what another program wrote.
+- **Files of the user's.** An application sees what was chosen or opened in it until it
+  is quit. What it needs again at the next start, a folder that it works in, it keeps
+  by `KeptFiles.keep(path)`, writes down the path that this gives, and gives it back by
+  `KeptFiles.release` once it is not used. The user can take it back at any time, so it
+  may be gone.
 - **Questions.** `app.dialogs`, never a window of your own.
 
 An application never talks Wayland or D-Bus: what a service of the system knows

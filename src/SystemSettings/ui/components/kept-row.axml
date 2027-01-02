@@ -1,0 +1,25 @@
+@component KeptRow
+@tag kept-file
+@param sharing: Sharing
+@param file: KeptFile
+<!-- A file or a folder, and which application goes on seeing it. -->
+<style>
+    :host { @apply flex items-center gap-3 py-2 border-b border-line; min-height: 44px; }
+    :host:last-child { border-width: 0px; }
+    kept-text { @apply flex flex-col grow min-w-0 gap-0.5; }
+    kept-name, kept-more { min-width: 0px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    kept-more { @apply text-[11px] text-muted; }
+</style>
+<kept-text>
+    <kept-name>@name</kept-name>
+    <kept-more>@Sharing.remark(file)</kept-more>
+</kept-text>
+<IconButton class="self-center" icon="mdi-minus" label="@("Take \(name) back from \(file.name)")" on:click="@revoke"/>
+
+@code {
+    var name: String => FilePath(file.path).fileName ?? file.path
+
+    fn revoke() {
+        sharing.revoke(file)
+    }
+}
